@@ -1,0 +1,54 @@
+# Syzygy
+
+| Directory | What | Language |
+| --- | --- | --- |
+| `engine/` | the sky engine (Cargo workspace) | Rust |
+| `android/` | the Android app; its build also compiles the engine | Kotlin, Compose |
+| `pipeline/` | builds the data packs from open sources | Python |
+
+## Set up
+
+Linux or macOS. Versions are pinned in the repo; install only these:
+
+1. **Rust** via [rustup](https://rustup.rs). `rust-toolchain.toml` installs the right version and Android targets on first use. Then:
+   ```sh
+   cargo install cargo-ndk --version 4.1.2 --locked
+   cargo install cargo-deny --locked
+   ```
+2. **JDK 21** (for example `pacman -S jdk21-openjdk`, `brew install openjdk@21`).
+3. **Android SDK.** Android Studio installs it, or use the [command-line tools](https://developer.android.com/studio#command-line-tools-only) unpacked to `$ANDROID_HOME/cmdline-tools/latest`, then:
+   ```sh
+   sdkmanager --licenses
+   sdkmanager "platform-tools" "platforms;android-37.2" "build-tools;36.1.0" "ndk;29.0.14206865"
+   echo "sdk.dir=$ANDROID_HOME" > android/local.properties
+   ```
+   For an emulator: `sdkmanager emulator "system-images;android-36;default;x86_64"` and `avdmanager create avd -n syzygy-api36 -k "system-images;android-36;default;x86_64" -d pixel_6`.
+4. **uv** ([install](https://docs.astral.sh/uv/getting-started/installation/)) for the pipeline.
+
+## Build and check
+
+```sh
+# App (builds the Rust engine for arm64-v8a and x86_64, generates Kotlin bindings)
+cd android
+./gradlew assembleDebug                 # app/build/outputs/apk/debug/
+./gradlew installDebug                  # onto a connected device or emulator
+./gradlew assembleRelease ktlintCheck lintDebug
+
+# Engine
+cd engine
+cargo fmt --all --check
+cargo clippy --all-targets -- -D warnings
+cargo test
+cargo deny check licenses               # dependency licence allowlist in deny.toml
+
+# Pipeline
+cd pipeline
+uv sync
+uv run ruff check .
+```
+
+The Rust library is rebuilt on every Gradle build (cargo skips the work when nothing changed). The Kotlin bindings in `app.syzygy.engine` are generated; change the Rust side, never the generated files.
+
+## License
+
+Code: [MPL-2.0](LICENSE). Data packs: CC BY-SA 4.0, with sources credited in the app.
