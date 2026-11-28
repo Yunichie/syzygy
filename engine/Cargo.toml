@@ -1,0 +1,34 @@
+[workspace]
+resolver = "3"
+members = ["astro", "skydata", "render", "engine", "bind-uniffi", "uniffi-bindgen"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.99"
+license = "MPL-2.0"
+publish = false
+
+[workspace.dependencies]
+astro = { path = "astro" }
+skydata = { path = "skydata" }
+render = { path = "render" }
+engine = { path = "engine" }
+uniffi = { version = "0.33.0", default-features = false, features = ["macro-scaffolding"] }
+
+[workspace.lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+todo = "deny"
+unreachable = "deny"
+float_cmp = "deny"
+cast_possible_truncation = "deny"
+let_underscore_must_use = "deny"
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[profile.release]
+lto = true
+codegen-units = 1

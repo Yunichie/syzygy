@@ -1,0 +1,14 @@
+[package]
+name = "uniffi-bindgen"
+description = "Host-only tool that generates Kotlin and Swift sources from the built library. Never shipped."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+uniffi = { workspace = true, features = ["cli", "cargo-metadata"] }
+
+[lints]
+workspace = true

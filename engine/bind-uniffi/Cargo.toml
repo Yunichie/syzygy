@@ -1,0 +1,19 @@
+[package]
+name = "bind-uniffi"
+description = "The only crate that exports the engine to Kotlin and Swift."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "syzygy"
+crate-type = ["cdylib", "lib"]
+
+[dependencies]
+engine.workspace = true
+uniffi.workspace = true
+
+[lints]
+workspace = true
