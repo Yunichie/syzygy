@@ -1,0 +1,130 @@
+import javax.inject.Inject
+
+plugins {
+    alias(libs.plugins.android.application)
+    alias(libs.plugins.kotlin.compose)
+    alias(libs.plugins.ktlint)
+}
+
+android {
+    namespace = "app.syzygy"
+    compileSdk {
+        version = release(37) { minorApiLevel = 2 }
+    }
+    ndkVersion = libs.versions.ndk.get()
+
+    defaultConfig {
+        applicationId = "app.syzygy"
+        minSdk = 29
+        targetSdk = 37
+        versionCode = 1
+        versionName = "0.1.0"
+        ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
+    }
+
+    buildTypes {
+        release {
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+        }
+    }
+
+    buildFeatures {
+        compose = true
+    }
+}
+
+dependencies {
+    implementation(platform(libs.compose.bom))
+    implementation(libs.compose.material3)
+    implementation(libs.compose.ui.tooling.preview)
+    implementation(libs.activity.compose)
+    implementation(libs.jna) { artifact { type = "aar" } }
+    debugImplementation(libs.compose.ui.tooling)
+}
+
+ktlint {
+    filter { exclude { it.file.path.contains("/build/") } }
+}
+
+private val rustWorkspace = rootProject.layout.projectDirectory.dir("../engine")
+
+abstract class CargoNdkBuild : DefaultTask() {
+    @get:Internal abstract val workspaceDir: DirectoryProperty
+
+    @get:Internal abstract val ndkDir: DirectoryProperty
+
+    @get:Input abstract val abis: ListProperty<String>
+
+    @get:Input abstract val minSdk: Property<Int>
+
+    @get:Input abstract val release: Property<Boolean>
+
+    @get:OutputDirectory abstract val outputDir: DirectoryProperty
+
+    @get:Inject abstract val execOperations: ExecOperations
+
+    init {
+        outputs.upToDateWhen { false }
+    }
+
+    @TaskAction
+    fun build() {
+        val targets = abis.get().flatMap { listOf("-t", it) }
+        val profile = if (release.get()) listOf("--release") else emptyList()
+        execOperations.exec {
+            workingDir = workspaceDir.get().asFile
+            environment("ANDROID_NDK_HOME", ndkDir.get().asFile.path)
+            commandLine(
+                listOf("cargo", "ndk") + targets +
+                    listOf("--platform", minSdk.get().toString(), "-o", outputDir.get().asFile.path) +
+                    listOf("build", "-p", "bind-uniffi") + profile,
+            )
+        }
+    }
+}
+
+abstract class UniffiKotlinBindings : DefaultTask() {
+    @get:Internal abstract val workspaceDir: DirectoryProperty
+
+    @get:InputFile abstract val library: RegularFileProperty
+
+    @get:OutputDirectory abstract val outputDir: DirectoryProperty
+
+    @get:Inject abstract val execOperations: ExecOperations
+
+    @TaskAction
+    fun generate() {
+        outputDir.get().asFile.deleteRecursively()
+        execOperations.exec {
+            workingDir = workspaceDir.get().asFile
+            commandLine(
+                listOf("cargo", "run", "--quiet", "-p", "uniffi-bindgen", "--", "generate") +
+                    listOf("--library", library.get().asFile.path, "--language", "kotlin") +
+                    listOf("--no-format", "--out-dir", outputDir.get().asFile.path),
+            )
+        }
+    }
+}
+
+androidComponents {
+    onVariants { variant ->
+        val name = variant.name.replaceFirstChar(Char::uppercase)
+        val cargo =
+            tasks.register<CargoNdkBuild>("cargoNdkBuild$name") {
+                workspaceDir.set(rustWorkspace)
+                ndkDir.set(androidComponents.sdkComponents.ndkDirectory)
+                abis.set(android.defaultConfig.ndk.abiFilters)
+                minSdk.set(variant.minSdk.apiLevel)
+                release.set(variant.buildType == "release")
+            }
+        val bindings =
+            tasks.register<UniffiKotlinBindings>("uniffiBindings$name") {
+                workspaceDir.set(rustWorkspace)
+                library.set(cargo.flatMap { it.outputDir.file("arm64-v8a/libsyzygy.so") })
+            }
+        variant.sources.jniLibs?.addGeneratedSourceDirectory(cargo, CargoNdkBuild::outputDir)
+        variant.sources.kotlin?.addGeneratedSourceDirectory(bindings, UniffiKotlinBindings::outputDir)
+    }
+}
