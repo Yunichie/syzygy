@@ -1,0 +1,160 @@
+# Coding rules
+
+Short, enforceable rules for Rust, GPU rendering, Rust-to-Kotlin bindings, Kotlin, Jetpack Compose, Android and supporting Python tools. They warn about traps; they do not describe any particular code base.
+
+## General
+
+- Correctness first, then clarity, then speed. Optimise only with a measurement in hand.
+- Build what was asked. No speculative features, options or abstractions.
+- Names are full words: `observer_location`, not `obs_loc`. Exception: established domain abbreviations (in astronomy: `ra`, `dec`, `alt`, `az`, `fov`, `jd`, `mjd`, `utc`, `tt`, `tdb`, `au`), and `cx`/`cy` for centres.
+- Units are part of the name or the type: `fov_deg`, `distance_au`, `height_m`, `elapsed_ms`. A bare `angle` or `time` is a bug waiting to happen.
+- Comments explain *why*, never *what*. No comments restating the code, no commented-out code, no `TODO` without an issue link.
+- Prefer extending an existing file over adding many small ones. A new file is for a new concept.
+
+## Rust
+
+### Toolchain and style
+
+- Pin the toolchain (`rust-toolchain.toml`). Use the latest stable edition.
+- `cargo fmt` and `cargo clippy --all-targets -- -D warnings` must pass. Don't `#[allow]` a lint without a one-line reason next to it.
+- No `mod.rs`. Use `src/name.rs` plus `src/name/…` for submodules.
+- Default to `pub(crate)`. Anything `pub` is API and needs a `///` doc comment stating units and valid ranges.
+
+### Errors and panics
+
+- Library crates return typed errors defined with `thiserror`. `anyhow` belongs only in binaries, scripts and tests.
+- No `unwrap()`, `expect()`, `panic!`, `unreachable!` or `todo!` in library code. If a case truly cannot happen, encode that in the types. If you can't, return an error.
+- Never discard a `Result` with `let _ =` or `.ok();`. Propagate with `?`, or handle it explicitly and log it.
+- Anything read from a file, the network or a foreign-language caller is untrusted:
+  - index with `.get()`, never `[]`;
+  - compute offsets with `checked_add` / `checked_mul`;
+  - narrow with `u32::try_from(x)?`, never `x as u32`;
+  - cap allocation sizes before allocating.
+- Pure-computation and parsing crates use `#![forbid(unsafe_code)]`. Elsewhere, `unsafe` blocks are minimal and each carries a `// SAFETY:` comment explaining the invariant.
+- Panics must never cross a foreign-function boundary. Wrap every exported entry point in `catch_unwind` and turn the panic into an error.
+
+### Numbers, time and angles
+
+- Scientific computation uses `f64`. Convert to `f32` only when uploading to the GPU, and only as camera-relative values or unit vectors.
+- Keep angles in radians internally, behind a newtype. Degrees exist only at the API and UI boundary.
+- Give each time scale its own type (UTC, TAI, TT, TDB, UT1). Never pass a bare `f64` Julian date between functions, and never convert implicitly.
+- Keep Julian dates as two parts (`whole`, `fraction`) when precision matters. A single `f64` JD only resolves about 40 µs.
+- Never compare floats with `==`. Tests use explicit tolerances from independent reference data.
+- Pure computation code never reads the clock. The current time is always passed in.
+
+### Determinism
+
+- Output must not depend on `HashMap` iteration order: use `BTreeMap`, or sort before emitting.
+- No randomness, except from a seeded generator whose seed is a parameter.
+- Data-generation tools produce byte-identical output for identical input. No timestamps or absolute paths in generated files unless they come from the inputs.
+
+### Threads and concurrency
+
+- Library crates are synchronous and thread-agnostic. Only the top-level runtime crate spawns threads.
+- Don't pull an async runtime (`tokio`, `async-std`) into a real-time engine. Use `std::thread` with channels. Keep `async` at the foreign-language boundary.
+- Share state by sending immutable snapshots (`Arc<Snapshot>`), not by locking shared mutable state.
+- Never hold a lock while submitting GPU work, calling into another language, or doing I/O.
+- Never block the thread that receives commands from the UI: enqueue and return.
+
+### Performance
+
+- No allocation in the per-frame path. Reuse buffers; size them once.
+- No per-object CPU work per frame for large object sets. Do per-frame maths once (matrices, uniforms) and per-object maths in shaders.
+- Measure before and after (`cargo bench`, device traces) and record the numbers with the change.
+
+### Dependencies
+
+- Every new crate needs a stated reason, a licence on the project's allowlist, and `default-features = false` unless you need the defaults.
+- Keep core computation crates dependency-light. Don't add a crate for something that is 50 lines of code.
+- Respect crate boundaries. Don't route around them with features or re-exports.
+
+### Tests
+
+- Unit tests live next to the code in `#[cfg(test)] mod tests`. Integration tests live in `tests/`.
+- Test names say what is checked: `leap_second_instant_converts_to_tai`, not `test1`.
+- Expected values come from independent reference sources stored as data files, never from running your own code.
+- Use property tests (`proptest`) for round trips (time scales, coordinate frames, encode/decode) and fuzzing (`cargo fuzz`) for every parser.
+- No `sleep` in tests. Inject a clock.
+- Test-only hooks live behind a feature flag that is never enabled in release builds.
+
+## Rendering (wgpu and WGSL)
+
+- Create pipelines, layouts and samplers at start-up or on backend change, never per frame. Cache bind groups.
+- Render on demand: submit a frame only when the view, the time, an animation or loaded data changes.
+- Keep shaders in `.wgsl` files loaded with `include_str!`. No shader strings assembled at runtime.
+- Code must run on the OpenGL ES fallback. Check `adapter.limits()` and downlevel capabilities. Never assume compute shaders, storage textures or high limits are present. Test every change on both backends.
+- Handle surface errors (`Outdated`, `Lost`, `Timeout`) by reconfiguring or skipping the frame, and device loss by recreating the device. Never panic.
+- Work in linear colour and convert to sRGB in the final pass. Apply global colour modes (such as a red night mode) in that final pass, so nothing can bypass them.
+- Upload static geometry once. Animate it in the vertex shader from per-frame uniforms.
+- Screen-space sizes and label text use density-independent units (dp) passed in from the platform.
+
+## Rust-to-Kotlin bindings (UniFFI)
+
+- Export from one crate only. Use UniFFI proc-macros, not UDL files.
+- Exported sync functions must return in well under a millisecond: enqueue work, never do it inline. Anything slower is `async`.
+- Errors cross as one `#[derive(uniffi::Error)]` enum with clear variants. Never cross as strings or panics.
+- Keep records small and plain. Renaming or removing an exported item is a breaking change and needs a major version bump.
+- Callbacks into Kotlin run on one dedicated thread, are throttled, and are never made while holding a lock.
+- Never edit generated bindings. Change the Rust side and regenerate.
+
+## Kotlin
+
+- Follow the Kotlin coding conventions. `ktlint` and Android Lint must pass.
+- No `!!`. Model absence with nullable types and handle it, or make it impossible with types.
+- Prefer `val`, immutable data classes and read-only collections. Model UI state with `sealed interface`s.
+- Coroutines use structured concurrency only: `viewModelScope`, `lifecycleScope` or a scope you own and cancel. Never `GlobalScope` or `runBlocking` in app code.
+- Inject dispatchers as constructor parameters rather than hard-coding `Dispatchers.IO`. Nothing blocking runs on the main thread.
+- Prefer hand wiring over DI frameworks, reflection-based serialization and annotation-processing libraries in small, size-sensitive apps.
+- Use native-engine types only through the generated bindings package. One owner class holds the engine instance and its lifecycle.
+- Catch errors where they surface and show the user a meaningful message. Don't swallow them.
+- All user-visible text lives in `strings.xml`, with plurals and placeholders. Format dates and numbers with the user's locale.
+
+## Jetpack Compose
+
+- Don't draw high-frequency GPU content with Compose. Host it in a `SurfaceView` via `AndroidView`, and let Compose draw only the UI around it.
+- Hoist state. Composables take state and event lambdas; screen-level composables read from a `ViewModel`.
+- Every reusable composable takes `modifier: Modifier = Modifier` as its first optional parameter and applies it to its root.
+- Keep parameters stable: `@Immutable` / `@Stable` data classes and read-only collections. Unstable parameters cause needless recomposition.
+- Read fast-changing values as late as possible: inside `Modifier` lambdas, `drawBehind` or `derivedStateOf`, not at the top of a composable.
+- Collect flows with `collectAsStateWithLifecycle()`.
+- Use `remember` for anything expensive and `key` in lazy lists.
+- No hard-coded colours, sizes or text styles: use the theme. If the app has a restricted theme (such as red-only night mode), never introduce colours outside it.
+- Every interactive element has a `contentDescription` or semantics label and a touch target of at least 48 dp. Check that text still fits at font scale 2.0.
+- Handle window insets (edge-to-edge) and adaptive widths. Never assume a phone in portrait.
+- Give every screen `@Preview`s for light, dark/night, large font and right-to-left, and use them for screenshot tests.
+- When you add or change a startup or first-interaction path, regenerate the Baseline Profile.
+
+## Android platform
+
+- Attach native rendering to the `Surface` in `SurfaceHolder.Callback.surfaceCreated/Changed` and detach in `surfaceDestroyed`. Never keep a reference to a dead surface.
+- Register sensors only while a feature needs them and the app is resumed. Unregister in `onPause`.
+- No wakelocks. Use WorkManager for background work. Use exact alarms only for events the user explicitly scheduled.
+- Ask for permissions at the moment they're needed, with a reason, and keep the app fully usable when they're denied.
+- Keep proprietary store libraries (Play Core, Play Services) in their own build flavour and source set, so a fully open-source flavour can always be built.
+- Keep R8 rules for native bindings (UniFFI/JNA) in one documented section. Test release builds, not only debug.
+
+## Python tools
+
+- Python 3.11+, type hints everywhere, `ruff` clean. Standard library first; pin any extra dependency.
+- Scripts take input and output paths as arguments. They never write into the directory they read from.
+- Generated output is deterministic. Verify downloads against recorded SHA-256 sums.
+- Tools that generate reference data never import the code they are meant to check.
+
+## Data and assets
+
+- Before adding any dataset, image, texture or font, record its source, licence and exact credit line, and check the licence against the project's policy.
+- Never add non-commercial or no-derivatives material, or anything without a clear licence.
+- Keep large binaries out of git. Build and publish data separately.
+
+## Commits
+
+- Titles are imperative and capitalised, with no trailing period and no conventional-commit prefix. An optional scope prefix is fine when one area is clearly affected: `astro: Fix ΔT jump at 1955`g
+- Each commit builds and passes tests on its own. Keep refactors and behaviour changes in separate commits.
+- No authorship or attribution footers in commits or PRs.
+- Reference data, golden images and performance budgets change only with a stated reason and a maintainer's approval.
+
+## Rules hygiene
+
+- Keep this file short and high-signal. A rule earns its place by being non-obvious, repeatedly hit in review, and specific enough to act on.
+- Propose changes separately from feature work, with the reasoning.
+- Rules warn about traps. They don't document architecture, which goes stale.

@@ -1,0 +1,17 @@
+/engine/target/
+
+.gradle/
+build/
+/android/local.properties
+/android/.kotlin/
+*.apk
+*.aab
+
+__pycache__/
+/pipeline/.venv/
+
+*.syzp
+
+.idea/
+.vscode/
+*.iml
