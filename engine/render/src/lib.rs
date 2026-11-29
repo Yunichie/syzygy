@@ -1,67 +1,39 @@
-//! Draws what it is told on the GPU. Knows no astronomy and no platform.
-
 mod points;
 
 use points::PointsPipeline;
 use raw_window_handle::{RawDisplayHandle, RawWindowHandle};
 
-/// The graphics API to draw with.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Backend {
-    /// Vulkan if the device offers a working Vulkan driver, otherwise OpenGL ES.
     Auto,
-    /// Vulkan only.
     Vulkan,
-    /// OpenGL ES 3.0 only.
     Gles,
 }
 
-/// The GPU and driver a renderer runs on, for logs and bug reports.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GpuInfo {
-    /// The API in use: `Vulkan` or `Gles`, never `Auto`.
     pub backend: Backend,
-    /// The GPU's name as the driver reports it.
     pub adapter_name: String,
-    /// The driver's name and version, as the driver reports them.
     pub driver: String,
 }
 
-/// One point drawn as a round dot, uploaded to the GPU once.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PointInstance {
-    /// Unit vector in view space. The camera looks along −z, with +y up.
     pub direction: [f32; 3],
-    /// Diameter in density-independent pixels, greater than 0.
     pub size_dp: f32,
-    /// Linear RGB, each channel 0–1.
     pub color_linear: [f32; 3],
 }
 
-/// Why the renderer could not start or draw.
 #[derive(Debug, thiserror::Error)]
 pub enum RenderError {
-    /// The caller passed a value outside its valid range.
     #[error("invalid argument: {reason}")]
-    InvalidArgument {
-        /// Which value was wrong and why.
-        reason: String,
-    },
-    /// No GPU offers the requested backend.
+    InvalidArgument { reason: String },
     #[error("no compatible GPU for {backend:?}")]
-    NoGpu {
-        /// The backend that was requested.
-        backend: Backend,
-    },
-    /// The GPU was found but could not be set up or drawn to.
+    NoGpu { backend: Backend },
     #[error("graphics setup failed: {reason}")]
-    Setup {
-        /// The driver's or wgpu's description of the failure.
-        reason: String,
-    },
+    Setup { reason: String },
 }
 
-/// Draws a fixed set of points into a platform window, only when asked to.
 pub struct SurfaceRenderer {
     surface: wgpu::Surface<'static>,
     config: wgpu::SurfaceConfiguration,
@@ -72,12 +44,6 @@ pub struct SurfaceRenderer {
 }
 
 impl SurfaceRenderer {
-    /// Opens the GPU for `backend`, attaches to the window and uploads `points`.
-    ///
-    /// `width_px` and `height_px` are the window's size in physical pixels; either may be 0,
-    /// in which case nothing is drawn until [`SurfaceRenderer::resize`] gives a real size.
-    /// `pixels_per_dp` must be finite and greater than 0.
-    ///
     /// # Safety
     ///
     /// `window` and `display` must be valid handles, and the window must stay alive until the
@@ -145,9 +111,6 @@ impl SurfaceRenderer {
         Ok(renderer)
     }
 
-    /// Adapts to a new window size in physical pixels. A size of 0, or one larger than the
-    /// GPU's largest texture, leaves the surface unconfigured, and [`SurfaceRenderer::render`]
-    /// draws nothing until a usable size arrives.
     pub fn resize(&mut self, width_px: u32, height_px: u32) {
         let max_px = self.gpu.device.limits().max_texture_dimension_2d;
         self.config.width = width_px;
@@ -158,8 +121,6 @@ impl SurfaceRenderer {
         }
     }
 
-    /// Draws one frame and presents it. A frame the platform isn't ready for is skipped
-    /// without an error; an outdated or lost surface is reconfigured once.
     pub fn render(&mut self) -> Result<(), RenderError> {
         if !self.configured {
             return Ok(());
@@ -193,7 +154,6 @@ impl SurfaceRenderer {
         })
     }
 
-    /// The GPU and driver this renderer runs on.
     pub fn gpu_info(&self) -> GpuInfo {
         let info = self.gpu.adapter.get_info();
         GpuInfo {

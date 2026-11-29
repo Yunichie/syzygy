@@ -1,4 +1,3 @@
-/// Engine version, shown on the About screen and in bug reports.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 use render::PointInstance;
@@ -7,10 +6,6 @@ const BLUE_WHITE: [f32; 3] = [0.75, 0.85, 1.0];
 const WHITE: [f32; 3] = [1.0, 1.0, 1.0];
 const ORANGE: [f32; 3] = [1.0, 0.7, 0.45];
 
-/// `count` points spread evenly over the whole sphere, with a few large dots among many small
-/// ones, in three colours. The same `count` always gives the same points.
-///
-/// Placeholder content for the first prototype, used only until the star pack replaces it.
 pub fn test_pattern(count: usize) -> Vec<PointInstance> {
     let golden_angle_rad = std::f32::consts::PI * (3.0 - 5.0_f32.sqrt());
     (0..count)

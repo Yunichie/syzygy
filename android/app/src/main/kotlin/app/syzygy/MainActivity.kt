@@ -26,13 +26,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import app.syzygy.engine.GraphicsBackend
 
-/**
- * Shows the sky full screen.
- *
- * The intent extra `backend` (`vulkan` or `gles`) forces a graphics API, for measuring both on
- * one device; anything else picks automatically. Whether the sky failed lives here rather than
- * in a ViewModel while the screen holds only this one flag.
- */
 class MainActivity : ComponentActivity() {
     private var skyFailed by mutableStateOf(false)
 
@@ -59,7 +52,6 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-/** The whole screen is sky; if the sky can't be drawn, a message says so instead. */
 @Composable
 fun SkyScreen(
     failed: Boolean,

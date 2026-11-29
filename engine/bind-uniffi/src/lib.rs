@@ -3,20 +3,15 @@ uniffi::setup_scaffolding!();
 #[cfg(target_os = "android")]
 mod android;
 
-/// Engine version, shown on the About screen and in bug reports.
 #[uniffi::export]
 pub fn engine_version() -> String {
     engine::VERSION.to_owned()
 }
 
-/// The graphics API to draw the sky with.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
 pub enum GraphicsBackend {
-    /// Vulkan if the device offers a working Vulkan driver, otherwise OpenGL ES.
     Auto,
-    /// Vulkan only.
     Vulkan,
-    /// OpenGL ES 3.0 only.
     Gles,
 }
 
@@ -40,14 +35,10 @@ impl From<render::Backend> for GraphicsBackend {
     }
 }
 
-/// The GPU and driver the sky is drawn on, for logs and bug reports.
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct GpuInfo {
-    /// The API in use: `Vulkan` or `Gles`, never `Auto`.
     pub backend: GraphicsBackend,
-    /// The GPU's name as the driver reports it.
     pub adapter_name: String,
-    /// The driver's name and version, as the driver reports them.
     pub driver: String,
 }
 
@@ -61,30 +52,16 @@ impl From<render::GpuInfo> for GpuInfo {
     }
 }
 
-/// Why the sky could not be shown.
 #[derive(Debug, PartialEq, Eq, thiserror::Error, uniffi::Error)]
 pub enum SkyError {
-    /// The caller passed a value outside its valid range.
     #[error("invalid argument: {reason}")]
-    InvalidArgument {
-        /// Which value was wrong and why.
-        reason: String,
-    },
-    /// No GPU on this device offers the requested backend.
+    InvalidArgument { reason: String },
     #[error("no compatible GPU for {backend:?}")]
-    NoGpu {
-        /// The backend that was requested.
-        backend: GraphicsBackend,
-    },
-    /// The GPU was found but could not be set up or drawn to.
+    NoGpu { backend: GraphicsBackend },
     #[error("graphics setup failed: {reason}")]
-    GraphicsSetup {
-        /// The driver's description of the failure.
-        reason: String,
-    },
+    GraphicsSetup { reason: String },
 }
 
-/// The JNI `long` that carries a native window `address` to Kotlin.
 #[cfg_attr(
     all(not(target_os = "android"), not(test)),
     expect(dead_code, reason = "only the Android JNI entry point calls it")
@@ -93,8 +70,6 @@ fn window_to_jlong(address: usize) -> i64 {
     u64::try_from(address).map_or(0, u64::cast_signed)
 }
 
-/// The native window address carried by `native_window`, the JNI `long` read back as unsigned
-/// by Kotlin.
 #[cfg_attr(
     all(not(target_os = "android"), not(test)),
     expect(dead_code, reason = "only the Android SkyView calls it")

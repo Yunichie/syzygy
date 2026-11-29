@@ -11,27 +11,15 @@ import app.syzygy.engine.engineVersion
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 
-/** The one hand-written JNI entry point into the engine: UniFFI can't pass a [Surface]. */
 object NativeWindows {
     init {
         System.loadLibrary("syzygy")
     }
 
-    /**
-     * The address of the `ANativeWindow` behind [surface], holding one reference that
-     * [SkyView] takes over, or 0 if the surface has no window.
-     */
     @JvmStatic
     external fun fromSurface(surface: Surface): Long
 }
 
-/**
- * Hosts the sky in a [SurfaceView] and owns its [SkyView].
- *
- * Every engine call blocks, so all of them run on one background thread owned by this view, in
- * the order the surface callbacks arrive. [surfaceDestroyed] waits for that thread, because
- * Android frees the surface as soon as the callback returns.
- */
 class SkySurfaceView(
     context: Context,
     private val backend: GraphicsBackend,

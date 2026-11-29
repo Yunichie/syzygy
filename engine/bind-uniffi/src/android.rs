@@ -17,11 +17,6 @@ unsafe extern "C" {
     fn ANativeWindow_release(window: *mut c_void);
 }
 
-/// Turns an `android.view.Surface` into the address of an `ANativeWindow` that holds one
-/// reference, for [`SkyView::new`] to take over. Returns 0 if the surface has no window.
-///
-/// This is the one hand-written JNI entry point: UniFFI can't pass a `Surface`.
-///
 /// # Safety
 ///
 /// Only the JVM calls this, as `app.syzygy.NativeWindows.fromSurface`, with a valid `JNIEnv*`
@@ -38,7 +33,6 @@ pub unsafe extern "system" fn Java_app_syzygy_NativeWindows_fromSurface(
         })
 }
 
-/// An `ANativeWindow` this process holds one reference to, released when dropped.
 struct NativeWindow(NonNull<c_void>);
 
 /// `ANativeWindow` is reference-counted by the platform and may be used and released from any
@@ -55,11 +49,6 @@ impl Drop for NativeWindow {
     }
 }
 
-/// Draws the sky into one Android window.
-///
-/// Every call blocks until its GPU work is submitted, so all calls must come from one thread
-/// that isn't the UI thread. This is the first prototype's shape only; the engine runtime's
-/// command queue replaces it.
 #[derive(uniffi::Object)]
 pub struct SkyView {
     renderer: Mutex<SurfaceRenderer>,
@@ -68,12 +57,6 @@ pub struct SkyView {
 
 #[uniffi::export]
 impl SkyView {
-    /// Opens the GPU and attaches to the window at `native_window`, an address returned by
-    /// `NativeWindows.fromSurface`. The view takes over that window reference, and releases it
-    /// when closed, even if this constructor fails.
-    ///
-    /// `width_px` and `height_px` are the window's size in physical pixels (0 draws nothing).
-    /// `pixels_per_dp` is the display density, finite and greater than 0.
     #[uniffi::constructor]
     pub fn new(
         native_window: u64,
@@ -105,19 +88,15 @@ impl SkyView {
         }))
     }
 
-    /// Adapts to a new window size in physical pixels. A size of 0 draws nothing until the
-    /// next real size arrives.
     pub fn resize(&self, width_px: u32, height_px: u32) -> Result<(), SkyError> {
         self.renderer()?.resize(width_px, height_px);
         Ok(())
     }
 
-    /// Draws one frame and presents it.
     pub fn render(&self) -> Result<(), SkyError> {
         Ok(self.renderer()?.render()?)
     }
 
-    /// The GPU and driver the sky is drawn on.
     pub fn gpu_info(&self) -> Result<GpuInfo, SkyError> {
         Ok(self.renderer()?.gpu_info().into())
     }
