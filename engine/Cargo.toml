@@ -15,6 +15,10 @@ skydata = { path = "skydata" }
 render = { path = "render" }
 engine = { path = "engine" }
 uniffi = { version = "0.33.0", default-features = false, features = ["macro-scaffolding"] }
+wgpu = { version = "30.0.2", default-features = false, features = ["std", "vulkan", "gles", "wgsl"] }
+pollster = { version = "1.0.3", default-features = false }
+thiserror = { version = "2.0.21", default-features = false }
+raw-window-handle = { version = "0.6.2", default-features = false }
 
 [workspace.lints.clippy]
 unwrap_used = "deny"
