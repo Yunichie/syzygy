@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Syzygy</string>
-    <string name="engine_version">Sky engine %1$s</string>
+    <string name="sky_unavailable">The sky can\'t be shown on this device.</string>
 </resources>

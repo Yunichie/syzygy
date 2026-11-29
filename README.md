@@ -22,7 +22,11 @@ Linux or macOS. Versions are pinned in the repo; install only these:
    sdkmanager "platform-tools" "platforms;android-37.2" "build-tools;36.1.0" "ndk;29.0.14206865"
    echo "sdk.dir=$ANDROID_HOME" > android/local.properties
    ```
-   For an emulator: `sdkmanager emulator "system-images;android-36;default;x86_64"` and `avdmanager create avd -n syzygy-api36 -k "system-images;android-36;default;x86_64" -d pixel_6`.
+   For an emulator: `sdkmanager emulator "system-images;android-36;default;x86_64"` and `avdmanager create avd -n syzygy-api36 -k "system-images;android-36;default;x86_64" -d pixel_6`. In `~/.android/avd/syzygy-api36.avd/config.ini`, set `hw.gpu.enabled=yes`; the app needs a GPU. Start it without a window (software GPU, offers both GLES 3.0 and Vulkan):
+   ```sh
+   $ANDROID_HOME/emulator/emulator -avd syzygy-api36 -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect
+   ```
+   With a desktop session, `-gpu host` uses the real graphics card instead.
 4. **uv** ([install](https://docs.astral.sh/uv/getting-started/installation/)) for the pipeline.
 
 ## Build and check
