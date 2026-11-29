@@ -132,6 +132,9 @@ name = "bind-uniffi"
 version = "0.1.0"
 dependencies = [
  "engine",
+ "raw-window-handle",
+ "render",
+ "thiserror",
  "uniffi",
 ]
 
