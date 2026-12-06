@@ -18,6 +18,12 @@ pub struct GpuInfo {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Camera {
+    pub world_to_view: [[f32; 3]; 3],
+    pub fov_rad: f32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PointInstance {
     pub direction: [f32; 3],
     pub size_dp: f32,
@@ -63,6 +69,8 @@ impl SurfaceRenderer {
                 raw_display_handle: Some(display),
                 raw_window_handle: window,
             };
+            // SAFETY: the caller of `new` guarantees both handles are valid and the window
+            // outlives the renderer, which owns the surface.
             unsafe { instance.create_surface_unsafe(target) }
                 .map(Some)
                 .map_err(|error| RenderError::Setup {
@@ -121,7 +129,7 @@ impl SurfaceRenderer {
         }
     }
 
-    pub fn render(&mut self) -> Result<(), RenderError> {
+    pub fn render(&mut self, camera: &Camera) -> Result<(), RenderError> {
         if !self.configured {
             return Ok(());
         }
@@ -129,7 +137,7 @@ impl SurfaceRenderer {
             let frame = match self.surface.get_current_texture() {
                 wgpu::CurrentSurfaceTexture::Success(frame) => frame,
                 wgpu::CurrentSurfaceTexture::Suboptimal(frame) => {
-                    self.present(frame);
+                    self.present(frame, camera);
                     self.surface.configure(&self.gpu.device, &self.config);
                     return Ok(());
                 }
@@ -146,7 +154,7 @@ impl SurfaceRenderer {
                     });
                 }
             };
-            self.present(frame);
+            self.present(frame, camera);
             return Ok(());
         }
         Err(RenderError::Setup {
@@ -168,7 +176,7 @@ impl SurfaceRenderer {
         }
     }
 
-    fn present(&self, frame: wgpu::SurfaceTexture) {
+    fn present(&self, frame: wgpu::SurfaceTexture, camera: &Camera) {
         let view = frame
             .texture
             .create_view(&wgpu::TextureViewDescriptor::default());
@@ -179,6 +187,7 @@ impl SurfaceRenderer {
             self.config.width,
             self.config.height,
             self.pixels_per_dp,
+            camera,
         );
         self.gpu.queue.present(frame);
     }
@@ -260,8 +269,9 @@ fn draw_frame(
     width_px: u32,
     height_px: u32,
     pixels_per_dp: f32,
+    camera: &Camera,
 ) {
-    points.write_uniforms(&gpu.queue, width_px, height_px, pixels_per_dp);
+    points.write_uniforms(&gpu.queue, width_px, height_px, pixels_per_dp, camera);
     let mut encoder = gpu
         .device
         .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
@@ -290,6 +300,11 @@ mod tests {
     const WHITE: [f32; 3] = [1.0, 1.0, 1.0];
     const BOTH_BACKENDS: [Backend; 2] = [Backend::Vulkan, Backend::Gles];
 
+    const IDENTITY: Camera = Camera {
+        world_to_view: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+        fov_rad: std::f32::consts::PI,
+    };
+
     fn point(direction: [f32; 3], size_dp: f32) -> PointInstance {
         PointInstance {
             direction,
@@ -304,6 +319,7 @@ mod tests {
         height_px: u32,
         pixels_per_dp: f32,
         points: &[PointInstance],
+        camera: &Camera,
     ) -> Result<Vec<u8>, RenderError> {
         render_offscreen_as(
             backend,
@@ -312,6 +328,7 @@ mod tests {
             height_px,
             pixels_per_dp,
             points,
+            camera,
         )
     }
 
@@ -322,6 +339,7 @@ mod tests {
         height_px: u32,
         pixels_per_dp: f32,
         points: &[PointInstance],
+        camera: &Camera,
     ) -> Result<Vec<u8>, RenderError> {
         check_pixels_per_dp(pixels_per_dp)?;
         let (gpu, _) = open_gpu(backend, &|_| Ok(None))?;
@@ -342,7 +360,15 @@ mod tests {
         });
         let pipeline = PointsPipeline::new(&gpu.device, format, points)?;
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
-        draw_frame(&gpu, &pipeline, &view, width_px, height_px, pixels_per_dp);
+        draw_frame(
+            &gpu,
+            &pipeline,
+            &view,
+            width_px,
+            height_px,
+            pixels_per_dp,
+            camera,
+        );
 
         let bytes_per_row = width_px * 4;
         let readback = gpu.device.create_buffer(&wgpu::BufferDescriptor {
@@ -397,7 +423,8 @@ mod tests {
                 wgpu::TextureFormat::Rgba8UnormSrgb,
                 wgpu::TextureFormat::Rgba8Unorm,
             ] {
-                let image = render_offscreen_as(backend, format, 64, 64, 1.0, &[grey]).unwrap();
+                let image =
+                    render_offscreen_as(backend, format, 64, 64, 1.0, &[grey], &IDENTITY).unwrap();
                 let red = pixel(&image, 64, 32, 32)[0];
                 assert!((187..=189).contains(&red), "{backend:?} {format:?}: {red}");
             }
@@ -434,8 +461,15 @@ mod tests {
     #[test]
     fn point_ahead_lights_centre_pixel_only() {
         for backend in BOTH_BACKENDS {
-            let image =
-                render_offscreen(backend, 64, 64, 1.0, &[point([0.0, 0.0, -1.0], 8.0)]).unwrap();
+            let image = render_offscreen(
+                backend,
+                64,
+                64,
+                1.0,
+                &[point([0.0, 0.0, -1.0], 8.0)],
+                &IDENTITY,
+            )
+            .unwrap();
             assert!(pixel(&image, 64, 32, 32)[0] > 200, "{backend:?}");
             assert_eq!(pixel(&image, 64, 0, 0), [0, 0, 0, 255], "{backend:?}");
         }
@@ -444,8 +478,15 @@ mod tests {
     #[test]
     fn point_behind_camera_is_not_drawn() {
         for backend in BOTH_BACKENDS {
-            let image =
-                render_offscreen(backend, 64, 64, 1.0, &[point([0.0, 0.0, 1.0], 8.0)]).unwrap();
+            let image = render_offscreen(
+                backend,
+                64,
+                64,
+                1.0,
+                &[point([0.0, 0.0, 1.0], 8.0)],
+                &IDENTITY,
+            )
+            .unwrap();
             assert!(
                 image
                     .as_chunks::<4>()
@@ -458,10 +499,33 @@ mod tests {
     }
 
     #[test]
+    fn point_beyond_ninety_degrees_is_drawn() {
+        let camera = Camera {
+            fov_rad: std::f32::consts::PI,
+            ..IDENTITY
+        };
+        for backend in BOTH_BACKENDS {
+            let image = render_offscreen(
+                backend,
+                64,
+                192,
+                1.0,
+                &[point([0.0, 0.866_025_4, 0.5], 8.0)],
+                &camera,
+            )
+            .unwrap();
+            assert!(pixel(&image, 64, 32, 40)[0] > 200, "{backend:?}");
+            assert!(pixel(&image, 64, 32, 96)[0] < 10, "{backend:?}");
+        }
+    }
+
+    #[test]
     fn point_lands_at_stereographic_pixel_with_aspect_correction() {
         let direction = [0.447_214, 0.0, -0.894_427];
         for backend in BOTH_BACKENDS {
-            let image = render_offscreen(backend, 128, 64, 1.0, &[point(direction, 8.0)]).unwrap();
+            let image =
+                render_offscreen(backend, 128, 64, 1.0, &[point(direction, 8.0)], &IDENTITY)
+                    .unwrap();
             assert!(pixel(&image, 128, 71, 32)[0] > 200, "{backend:?}");
             assert!(pixel(&image, 128, 64, 32)[0] < 10, "{backend:?}");
         }
@@ -471,9 +535,62 @@ mod tests {
     fn rejects_non_positive_pixels_per_dp() {
         for pixels_per_dp in [0.0, -1.0, f32::NAN, f32::INFINITY] {
             assert!(matches!(
-                render_offscreen(Backend::Auto, 64, 64, pixels_per_dp, &[]),
+                render_offscreen(Backend::Auto, 64, 64, pixels_per_dp, &[], &IDENTITY),
                 Err(RenderError::InvalidArgument { .. })
             ));
+        }
+    }
+
+    #[test]
+    fn fov_scales_stereographic_projection() {
+        let camera = Camera {
+            fov_rad: std::f32::consts::FRAC_PI_2,
+            ..IDENTITY
+        };
+        let angle = 20f32.to_radians();
+        let direction = [angle.sin(), 0.0, -angle.cos()];
+        for backend in BOTH_BACKENDS {
+            let image =
+                render_offscreen(backend, 64, 64, 1.0, &[point(direction, 8.0)], &camera).unwrap();
+            assert!(pixel(&image, 64, 45, 32)[0] > 200, "{backend:?}");
+            assert!(pixel(&image, 64, 32, 32)[0] < 10, "{backend:?}");
+        }
+    }
+
+    #[test]
+    fn rotation_brings_world_point_to_centre() {
+        let camera = Camera {
+            world_to_view: [[0.0, -1.0, 0.0], [0.0, 0.0, 1.0], [-1.0, 0.0, 0.0]],
+            fov_rad: std::f32::consts::FRAC_PI_2,
+        };
+        for backend in BOTH_BACKENDS {
+            let image = render_offscreen(
+                backend,
+                64,
+                64,
+                1.0,
+                &[point([1.0, 0.0, 0.0], 8.0)],
+                &camera,
+            )
+            .unwrap();
+            assert!(pixel(&image, 64, 32, 32)[0] > 200, "{backend:?}");
+            let image = render_offscreen(
+                backend,
+                64,
+                64,
+                1.0,
+                &[point([-1.0, 0.0, 0.0], 8.0)],
+                &camera,
+            )
+            .unwrap();
+            assert!(
+                image
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .all(|rgba| rgba[..3] == [0, 0, 0]),
+                "{backend:?}"
+            );
         }
     }
 }

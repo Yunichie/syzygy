@@ -1,5 +1,9 @@
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
+mod sky;
+
+pub use sky::{Command, Sky};
+
 use render::PointInstance;
 
 const BLUE_WHITE: [f32; 3] = [0.75, 0.85, 1.0];

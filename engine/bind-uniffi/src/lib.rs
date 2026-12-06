@@ -92,6 +92,78 @@ impl From<render::RenderError> for SkyError {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, uniffi::Enum)]
+pub enum Command {
+    DragStart {
+        x_px: f32,
+        y_px: f32,
+    },
+    DragTo {
+        x_px: f32,
+        y_px: f32,
+    },
+    DragEnd {
+        velocity_x_px_per_s: f32,
+        velocity_y_px_per_s: f32,
+    },
+    Zoom {
+        scale: f32,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct FrameOutcome {
+    pub drew: bool,
+    pub animating: bool,
+}
+
+#[cfg_attr(
+    all(not(target_os = "android"), not(test)),
+    expect(dead_code, reason = "only the Android SkyView calls it")
+)]
+fn to_engine(command: Command) -> Result<engine::Command, SkyError> {
+    let (fields, command) = match command {
+        Command::DragStart { x_px, y_px } => (
+            &[x_px, y_px][..],
+            engine::Command::DragStart {
+                x_px: f64::from(x_px),
+                y_px: f64::from(y_px),
+            },
+        ),
+        Command::DragTo { x_px, y_px } => (
+            &[x_px, y_px][..],
+            engine::Command::DragTo {
+                x_px: f64::from(x_px),
+                y_px: f64::from(y_px),
+            },
+        ),
+        Command::DragEnd {
+            velocity_x_px_per_s,
+            velocity_y_px_per_s,
+        } => (
+            &[velocity_x_px_per_s, velocity_y_px_per_s][..],
+            engine::Command::DragEnd {
+                velocity_x_px_per_s: f64::from(velocity_x_px_per_s),
+                velocity_y_px_per_s: f64::from(velocity_y_px_per_s),
+            },
+        ),
+        Command::Zoom { scale } => (
+            &[scale][..],
+            engine::Command::Zoom {
+                scale: f64::from(scale),
+            },
+        ),
+    };
+    let positive = !matches!(command, engine::Command::Zoom { scale } if scale <= 0.0);
+    if positive && fields.iter().all(|field| field.is_finite()) {
+        Ok(command)
+    } else {
+        Err(SkyError::InvalidArgument {
+            reason: format!("{command:?} has a non-finite field or a non-positive scale"),
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -144,5 +216,65 @@ mod tests {
                 reason: "lost".to_owned()
             }
         );
+    }
+
+    #[test]
+    fn commands_convert_to_engine_units() {
+        assert_eq!(
+            to_engine(Command::DragStart {
+                x_px: 1.5,
+                y_px: -2.0
+            }),
+            Ok(engine::Command::DragStart {
+                x_px: 1.5,
+                y_px: -2.0
+            })
+        );
+        assert_eq!(
+            to_engine(Command::DragTo {
+                x_px: 3.0,
+                y_px: 4.5
+            }),
+            Ok(engine::Command::DragTo {
+                x_px: 3.0,
+                y_px: 4.5
+            })
+        );
+        assert_eq!(
+            to_engine(Command::DragEnd {
+                velocity_x_px_per_s: 100.0,
+                velocity_y_px_per_s: -50.0
+            }),
+            Ok(engine::Command::DragEnd {
+                velocity_x_px_per_s: 100.0,
+                velocity_y_px_per_s: -50.0
+            })
+        );
+        assert_eq!(
+            to_engine(Command::Zoom { scale: 2.0 }),
+            Ok(engine::Command::Zoom { scale: 2.0 })
+        );
+    }
+
+    #[test]
+    fn rejects_non_finite_and_non_positive_commands() {
+        for command in [
+            Command::DragTo {
+                x_px: f32::NAN,
+                y_px: 0.0,
+            },
+            Command::DragEnd {
+                velocity_x_px_per_s: f32::INFINITY,
+                velocity_y_px_per_s: 0.0,
+            },
+            Command::Zoom { scale: 0.0 },
+            Command::Zoom { scale: -2.0 },
+            Command::Zoom { scale: f32::NAN },
+        ] {
+            assert!(matches!(
+                to_engine(command),
+                Err(SkyError::InvalidArgument { .. })
+            ));
+        }
     }
 }

@@ -3,6 +3,8 @@ package app.syzygy
 import android.graphics.SurfaceTexture
 import android.view.Surface
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import app.syzygy.engine.Command
+import app.syzygy.engine.FrameOutcome
 import app.syzygy.engine.GraphicsBackend
 import app.syzygy.engine.SkyException
 import app.syzygy.engine.SkyView
@@ -10,6 +12,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 
@@ -29,7 +32,7 @@ class SkyViewTest {
     @Test
     fun drawsOnVulkan() {
         SkyView(window(), SIZE_PX, SIZE_PX, 1f, GraphicsBackend.VULKAN).use { view ->
-            view.render()
+            view.frame(0uL)
             assertEquals(GraphicsBackend.VULKAN, view.gpuInfo().backend)
         }
     }
@@ -37,7 +40,7 @@ class SkyViewTest {
     @Test
     fun drawsOnGles() {
         SkyView(window(), SIZE_PX, SIZE_PX, 1f, GraphicsBackend.GLES).use { view ->
-            view.render()
+            view.frame(0uL)
             assertEquals(GraphicsBackend.GLES, view.gpuInfo().backend)
         }
     }
@@ -50,11 +53,41 @@ class SkyViewTest {
     }
 
     @Test
-    fun zeroSizedWindowDrawsNothingUntilResized() {
+    fun zeroSizedWindowDrawsAfterResize() {
         SkyView(window(), 0u, 0u, 1f, GraphicsBackend.AUTO).use { view ->
-            view.render()
+            view.frame(0uL)
             view.resize(SIZE_PX, SIZE_PX)
-            view.render()
+            assertTrue(view.frame(FRAME_NS).drew)
+        }
+    }
+
+    @Test
+    fun idleViewDrawsOnlyOnce() {
+        SkyView(window(), SIZE_PX, SIZE_PX, 1f, GraphicsBackend.AUTO).use { view ->
+            assertTrue(view.frame(0uL).drew)
+            for (frame in 1uL..100uL) {
+                assertEquals(FrameOutcome(drew = false, animating = false), view.frame(frame * FRAME_NS))
+            }
+        }
+    }
+
+    @Test
+    fun dragRedrawsAndFlingAnimates() {
+        SkyView(window(), SIZE_PX, SIZE_PX, 1f, GraphicsBackend.AUTO).use { view ->
+            view.frame(0uL)
+            view.send(Command.DragStart(10f, 10f))
+            view.send(Command.DragTo(40f, 10f))
+            view.send(Command.DragEnd(3000f, 0f))
+            assertEquals(FrameOutcome(drew = true, animating = true), view.frame(FRAME_NS))
+        }
+    }
+
+    @Test
+    fun rejectsNanCommand() {
+        SkyView(window(), SIZE_PX, SIZE_PX, 1f, GraphicsBackend.AUTO).use { view ->
+            assertThrows(SkyException.InvalidArgument::class.java) {
+                view.send(Command.Zoom(Float.NaN))
+            }
         }
     }
 
@@ -80,5 +113,6 @@ class SkyViewTest {
 
     private companion object {
         const val SIZE_PX = 64u
+        const val FRAME_NS = 16_700_000uL
     }
 }

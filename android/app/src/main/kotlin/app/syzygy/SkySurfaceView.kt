@@ -2,14 +2,20 @@ package app.syzygy
 
 import android.content.Context
 import android.util.Log
+import android.view.Choreographer
+import android.view.MotionEvent
 import android.view.Surface
 import android.view.SurfaceHolder
 import android.view.SurfaceView
+import android.view.ViewConfiguration
+import app.syzygy.engine.Command
 import app.syzygy.engine.GraphicsBackend
 import app.syzygy.engine.SkyView
 import app.syzygy.engine.engineVersion
+import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 
 object NativeWindows {
     init {
@@ -29,11 +35,28 @@ class SkySurfaceView(
     SurfaceHolder.Callback {
     private val engineThread: ExecutorService = Executors.newSingleThreadExecutor()
     private var view: SkyView? = null
-    private var drewFirstFrame = false
+    private var awaitingFirstFrame = false
+    private val framePending = AtomicBoolean(false)
+    private val commands = ConcurrentLinkedQueue<Command>()
+    private val gestures =
+        ViewConfiguration.get(context).let { config ->
+            SkyGestures(config.scaledMinimumFlingVelocity.toFloat(), config.scaledMaximumFlingVelocity.toFloat()) { command ->
+                commands.add(command)
+                requestFrame()
+            }
+        }
 
     init {
         holder.addCallback(this)
     }
+
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        gestures.onTouchEvent(event)
+        if (event.actionMasked == MotionEvent.ACTION_UP) performClick()
+        return true
+    }
+
+    override fun performClick(): Boolean = super.performClick()
 
     override fun surfaceCreated(holder: SurfaceHolder) = Unit
 
@@ -44,17 +67,32 @@ class SkySurfaceView(
         height: Int,
     ) {
         val density = resources.displayMetrics.density
+        onEngine { (view ?: open(holder.surface, width, height, density)).resize(width.toUInt(), height.toUInt()) }
+        requestFrame()
+    }
+
+    private fun requestFrame() {
+        if (engineThread.isShutdown || !framePending.compareAndSet(false, true)) return
+        Choreographer.getInstance().postFrameCallback { frameTimeNanos -> onEngine { drawFrame(frameTimeNanos) } }
+    }
+
+    private fun drawFrame(frameTimeNanos: Long) {
+        framePending.set(false)
+        generateSequence { commands.poll() }.forEach { view?.send(it) }
+        val outcome = view?.frame(frameTimeNanos.toULong()) ?: return
+        if (outcome.drew && awaitingFirstFrame) {
+            awaitingFirstFrame = false
+            if (BuildConfig.DEBUG) FirstFrames.record()
+            post(onFirstFrame)
+        }
+        if (outcome.animating) post(::requestFrame)
+    }
+
+    private fun onEngine(job: () -> Unit) {
+        if (engineThread.isShutdown) return
         engineThread.execute {
             try {
-                val opening = view == null
-                val current = view ?: open(holder.surface, width, height, density)
-                current.resize(width.toUInt(), height.toUInt())
-                current.render()
-                if (BuildConfig.DEBUG && opening) FirstFrames.record()
-                if (!drewFirstFrame) {
-                    drewFirstFrame = true
-                    post(onFirstFrame)
-                }
+                job()
             } catch (error: Exception) {
                 Log.e(TAG, "Sky unavailable", error)
                 post(onError)
@@ -89,6 +127,7 @@ class SkySurfaceView(
         val opened = SkyView(window, width.toUInt(), height.toUInt(), density, backend)
         Log.i(TAG, "Engine ${engineVersion()} on ${opened.gpuInfo()}")
         view = opened
+        awaitingFirstFrame = true
         return opened
     }
 

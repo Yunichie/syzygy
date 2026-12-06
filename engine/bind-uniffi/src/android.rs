@@ -2,12 +2,13 @@ use std::ffi::c_void;
 use std::ptr::NonNull;
 use std::sync::{Arc, Mutex, MutexGuard};
 
+use engine::Sky;
 use raw_window_handle::{
     AndroidDisplayHandle, AndroidNdkWindowHandle, RawDisplayHandle, RawWindowHandle,
 };
 use render::SurfaceRenderer;
 
-use crate::{GpuInfo, GraphicsBackend, SkyError};
+use crate::{Command, FrameOutcome, GpuInfo, GraphicsBackend, SkyError};
 
 const TEST_PATTERN_POINTS: usize = 1000;
 
@@ -27,6 +28,8 @@ pub unsafe extern "system" fn Java_app_syzygy_NativeWindows_fromSurface(
     _class: *mut c_void,
     surface: *mut c_void,
 ) -> i64 {
+    // SAFETY: the JVM passes a valid `JNIEnv*` and a live `Surface` reference, as this
+    // function's contract requires.
     std::panic::catch_unwind(|| unsafe { ANativeWindow_fromSurface(env, surface) })
         .map_or(0, |window| {
             crate::window_to_jlong(window.expose_provenance())
@@ -45,12 +48,16 @@ unsafe impl Sync for NativeWindow {}
 
 impl Drop for NativeWindow {
     fn drop(&mut self) {
+        // SAFETY: this value owns exactly one reference to a non-null window, and drop runs
+        // once, so the reference is released exactly once.
         unsafe { ANativeWindow_release(self.0.as_ptr()) }
     }
 }
 
 #[derive(uniffi::Object)]
 pub struct SkyView {
+    sky: Mutex<Sky>,
+    pixels_per_dp: f64,
     renderer: Mutex<SurfaceRenderer>,
     _window: NativeWindow,
 }
@@ -71,6 +78,8 @@ impl SkyView {
             .ok_or_else(|| SkyError::InvalidArgument {
                 reason: "native_window is 0".to_owned(),
             })?;
+        // SAFETY: `window` holds a reference that keeps the native window alive, and it is
+        // stored after `renderer` in `SkyView`, so it is dropped after the renderer.
         let renderer = unsafe {
             SurfaceRenderer::new(
                 RawWindowHandle::AndroidNdk(AndroidNdkWindowHandle::new(window.0)),
@@ -83,6 +92,8 @@ impl SkyView {
             )
         }?;
         Ok(Arc::new(Self {
+            sky: Mutex::new(Sky::new(width_px, height_px, f64::from(pixels_per_dp))),
+            pixels_per_dp: f64::from(pixels_per_dp),
             renderer: Mutex::new(renderer),
             _window: window,
         }))
@@ -90,11 +101,32 @@ impl SkyView {
 
     pub fn resize(&self, width_px: u32, height_px: u32) -> Result<(), SkyError> {
         self.renderer()?.resize(width_px, height_px);
+        self.sky()?.handle(engine::Command::Resize {
+            width_px,
+            height_px,
+            pixels_per_dp: self.pixels_per_dp,
+        });
         Ok(())
     }
 
-    pub fn render(&self) -> Result<(), SkyError> {
-        Ok(self.renderer()?.render()?)
+    pub fn send(&self, command: Command) -> Result<(), SkyError> {
+        self.sky()?.handle(crate::to_engine(command)?);
+        Ok(())
+    }
+
+    pub fn frame(&self, now_ns: u64) -> Result<FrameOutcome, SkyError> {
+        let (camera, animating) = {
+            let mut sky = self.sky()?;
+            let camera = sky.frame(now_ns);
+            (camera, sky.is_animating())
+        };
+        if let Some(camera) = camera {
+            self.renderer()?.render(&camera)?;
+        }
+        Ok(FrameOutcome {
+            drew: camera.is_some(),
+            animating,
+        })
     }
 
     pub fn gpu_info(&self) -> Result<GpuInfo, SkyError> {
@@ -103,6 +135,12 @@ impl SkyView {
 }
 
 impl SkyView {
+    fn sky(&self) -> Result<MutexGuard<'_, Sky>, SkyError> {
+        self.sky.lock().map_err(|_| SkyError::GraphicsSetup {
+            reason: "the sky failed earlier and can't be used".to_owned(),
+        })
+    }
+
     fn renderer(&self) -> Result<MutexGuard<'_, SurfaceRenderer>, SkyError> {
         self.renderer.lock().map_err(|_| SkyError::GraphicsSetup {
             reason: "the renderer failed earlier and can't be used".to_owned(),

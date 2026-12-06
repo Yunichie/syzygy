@@ -1,8 +1,8 @@
 use wgpu::util::DeviceExt;
 
-use crate::{PointInstance, RenderError};
+use crate::{Camera, PointInstance, RenderError};
 
-const UNIFORM_BYTES: usize = 16;
+const UNIFORM_BYTES: usize = 80;
 
 pub(crate) struct PointsPipeline {
     pipeline: wgpu::RenderPipeline,
@@ -139,14 +139,38 @@ impl PointsPipeline {
         width_px: u32,
         height_px: u32,
         pixels_per_dp: f32,
+        camera: &Camera,
     ) {
         let mut bytes = [0u8; UNIFORM_BYTES];
         let encode_srgb = if self.encode_srgb { 1.0 } else { 0.0 };
+        let (width, height) = (width_px as f32, height_px as f32);
+        let scale = 1.0 / (camera.fov_rad / 4.0).tan();
+        let projection_scale = [
+            scale * height.min(width) / width,
+            scale * height.min(width) / height,
+        ];
+        let m = &camera.world_to_view;
         let values = [
-            width_px as f32,
-            height_px as f32,
+            width,
+            height,
             pixels_per_dp,
             encode_srgb,
+            projection_scale[0],
+            projection_scale[1],
+            0.0,
+            0.0,
+            m[0][0],
+            m[1][0],
+            m[2][0],
+            0.0,
+            m[0][1],
+            m[1][1],
+            m[2][1],
+            0.0,
+            m[0][2],
+            m[1][2],
+            m[2][2],
+            0.0,
         ];
         for (chunk, value) in bytes.as_chunks_mut::<4>().0.iter_mut().zip(values) {
             chunk.copy_from_slice(&value.to_ne_bytes());

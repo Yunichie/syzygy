@@ -1,0 +1,584 @@
+use std::f64::consts::{FRAC_PI_2, PI, TAU};
+
+const MIN_FOV_RAD: f64 = PI / 180.0;
+const MAX_FOV_RAD: f64 = PI;
+const GLIDE_DECAY_S: f64 = 0.35;
+const GLIDE_STOP_DP_PER_S: f64 = 20.0;
+const GLIDE_MAX_STEP_S: f64 = 0.1;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Command {
+    Resize {
+        width_px: u32,
+        height_px: u32,
+        pixels_per_dp: f64,
+    },
+    DragStart {
+        x_px: f64,
+        y_px: f64,
+    },
+    DragTo {
+        x_px: f64,
+        y_px: f64,
+    },
+    DragEnd {
+        velocity_x_px_per_s: f64,
+        velocity_y_px_per_s: f64,
+    },
+    Zoom {
+        scale: f64,
+    },
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Drag {
+    anchor: [f64; 3],
+    finger_px: [f64; 2],
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Glide {
+    velocity_px_per_s: [f64; 2],
+    last_ns: Option<u64>,
+}
+
+#[derive(Debug)]
+pub struct Sky {
+    width_px: u32,
+    height_px: u32,
+    pixels_per_dp: f64,
+    azimuth_rad: f64,
+    altitude_rad: f64,
+    fov_rad: f64,
+    drag: Option<Drag>,
+    glide: Option<Glide>,
+    dirty: bool,
+}
+
+impl Sky {
+    pub fn new(width_px: u32, height_px: u32, pixels_per_dp: f64) -> Self {
+        Self {
+            width_px,
+            height_px,
+            pixels_per_dp,
+            azimuth_rad: PI,
+            altitude_rad: PI / 6.0,
+            fov_rad: FRAC_PI_2,
+            drag: None,
+            glide: None,
+            dirty: true,
+        }
+    }
+
+    pub fn handle(&mut self, command: Command) {
+        match command {
+            Command::Resize {
+                width_px,
+                height_px,
+                pixels_per_dp,
+            } => {
+                self.width_px = width_px;
+                self.height_px = height_px;
+                self.pixels_per_dp = pixels_per_dp;
+                self.dirty = true;
+            }
+            Command::DragStart { x_px, y_px } => {
+                if let Some(anchor) = self.unproject([x_px, y_px]) {
+                    self.glide = None;
+                    self.drag = Some(Drag {
+                        anchor,
+                        finger_px: [x_px, y_px],
+                    });
+                }
+            }
+            Command::DragTo { x_px, y_px } => {
+                if let Some(drag) = &mut self.drag {
+                    drag.finger_px = [x_px, y_px];
+                    let Drag { anchor, finger_px } = *drag;
+                    self.solve(anchor, finger_px);
+                }
+            }
+            Command::DragEnd {
+                velocity_x_px_per_s,
+                velocity_y_px_per_s,
+            } => {
+                if self.drag.take().is_some()
+                    && velocity_x_px_per_s.hypot(velocity_y_px_per_s) > 0.0
+                {
+                    self.glide = Some(Glide {
+                        velocity_px_per_s: [velocity_x_px_per_s, velocity_y_px_per_s],
+                        last_ns: None,
+                    });
+                }
+            }
+            Command::Zoom { scale } => {
+                if self.pixels_per_unit().is_none() {
+                    return;
+                }
+                self.fov_rad = (self.fov_rad / scale).clamp(MIN_FOV_RAD, MAX_FOV_RAD);
+                self.dirty = true;
+                if let Some(Drag { anchor, finger_px }) = self.drag {
+                    self.solve(anchor, finger_px);
+                }
+            }
+        }
+    }
+
+    pub fn frame(&mut self, now_ns: u64) -> Option<render::Camera> {
+        self.step_glide(now_ns);
+        if !self.dirty {
+            return None;
+        }
+        self.dirty = false;
+        Some(self.camera())
+    }
+
+    pub fn is_animating(&self) -> bool {
+        self.glide.is_some()
+    }
+
+    fn step_glide(&mut self, now_ns: u64) {
+        let Some(mut glide) = self.glide else {
+            return;
+        };
+        self.dirty = true;
+        if let Some(last_ns) = glide.last_ns {
+            let dt_s = (now_ns.saturating_sub(last_ns) as f64 / 1e9).min(GLIDE_MAX_STEP_S);
+            let [velocity_x, velocity_y] = glide.velocity_px_per_s;
+            let centre_px = [
+                f64::from(self.width_px) / 2.0,
+                f64::from(self.height_px) / 2.0,
+            ];
+            if let Some(anchor) = self.unproject(centre_px) {
+                self.solve(
+                    anchor,
+                    [
+                        centre_px[0] + velocity_x * dt_s,
+                        centre_px[1] + velocity_y * dt_s,
+                    ],
+                );
+            }
+            let decay = (-dt_s / GLIDE_DECAY_S).exp();
+            glide.velocity_px_per_s = [velocity_x * decay, velocity_y * decay];
+        }
+        glide.last_ns = Some(now_ns);
+        let [velocity_x, velocity_y] = glide.velocity_px_per_s;
+        self.glide = (velocity_x.hypot(velocity_y) >= GLIDE_STOP_DP_PER_S * self.pixels_per_dp)
+            .then_some(glide);
+    }
+
+    fn solve(&mut self, anchor: [f64; 3], finger_px: [f64; 2]) {
+        let Some(view) = self.view_direction(finger_px) else {
+            return;
+        };
+        let radius = view[1].hypot(view[2]);
+        let phase_rad = view[2].atan2(view[1]);
+        if radius > 0.0 && anchor[2].abs() <= radius {
+            let half_rad = (anchor[2] / radius).acos();
+            let current_rad = self.altitude_rad;
+            let offset_from_current =
+                |root_rad: f64| (root_rad - current_rad + PI).rem_euclid(TAU) - PI;
+            let mut offset_rad = offset_from_current(half_rad - phase_rad);
+            let other_rad = offset_from_current(-half_rad - phase_rad);
+            if other_rad.abs() < offset_rad.abs() {
+                offset_rad = other_rad;
+            }
+            self.altitude_rad = current_rad + offset_rad;
+        }
+        self.altitude_rad = self.altitude_rad.clamp(-FRAC_PI_2, FRAC_PI_2);
+        let world = view_to_world(&world_to_view(0.0, self.altitude_rad), view);
+        self.azimuth_rad = (azimuth_rad(anchor) - azimuth_rad(world)).rem_euclid(TAU);
+        self.dirty = true;
+    }
+
+    fn camera(&self) -> render::Camera {
+        render::Camera {
+            world_to_view: world_to_view(self.azimuth_rad, self.altitude_rad)
+                .map(|row| row.map(to_f32)),
+            fov_rad: to_f32(self.fov_rad),
+        }
+    }
+
+    fn pixels_per_unit(&self) -> Option<f64> {
+        let shorter_px = self.width_px.min(self.height_px);
+        (shorter_px > 0).then(|| f64::from(shorter_px) / 2.0 / (self.fov_rad / 4.0).tan())
+    }
+
+    #[cfg(test)]
+    fn project(&self, world: [f64; 3]) -> Option<[f64; 2]> {
+        let pixels_per_unit = self.pixels_per_unit()?;
+        let [x, y, z] = world_to_view(self.azimuth_rad, self.altitude_rad)
+            .map(|row| row[0] * world[0] + row[1] * world[1] + row[2] * world[2]);
+        if z >= 0.0 {
+            return None;
+        }
+        Some([
+            f64::from(self.width_px) / 2.0 + pixels_per_unit * x / (1.0 - z),
+            f64::from(self.height_px) / 2.0 - pixels_per_unit * y / (1.0 - z),
+        ])
+    }
+
+    fn unproject(&self, screen_px: [f64; 2]) -> Option<[f64; 3]> {
+        let view = self.view_direction(screen_px)?;
+        Some(view_to_world(
+            &world_to_view(self.azimuth_rad, self.altitude_rad),
+            view,
+        ))
+    }
+
+    fn view_direction(&self, screen_px: [f64; 2]) -> Option<[f64; 3]> {
+        let pixels_per_unit = self.pixels_per_unit()?;
+        let x = (screen_px[0] - f64::from(self.width_px) / 2.0) / pixels_per_unit;
+        let y = (f64::from(self.height_px) / 2.0 - screen_px[1]) / pixels_per_unit;
+        let radius_squared = x * x + y * y;
+        let denominator = 1.0 + radius_squared;
+        Some([
+            2.0 * x / denominator,
+            2.0 * y / denominator,
+            (radius_squared - 1.0) / denominator,
+        ])
+    }
+}
+
+fn world_to_view(azimuth_rad: f64, altitude_rad: f64) -> [[f64; 3]; 3] {
+    let (sin_az, cos_az) = azimuth_rad.sin_cos();
+    let (sin_alt, cos_alt) = altitude_rad.sin_cos();
+    [
+        [-sin_az, -cos_az, 0.0],
+        [-sin_alt * cos_az, sin_alt * sin_az, cos_alt],
+        [-cos_alt * cos_az, cos_alt * sin_az, -sin_alt],
+    ]
+}
+
+fn view_to_world(world_to_view: &[[f64; 3]; 3], view: [f64; 3]) -> [f64; 3] {
+    let [right, up, back] = world_to_view;
+    [0, 1, 2].map(|axis| right[axis] * view[0] + up[axis] * view[1] + back[axis] * view[2])
+}
+
+fn azimuth_rad(world: [f64; 3]) -> f64 {
+    (-world[1]).atan2(world[0])
+}
+
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "the renderer takes f32 unit vectors and angles"
+)]
+fn to_f32(value: f64) -> f32 {
+    value as f32
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const FRAME_NS: u64 = 16_700_000;
+
+    fn phone() -> Sky {
+        Sky::new(1080, 2400, 2.625)
+    }
+
+    fn assert_near(actual: [f64; 2], expected: [f64; 2], tolerance: f64) {
+        assert!(
+            (actual[0] - expected[0]).abs() <= tolerance
+                && (actual[1] - expected[1]).abs() <= tolerance,
+            "{actual:?} is not within {tolerance} of {expected:?}"
+        );
+    }
+
+    fn drag(sky: &mut Sky, from: [f64; 2], to: [f64; 2]) {
+        sky.handle(Command::DragStart {
+            x_px: from[0],
+            y_px: from[1],
+        });
+        sky.handle(Command::DragTo {
+            x_px: to[0],
+            y_px: to[1],
+        });
+    }
+
+    #[test]
+    fn idle_sky_draws_once_then_never() {
+        let mut sky = phone();
+        assert!(sky.frame(0).is_some());
+        for index in 1..=600 {
+            assert_eq!(sky.frame(index * FRAME_NS), None);
+            assert!(!sky.is_animating());
+        }
+    }
+
+    #[test]
+    fn projection_matches_renderer_convention() {
+        let mut sky = Sky::new(64, 64, 1.0);
+        sky.azimuth_rad = 0.0;
+        sky.altitude_rad = 0.0;
+        sky.fov_rad = FRAC_PI_2;
+        let angle_rad = 20.0_f64.to_radians();
+        let cases = [
+            ([1.0, 0.0, 0.0], [32.0, 32.0]),
+            ([angle_rad.cos(), -angle_rad.sin(), 0.0], [45.622, 32.0]),
+            ([angle_rad.cos(), angle_rad.sin(), 0.0], [18.378, 32.0]),
+            ([angle_rad.cos(), 0.0, angle_rad.sin()], [32.0, 18.378]),
+        ];
+        for (world, expected_px) in cases {
+            let Some(actual_px) = sky.project(world) else {
+                panic!("{world:?} did not project");
+            };
+            assert_near(actual_px, expected_px, 1e-3);
+        }
+        let scale = 32.0 / (PI / 8.0).tan();
+        let offset_px = (angle_rad / 2.0).tan() * scale;
+        let Some(east_px) = sky.project(cases[1].0) else {
+            panic!("east did not project");
+        };
+        assert_near(east_px, [32.0 + offset_px, 32.0], 1e-6);
+    }
+
+    #[test]
+    fn landscape_projection_uses_the_shorter_side() {
+        let mut sky = Sky::new(128, 64, 1.0);
+        sky.azimuth_rad = 0.0;
+        sky.altitude_rad = 0.0;
+        sky.fov_rad = FRAC_PI_2;
+        let angle_rad = 20.0_f64.to_radians();
+        let east = [angle_rad.cos(), -angle_rad.sin(), 0.0];
+        let expected_px = [
+            64.0 + 32.0 * (angle_rad / 2.0).tan() / (PI / 8.0).tan(),
+            32.0,
+        ];
+        let Some(actual_px) = sky.project(east) else {
+            panic!("east did not project");
+        };
+        assert_near(actual_px, expected_px, 1e-6);
+        let Some(world) = sky.unproject(expected_px) else {
+            panic!("east did not unproject");
+        };
+        for axis in 0..3 {
+            assert!((world[axis] - east[axis]).abs() < 1e-9, "{world:?}");
+        }
+    }
+
+    #[test]
+    fn drag_end_without_drag_does_not_glide() {
+        let mut sky = phone();
+        sky.handle(Command::Resize {
+            width_px: 0,
+            height_px: 0,
+            pixels_per_dp: 2.625,
+        });
+        sky.handle(Command::DragStart {
+            x_px: 540.0,
+            y_px: 1200.0,
+        });
+        sky.handle(Command::DragEnd {
+            velocity_x_px_per_s: 3000.0,
+            velocity_y_px_per_s: 0.0,
+        });
+        assert!(!sky.is_animating());
+    }
+
+    #[test]
+    fn unproject_inverts_project() {
+        let sky = phone();
+        for row in 0..9 {
+            for column in 0..9 {
+                let pixel = [
+                    (f64::from(column) + 0.5) * 1080.0 / 9.0,
+                    (f64::from(row) + 0.5) * 2400.0 / 9.0,
+                ];
+                let Some(world) = sky.unproject(pixel) else {
+                    panic!("{pixel:?} did not unproject");
+                };
+                let Some(back) = sky.project(world) else {
+                    panic!("{pixel:?} did not project back");
+                };
+                assert_near(back, pixel, 1e-6);
+            }
+        }
+    }
+
+    #[test]
+    fn drag_keeps_anchor_under_finger() {
+        let start = [540.0, 1200.0];
+        for end in [
+            [900.0, 1200.0],
+            [540.0, 600.0],
+            [100.0, 1700.0],
+            [1000.0, 300.0],
+        ] {
+            let mut sky = phone();
+            assert!(sky.frame(0).is_some());
+            let Some(anchor) = sky.unproject(start) else {
+                panic!("the start did not unproject");
+            };
+            drag(&mut sky, start, end);
+            let Some(actual) = sky.project(anchor) else {
+                panic!("the anchor went behind the camera for {end:?}");
+            };
+            assert_near(actual, end, 0.01);
+            assert!(sky.frame(FRAME_NS).is_some());
+            assert_eq!(sky.frame(2 * FRAME_NS), None);
+        }
+    }
+
+    #[test]
+    fn dragging_past_the_zenith_keeps_altitude_in_range() {
+        let mut sky = phone();
+        sky.altitude_rad = 80.0_f64.to_radians();
+        sky.handle(Command::DragStart {
+            x_px: 540.0,
+            y_px: 1200.0,
+        });
+        for step in 1..=50 {
+            sky.handle(Command::DragTo {
+                x_px: 540.0,
+                y_px: 1200.0 + 100.0 * f64::from(step),
+            });
+            assert!(sky.altitude_rad.abs() <= FRAC_PI_2, "{}", sky.altitude_rad);
+            let camera = sky.camera();
+            assert!(camera.fov_rad.is_finite());
+            assert!(
+                camera
+                    .world_to_view
+                    .iter()
+                    .flatten()
+                    .all(|value| value.is_finite())
+            );
+        }
+        assert!(
+            (sky.altitude_rad - FRAC_PI_2).abs() < 1e-9,
+            "{}",
+            sky.altitude_rad
+        );
+    }
+
+    #[test]
+    fn zoom_clamps_field_of_view() {
+        let mut sky = phone();
+        sky.handle(Command::Zoom { scale: 1e6 });
+        assert!((sky.fov_rad - 1.0_f64.to_radians()).abs() < 1e-12);
+        sky.handle(Command::Zoom { scale: 1e-6 });
+        assert!((sky.fov_rad - PI).abs() < 1e-12);
+    }
+
+    #[test]
+    fn pinch_keeps_focus_point_fixed() {
+        let mut sky = phone();
+        let focus = [300.0, 500.0];
+        let Some(anchor) = sky.unproject(focus) else {
+            panic!("the focus did not unproject");
+        };
+        sky.handle(Command::DragStart {
+            x_px: focus[0],
+            y_px: focus[1],
+        });
+        sky.handle(Command::Zoom { scale: 2.0 });
+        sky.handle(Command::DragTo {
+            x_px: focus[0],
+            y_px: focus[1],
+        });
+        let Some(actual) = sky.project(anchor) else {
+            panic!("the anchor went behind the camera");
+        };
+        assert_near(actual, focus, 0.01);
+        assert!((sky.fov_rad - 45.0_f64.to_radians()).abs() < 1e-12);
+    }
+
+    #[test]
+    fn fling_glides_then_stops() {
+        let mut sky = phone();
+        assert!(sky.frame(0).is_some());
+        drag(&mut sky, [540.0, 1200.0], [640.0, 1200.0]);
+        sky.handle(Command::DragEnd {
+            velocity_x_px_per_s: 3000.0,
+            velocity_y_px_per_s: 0.0,
+        });
+        let Some(world) = sky.unproject([740.0, 1200.0]) else {
+            panic!("the probe did not unproject");
+        };
+        for index in 1..=3 {
+            assert!(sky.frame(index * FRAME_NS).is_some());
+        }
+        let Some(moved) = sky.project(world) else {
+            panic!("the probe went behind the camera");
+        };
+        assert!(moved[0] > 740.0 + 1.0, "{moved:?}");
+        let mut stopped_at = None;
+        for index in 4..=600 {
+            let drew = sky.frame(index * FRAME_NS).is_some();
+            match stopped_at {
+                None if !sky.is_animating() => {
+                    assert!(drew);
+                    stopped_at = Some(index);
+                }
+                None => assert!(drew),
+                Some(_) => assert!(!drew),
+            }
+        }
+        let Some(stopped_at) = stopped_at else {
+            panic!("the glide never stopped");
+        };
+        assert!(stopped_at * FRAME_NS <= 3_000_000_000);
+    }
+
+    #[test]
+    fn glide_survives_a_stall() {
+        let mut sky = phone();
+        drag(&mut sky, [540.0, 1200.0], [640.0, 1200.0]);
+        sky.handle(Command::DragEnd {
+            velocity_x_px_per_s: 3000.0,
+            velocity_y_px_per_s: 0.0,
+        });
+        let start_ns = 1_000_000_000;
+        assert!(sky.frame(start_ns).is_some());
+        assert!(sky.frame(start_ns + FRAME_NS).is_some());
+        let Some(glide) = sky.glide else {
+            panic!("the glide stopped early");
+        };
+        let step_px = glide.velocity_px_per_s[0].hypot(glide.velocity_px_per_s[1]) * 0.1;
+        let centre = [540.0, 1200.0];
+        let Some(anchor) = sky.unproject(centre) else {
+            panic!("the centre did not unproject");
+        };
+        let Some(camera) = sky.frame(start_ns + FRAME_NS + 10_000_000_000) else {
+            panic!("the glide did not draw");
+        };
+        assert!(
+            camera
+                .world_to_view
+                .iter()
+                .flatten()
+                .all(|value| value.is_finite())
+        );
+        let Some(moved) = sky.project(anchor) else {
+            panic!("the anchor went behind the camera");
+        };
+        assert!(
+            (moved[0] - centre[0]).hypot(moved[1] - centre[1]) <= step_px + 0.01,
+            "{moved:?} moved more than {step_px} px"
+        );
+    }
+
+    #[test]
+    fn zero_viewport_ignores_drags_and_zooms() {
+        let mut sky = phone();
+        let Some(before) = sky.frame(0) else {
+            panic!("the first frame did not draw");
+        };
+        sky.handle(Command::Resize {
+            width_px: 0,
+            height_px: 0,
+            pixels_per_dp: 2.625,
+        });
+        assert_eq!(sky.project([1.0, 0.0, 0.0]), None);
+        assert_eq!(sky.unproject([0.0, 0.0]), None);
+        drag(&mut sky, [540.0, 1200.0], [900.0, 300.0]);
+        sky.handle(Command::Zoom { scale: 3.0 });
+        assert_eq!(sky.camera(), before);
+        sky.handle(Command::Resize {
+            width_px: 1080,
+            height_px: 2400,
+            pixels_per_dp: 2.625,
+        });
+        assert_eq!(sky.frame(FRAME_NS), Some(before));
+    }
+}

@@ -2,6 +2,8 @@ struct View {
     viewport_px: vec2<f32>,
     pixels_per_dp: f32,
     encode_srgb: f32,
+    projection_scale: vec2<f32>,
+    world_to_view: mat3x3<f32>,
 }
 
 @group(0) @binding(0) var<uniform> view: View;
@@ -24,12 +26,12 @@ fn vertex_main(@builtin(vertex_index) vertex_index: u32, instance: Instance) -> 
     let corner = vec2<f32>(f32(vertex_index & 1u), f32(vertex_index >> 1u)) * 2.0 - 1.0;
     out.corner = corner;
     out.color_linear = instance.color_linear;
-    if instance.direction.z >= 0.0 {
+    let direction = view.world_to_view * instance.direction;
+    if direction.z > 0.99 {
         out.position = vec4<f32>(2.0, 2.0, 2.0, 1.0);
         return out;
     }
-    var centre = instance.direction.xy / (1.0 - instance.direction.z);
-    centre.x *= view.viewport_px.y / view.viewport_px.x;
+    let centre = direction.xy / (1.0 - direction.z) * view.projection_scale;
     let offset = corner * instance.size_dp * view.pixels_per_dp / view.viewport_px;
     out.position = vec4<f32>(centre + offset, 0.0, 1.0);
     return out;
