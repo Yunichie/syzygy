@@ -1,11 +1,5 @@
 # Syzygy
 
-| Directory | What | Language |
-| --- | --- | --- |
-| `engine/` | the sky engine (Cargo workspace) | Rust |
-| `android/` | the Android app; its build also compiles the engine | Kotlin, Compose |
-| `pipeline/` | builds the data packs from open sources | Python |
-
 ## Set up
 
 Linux or macOS. Versions are pinned in the repo; install only these:
