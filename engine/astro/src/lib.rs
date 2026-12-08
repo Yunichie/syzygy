@@ -1,1 +1,141 @@
 #![forbid(unsafe_code)]
+
+mod frames;
+mod time;
+
+pub use frames::{Observer, horizontal_from_icrs};
+pub use time::Utc;
+
+#[cfg(test)]
+mod tests {
+    use super::frames::{earth_rotation_angle_rad, gmst_rad};
+    use super::time::{Tt, Ut1, ut1_from_utc};
+    use super::*;
+
+    const ARCSEC_RAD: f64 = std::f64::consts::PI / 648_000.0;
+    const GREENWICH: Observer = Observer {
+        latitude_rad: 51.4769_f64.to_radians(),
+        longitude_east_rad: (-0.0005_f64).to_radians(),
+    };
+
+    fn rotate(matrix: [[f64; 3]; 3], vector: [f64; 3]) -> [f64; 3] {
+        matrix.map(|row| row[0] * vector[0] + row[1] * vector[1] + row[2] * vector[2])
+    }
+
+    fn unit_vector(longitude_rad: f64, latitude_rad: f64) -> [f64; 3] {
+        [
+            latitude_rad.cos() * longitude_rad.cos(),
+            latitude_rad.cos() * longitude_rad.sin(),
+            latitude_rad.sin(),
+        ]
+    }
+
+    fn angle_between_rad(a: [f64; 3], b: [f64; 3]) -> f64 {
+        let cross = [
+            a[1] * b[2] - a[2] * b[1],
+            a[2] * b[0] - a[0] * b[2],
+            a[0] * b[1] - a[1] * b[0],
+        ];
+        let dot = a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+        (cross[0].hypot(cross[1]).hypot(cross[2])).atan2(dot)
+    }
+
+    fn utc(unix_ms: i64) -> Utc {
+        Utc::from_unix_ms(unix_ms).unwrap()
+    }
+
+    #[test]
+    fn era_matches_sofa() {
+        let ut1 = Ut1 {
+            jd_whole: 2_400_000.5,
+            jd_fraction: 54_388.0,
+        };
+        assert!((earth_rotation_angle_rad(ut1) - 0.402_283_724_002_815_8).abs() < 1e-12);
+    }
+
+    #[test]
+    fn gmst_matches_sofa() {
+        let ut1 = Ut1 {
+            jd_whole: 2_400_000.5,
+            jd_fraction: 53_736.0,
+        };
+        let tt = Tt {
+            jd_whole: 2_400_000.5,
+            jd_fraction: 53_736.0,
+        };
+        assert!((gmst_rad(ut1, tt) - 1.754_174_971_870_091).abs() < 1e-12);
+    }
+
+    #[test]
+    fn unix_ms_converts_to_julian_date() {
+        for (unix_ms, expected_jd) in [
+            (0, 2_440_587.5),
+            (946_728_000_000, 2_451_545.0),
+            (-1, 2_440_587.5 - 1.0 / 86_400_000.0),
+        ] {
+            let ut1 = ut1_from_utc(utc(unix_ms));
+            assert!((ut1.jd_whole + ut1.jd_fraction - expected_jd).abs() < 1e-12);
+        }
+    }
+
+    #[test]
+    fn from_unix_ms_rejects_years_outside_1900_to_2100() {
+        for unix_ms in [i64::MAX, i64::MIN, 4_133_980_800_000] {
+            assert_eq!(Utc::from_unix_ms(unix_ms), None);
+        }
+    }
+
+    #[test]
+    fn matches_astropy_reference() {
+        let mut largest = (0.0, "");
+        for line in include_str!("../tests/data/horizontal.csv").lines().skip(1) {
+            let cells: Vec<&str> = line.split(',').collect();
+            let unix_ms: i64 = cells[0].parse().unwrap();
+            let [lat_deg, lon_east_deg, ra_deg, dec_deg, alt_deg, az_deg]: [f64; 6] =
+                std::array::from_fn(|index| cells[index + 1].parse().unwrap());
+            let observer = Observer {
+                latitude_rad: lat_deg.to_radians(),
+                longitude_east_rad: lon_east_deg.to_radians(),
+            };
+            let computed = rotate(
+                horizontal_from_icrs(utc(unix_ms), observer),
+                unit_vector(ra_deg.to_radians(), dec_deg.to_radians()),
+            );
+            let expected = unit_vector(-az_deg.to_radians(), alt_deg.to_radians());
+            let difference_arcsec = angle_between_rad(computed, expected) / ARCSEC_RAD;
+            if difference_arcsec > largest.0 {
+                largest = (difference_arcsec, line);
+            }
+        }
+        assert!(largest.0 < 60.0, "{}″ at {}", largest.0, largest.1);
+    }
+
+    #[test]
+    fn celestial_pole_is_due_north_at_the_latitude() {
+        let [north, west, zenith] = rotate(
+            horizontal_from_icrs(utc(1_796_760_000_000), GREENWICH),
+            [0.0, 0.0, 1.0],
+        );
+        assert!((zenith.asin().to_degrees() - 51.4769).abs() < 0.5);
+        assert!((-west).atan2(north).to_degrees().abs() < 0.5);
+    }
+
+    #[test]
+    fn unix_epoch_and_far_dates_give_proper_rotations() {
+        for unix_ms in [0, -2_208_988_800_000, 4_133_894_400_000] {
+            let m = horizontal_from_icrs(utc(unix_ms), GREENWICH);
+            assert!(m.iter().flatten().all(|entry| entry.is_finite()));
+            for i in 0..3 {
+                for j in 0..3 {
+                    let product: f64 = (0..3).map(|k| m[i][k] * m[j][k]).sum();
+                    let identity = if i == j { 1.0 } else { 0.0 };
+                    assert!((product - identity).abs() < 1e-12);
+                }
+            }
+            let determinant = m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1])
+                - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0])
+                + m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0]);
+            assert!((determinant - 1.0).abs() < 1e-12);
+        }
+    }
+}
