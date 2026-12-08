@@ -476,6 +476,21 @@ mod tests {
     }
 
     #[test]
+    fn no_points_draws_a_black_frame() {
+        for backend in BOTH_BACKENDS {
+            let image = render_offscreen(backend, 64, 64, 1.0, &[], &IDENTITY).unwrap();
+            assert!(
+                image
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .all(|rgba| *rgba == [0, 0, 0, 255]),
+                "{backend:?}"
+            );
+        }
+    }
+
+    #[test]
     fn point_behind_camera_is_not_drawn() {
         for backend in BOTH_BACKENDS {
             let image = render_offscreen(
