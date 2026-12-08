@@ -38,6 +38,8 @@ max=$(tail -n 1 <<<"$sorted")
 read -r pss_kb rss_kb < <("$adb" shell dumpsys meminfo "$package" | awk '/TOTAL PSS:/ {print $3, $6}')
 so_raw=$(unzip -p "$apk" lib/arm64-v8a/libsyzygy.so | wc -c)
 so_gzip=$(unzip -p "$apk" lib/arm64-v8a/libsyzygy.so | gzip -9 | wc -c)
+pack_raw=$(unzip -p "$apk" assets/core.syzp | wc -c)
+pack_gzip=$(unzip -p "$apk" assets/core.syzp | gzip -9 | wc -c)
 apk_bytes=$(stat -c %s "$apk")
 
 echo "backend:           $backend"
@@ -45,4 +47,5 @@ echo "cold start ms:     ${startup_ms[*]}"
 echo "cold start median: ${median} ms, max ${max} ms (n=$runs)"
 echo "total PSS / RSS:   $(( pss_kb / 1024 )) MB / $(( rss_kb / 1024 )) MB"
 echo "arm64 .so:         $(( so_raw / 1024 )) KB raw, $(( so_gzip / 1024 )) KB gzip -9"
+echo "core pack:         $(( pack_raw / 1024 )) KB raw, $(( pack_gzip / 1024 )) KB gzip -9"
 echo "APK:               $(( apk_bytes / 1024 )) KB"

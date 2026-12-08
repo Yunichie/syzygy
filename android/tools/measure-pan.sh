@@ -2,13 +2,15 @@
 set -euo pipefail
 
 if [[ $# -lt 2 || ! -f $1 || ! $2 =~ ^(vulkan|gles)$ ]]; then
-    echo "usage: $0 <apk> <vulkan|gles> [swipes=10]" >&2
+    echo "usage: $0 <apk> <vulkan|gles> [swipes=10] [settle_s=3] [pause_ms=100]" >&2
     exit 2
 fi
 
 apk=$1
 backend=$2
 swipes=${3:-10}
+settle_s=${4:-3}
+pause_ms=${5:-100}
 adb=${ANDROID_HOME:-$HOME/Android/Sdk}/platform-tools/adb
 package=app.syzygy
 
@@ -46,7 +48,7 @@ for i in $(seq "$swipes"); do
 done
 
 refresh_ns=$(sf --latency | head -n 1)
-sf --timestats -dump | awk -v refresh="$refresh_ns" -v backend="$backend" '
+sf --timestats -dump | awk -v refresh="$refresh_ns" -v backend="$backend" -v pause="$pause_ms" '
     /^layerName = / {sky = index($0, "SurfaceView[app.syzygy") > 0}
     /^totalFrames = / {frames = $3}
     /^present2present histogram/ && sky {getline; if (frames >= best) {best = frames; hist = $0}}
@@ -54,13 +56,13 @@ sf --timestats -dump | awk -v refresh="$refresh_ns" -v backend="$backend" '
         n = split(hist, b, " ")
         for (i = 1; i <= n; i++) {
             split(b[i], kv, /ms=/)
-            if (kv[1] > 100) paused += kv[2]; else total += kv[2]
+            if (kv[1] > pause) paused += kv[2]; else total += kv[2]
         }
         if (total < 1) {print "no presented frames" > "/dev/stderr"; exit 1}
         limit = 1.5 * refresh / 1e6
         for (i = 1; i <= n; i++) {
             split(b[i], kv, /ms=/)
-            if (kv[1] > 100) continue
+            if (kv[1] > pause) continue
             cum += kv[2]
             if (!med && cum >= total / 2) med = kv[1]
             if (!p95 && cum >= 0.95 * total) p95 = kv[1]
@@ -73,9 +75,9 @@ sf --timestats -dump | awk -v refresh="$refresh_ns" -v backend="$backend" '
         printf "interval median:   %d ms\n", med
         printf "interval p95:      %d ms\n", p95
         printf "dropped (> 1.5x):  %.1f %%\n", 100 * late / total
-        printf "pauses excluded:   %d (> 100 ms)\n", paused
+        printf "pauses excluded:   %d (> %d ms)\n", paused, pause
     }'
-sleep 3
+sleep "$settle_s"
 before=$(sky_frame_counter)
 sleep 5
 after=$(sky_frame_counter)
