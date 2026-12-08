@@ -131,6 +131,7 @@ dependencies = [
 name = "bind-uniffi"
 version = "0.1.0"
 dependencies = [
+ "astro",
  "engine",
  "raw-window-handle",
  "render",

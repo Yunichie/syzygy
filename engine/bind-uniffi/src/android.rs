@@ -10,8 +10,6 @@ use render::SurfaceRenderer;
 
 use crate::{Command, FrameOutcome, GpuInfo, GraphicsBackend, SkyError};
 
-const TEST_PATTERN_POINTS: usize = 1000;
-
 #[link(name = "android")]
 unsafe extern "C" {
     fn ANativeWindow_fromSurface(env: *mut c_void, surface: *mut c_void) -> *mut c_void;
@@ -71,6 +69,8 @@ impl SkyView {
         height_px: u32,
         pixels_per_dp: f32,
         backend: GraphicsBackend,
+        core_pack: Vec<u8>,
+        utc_unix_ms: i64,
     ) -> Result<Arc<Self>, SkyError> {
         let address = crate::window_address(native_window)?;
         let window = NonNull::new(std::ptr::with_exposed_provenance_mut::<c_void>(address))
@@ -78,6 +78,8 @@ impl SkyView {
             .ok_or_else(|| SkyError::InvalidArgument {
                 reason: "native_window is 0".to_owned(),
             })?;
+        let utc = crate::sky_time(utc_unix_ms)?;
+        let stars = crate::core_star_points(&core_pack)?;
         // SAFETY: `window` holds a reference that keeps the native window alive, and it is
         // stored after `renderer` in `SkyView`, so it is dropped after the renderer.
         let renderer = unsafe {
@@ -88,11 +90,17 @@ impl SkyView {
                 height_px,
                 pixels_per_dp,
                 backend.into(),
-                &engine::test_pattern(TEST_PATTERN_POINTS),
+                &stars,
             )
         }?;
         Ok(Arc::new(Self {
-            sky: Mutex::new(Sky::new(width_px, height_px, f64::from(pixels_per_dp))),
+            sky: Mutex::new(Sky::new(
+                width_px,
+                height_px,
+                f64::from(pixels_per_dp),
+                utc,
+                engine::DEFAULT_OBSERVER,
+            )),
             pixels_per_dp: f64::from(pixels_per_dp),
             renderer: Mutex::new(renderer),
             _window: window,

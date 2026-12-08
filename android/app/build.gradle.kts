@@ -54,6 +54,20 @@ ktlint {
 }
 
 private val rustWorkspace = rootProject.layout.projectDirectory.dir("../engine")
+private val packAssets = rootProject.layout.projectDirectory.dir("../pipeline/build/assets")
+
+val checkCorePack =
+    tasks.register("checkCorePack") {
+        val corePack = packAssets.file("core.syzp").asFile
+        doLast {
+            check(corePack.isFile) {
+                "core.syzp is missing: run \"cd pipeline && uv run python -m syzygy_pipeline build-core " +
+                    "--cache build/cache --out build/assets/core.syzp\""
+            }
+        }
+    }
+
+tasks.named("preBuild") { dependsOn(checkCorePack) }
 
 abstract class CargoNdkBuild : DefaultTask() {
     @get:Internal abstract val workspaceDir: DirectoryProperty
@@ -118,6 +132,7 @@ androidComponents {
         val name = variant.name.replaceFirstChar(Char::uppercase)
         val cargo =
             tasks.register<CargoNdkBuild>("cargoNdkBuild$name") {
+                dependsOn(checkCorePack)
                 workspaceDir.set(rustWorkspace)
                 ndkDir.set(androidComponents.sdkComponents.ndkDirectory)
                 abis.set(android.defaultConfig.ndk.abiFilters)
@@ -129,6 +144,7 @@ androidComponents {
                 workspaceDir.set(rustWorkspace)
                 library.set(cargo.flatMap { it.outputDir.file("arm64-v8a/libsyzygy.so") })
             }
+        variant.sources.assets?.addStaticSourceDirectory(packAssets.asFile.path)
         variant.sources.jniLibs?.addGeneratedSourceDirectory(cargo, CargoNdkBuild::outputDir)
         variant.sources.kotlin?.addGeneratedSourceDirectory(bindings, UniffiKotlinBindings::outputDir)
     }

@@ -32,6 +32,11 @@ Linux or macOS. Versions are pinned in the repo; install only these:
 ## Build and check
 
 ```sh
+# Core star pack (needed by the app build; downloads Gaia DR3 into build/cache on first run)
+# Gaia DR3 is CC BY-NC 3.0 IGO, so the pack (and any APK carrying it) is for non-commercial use only
+cd pipeline
+uv run python -m syzygy_pipeline build-core --cache build/cache --out build/assets/core.syzp
+
 # App (builds the Rust engine for arm64-v8a and x86_64, generates Kotlin bindings)
 cd android
 ./gradlew assembleDebug                 # app/build/outputs/apk/debug/
@@ -55,4 +60,4 @@ The Rust library is rebuilt on every Gradle build (cargo skips the work when not
 
 ## License
 
-Code: [MPL-2.0](LICENSE). Data packs: CC BY-SA 4.0, with sources credited in the app.
+Code: [MPL-2.0](LICENSE). Data packs: [CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/), with sources credited in the app. The star data comes from ESA's Gaia DR3, Hipparcos and Tycho-2 catalogues, which are CC BY-NC 3.0 IGO (credit: ESA, Gaia DPAC), so the packs and any build that ships them are for non-commercial use only.

@@ -38,6 +38,8 @@ class SkySurfaceView(
     private var awaitingFirstFrame = false
     private val framePending = AtomicBoolean(false)
     private val commands = ConcurrentLinkedQueue<Command>()
+
+    private val corePack: ByteArray by lazy { context.assets.open(CORE_PACK).use { it.readBytes() } }
     private val gestures =
         ViewConfiguration.get(context).let { config ->
             SkyGestures(config.scaledMinimumFlingVelocity.toFloat(), config.scaledMaximumFlingVelocity.toFloat()) { command ->
@@ -123,8 +125,9 @@ class SkySurfaceView(
         height: Int,
         density: Float,
     ): SkyView {
+        val pack = corePack
         val window = NativeWindows.fromSurface(surface).toULong()
-        val opened = SkyView(window, width.toUInt(), height.toUInt(), density, backend)
+        val opened = SkyView(window, width.toUInt(), height.toUInt(), density, backend, pack, System.currentTimeMillis())
         Log.i(TAG, "Engine ${engineVersion()} on ${opened.gpuInfo()}")
         view = opened
         awaitingFirstFrame = true
@@ -133,5 +136,6 @@ class SkySurfaceView(
 
     private companion object {
         const val TAG = "Syzygy"
+        const val CORE_PACK = "core.syzp"
     }
 }

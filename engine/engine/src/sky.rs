@@ -50,13 +50,20 @@ pub struct Sky {
     azimuth_rad: f64,
     altitude_rad: f64,
     fov_rad: f64,
+    horizontal_from_icrs: [[f64; 3]; 3],
     drag: Option<Drag>,
     glide: Option<Glide>,
     dirty: bool,
 }
 
 impl Sky {
-    pub fn new(width_px: u32, height_px: u32, pixels_per_dp: f64) -> Self {
+    pub fn new(
+        width_px: u32,
+        height_px: u32,
+        pixels_per_dp: f64,
+        utc: astro::Utc,
+        observer: astro::Observer,
+    ) -> Self {
         Self {
             width_px,
             height_px,
@@ -64,6 +71,7 @@ impl Sky {
             azimuth_rad: PI,
             altitude_rad: PI / 6.0,
             fov_rad: FRAC_PI_2,
+            horizontal_from_icrs: astro::horizontal_from_icrs(utc, observer),
             drag: None,
             glide: None,
             dirty: true,
@@ -193,8 +201,11 @@ impl Sky {
 
     fn camera(&self) -> render::Camera {
         render::Camera {
-            world_to_view: world_to_view(self.azimuth_rad, self.altitude_rad)
-                .map(|row| row.map(to_f32)),
+            world_to_view: multiply(
+                world_to_view(self.azimuth_rad, self.altitude_rad),
+                self.horizontal_from_icrs,
+            )
+            .map(|row| row.map(to_f32)),
             fov_rad: to_f32(self.fov_rad),
         }
     }
@@ -250,6 +261,14 @@ fn world_to_view(azimuth_rad: f64, altitude_rad: f64) -> [[f64; 3]; 3] {
     ]
 }
 
+fn multiply(left: [[f64; 3]; 3], right: [[f64; 3]; 3]) -> [[f64; 3]; 3] {
+    left.map(|row| {
+        [0, 1, 2].map(|column| {
+            row[0] * right[0][column] + row[1] * right[1][column] + row[2] * right[2][column]
+        })
+    })
+}
+
 fn view_to_world(world_to_view: &[[f64; 3]; 3], view: [f64; 3]) -> [f64; 3] {
     let [right, up, back] = world_to_view;
     [0, 1, 2].map(|axis| right[axis] * view[0] + up[axis] * view[1] + back[axis] * view[2])
@@ -261,9 +280,9 @@ fn azimuth_rad(world: [f64; 3]) -> f64 {
 
 #[expect(
     clippy::cast_possible_truncation,
-    reason = "the renderer takes f32 unit vectors and angles"
+    reason = "the renderer takes f32 unit vectors, angles, sizes and colours"
 )]
-fn to_f32(value: f64) -> f32 {
+pub(crate) fn to_f32(value: f64) -> f32 {
     value as f32
 }
 
@@ -272,9 +291,23 @@ mod tests {
     use super::*;
 
     const FRAME_NS: u64 = 16_700_000;
+    const EVENING_UNIX_MS: i64 = 1_796_760_000_000;
+
+    fn sky(width_px: u32, height_px: u32, pixels_per_dp: f64) -> Sky {
+        let Some(utc) = astro::Utc::from_unix_ms(EVENING_UNIX_MS) else {
+            panic!("the evening is out of range");
+        };
+        Sky::new(
+            width_px,
+            height_px,
+            pixels_per_dp,
+            utc,
+            crate::DEFAULT_OBSERVER,
+        )
+    }
 
     fn phone() -> Sky {
-        Sky::new(1080, 2400, 2.625)
+        sky(1080, 2400, 2.625)
     }
 
     fn assert_near(actual: [f64; 2], expected: [f64; 2], tolerance: f64) {
@@ -308,7 +341,7 @@ mod tests {
 
     #[test]
     fn projection_matches_renderer_convention() {
-        let mut sky = Sky::new(64, 64, 1.0);
+        let mut sky = sky(64, 64, 1.0);
         sky.azimuth_rad = 0.0;
         sky.altitude_rad = 0.0;
         sky.fov_rad = FRAC_PI_2;
@@ -335,7 +368,7 @@ mod tests {
 
     #[test]
     fn landscape_projection_uses_the_shorter_side() {
-        let mut sky = Sky::new(128, 64, 1.0);
+        let mut sky = sky(128, 64, 1.0);
         sky.azimuth_rad = 0.0;
         sky.altitude_rad = 0.0;
         sky.fov_rad = FRAC_PI_2;
@@ -580,5 +613,28 @@ mod tests {
             pixels_per_dp: 2.625,
         });
         assert_eq!(sky.frame(FRAME_NS), Some(before));
+    }
+
+    #[test]
+    fn celestial_pole_sits_at_centre_when_facing_north() {
+        let mut sky = phone();
+        sky.azimuth_rad = 0.0;
+        sky.altitude_rad = 51.4769_f64.to_radians();
+        sky.fov_rad = FRAC_PI_2;
+        let Some(pixels_per_unit) = sky.pixels_per_unit() else {
+            panic!("the phone has no viewport");
+        };
+        let [x, y, z] = sky.camera().world_to_view.map(|row| f64::from(row[2]));
+        assert!(z < 0.0, "the pole is behind the camera");
+        let offset_px = pixels_per_unit * x.hypot(y) / (1.0 - z);
+        let offset_rad = 2.0 * (offset_px / pixels_per_unit).atan();
+        assert!(
+            offset_px <= 7.0,
+            "the pole is {offset_px} px from the centre"
+        );
+        assert!(
+            offset_rad <= 0.5_f64.to_radians(),
+            "the pole is {offset_rad} rad from the centre"
+        );
     }
 }

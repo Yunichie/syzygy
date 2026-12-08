@@ -60,6 +60,38 @@ pub enum SkyError {
     NoGpu { backend: GraphicsBackend },
     #[error("graphics setup failed: {reason}")]
     GraphicsSetup { reason: String },
+    #[error("corrupt star pack: {reason}")]
+    CorruptPack { reason: String },
+}
+
+const MAX_CORE_PACK_BYTES: usize = 64 * 1024 * 1024;
+
+#[cfg_attr(
+    all(not(target_os = "android"), not(test)),
+    expect(dead_code, reason = "only the Android SkyView calls it")
+)]
+fn sky_time(utc_unix_ms: i64) -> Result<astro::Utc, SkyError> {
+    astro::Utc::from_unix_ms(utc_unix_ms).ok_or_else(|| SkyError::InvalidArgument {
+        reason: format!("utc_unix_ms {utc_unix_ms} is outside 1900–2100"),
+    })
+}
+
+#[cfg_attr(
+    all(not(target_os = "android"), not(test)),
+    expect(dead_code, reason = "only the Android SkyView calls it")
+)]
+fn core_star_points(core_pack: &[u8]) -> Result<Vec<render::PointInstance>, SkyError> {
+    if core_pack.len() > MAX_CORE_PACK_BYTES {
+        return Err(SkyError::InvalidArgument {
+            reason: format!(
+                "core pack is {} bytes, over the {MAX_CORE_PACK_BYTES}-byte limit",
+                core_pack.len()
+            ),
+        });
+    }
+    engine::star_points(core_pack).map_err(|error| SkyError::CorruptPack {
+        reason: error.to_string(),
+    })
 }
 
 #[cfg_attr(
@@ -254,6 +286,31 @@ mod tests {
             to_engine(Command::Zoom { scale: 2.0 }),
             Ok(engine::Command::Zoom { scale: 2.0 })
         );
+    }
+
+    #[test]
+    fn pack_errors_become_corrupt_pack() {
+        assert!(matches!(
+            core_star_points(b"nope"),
+            Err(SkyError::CorruptPack { .. })
+        ));
+    }
+
+    #[test]
+    fn oversized_pack_is_rejected() {
+        assert!(matches!(
+            core_star_points(&vec![0; MAX_CORE_PACK_BYTES + 1]),
+            Err(SkyError::InvalidArgument { .. })
+        ));
+    }
+
+    #[test]
+    fn time_outside_supported_years_is_rejected() {
+        assert!(matches!(
+            sky_time(i64::MAX),
+            Err(SkyError::InvalidArgument { .. })
+        ));
+        assert!(sky_time(0).is_ok());
     }
 
     #[test]

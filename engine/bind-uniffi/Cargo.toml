@@ -12,6 +12,7 @@ name = "syzygy"
 crate-type = ["cdylib", "lib"]
 
 [dependencies]
+astro.workspace = true
 engine.workspace = true
 render.workspace = true
 thiserror.workspace = true
