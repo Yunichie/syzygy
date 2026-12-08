@@ -1,0 +1,98 @@
+import math
+import struct
+import zlib
+from collections.abc import Iterable, Sequence
+from dataclasses import dataclass
+from pathlib import Path
+
+MANIFEST, STARS, STAR_COLOURS = 1, 2, 3
+UNKNOWN_B_V = -32768
+
+HEADER = struct.Struct("<4sHH16sII")
+TOC_ENTRY = struct.Struct("<IIQQ")
+STAR = struct.Struct("<Iiiiihh")
+COLOURS_HEADER = struct.Struct("<ffII")
+COLOUR_ROW = struct.Struct("<fff")
+FULL_TURN = 2**32
+I16, I32 = (-(2**15), 2**15 - 1), (-(2**31), 2**31 - 1)
+
+
+@dataclass(frozen=True)
+class StarRecord:
+    source_id: int
+    ra_deg: float
+    dec_deg: float
+    pm_ra_cosdec_mas_per_yr: float | None
+    pm_dec_mas_per_yr: float | None
+    parallax_mas: float | None
+    v_mag: float
+    b_v_mag: float | None
+
+
+def _integer(value: float, limits: tuple[int, int]) -> int:
+    if not math.isfinite(value):
+        raise ValueError(f"{value} is not finite")
+    result = round(value)
+    if not limits[0] <= result <= limits[1]:
+        raise ValueError(f"{value} rounds to {result}, outside {limits}")
+    return result
+
+
+def _thousandths(value: float | None) -> int:
+    return 0 if value is None else _integer(value * 1000, I32)
+
+
+def _encode_star(star: StarRecord) -> tuple[int, int, bytes]:
+    v = _integer(star.v_mag * 1000, I16)
+    b_v = (
+        UNKNOWN_B_V
+        if star.b_v_mag is None
+        else _integer(star.b_v_mag * 1000, (UNKNOWN_B_V + 1, I16[1]))
+    )
+    record = STAR.pack(
+        _integer(star.ra_deg / 360 * FULL_TURN, (0, FULL_TURN)) % FULL_TURN,
+        _integer(star.dec_deg / 360 * FULL_TURN, (-(2**30), 2**30)),
+        _thousandths(star.pm_ra_cosdec_mas_per_yr),
+        _thousandths(star.pm_dec_mas_per_yr),
+        _thousandths(star.parallax_mas),
+        v,
+        b_v,
+    )
+    return v, star.source_id, record
+
+
+def encode_stars(stars: Iterable[StarRecord]) -> bytes:
+    return b"".join(record for _, _, record in sorted(map(_encode_star, stars)))
+
+
+def encode_colours(
+    start_mag: float, step_mag: float, rows: Sequence[tuple[float, float, float]]
+) -> bytes:
+    if any(max(row) != 1 for row in rows):
+        raise ValueError("each colour row's largest channel must be 1")
+    header = COLOURS_HEADER.pack(start_mag, step_mag, len(rows), 0)
+    return header + b"".join(COLOUR_ROW.pack(*row) for row in rows)
+
+
+def encode_manifest(lines: Sequence[tuple[str, str]]) -> bytes:
+    if any("\n" in key + value for key, value in lines):
+        raise ValueError("manifest keys and values must not contain newlines")
+    return "".join(f"{key}: {value}\n" for key, value in lines).encode()
+
+
+def write_pack(
+    path: Path, pack_id: str, pack_version: int, sections: Sequence[tuple[int, bytes]]
+) -> None:
+    pack_id_bytes = pack_id.encode("ascii")
+    if len(pack_id_bytes) > 16:
+        raise ValueError(f"pack_id {pack_id!r} is longer than 16 bytes")
+    body = bytearray()
+    toc = bytearray()
+    offset = HEADER.size + TOC_ENTRY.size * len(sections)
+    for kind, data in sections:
+        padding = -(offset + len(body)) % 8
+        body += bytes(padding)
+        toc += TOC_ENTRY.pack(kind, zlib.crc32(data), offset + len(body), len(data))
+        body += data
+    header = HEADER.pack(b"SYZP", 0, 2, pack_id_bytes, pack_version, len(sections))
+    path.write_bytes(header + toc + body)

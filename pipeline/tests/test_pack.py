@@ -1,0 +1,87 @@
+import struct
+import tempfile
+import unittest
+import zlib
+from pathlib import Path
+
+from syzygy_pipeline import pack
+from syzygy_pipeline.__main__ import main
+
+GOLDEN_STARS = Path(__file__).parent / "data" / "golden-stars.csv"
+CHECKED_IN_GOLDEN = (
+    Path(__file__).parent / ".." / ".." / "engine" / "skydata" / "tests" / "data" / "golden.syzp"
+)
+RECORD = struct.Struct("<Iiiiihh")
+
+
+def build_golden(directory: Path, name: str = "golden.syzp") -> bytes:
+    out = directory / name
+    main(["golden", "--stars", str(GOLDEN_STARS), "--out", str(out)])
+    return out.read_bytes()
+
+
+def sections(data: bytes) -> list[tuple[int, int, int, int]]:
+    count = struct.unpack_from("<I", data, 28)[0]
+    return [struct.unpack_from("<IIQQ", data, 32 + 24 * index) for index in range(count)]
+
+
+def star_records(data: bytes) -> list[tuple[int, ...]]:
+    _, _, offset, length = sections(data)[1]
+    return [RECORD.unpack_from(data, offset + start) for start in range(0, length, RECORD.size)]
+
+
+class GoldenPackTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.directory = tempfile.TemporaryDirectory()
+        self.data = build_golden(Path(self.directory.name))
+
+    def tearDown(self) -> None:
+        self.directory.cleanup()
+
+    def test_golden_is_byte_identical_across_runs(self) -> None:
+        self.assertEqual(self.data, build_golden(Path(self.directory.name), "again.syzp"))
+
+    def test_checked_in_golden_matches_generator(self) -> None:
+        self.assertEqual(self.data, CHECKED_IN_GOLDEN.read_bytes())
+
+    def test_header_and_toc_layout(self) -> None:
+        magic, major, minor, pack_id = struct.unpack_from("<4sHH16s", self.data, 0)
+        self.assertEqual((magic, major, minor), (b"SYZP", 0, 2))
+        self.assertEqual(pack_id, b"golden" + 10 * b"\0")
+        entries = sections(self.data)
+        self.assertEqual(
+            [kind for kind, _, _, _ in entries], [pack.MANIFEST, pack.STARS, pack.STAR_COLOURS, 99]
+        )
+        for _, crc, offset, length in entries:
+            self.assertEqual(offset % 8, 0)
+            self.assertLessEqual(offset + length, len(self.data))
+            self.assertEqual(crc, zlib.crc32(self.data[offset : offset + length]))
+
+    def test_stars_sorted_by_v_then_source_id(self) -> None:
+        self.assertEqual(
+            [record[5] for record in star_records(self.data)], [-1460, -1000, 3500, 8000]
+        )
+
+    def test_edge_values_encode_without_overflow(self) -> None:
+        _, _, pole_north, pole_south = star_records(self.data)
+        self.assertEqual(pole_north[0], 0)
+        self.assertEqual(pole_north[1], 2**30)
+        self.assertEqual(pole_south[1], -(2**30))
+        self.assertEqual(pole_south[4], -200)
+
+    def test_missing_fields_become_defaults(self) -> None:
+        _, _, star_2, star_3 = star_records(self.data)
+        self.assertEqual(star_2[2:5], (0, 0, 0))
+        self.assertEqual(star_3[6], pack.UNKNOWN_B_V)
+        self.assertEqual(pack.UNKNOWN_B_V, -32768)
+
+
+class EncodeStarsTest(unittest.TestCase):
+    def test_out_of_range_value_raises(self) -> None:
+        star = pack.StarRecord(1, 0.0, 0.0, None, None, None, 40.0, None)
+        with self.assertRaises(ValueError):
+            pack.encode_stars([star])
+
+
+if __name__ == "__main__":
+    unittest.main()

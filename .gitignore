@@ -11,6 +11,7 @@ __pycache__/
 /pipeline/.venv/
 
 *.syzp
+!/engine/skydata/tests/data/golden.syzp
 
 .idea/
 .vscode/

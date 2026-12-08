@@ -1,0 +1,138 @@
+import argparse
+import csv
+import math
+import tomllib
+from collections.abc import Sequence
+from pathlib import Path
+
+from syzygy_pipeline import colours, merge, pack, stars
+from syzygy_pipeline.fetch import fetch
+
+PIPELINE = Path(__file__).parent.parent
+V_LIMIT_MAG = 8.0
+CORE_STAR_COUNT = range(40_000, 60_001)
+SOURCES = {
+    "gaia_dr3_bright": "Gaia DR3 (ESA/Gaia/DPAC)",
+    "hipparcos": "Hipparcos (ESA)",
+    "tycho2": "Tycho-2 (ESA)",
+}
+
+
+def _optional(cell: str) -> float | None:
+    return float(cell) if cell else None
+
+
+def read_stars(path: Path) -> list[pack.StarRecord]:
+    with path.open(newline="") as file:
+        return [
+            pack.StarRecord(
+                source_id=int(row["source_id"]),
+                ra_deg=float(row["ra_deg"]),
+                dec_deg=float(row["dec_deg"]),
+                pm_ra_cosdec_mas_per_yr=_optional(row["pm_ra_cosdec_mas_per_yr"]),
+                pm_dec_mas_per_yr=_optional(row["pm_dec_mas_per_yr"]),
+                parallax_mas=_optional(row["parallax_mas"]),
+                v_mag=float(row["v_mag"]),
+                b_v_mag=_optional(row["b_v_mag"]),
+            )
+            for row in csv.DictReader(file)
+        ]
+
+
+def golden(stars: Path, out: Path) -> None:
+    pack.write_pack(
+        out,
+        "golden",
+        1,
+        [
+            (pack.MANIFEST, pack.encode_manifest([("pack", "golden"), ("licence", "CC0-1.0")])),
+            (pack.STARS, pack.encode_stars(read_stars(stars))),
+            (pack.STAR_COLOURS, pack.encode_colours(-0.5, 1.0, [(0, 0, 1), (0, 1, 0), (1, 0, 0)])),
+            (99, b"ignore me"),
+        ],
+    )
+
+
+def _validate(
+    core: Sequence[pack.StarRecord],
+    rows: Sequence[tuple[float, ...]],
+    report: merge.MergeReport,
+) -> None:
+    if len(core) not in CORE_STAR_COUNT:
+        raise SystemExit(f"{len(core)} core stars, expected 40000-60000")
+    for star in core:
+        values = [value for value in vars(star).values() if isinstance(value, float)]
+        if not all(map(math.isfinite, values)) or star.v_mag > V_LIMIT_MAG:
+            raise SystemExit(f"invalid star {star}")
+    if not all(math.isfinite(channel) for row in rows for channel in row):
+        raise SystemExit("non-finite colour row")
+    missing = stars.missing_bright_stars(core, PIPELINE / "reference" / "bright-stars.csv")
+    if missing:
+        raise SystemExit(f"missing bright stars: {', '.join(missing)}")
+    contributing = {name for key in report.stars_per_combination for name in key.split("+")}
+    if contributing != {"gaia", "hipparcos", "tycho2"}:
+        raise SystemExit(f"only {sorted(contributing)} contribute stars")
+    separation_mas = report.gaia_hipparcos_separation_median_mas
+    if separation_mas is None or separation_mas > 50:
+        raise SystemExit(f"median Gaia-Hipparcos separation {separation_mas} mas, above 50")
+    v_difference_mag = report.hipparcos_minus_gaia_v_abs_median_mag
+    if v_difference_mag is None or v_difference_mag > 0.05:
+        raise SystemExit(f"median |Hipparcos V - Gaia V| {v_difference_mag} mag, above 0.05")
+    bright_duplicates = [pair for pair in report.brightest_suspected_duplicates if pair[0] < 6.5]
+    if bright_duplicates:
+        raise SystemExit(f"suspected duplicates brighter than V 6.5: {bright_duplicates}")
+
+
+def build_core(cache: Path, out: Path) -> None:
+    with (PIPELINE / "sources.toml").open("rb") as file:
+        sources = tomllib.load(file)
+    gaia, hipparcos, tycho = (fetch(sources[name], cache) for name in SOURCES)
+    tycho_rows, dropped_tycho = stars.read_tycho_rows(tycho)
+    core, report = merge.merge(
+        stars.read_gaia_rows(gaia), stars.read_hipparcos_rows(hipparcos), tycho_rows, V_LIMIT_MAG
+    )
+    print(f"dropped_tycho2_rows: {dropped_tycho}")
+    for name, value in vars(report).items():
+        print(f"{name}: {value}")
+    start_mag, step_mag, rows = colours.colour_table()
+    _validate(core, rows, report)
+    manifest = [("pack", "core"), ("licence", "CC BY-NC 4.0")]
+    for name, title in SOURCES.items():
+        manifest += [
+            ("source", f"{title}, {sources[name]['licence']}"),
+            ("credit", sources[name]["credit"]),
+        ]
+    out.parent.mkdir(parents=True, exist_ok=True)
+    pack.write_pack(
+        out,
+        "core",
+        1,
+        [
+            (pack.MANIFEST, pack.encode_manifest(manifest)),
+            (pack.STARS, pack.encode_stars(core)),
+            (pack.STAR_COLOURS, pack.encode_colours(start_mag, step_mag, rows)),
+        ],
+    )
+    print(f"{len(core)} stars, V {core[0].v_mag:.3f} to {core[-1].v_mag:.3f}, {out}")
+
+
+def main(argv: Sequence[str] | None = None) -> None:
+    parser = argparse.ArgumentParser(prog="syzygy_pipeline")
+    commands = parser.add_subparsers(dest="command", required=True)
+    golden_parser = commands.add_parser("golden", help="write the tiny golden test pack")
+    golden_parser.add_argument("--stars", type=Path, required=True)
+    golden_parser.add_argument("--out", type=Path, required=True)
+    core_parser = commands.add_parser(
+        "build-core", help="build the core star pack from Gaia DR3, Hipparcos and Tycho-2"
+    )
+    core_parser.add_argument("--cache", type=Path, required=True)
+    core_parser.add_argument("--out", type=Path, required=True)
+    arguments = parser.parse_args(argv)
+    if arguments.command == "golden":
+        golden(arguments.stars, arguments.out)
+    else:
+        build_core(arguments.cache, arguments.out)
+
+
+if __name__ == "__main__":
+    main()
