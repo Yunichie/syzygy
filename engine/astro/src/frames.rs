@@ -6,6 +6,8 @@ use crate::time::{Tt, Ut1, Utc, tt_from_utc, ut1_from_utc};
 const J2000_JD: f64 = 2_451_545.0;
 const DAYS_PER_JULIAN_CENTURY: f64 = 36_525.0;
 pub(crate) const ARCSEC_RAD: f64 = PI / 648_000.0;
+const WGS84_EQUATORIAL_RADIUS_KM: f64 = 6_378.137;
+const WGS84_INVERSE_FLATTENING: f64 = 298.257_223_563;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Observer {
@@ -18,6 +20,25 @@ pub fn horizontal_from_icrs(utc: Utc, observer: Observer) -> [[f64; 3]; 3] {
         horizon(observer.latitude_rad),
         terrestrial_from_icrs(utc, observer.longitude_east_rad),
     )
+}
+
+pub(crate) fn observer_icrs_km(utc: Utc, observer: Observer) -> [f64; 3] {
+    let flattening = 1.0 / WGS84_INVERSE_FLATTENING;
+    let eccentricity_squared = flattening * (2.0 - flattening);
+    let (sin_latitude, cos_latitude) = observer.latitude_rad.sin_cos();
+    let normal_radius_km = WGS84_EQUATORIAL_RADIUS_KM
+        / (1.0 - eccentricity_squared * sin_latitude * sin_latitude).sqrt();
+    let terrestrial_km = [
+        normal_radius_km * cos_latitude,
+        0.0,
+        normal_radius_km * (1.0 - eccentricity_squared) * sin_latitude,
+    ];
+    let rotation = terrestrial_from_icrs(utc, observer.longitude_east_rad);
+    std::array::from_fn(|column| {
+        (0..3)
+            .map(|row| rotation[row][column] * terrestrial_km[row])
+            .sum()
+    })
 }
 
 pub(crate) fn terrestrial_from_icrs(utc: Utc, longitude_east_rad: f64) -> [[f64; 3]; 3] {

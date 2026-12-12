@@ -1,9 +1,11 @@
 #![forbid(unsafe_code)]
 
+mod ephemeris;
 mod frames;
 mod nutation;
 mod time;
 
+pub use ephemeris::{Apparent, Body, ChebyshevSeries, Ephemeris, EphemerisError};
 pub use frames::{Observer, horizontal_from_icrs};
 pub use time::Utc;
 
@@ -240,5 +242,148 @@ mod tests {
         for [tt_jd, ..] in csv_rows::<3>(include_str!("../tests/data/nutation.csv")) {
             assert_rotation(true_of_date_from_icrs(tt(tt_jd)));
         }
+    }
+
+    fn case_series(case: usize) -> (f64, Vec<ChebyshevSeries>) {
+        let mut ratio = 0.0;
+        let mut series = Vec::new();
+        for line in include_str!("../tests/data/ephemeris-series.csv")
+            .lines()
+            .skip(1)
+        {
+            let cells: Vec<&str> = line.split(',').collect();
+            if cells[0].parse::<usize>().unwrap() != case {
+                continue;
+            }
+            ratio = cells[1].parse().unwrap();
+            series.push(ChebyshevSeries {
+                naif_id: cells[2].parse().unwrap(),
+                start_jd: cells[3].parse().unwrap(),
+                interval_days: cells[4].parse().unwrap(),
+                degree: cells[5].parse().unwrap(),
+                coefficients: cells[6]
+                    .split(' ')
+                    .map(|value| value.parse().unwrap())
+                    .collect(),
+            });
+        }
+        (ratio, series)
+    }
+
+    fn case_ephemeris(case: usize) -> Ephemeris {
+        let (ratio, series) = case_series(case);
+        Ephemeris::new(ratio, series).unwrap()
+    }
+
+    fn body_named(name: &str) -> Body {
+        let index = [
+            "sun", "mercury", "venus", "mars", "jupiter", "saturn", "uranus", "neptune", "moon",
+        ]
+        .iter()
+        .position(|candidate| *candidate == name)
+        .unwrap();
+        Body::ALL[index]
+    }
+
+    #[test]
+    fn chebyshev_series_reproduces_a_cubic() {
+        let series = ChebyshevSeries {
+            naif_id: 10,
+            start_jd: 100.0,
+            interval_days: 4.0,
+            degree: 3,
+            coefficients: [0.0, 2.0, 0.0, 1.0].repeat(3),
+        };
+        for step in -3..=3 {
+            let x = f64::from(step) / 3.0;
+            let (position_km, velocity_km_per_day) =
+                series.position_velocity(100.0 + (x + 1.0) * 2.0).unwrap();
+            for axis in 0..3 {
+                assert!((position_km[axis] - (4.0 * x * x * x - x)).abs() < 1e-12);
+                assert!((velocity_km_per_day[axis] - (12.0 * x * x - 1.0) * 0.5).abs() < 1e-12);
+            }
+        }
+    }
+
+    #[test]
+    fn apparent_matches_astropy() {
+        let ephemerides: Vec<Ephemeris> = (0..4).map(case_ephemeris).collect();
+        let mut largest: Vec<(&str, f64, f64)> = Vec::new();
+        let mut rows = 0;
+        for line in include_str!("../tests/data/apparent.csv").lines().skip(1) {
+            let cells: Vec<&str> = line.split(',').collect();
+            let case: usize = cells[0].parse().unwrap();
+            let unix_ms: i64 = cells[1].parse().unwrap();
+            let [lat_deg, lon_east_deg]: [f64; 2] =
+                std::array::from_fn(|index| cells[index + 2].parse().unwrap());
+            let [ra_deg, dec_deg, distance_au]: [f64; 3] =
+                std::array::from_fn(|index| cells[index + 5].parse().unwrap());
+            let observer = Observer {
+                latitude_rad: lat_deg.to_radians(),
+                longitude_east_rad: lon_east_deg.to_radians(),
+            };
+            let apparent = ephemerides[case]
+                .apparent(body_named(cells[4]), utc(unix_ms), observer)
+                .unwrap();
+            let computed = rotate(
+                true_of_date_from_icrs(tt_from_utc(utc(unix_ms))),
+                apparent.direction,
+            );
+            let separation_arcsec = angle_between_rad(
+                computed,
+                unit_vector(ra_deg.to_radians(), dec_deg.to_radians()),
+            ) / ARCSEC_RAD;
+            let distance_error = (apparent.distance_au - distance_au).abs() / distance_au;
+            match largest.iter_mut().find(|entry| entry.0 == cells[4]) {
+                Some(entry) => {
+                    entry.1 = entry.1.max(separation_arcsec);
+                    entry.2 = entry.2.max(distance_error);
+                }
+                None => largest.push((cells[4], separation_arcsec, distance_error)),
+            }
+            rows += 1;
+        }
+        println!("{largest:?}");
+        assert_eq!(rows, 72);
+        for (body, separation_arcsec, distance_error) in largest {
+            assert!(separation_arcsec < 1.0, "{body}: {separation_arcsec}″");
+            assert!(distance_error < 1e-6, "{body}: {distance_error}");
+        }
+    }
+
+    #[test]
+    fn new_rejects_missing_and_malformed_series() {
+        let (ratio, series) = case_series(0);
+        let without_moon: Vec<ChebyshevSeries> = series
+            .iter()
+            .filter(|entry| entry.naif_id != 301)
+            .cloned()
+            .collect();
+        assert_eq!(
+            Ephemeris::new(ratio, without_moon).err(),
+            Some(EphemerisError::MissingSeries { naif_id: 301 })
+        );
+        let mut truncated = series.clone();
+        let width = 3 * (truncated[4].degree + 1);
+        truncated[4].coefficients = vec![0.0; width * 2 - 1];
+        assert_eq!(
+            Ephemeris::new(ratio, truncated).err(),
+            Some(EphemerisError::BadSeries {
+                naif_id: series[4].naif_id
+            })
+        );
+        assert_eq!(
+            Ephemeris::new(0.0, series).err(),
+            Some(EphemerisError::BadSeries { naif_id: 3 })
+        );
+    }
+
+    #[test]
+    fn apparent_outside_a_series_is_out_of_range() {
+        let unix_ms = 170_812_800_000 + 10 * 86_400_000;
+        assert!(matches!(
+            case_ephemeris(0).apparent(Body::Sun, utc(unix_ms), GREENWICH),
+            Err(EphemerisError::OutOfRange { .. })
+        ));
     }
 }
