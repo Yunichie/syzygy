@@ -108,15 +108,19 @@ class EphemerisSectionTest(unittest.TestCase):
 
     def test_ephemeris_rejects_bad_input(self) -> None:
         good = np.zeros((1, 3, 1), dtype=np.float32)
-        for ratio, coefficients in [
-            (81.3, np.full((1, 3, 1), np.nan, dtype=np.float32)),
-            (81.3, np.zeros((1, 3, 1))),
-            (81.3, np.zeros((1, 2, 1), dtype=np.float32)),
-            (float("inf"), good),
+        for ratio, interval_days, coefficients in [
+            (81.3, 1.0, np.full((1, 3, 1), np.nan, dtype=np.float32)),
+            (81.3, 1.0, np.zeros((1, 3, 1))),
+            (81.3, 1.0, np.zeros((1, 2, 1), dtype=np.float32)),
+            (81.3, 1.0, np.zeros((0, 3, 1), dtype=np.float32)),
+            (81.3, 1.0, np.zeros((1, 3, 0), dtype=np.float32)),
+            (81.3, 0.0, good),
+            (81.3, -1.0, good),
+            (float("inf"), 1.0, good),
         ]:
             with self.assertRaises(ValueError):
                 pack.encode_ephemeris(
-                    ratio, [pack.SeriesRecord(10, 2_415_018.5, 1.0, coefficients)]
+                    ratio, [pack.SeriesRecord(10, 2_415_018.5, interval_days, coefficients)]
                 )
 
 

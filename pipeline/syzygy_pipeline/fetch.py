@@ -9,10 +9,11 @@ from pathlib import Path
 POLL_INTERVAL_S = 2
 POLL_LIMIT_S = 600
 TAP_ROW_LIMIT = 50_000
+TIMEOUT_S = 60
 
 
 def _get(url: str) -> bytes:
-    with urllib.request.urlopen(url) as response:  # noqa: S310
+    with urllib.request.urlopen(url, timeout=TIMEOUT_S) as response:  # noqa: S310
         return response.read()
 
 
@@ -20,7 +21,7 @@ def _run_query(tap: str, adql: str) -> bytes:
     form = urllib.parse.urlencode(
         {"REQUEST": "doQuery", "LANG": "ADQL", "FORMAT": "csv", "PHASE": "RUN", "QUERY": adql}
     ).encode()
-    with urllib.request.urlopen(f"{tap}/async", data=form) as response:  # noqa: S310
+    with urllib.request.urlopen(f"{tap}/async", data=form, timeout=TIMEOUT_S) as response:  # noqa: S310
         job = response.url
     deadline = time.monotonic() + POLL_LIMIT_S
     while (phase := _get(f"{job}/phase").decode().strip()) != "COMPLETED":

@@ -96,9 +96,11 @@ def encode_ephemeris(earth_moon_mass_ratio: float, series: Sequence[SeriesRecord
             coefficients.dtype != np.float32
             or coefficients.ndim != 3
             or coefficients.shape[1] != 3
+            or 0 in coefficients.shape
             or not np.isfinite(coefficients).all()
             or not math.isfinite(record.start_jd)
             or not math.isfinite(record.interval_days)
+            or record.interval_days <= 0
         ):
             raise ValueError(f"series {record.naif_id} is not finite float32 of shape (n, 3, d)")
         parts.append(
