@@ -7,7 +7,7 @@ from jplephem.spk import SPK
 
 from syzygy_pipeline.pack import SeriesRecord
 
-START_JD, END_JD = 2_415_018.5, 2_488_071.5
+START_JD, END_JD = 2_415_018.5, 2_488_436.5
 GRID_STEP_DAYS = 0.173
 DEGREES = (7, 9, 11, 13, 15, 17, 19, 23, 27)
 INTERVALS_DAYS = tuple(2.0**power for power in range(12))

@@ -499,7 +499,7 @@ mod tests {
         }
         let emb = &pack.series()[3];
         assert_near(emb.start_jd, 2_415_018.5, 1e-9);
-        assert_near(emb.interval_days, 73_053.0, 1e-9);
+        assert_near(emb.interval_days, 73_418.0, 1e-9);
         let coefficients: Vec<f64> = emb.coefficients().collect();
         assert_eq!(coefficients.len(), 3);
         for (actual, expected) in coefficients.into_iter().zip([149_597_870.7, 0.0, 0.0]) {
