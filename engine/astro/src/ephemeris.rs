@@ -174,10 +174,15 @@ impl Ephemeris {
     ) -> Result<Apparent, EphemerisError> {
         let tt = tt_from_utc(utc);
         let tdb_jd = tt.jd_whole + tt.jd_fraction;
-        let (barycentre_km, barycentre_velocity) = self.state(EARTH_MOON_BARYCENTRE, tdb_jd)?;
-        let (moon_km, moon_velocity) = self.state(MOON, tdb_jd)?;
+        let (barycentre_km, barycentre_velocity_km_per_day) =
+            self.state(EARTH_MOON_BARYCENTRE, tdb_jd)?;
+        let (moon_km, moon_velocity_km_per_day) = self.state(MOON, tdb_jd)?;
         let earth_share = 1.0 / (1.0 + self.earth_moon_mass_ratio);
-        let earth_velocity_km_per_day = combine(barycentre_velocity, moon_velocity, -earth_share);
+        let earth_velocity_km_per_day = combine(
+            barycentre_velocity_km_per_day,
+            moon_velocity_km_per_day,
+            -earth_share,
+        );
         let origin_km = add(
             combine(barycentre_km, moon_km, -earth_share),
             observer_icrs_km(utc, observer),
