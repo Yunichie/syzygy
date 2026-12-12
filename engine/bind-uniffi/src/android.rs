@@ -55,6 +55,7 @@ impl Drop for NativeWindow {
 #[derive(uniffi::Object)]
 pub struct SkyView {
     sky: Mutex<Sky>,
+    open_utc: astro::Utc,
     pixels_per_dp: f64,
     renderer: Mutex<SurfaceRenderer>,
     _window: NativeWindow,
@@ -101,6 +102,7 @@ impl SkyView {
                 utc,
                 engine::DEFAULT_OBSERVER,
             )),
+            open_utc: utc,
             pixels_per_dp: f64::from(pixels_per_dp),
             renderer: Mutex::new(renderer),
             _window: window,
@@ -125,7 +127,7 @@ impl SkyView {
     pub fn frame(&self, now_ns: u64) -> Result<FrameOutcome, SkyError> {
         let (camera, animating) = {
             let mut sky = self.sky()?;
-            let camera = sky.frame(now_ns);
+            let camera = sky.frame(now_ns, self.open_utc);
             (camera, sky.is_animating())
         };
         if let Some(camera) = camera {
