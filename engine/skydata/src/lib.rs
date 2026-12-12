@@ -11,9 +11,14 @@ const TOC_ENTRY_LEN: usize = 24;
 const STAR_LEN: usize = 24;
 const COLOURS_HEADER_LEN: usize = 16;
 const COLOUR_ROW_LEN: usize = 12;
+const EPHEMERIS_HEADER_LEN: usize = 16;
+const SERIES_HEADER_LEN: usize = 32;
+const MAX_SERIES: usize = 64;
+const MAX_DEGREE: usize = 63;
 const MANIFEST: u32 = 1;
 const STARS: u32 = 2;
 const STAR_COLOURS: u32 = 3;
+const EPHEMERIS: u32 = 4;
 const UNKNOWN_B_V: i16 = i16::MIN;
 const SUN_B_V_MAG: f64 = 0.65;
 const RAD_PER_UNIT: f64 = TAU / 4_294_967_296.0;
@@ -47,11 +52,33 @@ pub struct Star {
 }
 
 #[derive(Clone, Debug)]
+pub struct Series<'a> {
+    pub naif_id: u32,
+    pub start_jd: f64,
+    pub interval_days: f64,
+    pub degree: usize,
+    pub segment_count: usize,
+    coefficients: &'a [u8],
+}
+
+impl Series<'_> {
+    pub fn coefficients(&self) -> impl ExactSizeIterator<Item = f64> + '_ {
+        self.coefficients
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|value| f64::from(f32::from_le_bytes(*value)))
+    }
+}
+
+#[derive(Clone, Debug)]
 pub struct Pack<'a> {
     stars: &'a [[u8; STAR_LEN]],
     colour_start_mag: f64,
     colour_step_mag: f64,
     colours: Vec<[f64; 3]>,
+    earth_moon_mass_ratio: f64,
+    series: Vec<Series<'a>>,
 }
 
 impl<'a> Pack<'a> {
@@ -74,6 +101,7 @@ impl<'a> Pack<'a> {
         let mut previous_end = toc_end;
         let mut stars = None;
         let mut colours = None;
+        let mut ephemeris = None;
         for entry in toc.as_chunks::<TOC_ENTRY_LEN>().0 {
             let kind = u32::from_le_bytes(field(entry, 0)?);
             let offset = usize::try_from(u64::from_le_bytes(field(entry, 8)?))
@@ -98,6 +126,7 @@ impl<'a> Pack<'a> {
                 MANIFEST => None,
                 STARS => Some(&mut stars),
                 STAR_COLOURS => Some(&mut colours),
+                EPHEMERIS => Some(&mut ephemeris),
                 _ => continue,
             };
             if crc32(section) != u32::from_le_bytes(field(entry, 4)?) {
@@ -112,6 +141,7 @@ impl<'a> Pack<'a> {
 
         let stars = stars.ok_or(PackError::MissingSection { kind: STARS })?;
         let colours = colours.ok_or(PackError::MissingSection { kind: STAR_COLOURS })?;
+        let ephemeris = ephemeris.ok_or(PackError::MissingSection { kind: EPHEMERIS })?;
         let (stars, remainder) = stars.as_chunks::<STAR_LEN>();
         if !remainder.is_empty() {
             return Err(bad_section(
@@ -126,16 +156,27 @@ impl<'a> Pack<'a> {
             return Err(bad_section(STARS, "a declination is past a pole"));
         }
         let (colour_start_mag, colour_step_mag, colours) = read_colours(colours)?;
+        let (earth_moon_mass_ratio, series) = read_ephemeris(ephemeris)?;
         Ok(Self {
             stars,
             colour_start_mag,
             colour_step_mag,
             colours,
+            earth_moon_mass_ratio,
+            series,
         })
     }
 
     pub fn stars(&self) -> impl ExactSizeIterator<Item = Star> + use<'a> {
         self.stars.iter().map(read_star)
+    }
+
+    pub fn earth_moon_mass_ratio(&self) -> f64 {
+        self.earth_moon_mass_ratio
+    }
+
+    pub fn series(&self) -> &[Series<'a>] {
+        &self.series
     }
 
     pub fn star_colour(&self, b_v_mag: Option<f64>) -> [f64; 3] {
@@ -226,6 +267,67 @@ fn read_colours(section: &[u8]) -> Result<(f64, f64, Vec<[f64; 3]>), PackError> 
     Ok((start_mag, step_mag, values.as_chunks::<3>().0.to_vec()))
 }
 
+fn read_ephemeris(section: &[u8]) -> Result<(f64, Vec<Series<'_>>), PackError> {
+    let bad = |reason| bad_section(EPHEMERIS, reason);
+    let (header, mut rest) = section
+        .split_at_checked(EPHEMERIS_HEADER_LEN)
+        .ok_or_else(|| bad("shorter than its header"))?;
+    let ratio = f64::from_le_bytes(field(header, 0)?);
+    let count = usize::try_from(u32::from_le_bytes(field(header, 8)?))
+        .map_err(|_| bad("series count does not fit in memory"))?;
+    if !ratio.is_finite() || ratio <= 0.0 {
+        return Err(bad("mass ratio is not usable"));
+    }
+    if count > MAX_SERIES {
+        return Err(bad("too many series"));
+    }
+    let mut series = Vec::with_capacity(count);
+    for _ in 0..count {
+        let (header, body) = rest
+            .split_at_checked(SERIES_HEADER_LEN)
+            .ok_or_else(|| bad("series is truncated"))?;
+        let naif_id = u32::from_le_bytes(field(header, 0)?);
+        let degree = usize::try_from(u32::from_le_bytes(field(header, 4)?))
+            .map_err(|_| bad("degree does not fit in memory"))?;
+        let segment_count = usize::try_from(u32::from_le_bytes(field(header, 8)?))
+            .map_err(|_| bad("segment count does not fit in memory"))?;
+        let start_jd = f64::from_le_bytes(field(header, 16)?);
+        let interval_days = f64::from_le_bytes(field(header, 24)?);
+        if degree > MAX_DEGREE || segment_count == 0 {
+            return Err(bad("degree or segment count is not usable"));
+        }
+        if !start_jd.is_finite() || !interval_days.is_finite() || interval_days <= 0.0 {
+            return Err(bad("start or interval is not usable"));
+        }
+        if series.iter().any(|other: &Series| other.naif_id == naif_id) {
+            return Err(bad("duplicate body id"));
+        }
+        let byte_len = segment_count
+            .checked_mul(3 * (degree + 1) * 4)
+            .ok_or_else(|| bad("series is too long"))?;
+        let (coefficients, tail) = body
+            .split_at_checked(byte_len)
+            .ok_or_else(|| bad("series is truncated"))?;
+        let series_item = Series {
+            naif_id,
+            start_jd,
+            interval_days,
+            degree,
+            segment_count,
+            coefficients,
+        };
+        if !series_item.coefficients().all(f64::is_finite) {
+            return Err(bad("a coefficient is not finite"));
+        }
+        series.push(series_item);
+        rest = tail;
+    }
+    if !rest.is_empty() {
+        return Err(bad("trailing bytes after the last series"));
+    }
+    Ok((ratio, series))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -239,6 +341,9 @@ mod tests {
     const STAR_RECORDS: usize = 0xB8;
     const COLOURS: usize = 0x118;
     const UNKNOWN_SECTION: usize = 0x150;
+    const EPHEMERIS_SECTION: usize = 352;
+    const EPHEMERIS_ENTRY_KIND: usize = 32 + 4 * 24;
+    const SERIES_LEN: usize = 44;
 
     fn assert_near(actual: f64, expected: f64, tolerance: f64) {
         assert!(
@@ -381,6 +486,92 @@ mod tests {
         for (pack, expected) in cases {
             assert_eq!(Pack::open(&pack).err(), expected);
         }
+    }
+
+    #[test]
+    fn reads_golden_ephemeris() {
+        let pack = Pack::open(GOLDEN).unwrap();
+        assert_near(pack.earth_moon_mass_ratio(), 81.3, 1e-12);
+        let ids: Vec<u32> = pack.series().iter().map(|series| series.naif_id).collect();
+        assert_eq!(ids, [10, 1, 2, 3, 4, 5, 6, 7, 8, 301]);
+        for series in pack.series() {
+            assert_eq!((series.degree, series.segment_count), (0, 1));
+        }
+        let emb = &pack.series()[3];
+        assert_near(emb.start_jd, 2_415_018.5, 1e-9);
+        assert_near(emb.interval_days, 73_053.0, 1e-9);
+        let coefficients: Vec<f64> = emb.coefficients().collect();
+        assert_eq!(coefficients.len(), 3);
+        for (actual, expected) in coefficients.into_iter().zip([149_597_870.7, 0.0, 0.0]) {
+            assert_near(actual, expected, 8.0);
+        }
+    }
+
+    #[test]
+    fn rejects_invalid_ephemeris() {
+        let series = EPHEMERIS_SECTION + 16;
+        let last_series = series + 9 * SERIES_LEN;
+        let cases = [
+            (
+                patched(series + 4, &64_u32.to_le_bytes()),
+                "degree or segment count is not usable",
+            ),
+            (
+                patched(series + 8, &0_u32.to_le_bytes()),
+                "degree or segment count is not usable",
+            ),
+            (
+                patched(series + 32, &f32::NAN.to_le_bytes()),
+                "a coefficient is not finite",
+            ),
+            (
+                patched(EPHEMERIS_SECTION + 8, &65_u32.to_le_bytes()),
+                "too many series",
+            ),
+            (
+                patched(series + SERIES_LEN, &10_u32.to_le_bytes()),
+                "duplicate body id",
+            ),
+            (
+                patched(EPHEMERIS_SECTION + 8, &9_u32.to_le_bytes()),
+                "trailing bytes after the last series",
+            ),
+            (
+                patched(series + 24, &0.0_f64.to_le_bytes()),
+                "start or interval is not usable",
+            ),
+            (
+                patched(EPHEMERIS_SECTION + 8, &11_u32.to_le_bytes()),
+                "series is truncated",
+            ),
+            (
+                patched(last_series + 4, &1_u32.to_le_bytes()),
+                "series is truncated",
+            ),
+            (
+                patched(EPHEMERIS_ENTRY_KIND + 16, &8_u64.to_le_bytes()),
+                "shorter than its header",
+            ),
+            (
+                patched(EPHEMERIS_ENTRY_KIND + 16, &26_u64.to_le_bytes()),
+                "series is truncated",
+            ),
+        ];
+        for (pack, reason) in cases {
+            assert_eq!(
+                Pack::open(&resealed(pack, 4)).err(),
+                Some(bad_section(EPHEMERIS, reason))
+            );
+        }
+    }
+
+    #[test]
+    fn rejects_pack_without_ephemeris() {
+        let pack = patched(EPHEMERIS_ENTRY_KIND, &98_u32.to_le_bytes());
+        assert_eq!(
+            Pack::open(&pack).err(),
+            Some(PackError::MissingSection { kind: 4 })
+        );
     }
 
     #[test]
