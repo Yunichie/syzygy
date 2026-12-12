@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 mod frames;
+mod nutation;
 mod time;
 
 pub use frames::{Observer, horizontal_from_icrs};
@@ -8,7 +9,8 @@ pub use time::Utc;
 
 #[cfg(test)]
 mod tests {
-    use super::frames::{earth_rotation_angle_rad, gmst_rad};
+    use super::frames::{earth_rotation_angle_rad, gast_rad, gmst_rad, true_of_date_from_icrs};
+    use super::nutation::nutation_rad;
     use super::time::{Tt, Ut1, tt_from_utc, ut1_from_utc};
     use super::*;
 
@@ -164,19 +166,79 @@ mod tests {
     #[test]
     fn unix_epoch_and_far_dates_give_proper_rotations() {
         for unix_ms in [0, -2_208_988_800_000, 4_133_894_400_000] {
-            let m = horizontal_from_icrs(utc(unix_ms), GREENWICH);
-            assert!(m.iter().flatten().all(|entry| entry.is_finite()));
-            for i in 0..3 {
-                for j in 0..3 {
-                    let product: f64 = (0..3).map(|k| m[i][k] * m[j][k]).sum();
-                    let identity = if i == j { 1.0 } else { 0.0 };
-                    assert!((product - identity).abs() < 1e-12);
-                }
+            assert_rotation(horizontal_from_icrs(utc(unix_ms), GREENWICH));
+        }
+    }
+
+    fn assert_rotation(m: [[f64; 3]; 3]) {
+        assert!(m.iter().flatten().all(|entry| entry.is_finite()));
+        for i in 0..3 {
+            for j in 0..3 {
+                let product: f64 = (0..3).map(|k| m[i][k] * m[j][k]).sum();
+                let identity = if i == j { 1.0 } else { 0.0 };
+                assert!((product - identity).abs() < 1e-12);
             }
-            let determinant = m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1])
-                - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0])
-                + m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0]);
-            assert!((determinant - 1.0).abs() < 1e-12);
+        }
+        let determinant = m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1])
+            - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0])
+            + m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0]);
+        assert!((determinant - 1.0).abs() < 1e-12);
+    }
+
+    fn csv_rows<const N: usize>(text: &str) -> Vec<[f64; N]> {
+        text.lines()
+            .skip(1)
+            .map(|line| {
+                let cells: Vec<f64> = line.split(',').map(|cell| cell.parse().unwrap()).collect();
+                std::array::from_fn(|index| cells[index])
+            })
+            .collect()
+    }
+
+    fn tt(jd: f64) -> Tt {
+        Tt {
+            jd_whole: jd,
+            jd_fraction: 0.0,
+        }
+    }
+
+    #[test]
+    fn nutation_matches_erfa() {
+        let rows = csv_rows::<3>(include_str!("../tests/data/nutation.csv"));
+        assert_eq!(rows.len(), 21);
+        for [tt_jd, dpsi_rad, deps_rad] in rows {
+            let (computed_dpsi_rad, computed_deps_rad) = nutation_rad(tt(tt_jd));
+            assert!(
+                (computed_dpsi_rad - dpsi_rad).abs() < 0.005 * ARCSEC_RAD,
+                "{tt_jd}"
+            );
+            assert!(
+                (computed_deps_rad - deps_rad).abs() < 0.005 * ARCSEC_RAD,
+                "{tt_jd}"
+            );
+        }
+    }
+
+    #[test]
+    fn gast_matches_erfa() {
+        let rows = csv_rows::<3>(include_str!("../tests/data/gast.csv"));
+        assert_eq!(rows.len(), 21);
+        for [ut1_jd, tt_jd, expected_rad] in rows {
+            let ut1 = Ut1 {
+                jd_whole: ut1_jd,
+                jd_fraction: 0.0,
+            };
+            let difference_rad = (gast_rad(ut1, tt(tt_jd)) - expected_rad + std::f64::consts::PI)
+                .rem_euclid(std::f64::consts::TAU)
+                - std::f64::consts::PI;
+            assert!(difference_rad.abs() < 0.005 * ARCSEC_RAD, "{tt_jd}");
+        }
+    }
+
+    #[test]
+    fn true_of_date_is_a_rotation() {
+        for [tt_jd, ..] in csv_rows::<3>(include_str!("../tests/data/nutation.csv")) {
+            assert_rotation(true_of_date_from_icrs(tt(tt_jd)));
         }
     }
 }

@@ -1,10 +1,11 @@
 use std::f64::consts::{PI, TAU};
 
+use crate::nutation::nutation_rad;
 use crate::time::{Tt, Ut1, Utc, tt_from_utc, ut1_from_utc};
 
 const J2000_JD: f64 = 2_451_545.0;
 const DAYS_PER_JULIAN_CENTURY: f64 = 36_525.0;
-const ARCSEC_RAD: f64 = PI / 648_000.0;
+pub(crate) const ARCSEC_RAD: f64 = PI / 648_000.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Observer {
@@ -13,12 +14,44 @@ pub struct Observer {
 }
 
 pub fn horizontal_from_icrs(utc: Utc, observer: Observer) -> [[f64; 3]; 3] {
-    let tt = tt_from_utc(utc);
-    let earth = rotation_z(gmst_rad(ut1_from_utc(utc), tt) + observer.longitude_east_rad);
     multiply(
-        multiply(horizon(observer.latitude_rad), earth),
+        horizon(observer.latitude_rad),
+        terrestrial_from_icrs(utc, observer.longitude_east_rad),
+    )
+}
+
+pub(crate) fn terrestrial_from_icrs(utc: Utc, longitude_east_rad: f64) -> [[f64; 3]; 3] {
+    let tt = tt_from_utc(utc);
+    multiply(
+        rotation_z(gast_rad(ut1_from_utc(utc), tt) + longitude_east_rad),
+        true_of_date_from_icrs(tt),
+    )
+}
+
+pub(crate) fn true_of_date_from_icrs(tt: Tt) -> [[f64; 3]; 3] {
+    let obliquity_rad = mean_obliquity_rad(tt);
+    let (dpsi_rad, deps_rad) = nutation_rad(tt);
+    multiply(
+        multiply(
+            multiply(rotation_x(-obliquity_rad - deps_rad), rotation_z(-dpsi_rad)),
+            rotation_x(obliquity_rad),
+        ),
         precession(tt),
     )
+}
+
+pub(crate) fn gast_rad(ut1: Ut1, tt: Tt) -> f64 {
+    let (dpsi_rad, _) = nutation_rad(tt);
+    (gmst_rad(ut1, tt) + dpsi_rad * mean_obliquity_rad(tt).cos()).rem_euclid(TAU)
+}
+
+pub(crate) fn mean_obliquity_rad(tt: Tt) -> f64 {
+    let t = julian_centuries_since_j2000(tt);
+    let arcsec = 84_381.406
+        + t * (-46.836_769
+            + t * (-0.000_183_1
+                + t * (0.002_003_40 + t * (-0.000_000_576 + t * -0.000_000_043_4))));
+    arcsec * ARCSEC_RAD
 }
 
 pub(crate) fn earth_rotation_angle_rad(ut1: Ut1) -> f64 {
@@ -37,7 +70,7 @@ pub(crate) fn gmst_rad(ut1: Ut1, tt: Tt) -> f64 {
     (earth_rotation_angle_rad(ut1) + polynomial_arcsec * ARCSEC_RAD).rem_euclid(TAU)
 }
 
-fn julian_centuries_since_j2000(tt: Tt) -> f64 {
+pub(crate) fn julian_centuries_since_j2000(tt: Tt) -> f64 {
     ((tt.jd_whole - J2000_JD) + tt.jd_fraction) / DAYS_PER_JULIAN_CENTURY
 }
 
@@ -70,6 +103,11 @@ fn horizon(latitude_rad: f64) -> [[f64; 3]; 3] {
 fn rotation_z(angle_rad: f64) -> [[f64; 3]; 3] {
     let (s, c) = angle_rad.sin_cos();
     [[c, s, 0.0], [-s, c, 0.0], [0.0, 0.0, 1.0]]
+}
+
+fn rotation_x(angle_rad: f64) -> [[f64; 3]; 3] {
+    let (s, c) = angle_rad.sin_cos();
+    [[1.0, 0.0, 0.0], [0.0, c, s], [0.0, -s, c]]
 }
 
 fn rotation_y(angle_rad: f64) -> [[f64; 3]; 3] {
