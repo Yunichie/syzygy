@@ -126,13 +126,18 @@ impl SkyView {
 
     pub fn frame(&self, now_ns: u64, utc_unix_ms: i64) -> Result<FrameOutcome, SkyError> {
         let utc = crate::sky_time(utc_unix_ms)?;
-        let (camera, animating, next_frame_ns) = {
+        let (camera, bodies, animating, next_frame_ns) = {
             let mut sky = self.sky()?;
             let camera = sky.frame(now_ns, utc);
-            (camera, sky.is_animating(), sky.next_frame_ns())
+            (
+                camera,
+                sky.body_points(),
+                sky.is_animating(),
+                sky.next_frame_ns(),
+            )
         };
         if let Some(camera) = camera {
-            self.renderer()?.render(&camera)?;
+            self.renderer()?.render(&camera, &bodies)?;
         }
         Ok(FrameOutcome {
             drew: camera.is_some(),

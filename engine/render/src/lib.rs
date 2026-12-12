@@ -3,6 +3,8 @@ mod points;
 use points::PointsPipeline;
 use raw_window_handle::{RawDisplayHandle, RawWindowHandle};
 
+pub const MAX_BODIES: usize = 16;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Backend {
     Auto,
@@ -129,10 +131,11 @@ impl SurfaceRenderer {
         }
     }
 
-    pub fn render(&mut self, camera: &Camera) -> Result<(), RenderError> {
+    pub fn render(&mut self, camera: &Camera, bodies: &[PointInstance]) -> Result<(), RenderError> {
         if !self.configured {
             return Ok(());
         }
+        self.points.write_bodies(&self.gpu.queue, bodies)?;
         for _ in 0..2 {
             let frame = match self.surface.get_current_texture() {
                 wgpu::CurrentSurfaceTexture::Success(frame) => frame,
@@ -180,15 +183,7 @@ impl SurfaceRenderer {
         let view = frame
             .texture
             .create_view(&wgpu::TextureViewDescriptor::default());
-        draw_frame(
-            &self.gpu,
-            &self.points,
-            &view,
-            self.config.width,
-            self.config.height,
-            self.pixels_per_dp,
-            camera,
-        );
+        draw_frame(&self.gpu, &self.points, &view, self.pixels_per_dp, camera);
         self.gpu.queue.present(frame);
     }
 }
@@ -266,12 +261,11 @@ fn draw_frame(
     gpu: &Gpu,
     points: &PointsPipeline,
     target: &wgpu::TextureView,
-    width_px: u32,
-    height_px: u32,
     pixels_per_dp: f32,
     camera: &Camera,
 ) {
-    points.write_uniforms(&gpu.queue, width_px, height_px, pixels_per_dp, camera);
+    let size = target.texture().size();
+    points.write_uniforms(&gpu.queue, size.width, size.height, pixels_per_dp, camera);
     let mut encoder = gpu
         .device
         .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
@@ -320,26 +314,27 @@ mod tests {
         pixels_per_dp: f32,
         points: &[PointInstance],
         camera: &Camera,
+        bodies: &[PointInstance],
     ) -> Result<Vec<u8>, RenderError> {
         render_offscreen_as(
             backend,
             wgpu::TextureFormat::Rgba8UnormSrgb,
-            width_px,
-            height_px,
+            [width_px, height_px],
             pixels_per_dp,
             points,
             camera,
+            bodies,
         )
     }
 
     fn render_offscreen_as(
         backend: Backend,
         format: wgpu::TextureFormat,
-        width_px: u32,
-        height_px: u32,
+        [width_px, height_px]: [u32; 2],
         pixels_per_dp: f32,
         points: &[PointInstance],
         camera: &Camera,
+        bodies: &[PointInstance],
     ) -> Result<Vec<u8>, RenderError> {
         check_pixels_per_dp(pixels_per_dp)?;
         let (gpu, _) = open_gpu(backend, &|_| Ok(None))?;
@@ -358,17 +353,10 @@ mod tests {
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
             view_formats: &[],
         });
-        let pipeline = PointsPipeline::new(&gpu.device, format, points)?;
+        let mut pipeline = PointsPipeline::new(&gpu.device, format, points)?;
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
-        draw_frame(
-            &gpu,
-            &pipeline,
-            &view,
-            width_px,
-            height_px,
-            pixels_per_dp,
-            camera,
-        );
+        pipeline.write_bodies(&gpu.queue, bodies)?;
+        draw_frame(&gpu, &pipeline, &view, pixels_per_dp, camera);
 
         let bytes_per_row = width_px * 4;
         let readback = gpu.device.create_buffer(&wgpu::BufferDescriptor {
@@ -424,7 +412,8 @@ mod tests {
                 wgpu::TextureFormat::Rgba8Unorm,
             ] {
                 let image =
-                    render_offscreen_as(backend, format, 64, 64, 1.0, &[grey], &IDENTITY).unwrap();
+                    render_offscreen_as(backend, format, [64, 64], 1.0, &[grey], &IDENTITY, &[])
+                        .unwrap();
                 let red = pixel(&image, 64, 32, 32)[0];
                 assert!((187..=189).contains(&red), "{backend:?} {format:?}: {red}");
             }
@@ -468,6 +457,7 @@ mod tests {
                 1.0,
                 &[point([0.0, 0.0, -1.0], 8.0)],
                 &IDENTITY,
+                &[],
             )
             .unwrap();
             assert!(pixel(&image, 64, 32, 32)[0] > 200, "{backend:?}");
@@ -478,7 +468,7 @@ mod tests {
     #[test]
     fn no_points_draws_a_black_frame() {
         for backend in BOTH_BACKENDS {
-            let image = render_offscreen(backend, 64, 64, 1.0, &[], &IDENTITY).unwrap();
+            let image = render_offscreen(backend, 64, 64, 1.0, &[], &IDENTITY, &[]).unwrap();
             assert!(
                 image
                     .as_chunks::<4>()
@@ -500,6 +490,7 @@ mod tests {
                 1.0,
                 &[point([0.0, 0.0, 1.0], 8.0)],
                 &IDENTITY,
+                &[],
             )
             .unwrap();
             assert!(
@@ -527,6 +518,7 @@ mod tests {
                 1.0,
                 &[point([0.0, 0.866_025_4, 0.5], 8.0)],
                 &camera,
+                &[],
             )
             .unwrap();
             assert!(pixel(&image, 64, 32, 40)[0] > 200, "{backend:?}");
@@ -538,9 +530,16 @@ mod tests {
     fn point_lands_at_stereographic_pixel_with_aspect_correction() {
         let direction = [0.447_214, 0.0, -0.894_427];
         for backend in BOTH_BACKENDS {
-            let image =
-                render_offscreen(backend, 128, 64, 1.0, &[point(direction, 8.0)], &IDENTITY)
-                    .unwrap();
+            let image = render_offscreen(
+                backend,
+                128,
+                64,
+                1.0,
+                &[point(direction, 8.0)],
+                &IDENTITY,
+                &[],
+            )
+            .unwrap();
             assert!(pixel(&image, 128, 71, 32)[0] > 200, "{backend:?}");
             assert!(pixel(&image, 128, 64, 32)[0] < 10, "{backend:?}");
         }
@@ -550,7 +549,7 @@ mod tests {
     fn rejects_non_positive_pixels_per_dp() {
         for pixels_per_dp in [0.0, -1.0, f32::NAN, f32::INFINITY] {
             assert!(matches!(
-                render_offscreen(Backend::Auto, 64, 64, pixels_per_dp, &[], &IDENTITY),
+                render_offscreen(Backend::Auto, 64, 64, pixels_per_dp, &[], &IDENTITY, &[]),
                 Err(RenderError::InvalidArgument { .. })
             ));
         }
@@ -566,7 +565,8 @@ mod tests {
         let direction = [angle.sin(), 0.0, -angle.cos()];
         for backend in BOTH_BACKENDS {
             let image =
-                render_offscreen(backend, 64, 64, 1.0, &[point(direction, 8.0)], &camera).unwrap();
+                render_offscreen(backend, 64, 64, 1.0, &[point(direction, 8.0)], &camera, &[])
+                    .unwrap();
             assert!(pixel(&image, 64, 45, 32)[0] > 200, "{backend:?}");
             assert!(pixel(&image, 64, 32, 32)[0] < 10, "{backend:?}");
         }
@@ -586,6 +586,7 @@ mod tests {
                 1.0,
                 &[point([1.0, 0.0, 0.0], 8.0)],
                 &camera,
+                &[],
             )
             .unwrap();
             assert!(pixel(&image, 64, 32, 32)[0] > 200, "{backend:?}");
@@ -596,6 +597,7 @@ mod tests {
                 1.0,
                 &[point([-1.0, 0.0, 0.0], 8.0)],
                 &camera,
+                &[],
             )
             .unwrap();
             assert!(
@@ -607,5 +609,32 @@ mod tests {
                 "{backend:?}"
             );
         }
+    }
+
+    #[test]
+    fn body_ahead_lights_centre_pixel() {
+        for backend in BOTH_BACKENDS {
+            let image = render_offscreen(
+                backend,
+                64,
+                64,
+                1.0,
+                &[],
+                &IDENTITY,
+                &[point([0.0, 0.0, -1.0], 8.0)],
+            )
+            .unwrap();
+            assert!(pixel(&image, 64, 32, 32)[0] > 200, "{backend:?}");
+            assert_eq!(pixel(&image, 64, 0, 0), [0, 0, 0, 255], "{backend:?}");
+        }
+    }
+
+    #[test]
+    fn too_many_bodies_are_rejected() {
+        let bodies = [point([0.0, 0.0, -1.0], 8.0); MAX_BODIES + 1];
+        assert!(matches!(
+            points::body_bytes(&bodies),
+            Err(RenderError::InvalidArgument { .. })
+        ));
     }
 }

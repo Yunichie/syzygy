@@ -1,8 +1,37 @@
 use wgpu::util::DeviceExt;
 
-use crate::{Camera, PointInstance, RenderError};
+use crate::{Camera, MAX_BODIES, PointInstance, RenderError};
 
 const UNIFORM_BYTES: usize = 80;
+const INSTANCE_BYTES: usize = 28;
+
+fn instance_values(point: &PointInstance) -> [f32; 7] {
+    [
+        point.direction[0],
+        point.direction[1],
+        point.direction[2],
+        point.size_dp,
+        point.color_linear[0],
+        point.color_linear[1],
+        point.color_linear[2],
+    ]
+}
+
+pub(crate) fn body_bytes(
+    bodies: &[PointInstance],
+) -> Result<[u8; MAX_BODIES * INSTANCE_BYTES], RenderError> {
+    if bodies.len() > MAX_BODIES {
+        return Err(RenderError::InvalidArgument {
+            reason: format!("too many bodies: {}, at most {MAX_BODIES}", bodies.len()),
+        });
+    }
+    let mut bytes = [0; MAX_BODIES * INSTANCE_BYTES];
+    let values = bodies.iter().flat_map(instance_values);
+    for (chunk, value) in bytes.as_chunks_mut::<4>().0.iter_mut().zip(values) {
+        chunk.copy_from_slice(&value.to_ne_bytes());
+    }
+    Ok(bytes)
+}
 
 pub(crate) struct PointsPipeline {
     pipeline: wgpu::RenderPipeline,
@@ -10,6 +39,8 @@ pub(crate) struct PointsPipeline {
     bind_group: wgpu::BindGroup,
     instances: wgpu::Buffer,
     instance_count: u32,
+    bodies: wgpu::Buffer,
+    body_count: u32,
     encode_srgb: bool,
 }
 
@@ -25,23 +56,19 @@ impl PointsPipeline {
             })?;
         let instance_bytes: Vec<u8> = points
             .iter()
-            .flat_map(|point| {
-                [
-                    point.direction[0],
-                    point.direction[1],
-                    point.direction[2],
-                    point.size_dp,
-                    point.color_linear[0],
-                    point.color_linear[1],
-                    point.color_linear[2],
-                ]
-            })
+            .flat_map(instance_values)
             .flat_map(f32::to_ne_bytes)
             .collect();
         let instances = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("points"),
             contents: &instance_bytes,
             usage: wgpu::BufferUsages::VERTEX,
+        });
+        let bodies = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("bodies"),
+            size: (MAX_BODIES * INSTANCE_BYTES) as u64,
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
         });
         let uniforms = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("points view"),
@@ -92,7 +119,7 @@ impl PointsPipeline {
                 entry_point: Some("vertex_main"),
                 compilation_options: wgpu::PipelineCompilationOptions::default(),
                 buffers: &[Some(wgpu::VertexBufferLayout {
-                    array_stride: 28,
+                    array_stride: INSTANCE_BYTES as u64,
                     step_mode: wgpu::VertexStepMode::Instance,
                     attributes: &wgpu::vertex_attr_array![
                         0 => Float32x3,
@@ -129,8 +156,24 @@ impl PointsPipeline {
             bind_group,
             instances,
             instance_count,
+            bodies,
+            body_count: 0,
             encode_srgb: !format.is_srgb(),
         })
+    }
+
+    pub(crate) fn write_bodies(
+        &mut self,
+        queue: &wgpu::Queue,
+        bodies: &[PointInstance],
+    ) -> Result<(), RenderError> {
+        let bytes = body_bytes(bodies)?;
+        self.body_count =
+            u32::try_from(bodies.len()).map_err(|_| RenderError::InvalidArgument {
+                reason: format!("too many bodies: {}", bodies.len()),
+            })?;
+        queue.write_buffer(&self.bodies, 0, &bytes);
+        Ok(())
     }
 
     pub(crate) fn write_uniforms(
@@ -179,12 +222,16 @@ impl PointsPipeline {
     }
 
     pub(crate) fn draw(&self, pass: &mut wgpu::RenderPass<'_>) {
-        if self.instance_count == 0 {
-            return;
-        }
         pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(0, &self.bind_group, &[]);
-        pass.set_vertex_buffer(0, self.instances.slice(..));
-        pass.draw(0..4, 0..self.instance_count);
+        for (buffer, count) in [
+            (&self.instances, self.instance_count),
+            (&self.bodies, self.body_count),
+        ] {
+            if count > 0 {
+                pass.set_vertex_buffer(0, buffer.slice(..));
+                pass.draw(0..4, 0..count);
+            }
+        }
     }
 }

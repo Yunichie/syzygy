@@ -138,6 +138,15 @@ class SkyViewTest {
     }
 
     @Test
+    fun rejectsPackWithoutEphemeris() {
+        val pack = corePack()
+        pack[EPHEMERIS_KIND_OFFSET] = 98
+        assertThrows(SkyException.CorruptPack::class.java) {
+            SkyView(window(), SIZE_PX, SIZE_PX, 1f, GraphicsBackend.AUTO, pack, OPEN_MS)
+        }
+    }
+
+    @Test
     fun rejectsTimeOutsideSupportedYears() {
         assertThrows(SkyException.InvalidArgument::class.java) {
             SkyView(window(), SIZE_PX, SIZE_PX, 1f, GraphicsBackend.AUTO, corePack(), Long.MAX_VALUE)
@@ -156,5 +165,6 @@ class SkyViewTest {
         const val SIZE_PX = 64u
         const val FRAME_NS = 16_700_000uL
         const val OPEN_MS = 1_796_760_000_000L
+        const val EPHEMERIS_KIND_OFFSET = 104
     }
 }
