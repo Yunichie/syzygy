@@ -175,12 +175,17 @@ impl Sky {
                 f64::from(self.width_px) / 2.0,
                 f64::from(self.height_px) / 2.0,
             ];
-            if let Some(anchor) = self.unproject(centre_px) {
+            if let (Some(anchor), Some(pixels_per_unit)) =
+                (self.unproject(centre_px), self.pixels_per_unit())
+            {
+                let speed_px_per_s = velocity_x.hypot(velocity_y);
+                let turn_rad = (2.0 * speed_px_per_s * travel_s / pixels_per_unit).min(FRAC_PI_2);
+                let step_s = pixels_per_unit * (turn_rad / 2.0).tan() / speed_px_per_s;
                 self.solve(
                     anchor,
                     [
-                        centre_px[0] + velocity_x * travel_s,
-                        centre_px[1] + velocity_y * travel_s,
+                        centre_px[0] + velocity_x * step_s,
+                        centre_px[1] + velocity_y * step_s,
                     ],
                 );
             }
@@ -809,9 +814,78 @@ mod tests {
         let Some(moved) = sky.project(anchor) else {
             panic!("the anchor went behind the camera");
         };
-        let expected_x =
-            centre[0] + velocity_px_per_s * GLIDE_DECAY_S * (1.0 - (-10.0 / GLIDE_DECAY_S).exp());
+        let Some(pixels_per_unit) = sky.pixels_per_unit() else {
+            panic!("the phone has no viewport");
+        };
+        let travel_px = velocity_px_per_s * GLIDE_DECAY_S * (1.0 - (-10.0 / GLIDE_DECAY_S).exp());
+        let expected_x = centre[0] + pixels_per_unit * (travel_px / pixels_per_unit).tan();
         assert_near(moved, [expected_x, centre[1]], 0.01);
+        assert!(!sky.is_animating());
+    }
+
+    #[test]
+    fn large_glide_step_turns_by_the_integrated_angle() {
+        let mut sky = phone();
+        drag(&mut sky, [540.0, 1200.0], [640.0, 1200.0]);
+        sky.handle(Command::DragEnd {
+            velocity_x_px_per_s: 3000.0,
+            velocity_y_px_per_s: 0.0,
+        });
+        assert!(draw_at(&mut sky, 0));
+        let centre = [540.0, 1200.0];
+        let Some(anchor) = sky.unproject(centre) else {
+            panic!("the centre did not unproject");
+        };
+        assert!(draw_at(&mut sky, 300_000_000));
+        let Some(pixels_per_unit) = sky.pixels_per_unit() else {
+            panic!("the phone has no viewport");
+        };
+        let Some(moved) = sky.project(anchor) else {
+            panic!("the anchor went behind the camera");
+        };
+        let turned_rad =
+            2.0 * ((moved[0] - centre[0]).hypot(moved[1] - centre[1]) / pixels_per_unit).atan();
+        let expected_rad =
+            2.0 * 3000.0 * GLIDE_DECAY_S * (1.0 - (-0.3 / GLIDE_DECAY_S).exp()) / pixels_per_unit;
+        assert!(
+            (turned_rad - expected_rad).abs() <= 1e-4,
+            "turned {}° instead of {}°",
+            turned_rad.to_degrees(),
+            expected_rad.to_degrees()
+        );
+    }
+
+    #[test]
+    fn glide_after_a_stall_turns_the_view_at_most_a_quarter_turn() {
+        let mut sky = phone();
+        drag(&mut sky, [540.0, 1200.0], [640.0, 1200.0]);
+        sky.handle(Command::DragEnd {
+            velocity_x_px_per_s: 21_000.0,
+            velocity_y_px_per_s: 0.0,
+        });
+        assert!(draw_at(&mut sky, 0));
+        let centre = [540.0, 1200.0];
+        let Some(before) = sky.unproject(centre) else {
+            panic!("the centre did not unproject");
+        };
+        let Some(camera) = sky.frame(10_000_000_000, utc_at(10_000_000_000)) else {
+            panic!("the glide did not draw");
+        };
+        assert!(
+            camera
+                .world_to_view
+                .iter()
+                .flatten()
+                .all(|value| value.is_finite())
+        );
+        let Some(after) = sky.unproject(centre) else {
+            panic!("the centre did not unproject");
+        };
+        let turned_deg = (before[0] * after[0] + before[1] * after[1] + before[2] * after[2])
+            .clamp(-1.0, 1.0)
+            .acos()
+            .to_degrees();
+        assert!(turned_deg <= 90.0 + 1e-6, "the view turned {turned_deg}°");
         assert!(!sky.is_animating());
     }
 
