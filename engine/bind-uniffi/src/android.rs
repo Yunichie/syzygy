@@ -80,6 +80,7 @@ impl SkyView {
             })?;
         let utc = crate::sky_time(utc_unix_ms)?;
         let stars = crate::core_star_points(&core_pack)?;
+        let bodies = crate::core_bodies(&core_pack)?;
         // SAFETY: `window` holds a reference that keeps the native window alive, and it is
         // stored after `renderer` in `SkyView`, so it is dropped after the renderer.
         let renderer = unsafe {
@@ -100,6 +101,7 @@ impl SkyView {
                 f64::from(pixels_per_dp),
                 utc,
                 engine::DEFAULT_OBSERVER,
+                bodies,
             )),
             pixels_per_dp: f64::from(pixels_per_dp),
             renderer: Mutex::new(renderer),

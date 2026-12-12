@@ -1,0 +1,209 @@
+use astro::{Apparent, Body, ChebyshevSeries, Ephemeris};
+use render::PointInstance;
+use skydata::{Pack, PackError};
+
+pub const BODY_COUNT: usize = 9;
+const EPHEMERIS_KIND: u32 = 4;
+const FIT_FIRST_JD: f64 = 2_415_018.5;
+const FIT_END_JD: f64 = 2_488_436.5;
+const MOON_MEAN_DISTANCE_AU: f64 = 0.002_569_55;
+
+#[derive(Debug)]
+pub struct Bodies {
+    ephemeris: Ephemeris,
+    colours_linear: [[f64; 3]; BODY_COUNT],
+}
+
+pub fn bodies(core_pack: &[u8]) -> Result<Bodies, PackError> {
+    let pack = Pack::open(core_pack)?;
+    Ok(Bodies {
+        ephemeris: ephemeris_from(
+            pack.earth_moon_mass_ratio(),
+            pack.series().iter().map(chebyshev).collect(),
+        )?,
+        colours_linear: Body::ALL.map(|body| pack.star_colour(Some(b_v_mag(body)))),
+    })
+}
+
+fn chebyshev(series: &skydata::Series) -> ChebyshevSeries {
+    ChebyshevSeries {
+        naif_id: series.naif_id,
+        start_jd: series.start_jd,
+        interval_days: series.interval_days,
+        degree: series.degree,
+        coefficients: series.coefficients().collect(),
+    }
+}
+
+fn ephemeris_from(
+    earth_moon_mass_ratio: f64,
+    series: Vec<ChebyshevSeries>,
+) -> Result<Ephemeris, PackError> {
+    let bad_section = |reason| PackError::BadSection {
+        kind: EPHEMERIS_KIND,
+        reason,
+    };
+    let ephemeris = Ephemeris::new(earth_moon_mass_ratio, series)
+        .map_err(|error| bad_section(format!("{error:?}")))?;
+    if ephemeris.covers(FIT_FIRST_JD, FIT_END_JD) {
+        Ok(ephemeris)
+    } else {
+        Err(bad_section(format!(
+            "the series do not cover JD {FIT_FIRST_JD} to {FIT_END_JD}"
+        )))
+    }
+}
+
+impl Bodies {
+    pub(crate) fn points(
+        &self,
+        utc: astro::Utc,
+        observer: astro::Observer,
+    ) -> [PointInstance; BODY_COUNT] {
+        std::array::from_fn(|index| {
+            let body = Body::ALL[index];
+            let Ok(apparent) = self.ephemeris.apparent(body, utc, observer) else {
+                return PointInstance {
+                    direction: [0.0; 3],
+                    size_dp: 0.0,
+                    color_linear: [0.0; 3],
+                };
+            };
+            let (size_dp, brightness) = crate::appearance(magnitude(body, &apparent));
+            PointInstance {
+                direction: apparent.direction.map(crate::sky::to_f32),
+                size_dp,
+                color_linear: self.colours_linear[index]
+                    .map(|channel| crate::sky::to_f32(channel * brightness)),
+            }
+        })
+    }
+}
+
+fn magnitude(body: Body, apparent: &Apparent) -> f64 {
+    let distance_au = apparent.distance_au;
+    let absolute_mag = match body {
+        Body::Sun => return -26.74 + 5.0 * distance_au.log10(),
+        Body::Moon => return -12.73 + 5.0 * (distance_au / MOON_MEAN_DISTANCE_AU).log10(),
+        Body::Mercury => -0.613,
+        Body::Venus => -4.384,
+        Body::Mars => -1.601,
+        Body::Jupiter => -9.395,
+        Body::Saturn => -8.914,
+        Body::Uranus => -7.110,
+        Body::Neptune => -7.00,
+    };
+    absolute_mag + 5.0 * (apparent.sun_distance_au * distance_au).log10()
+}
+
+fn b_v_mag(body: Body) -> f64 {
+    match body {
+        Body::Sun => 0.65,
+        Body::Moon => 0.92,
+        Body::Mercury => 0.93,
+        Body::Venus => 0.82,
+        Body::Mars => 1.36,
+        Body::Jupiter => 0.83,
+        Body::Saturn => 1.04,
+        Body::Uranus => 0.56,
+        Body::Neptune => 0.41,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const GOLDEN: &[u8] = include_bytes!("../../skydata/tests/data/golden.syzp");
+
+    fn golden() -> Bodies {
+        let Ok(bodies) = bodies(GOLDEN) else {
+            panic!("the golden pack did not read");
+        };
+        bodies
+    }
+
+    fn utc(unix_ms: i64) -> astro::Utc {
+        let Some(utc) = astro::Utc::from_unix_ms(unix_ms) else {
+            panic!("{unix_ms} ms is out of range");
+        };
+        utc
+    }
+
+    #[test]
+    fn magnitudes_match_hand_values() {
+        let cases = [
+            (Body::Jupiter, 5.2, 4.2, -2.69),
+            (Body::Neptune, 30.07, 29.07, 7.71),
+            (Body::Sun, 0.0, 1.0, -26.74),
+            (Body::Moon, 1.0, 0.002_569_55, -12.73),
+        ];
+        for (body, sun_distance_au, distance_au, expected) in cases {
+            let apparent = Apparent {
+                direction: [1.0, 0.0, 0.0],
+                distance_au,
+                sun_distance_au,
+            };
+            let actual = magnitude(body, &apparent);
+            assert!(
+                (actual - expected).abs() <= 0.01,
+                "{body:?} gave {actual}, expected {expected}"
+            );
+        }
+    }
+
+    #[test]
+    fn bodies_read_the_golden_pack() {
+        let points = golden().points(utc(1_797_105_600_000), crate::DEFAULT_OBSERVER);
+        let [x, y, z] = points[0].direction.map(f64::from);
+        assert!(
+            (x + 1.0).abs() <= 1e-4 && y.abs() <= 1e-4 && z.abs() <= 1e-4,
+            "{:?}",
+            points[0]
+        );
+        assert!((points[0].size_dp - 6.0).abs() <= 1e-6, "{:?}", points[0]);
+        for point in &points {
+            let [x, y, z] = point.direction.map(f64::from);
+            assert!(
+                ((x * x + y * y + z * z).sqrt() - 1.0).abs() <= 1e-6,
+                "{point:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn bodies_place_at_the_edges_of_the_supported_years() {
+        let bodies = golden();
+        for unix_ms in [-2_208_988_800_000, 4_133_980_799_999] {
+            for point in bodies.points(utc(unix_ms), crate::DEFAULT_OBSERVER) {
+                assert!(point.size_dp > 0.0, "{point:?} at {unix_ms} ms");
+            }
+        }
+    }
+
+    #[test]
+    fn short_or_missing_series_are_rejected() {
+        let Ok(pack) = Pack::open(GOLDEN) else {
+            panic!("the golden pack did not open");
+        };
+        let golden_series = || pack.series().iter().map(chebyshev).collect::<Vec<_>>();
+        let ratio = pack.earth_moon_mass_ratio();
+        let without_moon = golden_series()
+            .into_iter()
+            .filter(|series| series.naif_id != Body::Moon.naif_id())
+            .collect();
+        let late = golden_series()
+            .into_iter()
+            .map(|series| ChebyshevSeries {
+                start_jd: series.start_jd + 1.0,
+                ..series
+            })
+            .collect();
+        for series in [without_moon, late] {
+            assert!(matches!(
+                ephemeris_from(ratio, series),
+                Err(PackError::BadSection { kind: 4, .. })
+            ));
+        }
+    }
+}

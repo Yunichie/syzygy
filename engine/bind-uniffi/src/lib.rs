@@ -96,6 +96,16 @@ fn core_star_points(core_pack: &[u8]) -> Result<Vec<render::PointInstance>, SkyE
 
 #[cfg_attr(
     all(not(target_os = "android"), not(test)),
+    expect(dead_code, reason = "only the Android SkyView calls it")
+)]
+fn core_bodies(core_pack: &[u8]) -> Result<engine::Bodies, SkyError> {
+    engine::bodies(core_pack).map_err(|error| SkyError::CorruptPack {
+        reason: error.to_string(),
+    })
+}
+
+#[cfg_attr(
+    all(not(target_os = "android"), not(test)),
     expect(dead_code, reason = "only the Android JNI entry point calls it")
 )]
 fn window_to_jlong(address: usize) -> i64 {
@@ -293,6 +303,10 @@ mod tests {
     fn pack_errors_become_corrupt_pack() {
         assert!(matches!(
             core_star_points(b"nope"),
+            Err(SkyError::CorruptPack { .. })
+        ));
+        assert!(matches!(
+            core_bodies(b"nope"),
             Err(SkyError::CorruptPack { .. })
         ));
     }

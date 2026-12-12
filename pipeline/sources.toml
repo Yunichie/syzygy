@@ -46,3 +46,5 @@ bright_stars = "reference/bright-stars.csv: Wikidata (https://www.wikidata.org),
 leap_seconds = "IERS Bulletin C: TAI - UTC steps from 1972-01-01 (10 s) to 2017-01-01 (37 s); TT = TAI + 32.184 s"
 delta_t = "Espenak & Meeus 2006, NASA Polynomial expressions for Delta T (1900-1972 segments)"
 nutation = "IERS Conventions 2010 (IERS TN 36), Chapter 5: Tables 5.3a and 5.3b (IAU 2000A_R06, https://iers-conventions.obspm.fr/content/chapter5/additional_info/), lunisolar terms of at least 50 uas from the j = 0 and j = 1 blocks; Delaunay arguments eq. 5.43; IAU 2006 mean obliquity eq. 5.40"
+planet_magnitudes = "Mallama & Hilton 2018, Computing apparent planetary magnitudes for The Astronomical Almanac, Astronomy and Computing 25, 10: V(1,0) Mercury -0.613, Venus -4.384, Mars -1.601, Jupiter -9.395, Saturn -8.914, Uranus -7.110, Neptune -7.00, V = V(1,0) + 5 log10(r Delta); Sun -26.74 + 5 log10 Delta; Moon -12.73 + 5 log10(Delta / 0.00256955 au)"
+planet_colours = "Allen's Astrophysical Quantities, 4th ed. (Cox 2000): B - V Sun 0.65, Moon 0.92, Mercury 0.93, Venus 0.82, Mars 1.36, Jupiter 0.83, Saturn 1.04, Uranus 0.56, Neptune 0.41"

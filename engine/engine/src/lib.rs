@@ -1,7 +1,9 @@
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
+mod bodies;
 mod sky;
 
+pub use bodies::{BODY_COUNT, Bodies, bodies};
 pub use sky::{Command, Sky};
 pub use skydata::PackError;
 

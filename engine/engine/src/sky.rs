@@ -1,5 +1,7 @@
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
+use crate::{BODY_COUNT, Bodies};
+
 const MIN_FOV_RAD: f64 = PI / 180.0;
 const MAX_FOV_RAD: f64 = PI;
 const GLIDE_DECAY_S: f64 = 0.35;
@@ -53,6 +55,8 @@ pub struct Sky {
     fov_rad: f64,
     horizontal_from_icrs: [[f64; 3]; 3],
     observer: astro::Observer,
+    bodies: Bodies,
+    body_points: [render::PointInstance; BODY_COUNT],
     drag: Option<Drag>,
     glide: Option<Glide>,
     dirty: bool,
@@ -66,6 +70,7 @@ impl Sky {
         pixels_per_dp: f64,
         utc: astro::Utc,
         observer: astro::Observer,
+        bodies: Bodies,
     ) -> Self {
         Self {
             width_px,
@@ -76,6 +81,8 @@ impl Sky {
             fov_rad: FRAC_PI_2,
             horizontal_from_icrs: astro::horizontal_from_icrs(utc, observer),
             observer,
+            body_points: bodies.points(utc, observer),
+            bodies,
             drag: None,
             glide: None,
             dirty: true,
@@ -147,10 +154,15 @@ impl Sky {
         }
         self.dirty = false;
         self.horizontal_from_icrs = astro::horizontal_from_icrs(utc, self.observer);
+        self.body_points = self.bodies.points(utc, self.observer);
         self.deadline_ns = self
             .tick_interval_ns()
             .and_then(|interval_ns| now_ns.checked_add(interval_ns));
         Some(self.camera())
+    }
+
+    pub fn body_points(&self) -> [render::PointInstance; BODY_COUNT] {
+        self.body_points
     }
 
     pub fn next_frame_ns(&self) -> Option<u64> {
@@ -336,12 +348,17 @@ mod tests {
     }
 
     fn sky(width_px: u32, height_px: u32, pixels_per_dp: f64) -> Sky {
+        let Ok(bodies) = crate::bodies(include_bytes!("../../skydata/tests/data/golden.syzp"))
+        else {
+            panic!("the golden pack did not read");
+        };
         Sky::new(
             width_px,
             height_px,
             pixels_per_dp,
             utc_at(0),
             crate::DEFAULT_OBSERVER,
+            bodies,
         )
     }
 
@@ -377,6 +394,18 @@ mod tests {
             x_px: to[0],
             y_px: to[1],
         });
+    }
+
+    #[test]
+    fn frame_places_the_bodies() {
+        let mut sky = phone();
+        assert!(sky.frame(0, utc_at(0)).is_some());
+        let [x, y, z] = sky.body_points()[0].direction.map(f64::from);
+        assert!(
+            (x + 1.0).abs() <= 1e-4 && y.abs() <= 1e-4 && z.abs() <= 1e-4,
+            "{:?}",
+            sky.body_points()[0]
+        );
     }
 
     #[test]
