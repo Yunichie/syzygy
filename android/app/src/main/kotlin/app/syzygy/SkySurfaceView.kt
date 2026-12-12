@@ -82,7 +82,8 @@ class SkySurfaceView(
     private fun drawFrame(frameTimeNanos: Long) {
         framePending.set(false)
         generateSequence { commands.poll() }.forEach { view?.send(it) }
-        val outcome = view?.frame(frameTimeNanos.toULong(), System.currentTimeMillis()) ?: return
+        val frameUnixMs = System.currentTimeMillis() - (System.nanoTime() - frameTimeNanos) / 1_000_000
+        val outcome = view?.frame(frameTimeNanos.toULong(), frameUnixMs) ?: return
         if (outcome.drew && awaitingFirstFrame) {
             awaitingFirstFrame = false
             if (BuildConfig.DEBUG) FirstFrames.record()
@@ -93,10 +94,8 @@ class SkySurfaceView(
             post(::requestFrame)
         } else if (nextFrameNs != null) {
             val delayMs = ((nextFrameNs.toLong() - System.nanoTime() + 999_999) / 1_000_000).coerceAtLeast(0)
-            post {
-                removeCallbacks(tick)
-                postDelayed(tick, delayMs)
-            }
+            removeCallbacks(tick)
+            postDelayed(tick, delayMs)
         }
     }
 
@@ -113,7 +112,6 @@ class SkySurfaceView(
     }
 
     override fun surfaceDestroyed(holder: SurfaceHolder) {
-        removeCallbacks(tick)
         engineThread
             .submit {
                 try {
@@ -123,6 +121,7 @@ class SkySurfaceView(
                 }
                 view = null
             }.get()
+        removeCallbacks(tick)
     }
 
     override fun onDetachedFromWindow() {
