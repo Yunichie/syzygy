@@ -118,8 +118,10 @@ def build_core(cache: Path, out: Path) -> None:
     ratio, series, fit_report = ephemeris.fit_ephemeris(fetch(sources["de440s"], cache))
     for naif_id, interval_days, degree, size, error in fit_report:
         unit = "km" if naif_id == ephemeris.EMB else "arcsec"
-        print(f"ephemeris {naif_id}: {interval_days:g} d, degree {degree}, {size} bytes", end="")
-        print(f", max error {error:.3f} {unit}")
+        print(
+            f"ephemeris {naif_id}: {interval_days:g} d, degree {degree}, {size} bytes,"
+            f" max error {error:.3f} {unit}"
+        )
     manifest = [("pack", "core"), ("licence", "CC BY-NC 4.0")]
     for name, title in SOURCES.items():
         manifest += [

@@ -80,75 +80,69 @@ def cheapest(
 def fit_ephemeris(
     kernel_path: Path,
 ) -> tuple[float, list[SeriesRecord], list[tuple[int, float, int, int, float]]]:
-    kernel = SPK.open(str(kernel_path))
-    try:
-        return _fit(kernel)
-    finally:
-        kernel.close()
+    with SPK.open(str(kernel_path)) as kernel:
 
+        def barycentric(naif_id: int) -> Position:
+            return lambda jd: kernel[0, naif_id].compute(jd)
 
-def _fit(kernel: SPK) -> tuple[float, list[SeriesRecord], list[tuple[int, float, int, int, float]]]:
-    def barycentric(naif_id: int) -> Position:
-        return lambda jd: kernel[0, naif_id].compute(jd)
+        def moon(jd: np.ndarray) -> np.ndarray:
+            return kernel[3, 301].compute(jd) - kernel[3, 399].compute(jd)
 
-    def moon(jd: np.ndarray) -> np.ndarray:
-        return kernel[3, 301].compute(jd) - kernel[3, 399].compute(jd)
+        positions = {naif_id: barycentric(naif_id) for naif_id in ORDER if naif_id != MOON}
+        positions[MOON] = moon
+        grid = np.arange(START_JD, END_JD, GRID_STEP_DAYS)
+        ratios = np.linalg.norm(kernel[3, 301].compute(grid), axis=0) / np.linalg.norm(
+            kernel[3, 399].compute(grid), axis=0
+        )
+        ratio = float(np.median(ratios))
+        if (ratios.max() - ratios.min()) / ratio > 1e-9:
+            raise SystemExit(f"Earth-Moon mass ratio varies: {ratios.min()} to {ratios.max()}")
+        truth = {naif_id: position(grid) for naif_id, position in positions.items()}
+        earth = truth[EMB] - truth[MOON] / (1 + ratio)
 
-    positions = {naif_id: barycentric(naif_id) for naif_id in ORDER if naif_id != MOON}
-    positions[MOON] = moon
-    grid = np.arange(START_JD, END_JD, GRID_STEP_DAYS)
-    ratios = np.linalg.norm(kernel[3, 301].compute(grid), axis=0) / np.linalg.norm(
-        kernel[3, 399].compute(grid), axis=0
-    )
-    ratio = float(np.median(ratios))
-    if (ratios.max() - ratios.min()) / ratio > 1e-9:
-        raise SystemExit(f"Earth-Moon mass ratio varies: {ratios.min()} to {ratios.max()}")
-    truth = {naif_id: position(grid) for naif_id, position in positions.items()}
-    earth = truth[EMB] - truth[MOON] / (1 + ratio)
-
-    def search_error(naif_id: int) -> Callable[[SeriesRecord], float]:
-        if naif_id == EMB:
-            return lambda series: float(
-                np.linalg.norm(evaluate(series, grid) - truth[EMB], axis=0).max()
+        def search_error(naif_id: int) -> Callable[[SeriesRecord], float]:
+            if naif_id == EMB:
+                return lambda series: float(
+                    np.linalg.norm(evaluate(series, grid) - truth[EMB], axis=0).max()
+                )
+            if naif_id == MOON:
+                return lambda series: max_angle_arcsec(truth[MOON], evaluate(series, grid))
+            return lambda series: max_angle_arcsec(
+                truth[naif_id] - earth, evaluate(series, grid) - earth
             )
-        if naif_id == MOON:
-            return lambda series: max_angle_arcsec(truth[MOON], evaluate(series, grid))
-        return lambda series: max_angle_arcsec(
-            truth[naif_id] - earth, evaluate(series, grid) - earth
-        )
 
-    budgets = {EMB: EMB_BUDGET_KM, MOON: MOON_SEARCH_BUDGET_ARCSEC}
-    series = {
-        naif_id: cheapest(
-            naif_id,
-            positions[naif_id],
-            search_error(naif_id),
-            budgets.get(naif_id, SEARCH_BUDGET_ARCSEC),
-        )
-        for naif_id in ORDER
-    }
-    fitted_earth = evaluate(series[EMB], grid) - evaluate(series[MOON], grid) / (1 + ratio)
-    report = []
-    for naif_id in ORDER:
-        fitted = evaluate(series[naif_id], grid)
-        if naif_id == EMB:
-            error = float(np.linalg.norm(fitted - truth[EMB], axis=0).max())
-        elif naif_id == MOON:
-            error = max_angle_arcsec(truth[MOON], fitted)
-            if error > MOON_FINAL_BUDGET_ARCSEC:
-                raise SystemExit(f"Moon misses {MOON_FINAL_BUDGET_ARCSEC}″: {error}″")
-        else:
-            error = max_angle_arcsec(truth[naif_id] - earth, fitted - fitted_earth)
-            if error > FINAL_BUDGET_ARCSEC:
-                raise SystemExit(f"{naif_id} misses {FINAL_BUDGET_ARCSEC}″: {error}″")
-        chosen = series[naif_id]
-        report.append(
-            (
+        budgets = {EMB: EMB_BUDGET_KM, MOON: MOON_SEARCH_BUDGET_ARCSEC}
+        series = {
+            naif_id: cheapest(
                 naif_id,
-                chosen.interval_days,
-                chosen.coefficients.shape[2] - 1,
-                chosen.coefficients.nbytes,
-                error,
+                positions[naif_id],
+                search_error(naif_id),
+                budgets.get(naif_id, SEARCH_BUDGET_ARCSEC),
             )
-        )
-    return ratio, [series[naif_id] for naif_id in ORDER], report
+            for naif_id in ORDER
+        }
+        fitted_earth = evaluate(series[EMB], grid) - evaluate(series[MOON], grid) / (1 + ratio)
+        report = []
+        for naif_id in ORDER:
+            fitted = evaluate(series[naif_id], grid)
+            if naif_id == EMB:
+                error = float(np.linalg.norm(fitted - truth[EMB], axis=0).max())
+            elif naif_id == MOON:
+                error = max_angle_arcsec(truth[MOON], fitted)
+                if error > MOON_FINAL_BUDGET_ARCSEC:
+                    raise SystemExit(f"Moon misses {MOON_FINAL_BUDGET_ARCSEC}″: {error}″")
+            else:
+                error = max_angle_arcsec(truth[naif_id] - earth, fitted - fitted_earth)
+                if error > FINAL_BUDGET_ARCSEC:
+                    raise SystemExit(f"{naif_id} misses {FINAL_BUDGET_ARCSEC}″: {error}″")
+            chosen = series[naif_id]
+            report.append(
+                (
+                    naif_id,
+                    chosen.interval_days,
+                    chosen.coefficients.shape[2] - 1,
+                    chosen.coefficients.nbytes,
+                    error,
+                )
+            )
+        return ratio, [series[naif_id] for naif_id in ORDER], report
