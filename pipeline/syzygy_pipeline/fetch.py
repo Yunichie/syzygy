@@ -36,9 +36,14 @@ def fetch(source: Mapping[str, str], cache_dir: Path) -> Path:
     path = cache_dir / source["file"]
     if path.exists() and hashlib.sha256(path.read_bytes()).hexdigest() == source["sha256"]:
         return path
-    data = _run_query(source["tap"], source["adql"])
-    if data.count(b"\n") > TAP_ROW_LIMIT:
-        raise SystemExit(f"result hit the TAP limit of {TAP_ROW_LIMIT} rows, so it is truncated")
+    if "url" in source:
+        data = _get(source["url"])
+    else:
+        data = _run_query(source["tap"], source["adql"])
+        if data.count(b"\n") > TAP_ROW_LIMIT:
+            raise SystemExit(
+                f"result hit the TAP limit of {TAP_ROW_LIMIT} rows, so it is truncated"
+            )
     cache_dir.mkdir(parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile(dir=cache_dir, delete=False) as file:
         file.write(data)
