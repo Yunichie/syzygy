@@ -9,7 +9,7 @@ pub use time::Utc;
 #[cfg(test)]
 mod tests {
     use super::frames::{earth_rotation_angle_rad, gmst_rad};
-    use super::time::{Tt, Ut1, ut1_from_utc};
+    use super::time::{Tt, Ut1, tt_from_utc, ut1_from_utc};
     use super::*;
 
     const ARCSEC_RAD: f64 = std::f64::consts::PI / 648_000.0;
@@ -42,6 +42,47 @@ mod tests {
 
     fn utc(unix_ms: i64) -> Utc {
         Utc::from_unix_ms(unix_ms).unwrap()
+    }
+
+    fn tt_minus_utc_s(unix_ms: i64) -> f64 {
+        let ut1 = ut1_from_utc(utc(unix_ms));
+        let tt = tt_from_utc(utc(unix_ms));
+        ((tt.jd_whole - ut1.jd_whole) + (tt.jd_fraction - ut1.jd_fraction)) * 86_400.0
+    }
+
+    #[test]
+    fn tt_minus_utc_follows_leap_seconds() {
+        for (unix_ms, expected_s) in [
+            (63_072_000_000, 42.184),
+            (928_195_200_000, 64.184),
+            (1_483_228_799_000, 68.184),
+            (1_483_228_800_000, 69.184),
+            (3_786_912_000_000, 69.184),
+        ] {
+            assert!((tt_minus_utc_s(unix_ms) - expected_s).abs() < 1e-3);
+        }
+    }
+
+    #[test]
+    fn delta_t_matches_historical_values() {
+        for (unix_ms, expected_s) in [
+            (-2_208_988_800_000, -2.7),
+            (-1_893_456_000_000, 10.4),
+            (-1_577_923_200_000, 21.2),
+            (-1_262_304_000_000, 24.0),
+            (-946_771_200_000, 24.3),
+            (-631_152_000_000, 29.1),
+            (-315_619_200_000, 33.2),
+            (0, 40.2),
+        ] {
+            assert!((tt_minus_utc_s(unix_ms) - expected_s).abs() < 0.5);
+        }
+    }
+
+    #[test]
+    fn tt_jumps_less_than_a_tenth_second_at_1972() {
+        let jump_s = tt_minus_utc_s(63_072_000_000) - tt_minus_utc_s(63_071_999_999);
+        assert!(jump_s.abs() < 0.1);
     }
 
     #[test]

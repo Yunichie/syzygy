@@ -43,3 +43,5 @@ tycho_to_johnson = "ESA 1997, The Hipparcos and Tycho Catalogues, ESA SP-1200, V
 colour_matching = "Wyman, Sloan & Shirley 2013, Simple Analytic Approximations to the CIE XYZ Color Matching Functions, JCGT 2(2), Table 1 multi-lobe 1931 fit"
 srgb_matrix = "IEC 61966-2-1 XYZ to linear sRGB"
 bright_stars = "reference/bright-stars.csv: Wikidata (https://www.wikidata.org), CC0 1.0"
+leap_seconds = "IERS Bulletin C: TAI - UTC steps from 1972-01-01 (10 s) to 2017-01-01 (37 s); TT = TAI + 32.184 s"
+delta_t = "Espenak & Meeus 2006, NASA Polynomial expressions for Delta T (1900-1972 segments)"

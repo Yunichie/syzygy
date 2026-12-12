@@ -2,7 +2,12 @@ const MS_PER_DAY: i64 = 86_400_000;
 const UNIX_EPOCH_JD: f64 = 2_440_587.5;
 const FIRST_UNIX_MS: i64 = -2_208_988_800_000;
 const END_UNIX_MS: i64 = 4_133_980_800_000;
-const TT_MINUS_UTC_DAYS: f64 = 69.184 / 86_400.0;
+const TT_MINUS_TAI_S: f64 = 32.184;
+const LEAP_SECOND_UNIX_DAYS: [f64; 28] = [
+    730.0, 912.0, 1096.0, 1461.0, 1826.0, 2191.0, 2557.0, 2922.0, 3287.0, 3652.0, 4199.0, 4564.0,
+    4929.0, 5660.0, 6574.0, 7305.0, 7670.0, 8217.0, 8582.0, 8947.0, 9496.0, 10043.0, 10592.0,
+    13149.0, 14245.0, 15522.0, 16617.0, 17167.0,
+];
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Utc {
@@ -41,9 +46,36 @@ pub(crate) fn ut1_from_utc(utc: Utc) -> Ut1 {
     }
 }
 
+fn delta_t_s(jd: f64) -> f64 {
+    let y = 2000.0 + (jd - 2_451_545.0) / 365.25;
+    if y < 1920.0 {
+        let t = y - 1900.0;
+        -2.79 + t * (1.494_119 + t * (-0.059_893_9 + t * (0.006_196_6 - 0.000_197 * t)))
+    } else if y < 1941.0 {
+        let t = y - 1920.0;
+        21.20 + t * (0.844_93 + t * (-0.076_100 + 0.002_093_6 * t))
+    } else if y < 1961.0 {
+        let t = y - 1950.0;
+        29.07 + 0.407 * t - t * t / 233.0 + t * t * t / 2547.0
+    } else {
+        let t = y - 1975.0;
+        45.45 + 1.067 * t - t * t / 260.0 - t * t * t / 718.0
+    }
+}
+
+fn tt_minus_utc_s(utc: Utc) -> f64 {
+    let unix_day = utc.jd_whole - UNIX_EPOCH_JD;
+    if unix_day < LEAP_SECOND_UNIX_DAYS[0] {
+        return delta_t_s(utc.jd_whole + utc.jd_fraction);
+    }
+    let tai_minus_utc_s =
+        10.0 + LEAP_SECOND_UNIX_DAYS.partition_point(|&day| day <= unix_day) as f64 - 1.0;
+    TT_MINUS_TAI_S + tai_minus_utc_s
+}
+
 pub(crate) fn tt_from_utc(utc: Utc) -> Tt {
     Tt {
         jd_whole: utc.jd_whole,
-        jd_fraction: utc.jd_fraction + TT_MINUS_UTC_DAYS,
+        jd_fraction: utc.jd_fraction + tt_minus_utc_s(utc) / 86_400.0,
     }
 }
