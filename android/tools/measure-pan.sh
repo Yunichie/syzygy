@@ -2,7 +2,7 @@
 set -euo pipefail
 
 if [[ $# -lt 2 || ! -f $1 || ! $2 =~ ^(vulkan|gles)$ ]]; then
-    echo "usage: $0 <apk> <vulkan|gles> [swipes=10] [settle_s=3] [pause_ms=100]" >&2
+    echo "usage: $0 <apk> <vulkan|gles> [swipes=10] [settle_s=3] [pause_ms=100] [idle_s=60]" >&2
     exit 2
 fi
 
@@ -11,6 +11,7 @@ backend=$2
 swipes=${3:-10}
 settle_s=${4:-3}
 pause_ms=${5:-100}
+idle_s=${6:-60}
 adb=${ANDROID_HOME:-$HOME/Android/Sdk}/platform-tools/adb
 package=app.syzygy
 
@@ -79,6 +80,6 @@ sf --timestats -dump | awk -v refresh="$refresh_ns" -v backend="$backend" -v pau
     }'
 sleep "$settle_s"
 before=$(sky_frame_counter)
-sleep 5
+sleep "$idle_s"
 after=$(sky_frame_counter)
-echo "idle frames in 5 s: $(( after - before ))"
+echo "idle frames in $idle_s s: $(( after - before ))"
