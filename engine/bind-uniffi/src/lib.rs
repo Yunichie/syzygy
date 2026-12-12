@@ -147,6 +147,7 @@ pub enum Command {
 pub struct FrameOutcome {
     pub drew: bool,
     pub animating: bool,
+    pub next_frame_ns: Option<u64>,
 }
 
 #[cfg_attr(
@@ -310,6 +311,11 @@ mod tests {
             sky_time(i64::MAX),
             Err(SkyError::InvalidArgument { .. })
         ));
+        assert!(matches!(
+            sky_time(4_133_980_800_000),
+            Err(SkyError::InvalidArgument { .. })
+        ));
+        assert!(sky_time(4_133_980_799_999).is_ok());
         assert!(sky_time(0).is_ok());
     }
 

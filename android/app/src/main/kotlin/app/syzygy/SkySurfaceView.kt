@@ -38,6 +38,7 @@ class SkySurfaceView(
     private var awaitingFirstFrame = false
     private val framePending = AtomicBoolean(false)
     private val commands = ConcurrentLinkedQueue<Command>()
+    private val tick = Runnable { requestFrame() }
 
     private val corePack: ByteArray by lazy { context.assets.open(CORE_PACK).use { it.readBytes() } }
     private val gestures =
@@ -81,13 +82,22 @@ class SkySurfaceView(
     private fun drawFrame(frameTimeNanos: Long) {
         framePending.set(false)
         generateSequence { commands.poll() }.forEach { view?.send(it) }
-        val outcome = view?.frame(frameTimeNanos.toULong()) ?: return
+        val outcome = view?.frame(frameTimeNanos.toULong(), System.currentTimeMillis()) ?: return
         if (outcome.drew && awaitingFirstFrame) {
             awaitingFirstFrame = false
             if (BuildConfig.DEBUG) FirstFrames.record()
             post(onFirstFrame)
         }
-        if (outcome.animating) post(::requestFrame)
+        val nextFrameNs = outcome.nextFrameNs
+        if (outcome.animating) {
+            post(::requestFrame)
+        } else if (nextFrameNs != null) {
+            val delayMs = ((nextFrameNs.toLong() - System.nanoTime() + 999_999) / 1_000_000).coerceAtLeast(0)
+            post {
+                removeCallbacks(tick)
+                postDelayed(tick, delayMs)
+            }
+        }
     }
 
     private fun onEngine(job: () -> Unit) {
@@ -103,6 +113,7 @@ class SkySurfaceView(
     }
 
     override fun surfaceDestroyed(holder: SurfaceHolder) {
+        removeCallbacks(tick)
         engineThread
             .submit {
                 try {
@@ -116,6 +127,7 @@ class SkySurfaceView(
 
     override fun onDetachedFromWindow() {
         super.onDetachedFromWindow()
+        removeCallbacks(tick)
         engineThread.shutdown()
     }
 

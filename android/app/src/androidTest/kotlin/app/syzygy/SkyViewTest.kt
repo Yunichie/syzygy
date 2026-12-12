@@ -39,60 +39,77 @@ class SkyViewTest {
 
     @Test
     fun drawsOnVulkan() {
-        SkyView(window(), SIZE_PX, SIZE_PX, 1f, GraphicsBackend.VULKAN, corePack(), System.currentTimeMillis()).use { view ->
-            view.frame(0uL)
+        SkyView(window(), SIZE_PX, SIZE_PX, 1f, GraphicsBackend.VULKAN, corePack(), OPEN_MS).use { view ->
+            view.frameAt(0uL)
             assertEquals(GraphicsBackend.VULKAN, view.gpuInfo().backend)
         }
     }
 
     @Test
     fun drawsOnGles() {
-        SkyView(window(), SIZE_PX, SIZE_PX, 1f, GraphicsBackend.GLES, corePack(), System.currentTimeMillis()).use { view ->
-            view.frame(0uL)
+        SkyView(window(), SIZE_PX, SIZE_PX, 1f, GraphicsBackend.GLES, corePack(), OPEN_MS).use { view ->
+            view.frameAt(0uL)
             assertEquals(GraphicsBackend.GLES, view.gpuInfo().backend)
         }
     }
 
     @Test
     fun autoSettlesOnARealBackend() {
-        SkyView(window(), SIZE_PX, SIZE_PX, 1f, GraphicsBackend.AUTO, corePack(), System.currentTimeMillis()).use { view ->
+        SkyView(window(), SIZE_PX, SIZE_PX, 1f, GraphicsBackend.AUTO, corePack(), OPEN_MS).use { view ->
             assertNotEquals(GraphicsBackend.AUTO, view.gpuInfo().backend)
         }
     }
 
     @Test
     fun zeroSizedWindowDrawsAfterResize() {
-        SkyView(window(), 0u, 0u, 1f, GraphicsBackend.AUTO, corePack(), System.currentTimeMillis()).use { view ->
-            view.frame(0uL)
+        SkyView(window(), 0u, 0u, 1f, GraphicsBackend.AUTO, corePack(), OPEN_MS).use { view ->
+            view.frameAt(0uL)
             view.resize(SIZE_PX, SIZE_PX)
-            assertTrue(view.frame(FRAME_NS).drew)
+            assertTrue(view.frameAt(FRAME_NS).drew)
         }
     }
 
     @Test
-    fun idleViewDrawsOnlyOnce() {
-        SkyView(window(), SIZE_PX, SIZE_PX, 1f, GraphicsBackend.AUTO, corePack(), System.currentTimeMillis()).use { view ->
-            assertTrue(view.frame(0uL).drew)
+    fun idleViewWaitsForTheClock() {
+        SkyView(window(), SIZE_PX, SIZE_PX, 1f, GraphicsBackend.AUTO, corePack(), OPEN_MS).use { view ->
+            val first = view.frameAt(0uL)
+            assertTrue(first.drew)
+            val tickNs = checkNotNull(first.nextFrameNs)
+            assertTrue(tickNs in 100_000_000_000uL..160_000_000_000uL)
             for (frame in 1uL..100uL) {
-                assertEquals(FrameOutcome(drew = false, animating = false), view.frame(frame * FRAME_NS))
+                assertEquals(
+                    FrameOutcome(drew = false, animating = false, nextFrameNs = tickNs),
+                    view.frameAt(frame * FRAME_NS),
+                )
             }
+            assertTrue(view.frameAt(tickNs).drew)
         }
     }
 
     @Test
     fun dragRedrawsAndFlingAnimates() {
-        SkyView(window(), SIZE_PX, SIZE_PX, 1f, GraphicsBackend.AUTO, corePack(), System.currentTimeMillis()).use { view ->
-            view.frame(0uL)
+        SkyView(window(), SIZE_PX, SIZE_PX, 1f, GraphicsBackend.AUTO, corePack(), OPEN_MS).use { view ->
+            view.frameAt(0uL)
             view.send(Command.DragStart(10f, 10f))
             view.send(Command.DragTo(40f, 10f))
             view.send(Command.DragEnd(3000f, 0f))
-            assertEquals(FrameOutcome(drew = true, animating = true), view.frame(FRAME_NS))
+            val outcome = view.frameAt(FRAME_NS)
+            assertTrue(outcome.drew && outcome.animating && outcome.nextFrameNs != null)
+        }
+    }
+
+    @Test
+    fun frameRejectsTimeOutsideSupportedYears() {
+        SkyView(window(), SIZE_PX, SIZE_PX, 1f, GraphicsBackend.AUTO, corePack(), OPEN_MS).use { view ->
+            assertThrows(SkyException.InvalidArgument::class.java) {
+                view.frame(0uL, Long.MAX_VALUE)
+            }
         }
     }
 
     @Test
     fun rejectsNanCommand() {
-        SkyView(window(), SIZE_PX, SIZE_PX, 1f, GraphicsBackend.AUTO, corePack(), System.currentTimeMillis()).use { view ->
+        SkyView(window(), SIZE_PX, SIZE_PX, 1f, GraphicsBackend.AUTO, corePack(), OPEN_MS).use { view ->
             assertThrows(SkyException.InvalidArgument::class.java) {
                 view.send(Command.Zoom(Float.NaN))
             }
@@ -102,21 +119,21 @@ class SkyViewTest {
     @Test
     fun rejectsMissingWindow() {
         assertThrows(SkyException.InvalidArgument::class.java) {
-            SkyView(0uL, SIZE_PX, SIZE_PX, 1f, GraphicsBackend.AUTO, corePack(), System.currentTimeMillis())
+            SkyView(0uL, SIZE_PX, SIZE_PX, 1f, GraphicsBackend.AUTO, corePack(), OPEN_MS)
         }
     }
 
     @Test
     fun rejectsZeroDensity() {
         assertThrows(SkyException.InvalidArgument::class.java) {
-            SkyView(window(), SIZE_PX, SIZE_PX, 0f, GraphicsBackend.AUTO, corePack(), System.currentTimeMillis())
+            SkyView(window(), SIZE_PX, SIZE_PX, 0f, GraphicsBackend.AUTO, corePack(), OPEN_MS)
         }
     }
 
     @Test
     fun rejectsCorruptPack() {
         assertThrows(SkyException.CorruptPack::class.java) {
-            SkyView(window(), SIZE_PX, SIZE_PX, 1f, GraphicsBackend.AUTO, "nope".toByteArray(), System.currentTimeMillis())
+            SkyView(window(), SIZE_PX, SIZE_PX, 1f, GraphicsBackend.AUTO, "nope".toByteArray(), OPEN_MS)
         }
     }
 
@@ -133,8 +150,11 @@ class SkyViewTest {
         assertEquals(0L, NativeWindows.fromSurface(surface))
     }
 
+    private fun SkyView.frameAt(ns: ULong): FrameOutcome = frame(ns, OPEN_MS + (ns / 1_000_000uL).toLong())
+
     private companion object {
         const val SIZE_PX = 64u
         const val FRAME_NS = 16_700_000uL
+        const val OPEN_MS = 1_796_760_000_000L
     }
 }
