@@ -5,6 +5,8 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
+import numpy as np
+
 MANIFEST, STARS, STAR_COLOURS = 1, 2, 3
 UNKNOWN_B_V = -32768
 
@@ -27,6 +29,14 @@ class StarRecord:
     parallax_mas: float | None
     v_mag: float
     b_v_mag: float | None
+
+
+@dataclass(frozen=True)
+class SeriesRecord:
+    naif_id: int
+    start_jd: float
+    interval_days: float
+    coefficients: np.ndarray
 
 
 def _integer(value: float, limits: tuple[int, int]) -> int:
