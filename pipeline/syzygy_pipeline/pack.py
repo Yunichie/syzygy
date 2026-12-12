@@ -7,7 +7,7 @@ from pathlib import Path
 
 import numpy as np
 
-MANIFEST, STARS, STAR_COLOURS = 1, 2, 3
+MANIFEST, STARS, STAR_COLOURS, EPHEMERIS = 1, 2, 3, 4
 UNKNOWN_B_V = -32768
 
 HEADER = struct.Struct("<4sHH16sII")
@@ -15,6 +15,8 @@ TOC_ENTRY = struct.Struct("<IIQQ")
 STAR = struct.Struct("<Iiiiihh")
 COLOURS_HEADER = struct.Struct("<ffII")
 COLOUR_ROW = struct.Struct("<fff")
+EPHEMERIS_HEADER = struct.Struct("<dI4x")
+SERIES_HEADER = struct.Struct("<IIIIdd")
 FULL_TURN = 2**32
 I16, I32 = (-(2**15), 2**15 - 1), (-(2**31), 2**31 - 1)
 
@@ -82,6 +84,35 @@ def encode_colours(
         raise ValueError("each colour row's largest channel must be 1")
     header = COLOURS_HEADER.pack(start_mag, step_mag, len(rows), 0)
     return header + b"".join(COLOUR_ROW.pack(*row) for row in rows)
+
+
+def encode_ephemeris(earth_moon_mass_ratio: float, series: Sequence[SeriesRecord]) -> bytes:
+    if not math.isfinite(earth_moon_mass_ratio):
+        raise ValueError(f"{earth_moon_mass_ratio} is not finite")
+    parts = [EPHEMERIS_HEADER.pack(earth_moon_mass_ratio, len(series))]
+    for record in series:
+        coefficients = record.coefficients
+        if (
+            coefficients.dtype != np.float32
+            or coefficients.ndim != 3
+            or coefficients.shape[1] != 3
+            or not np.isfinite(coefficients).all()
+            or not math.isfinite(record.start_jd)
+            or not math.isfinite(record.interval_days)
+        ):
+            raise ValueError(f"series {record.naif_id} is not finite float32 of shape (n, 3, d)")
+        parts.append(
+            SERIES_HEADER.pack(
+                record.naif_id,
+                coefficients.shape[2] - 1,
+                len(coefficients),
+                0,
+                record.start_jd,
+                record.interval_days,
+            )
+        )
+        parts.append(coefficients.astype("<f4").tobytes())
+    return b"".join(parts)
 
 
 def encode_manifest(lines: Sequence[tuple[str, str]]) -> bytes:

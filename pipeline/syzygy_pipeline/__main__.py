@@ -5,7 +5,9 @@ import tomllib
 from collections.abc import Sequence
 from pathlib import Path
 
-from syzygy_pipeline import colours, merge, pack, stars
+import numpy as np
+
+from syzygy_pipeline import colours, ephemeris, merge, pack, stars
 from syzygy_pipeline.fetch import fetch
 
 PIPELINE = Path(__file__).parent.parent
@@ -39,6 +41,22 @@ def read_stars(path: Path) -> list[pack.StarRecord]:
         ]
 
 
+def _golden_series() -> list[pack.SeriesRecord]:
+    positions_km = {10: (0.0, 0.0, 0.0), 3: (149_597_870.7, 0.0, 0.0), 301: (384_400.0, 0.0, 0.0)}
+    return [
+        pack.SeriesRecord(
+            naif_id,
+            ephemeris.START_JD,
+            ephemeris.END_JD - ephemeris.START_JD,
+            np.array(
+                [[[axis] for axis in positions_km.get(naif_id, (0.0, 1e8 * naif_id, 0.0))]],
+                dtype=np.float32,
+            ),
+        )
+        for naif_id in ephemeris.ORDER
+    ]
+
+
 def golden(stars: Path, out: Path) -> None:
     pack.write_pack(
         out,
@@ -49,6 +67,7 @@ def golden(stars: Path, out: Path) -> None:
             (pack.STARS, pack.encode_stars(read_stars(stars))),
             (pack.STAR_COLOURS, pack.encode_colours(-0.5, 1.0, [(0, 0, 1), (0, 1, 0), (1, 0, 0)])),
             (99, b"ignore me"),
+            (pack.EPHEMERIS, pack.encode_ephemeris(81.3, _golden_series())),
         ],
     )
 
@@ -96,12 +115,21 @@ def build_core(cache: Path, out: Path) -> None:
         print(f"{name}: {value}")
     start_mag, step_mag, rows = colours.colour_table()
     _validate(core, rows, report)
+    ratio, series, fit_report = ephemeris.fit_ephemeris(fetch(sources["de440s"], cache))
+    for naif_id, interval_days, degree, size, error in fit_report:
+        unit = "km" if naif_id == ephemeris.EMB else "arcsec"
+        print(f"ephemeris {naif_id}: {interval_days:g} d, degree {degree}, {size} bytes", end="")
+        print(f", max error {error:.3f} {unit}")
     manifest = [("pack", "core"), ("licence", "CC BY-NC 4.0")]
     for name, title in SOURCES.items():
         manifest += [
             ("source", f"{title}, {sources[name]['licence']}"),
             ("credit", sources[name]["credit"]),
         ]
+    manifest += [
+        ("source", "JPL DE440 (NASA/JPL-Caltech), fitted by Syzygy"),
+        ("credit", "NASA/JPL-Caltech"),
+    ]
     out.parent.mkdir(parents=True, exist_ok=True)
     pack.write_pack(
         out,
@@ -111,6 +139,7 @@ def build_core(cache: Path, out: Path) -> None:
             (pack.MANIFEST, pack.encode_manifest(manifest)),
             (pack.STARS, pack.encode_stars(core)),
             (pack.STAR_COLOURS, pack.encode_colours(start_mag, step_mag, rows)),
+            (pack.EPHEMERIS, pack.encode_ephemeris(ratio, series)),
         ],
     )
     print(f"{len(core)} stars, V {core[0].v_mag:.3f} to {core[-1].v_mag:.3f}, {out}")
@@ -123,7 +152,7 @@ def main(argv: Sequence[str] | None = None) -> None:
     golden_parser.add_argument("--stars", type=Path, required=True)
     golden_parser.add_argument("--out", type=Path, required=True)
     core_parser = commands.add_parser(
-        "build-core", help="build the core star pack from Gaia DR3, Hipparcos and Tycho-2"
+        "build-core", help="build the core pack: stars from ESA catalogues, ephemeris from DE440s"
     )
     core_parser.add_argument("--cache", type=Path, required=True)
     core_parser.add_argument("--out", type=Path, required=True)

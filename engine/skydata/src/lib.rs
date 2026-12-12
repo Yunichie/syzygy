@@ -236,9 +236,9 @@ mod tests {
     const COLOURS_ENTRY_KIND: usize = 32 + 2 * 24;
     const STARS_ENTRY_LENGTH: usize = STARS_ENTRY_KIND + 16;
     const COLOURS_ENTRY_OFFSET: usize = COLOURS_ENTRY_KIND + 8;
-    const STAR_RECORDS: usize = 0xA0;
-    const COLOURS: usize = 0x100;
-    const UNKNOWN_SECTION: usize = 0x138;
+    const STAR_RECORDS: usize = 0xB8;
+    const COLOURS: usize = 0x118;
+    const UNKNOWN_SECTION: usize = 0x150;
 
     fn assert_near(actual: f64, expected: f64, tolerance: f64) {
         assert!(
@@ -370,11 +370,11 @@ mod tests {
                 bad_colours("a value is outside [0, 1]"),
             ),
             (
-                patched(COLOURS_ENTRY_OFFSET, &0x104_u64.to_le_bytes()),
+                patched(COLOURS_ENTRY_OFFSET, &0x11C_u64.to_le_bytes()),
                 Some(bad_layout("section 3 is not 8-byte aligned")),
             ),
             (
-                patched(COLOURS_ENTRY_OFFSET, &0xF8_u64.to_le_bytes()),
+                patched(COLOURS_ENTRY_OFFSET, &0x110_u64.to_le_bytes()),
                 Some(bad_layout("section 3 overlaps its predecessor")),
             ),
         ];

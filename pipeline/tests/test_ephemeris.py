@@ -43,9 +43,7 @@ class EphemerisTest(unittest.TestCase):
             return value
 
         chosen = ephemeris.cheapest(1, circle, error, 0.5)
-        self.assertEqual(
-            len(candidates), len(ephemeris.DEGREES) * len(ephemeris.INTERVALS_DAYS)
-        )
+        self.assertEqual(len(candidates), len(ephemeris.DEGREES) * len(ephemeris.INTERVALS_DAYS))
         self.assertEqual(
             chosen.coefficients.nbytes, min(size for size, value in candidates if value <= 0.5)
         )

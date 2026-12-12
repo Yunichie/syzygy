@@ -4,6 +4,8 @@ import unittest
 import zlib
 from pathlib import Path
 
+import numpy as np
+
 from syzygy_pipeline import pack
 from syzygy_pipeline.__main__ import main
 
@@ -50,7 +52,8 @@ class GoldenPackTest(unittest.TestCase):
         self.assertEqual(pack_id, b"golden" + 10 * b"\0")
         entries = sections(self.data)
         self.assertEqual(
-            [kind for kind, _, _, _ in entries], [pack.MANIFEST, pack.STARS, pack.STAR_COLOURS, 99]
+            [kind for kind, _, _, _ in entries],
+            [pack.MANIFEST, pack.STARS, pack.STAR_COLOURS, 99, pack.EPHEMERIS],
         )
         for _, crc, offset, length in entries:
             self.assertEqual(offset % 8, 0)
@@ -81,6 +84,40 @@ class EncodeStarsTest(unittest.TestCase):
         star = pack.StarRecord(1, 0.0, 0.0, None, None, None, 40.0, None)
         with self.assertRaises(ValueError):
             pack.encode_stars([star])
+
+
+class EphemerisSectionTest(unittest.TestCase):
+    def test_ephemeris_section_layout(self) -> None:
+        first = np.arange(12, dtype=np.float32).reshape(2, 3, 2)
+        second = np.array([[[7.0], [8.0], [9.0]]], dtype=np.float32)
+        data = pack.encode_ephemeris(
+            81.3,
+            [
+                pack.SeriesRecord(301, 2_415_018.5, 32.0, first),
+                pack.SeriesRecord(10, 2_415_018.5, 73_053.0, second),
+            ],
+        )
+        self.assertEqual(len(data), 16 + 2 * 32 + (2 * 3 * 2 + 1 * 3 * 1) * 4)
+        self.assertEqual(struct.unpack_from("<dI4x", data, 0), (81.3, 2))
+        self.assertEqual(struct.unpack_from("<IIIIdd", data, 16), (301, 1, 2, 0, 2_415_018.5, 32.0))
+        self.assertEqual(struct.unpack_from("<12f", data, 48), tuple(range(12)))
+        self.assertEqual(
+            struct.unpack_from("<IIIIdd", data, 96), (10, 0, 1, 0, 2_415_018.5, 73_053.0)
+        )
+        self.assertEqual(struct.unpack_from("<3f", data, 128), (7.0, 8.0, 9.0))
+
+    def test_ephemeris_rejects_bad_input(self) -> None:
+        good = np.zeros((1, 3, 1), dtype=np.float32)
+        for ratio, coefficients in [
+            (81.3, np.full((1, 3, 1), np.nan, dtype=np.float32)),
+            (81.3, np.zeros((1, 3, 1))),
+            (81.3, np.zeros((1, 2, 1), dtype=np.float32)),
+            (float("inf"), good),
+        ]:
+            with self.assertRaises(ValueError):
+                pack.encode_ephemeris(
+                    ratio, [pack.SeriesRecord(10, 2_415_018.5, 1.0, coefficients)]
+                )
 
 
 if __name__ == "__main__":
