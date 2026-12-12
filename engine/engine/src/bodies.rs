@@ -181,6 +181,37 @@ mod tests {
         }
     }
 
+    fn crc32(data: &[u8]) -> u32 {
+        !data.iter().fold(!0, |crc, &byte| {
+            (0..8).fold(crc ^ u32::from(byte), |crc, _| {
+                (crc >> 1) ^ (0xEDB8_8320 & (crc & 1).wrapping_neg())
+            })
+        })
+    }
+
+    #[test]
+    fn flipped_ephemeris_bytes_never_panic() {
+        let read = |at: usize| {
+            let mut field = [0; 8];
+            field.copy_from_slice(&GOLDEN[at..at + 8]);
+            usize::try_from(u64::from_le_bytes(field)).unwrap_or(usize::MAX)
+        };
+        let entry = 32 + 24 * 4;
+        let (offset, length) = (read(entry + 8), read(entry + 16));
+        for index in offset..offset + length {
+            let mut pack = GOLDEN.to_vec();
+            pack[index] ^= 0xFF;
+            let crc = crc32(&pack[offset..offset + length]);
+            pack[entry + 4..entry + 8].copy_from_slice(&crc.to_le_bytes());
+            let Ok(bodies) = bodies(&pack) else {
+                continue;
+            };
+            for unix_ms in [-2_208_988_800_000, 4_133_980_799_999] {
+                bodies.points(utc(unix_ms), crate::DEFAULT_OBSERVER);
+            }
+        }
+    }
+
     #[test]
     fn short_or_missing_series_are_rejected() {
         let Ok(pack) = Pack::open(GOLDEN) else {

@@ -416,6 +416,11 @@ mod tests {
     fn flipped_bytes_never_panic() {
         for (index, byte) in GOLDEN.iter().enumerate() {
             let pack = patched(index, &[byte ^ 0xFF]);
+            let pack = if index >= EPHEMERIS_SECTION {
+                resealed(pack, 4)
+            } else {
+                pack
+            };
             let Ok(pack) = Pack::open(&pack) else {
                 continue;
             };
