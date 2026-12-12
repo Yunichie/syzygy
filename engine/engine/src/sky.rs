@@ -4,7 +4,6 @@ const MIN_FOV_RAD: f64 = PI / 180.0;
 const MAX_FOV_RAD: f64 = PI;
 const GLIDE_DECAY_S: f64 = 0.35;
 const GLIDE_STOP_DP_PER_S: f64 = 20.0;
-const GLIDE_MAX_STEP_S: f64 = 0.1;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Command {
@@ -151,7 +150,9 @@ impl Sky {
         };
         self.dirty = true;
         if let Some(last_ns) = glide.last_ns {
-            let dt_s = (now_ns.saturating_sub(last_ns) as f64 / 1e9).min(GLIDE_MAX_STEP_S);
+            let dt_s = now_ns.saturating_sub(last_ns) as f64 / 1e9;
+            let decay = (-dt_s / GLIDE_DECAY_S).exp();
+            let travel_s = GLIDE_DECAY_S * (1.0 - decay);
             let [velocity_x, velocity_y] = glide.velocity_px_per_s;
             let centre_px = [
                 f64::from(self.width_px) / 2.0,
@@ -161,12 +162,11 @@ impl Sky {
                 self.solve(
                     anchor,
                     [
-                        centre_px[0] + velocity_x * dt_s,
-                        centre_px[1] + velocity_y * dt_s,
+                        centre_px[0] + velocity_x * travel_s,
+                        centre_px[1] + velocity_y * travel_s,
                     ],
                 );
             }
-            let decay = (-dt_s / GLIDE_DECAY_S).exp();
             glide.velocity_px_per_s = [velocity_x * decay, velocity_y * decay];
         }
         glide.last_ns = Some(now_ns);
@@ -554,11 +554,37 @@ mod tests {
     }
 
     #[test]
-    fn glide_survives_a_stall() {
+    fn glide_stops_on_time_at_any_frame_rate() {
+        let stop_s = GLIDE_DECAY_S * (3000.0 / (GLIDE_STOP_DP_PER_S * 2.625)).ln();
+        for frame_ns in [16_700_000, 300_000_000] {
+            let mut sky = phone();
+            assert!(sky.frame(0).is_some());
+            drag(&mut sky, [540.0, 1200.0], [640.0, 1200.0]);
+            sky.handle(Command::DragEnd {
+                velocity_x_px_per_s: 3000.0,
+                velocity_y_px_per_s: 0.0,
+            });
+            let mut now_ns = 0;
+            while sky.is_animating() {
+                now_ns += frame_ns;
+                assert!(sky.frame(now_ns).is_some());
+                assert!(now_ns < 10_000_000_000, "the glide never stopped");
+            }
+            let stopped_s = now_ns as f64 / 1e9;
+            let frame_s = frame_ns as f64 / 1e9;
+            assert!(
+                stopped_s >= stop_s && stopped_s <= stop_s + 2.0 * frame_s,
+                "stopped at {stopped_s} s with {frame_s} s frames, expected {stop_s} s"
+            );
+        }
+    }
+
+    #[test]
+    fn stall_finishes_the_glide_in_one_step() {
         let mut sky = phone();
         drag(&mut sky, [540.0, 1200.0], [640.0, 1200.0]);
         sky.handle(Command::DragEnd {
-            velocity_x_px_per_s: 3000.0,
+            velocity_x_px_per_s: 1000.0,
             velocity_y_px_per_s: 0.0,
         });
         let start_ns = 1_000_000_000;
@@ -567,7 +593,7 @@ mod tests {
         let Some(glide) = sky.glide else {
             panic!("the glide stopped early");
         };
-        let step_px = glide.velocity_px_per_s[0].hypot(glide.velocity_px_per_s[1]) * 0.1;
+        let velocity_px_per_s = glide.velocity_px_per_s[0];
         let centre = [540.0, 1200.0];
         let Some(anchor) = sky.unproject(centre) else {
             panic!("the centre did not unproject");
@@ -585,10 +611,10 @@ mod tests {
         let Some(moved) = sky.project(anchor) else {
             panic!("the anchor went behind the camera");
         };
-        assert!(
-            (moved[0] - centre[0]).hypot(moved[1] - centre[1]) <= step_px + 0.01,
-            "{moved:?} moved more than {step_px} px"
-        );
+        let expected_x =
+            centre[0] + velocity_px_per_s * GLIDE_DECAY_S * (1.0 - (-10.0 / GLIDE_DECAY_S).exp());
+        assert_near(moved, [expected_x, centre[1]], 0.01);
+        assert!(!sky.is_animating());
     }
 
     #[test]
