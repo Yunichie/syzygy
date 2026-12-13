@@ -2,4 +2,5 @@
 <resources>
     <string name="app_name">Syzygy</string>
     <string name="sky_unavailable">The sky can\'t be shown on this device.</string>
+    <string name="use_my_location">Use my location</string>
 </resources>

@@ -10,6 +10,7 @@ import android.view.SurfaceView
 import android.view.ViewConfiguration
 import app.syzygy.engine.Command
 import app.syzygy.engine.GraphicsBackend
+import app.syzygy.engine.Place
 import app.syzygy.engine.SkyView
 import app.syzygy.engine.engineVersion
 import java.util.TimeZone
@@ -30,6 +31,7 @@ object NativeWindows {
 class SkySurfaceView(
     context: Context,
     private val backend: GraphicsBackend,
+    initialPlace: Place?,
     private val onFirstFrame: () -> Unit,
     private val onError: () -> Unit,
 ) : SurfaceView(context),
@@ -40,6 +42,8 @@ class SkySurfaceView(
     private val framePending = AtomicBoolean(false)
     private val commands = ConcurrentLinkedQueue<Command>()
     private val tick = Runnable { requestFrame() }
+
+    @Volatile private var place: Place? = initialPlace
 
     private val corePack: ByteArray by lazy { context.assets.open(CORE_PACK).use { it.readBytes() } }
     private val gestures =
@@ -72,6 +76,13 @@ class SkySurfaceView(
     ) {
         val density = resources.displayMetrics.density
         onEngine { (view ?: open(holder.surface, width, height, density)).resize(width.toUInt(), height.toUInt()) }
+        requestFrame()
+    }
+
+    fun setPlace(place: Place) {
+        if (place == this.place) return
+        this.place = place
+        commands.add(Command.SetPlace(place))
         requestFrame()
     }
 
@@ -148,7 +159,7 @@ class SkySurfaceView(
                 backend,
                 pack,
                 System.currentTimeMillis(),
-                null,
+                place,
                 TimeZone.getDefault().id,
             )
         Log.i(TAG, "Engine ${engineVersion()} on ${opened.gpuInfo()}")

@@ -1,14 +1,18 @@
 package app.syzygy
 
+import android.Manifest
 import android.graphics.Color
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts.RequestPermission
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -25,9 +29,20 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import app.syzygy.engine.GraphicsBackend
+import app.syzygy.engine.Place
 
 class MainActivity : ComponentActivity() {
     private var skyFailed by mutableStateOf(false)
+    private lateinit var places: Places
+    private var place by mutableStateOf<Place?>(null)
+    private var firstFrameShown by mutableStateOf(false)
+    private var askForLocation by mutableStateOf(false)
+
+    private val locationPermission =
+        registerForActivityResult(RequestPermission()) { granted ->
+            if (granted) locate() else places.declined = true
+            askForLocation = false
+        }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -41,13 +56,31 @@ class MainActivity : ComponentActivity() {
                 "gles" -> GraphicsBackend.GLES
                 else -> GraphicsBackend.AUTO
             }
+        places = Places(getSharedPreferences("places", MODE_PRIVATE))
+        place = places.saved()
+        val located = hasCoarseLocation(this)
+        askForLocation = !located && !places.declined
+        if (located) locate()
         setContent {
             SkyScreen(
                 failed = skyFailed,
                 backend = backend,
-                onFirstFrame = { reportFullyDrawn() },
+                place = place,
+                askForLocation = firstFrameShown && askForLocation,
+                onUseLocation = { locationPermission.launch(Manifest.permission.ACCESS_COARSE_LOCATION) },
+                onFirstFrame = {
+                    firstFrameShown = true
+                    reportFullyDrawn()
+                },
                 onError = { skyFailed = true },
             )
+        }
+    }
+
+    private fun locate() {
+        requestPlace(this) {
+            places.save(it)
+            place = it
         }
     }
 }
@@ -56,6 +89,9 @@ class MainActivity : ComponentActivity() {
 fun SkyScreen(
     failed: Boolean,
     backend: GraphicsBackend,
+    place: Place?,
+    askForLocation: Boolean,
+    onUseLocation: () -> Unit,
     onFirstFrame: () -> Unit,
     onError: () -> Unit,
     modifier: Modifier = Modifier,
@@ -66,9 +102,19 @@ fun SkyScreen(
                 SkyUnavailable()
             } else {
                 AndroidView(
-                    factory = { context -> SkySurfaceView(context, backend, onFirstFrame, onError) },
+                    factory = { context -> SkySurfaceView(context, backend, place, onFirstFrame, onError) },
                     modifier = Modifier.fillMaxSize(),
+                    update = { view -> place?.let(view::setPlace) },
                 )
+            }
+            if (askForLocation) {
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
+                    AssistChip(
+                        onClick = onUseLocation,
+                        label = { Text(stringResource(R.string.use_my_location)) },
+                        modifier = Modifier.navigationBarsPadding().padding(bottom = 24.dp),
+                    )
+                }
             }
         }
     }
@@ -85,20 +131,51 @@ private fun SkyUnavailable(modifier: Modifier = Modifier) {
     }
 }
 
+@Composable
+private fun SkyPreview(askForLocation: Boolean) {
+    SkyScreen(
+        failed = true,
+        backend = GraphicsBackend.AUTO,
+        place = null,
+        askForLocation = askForLocation,
+        onUseLocation = {},
+        onFirstFrame = {},
+        onError = {},
+    )
+}
+
 @Preview
 @Composable
 private fun SkyUnavailablePreview() {
-    SkyScreen(failed = true, backend = GraphicsBackend.AUTO, onFirstFrame = {}, onError = {})
+    SkyPreview(askForLocation = false)
 }
 
 @Preview(fontScale = 2f)
 @Composable
 private fun SkyUnavailableLargeFontPreview() {
-    SkyScreen(failed = true, backend = GraphicsBackend.AUTO, onFirstFrame = {}, onError = {})
+    SkyPreview(askForLocation = false)
 }
 
 @Preview(locale = "ar")
 @Composable
 private fun SkyUnavailableRightToLeftPreview() {
-    SkyScreen(failed = true, backend = GraphicsBackend.AUTO, onFirstFrame = {}, onError = {})
+    SkyPreview(askForLocation = false)
+}
+
+@Preview
+@Composable
+private fun UseMyLocationPreview() {
+    SkyPreview(askForLocation = true)
+}
+
+@Preview(fontScale = 2f)
+@Composable
+private fun UseMyLocationLargeFontPreview() {
+    SkyPreview(askForLocation = true)
+}
+
+@Preview(locale = "ar")
+@Composable
+private fun UseMyLocationRightToLeftPreview() {
+    SkyPreview(askForLocation = true)
 }
