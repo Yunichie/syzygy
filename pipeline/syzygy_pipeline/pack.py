@@ -7,7 +7,7 @@ from pathlib import Path
 
 import numpy as np
 
-MANIFEST, STARS, STAR_COLOURS, EPHEMERIS = 1, 2, 3, 4
+MANIFEST, STARS, STAR_COLOURS, EPHEMERIS, TIME_ZONES = 1, 2, 3, 4, 5
 UNKNOWN_B_V = -32768
 
 HEADER = struct.Struct("<4sHH16sII")
@@ -17,8 +17,10 @@ COLOURS_HEADER = struct.Struct("<ffII")
 COLOUR_ROW = struct.Struct("<fff")
 EPHEMERIS_HEADER = struct.Struct("<dI4x")
 SERIES_HEADER = struct.Struct("<IIIIdd")
+ZONE = struct.Struct("<32sii")
 FULL_TURN = 2**32
 I16, I32 = (-(2**15), 2**15 - 1), (-(2**31), 2**31 - 1)
+LATITUDE_ARCSEC, LONGITUDE_ARCSEC = (-324_000, 324_000), (-648_000, 648_000)
 
 
 @dataclass(frozen=True)
@@ -115,6 +117,18 @@ def encode_ephemeris(earth_moon_mass_ratio: float, series: Sequence[SeriesRecord
         )
         parts.append(coefficients.astype("<f4").tobytes())
     return b"".join(parts)
+
+
+def encode_zones(rows: Sequence[tuple[str, int, int]]) -> bytes:
+    names = [name.encode("ascii") for name, _, _ in rows]
+    if names != sorted(set(names)):
+        raise ValueError("zone names must be strictly ascending")
+    if any(not 1 <= len(name) <= 32 or min(name) < 0x21 or max(name) > 0x7E for name in names):
+        raise ValueError("zone names must be 1-32 bytes of printable ASCII without spaces")
+    return b"".join(
+        ZONE.pack(name, _integer(latitude, LATITUDE_ARCSEC), _integer(longitude, LONGITUDE_ARCSEC))
+        for name, (_, latitude, longitude) in zip(names, rows, strict=True)
+    )
 
 
 def encode_manifest(lines: Sequence[tuple[str, str]]) -> bytes:

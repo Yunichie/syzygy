@@ -7,7 +7,7 @@ from pathlib import Path
 
 import numpy as np
 
-from syzygy_pipeline import colours, ephemeris, merge, pack, stars
+from syzygy_pipeline import colours, ephemeris, merge, pack, stars, zones
 from syzygy_pipeline.fetch import fetch
 
 PIPELINE = Path(__file__).parent.parent
@@ -68,6 +68,17 @@ def golden(stars: Path, out: Path) -> None:
             (pack.STAR_COLOURS, pack.encode_colours(-0.5, 1.0, [(0, 0, 1), (0, 1, 0), (1, 0, 0)])),
             (99, b"ignore me"),
             (pack.EPHEMERIS, pack.encode_ephemeris(81.3, _golden_series())),
+            (
+                pack.TIME_ZONES,
+                pack.encode_zones(
+                    [
+                        ("Asia/Calcutta", 81120, 318120),
+                        ("Asia/Kolkata", 81120, 318120),
+                        ("Australia/Sydney", -121920, 544380),
+                        ("Europe/London", 185430, -451),
+                    ]
+                ),
+            ),
         ],
     )
 
@@ -115,6 +126,9 @@ def build_core(cache: Path, out: Path) -> None:
         print(f"{name}: {value}")
     start_mag, step_mag, rows = colours.colour_table()
     _validate(core, rows, report)
+    time_zones = zones.read_tzdata(fetch(sources["tzdata"], cache))
+    zones.validate(time_zones)
+    print(f"{len(time_zones)} time zones")
     ratio, series, fit_report = ephemeris.fit_ephemeris(fetch(sources["de440s"], cache))
     for naif_id, interval_days, degree, size, error in fit_report:
         unit = "km" if naif_id == ephemeris.EMB else "arcsec"
@@ -131,6 +145,8 @@ def build_core(cache: Path, out: Path) -> None:
     manifest += [
         ("source", "JPL DE440 (NASA/JPL-Caltech), fitted by Syzygy"),
         ("credit", "NASA/JPL-Caltech"),
+        ("source", "IANA Time Zone Database, public domain"),
+        ("credit", "IANA Time Zone Database"),
     ]
     out.parent.mkdir(parents=True, exist_ok=True)
     pack.write_pack(
@@ -142,6 +158,7 @@ def build_core(cache: Path, out: Path) -> None:
             (pack.STARS, pack.encode_stars(core)),
             (pack.STAR_COLOURS, pack.encode_colours(start_mag, step_mag, rows)),
             (pack.EPHEMERIS, pack.encode_ephemeris(ratio, series)),
+            (pack.TIME_ZONES, pack.encode_zones(time_zones)),
         ],
     )
     print(f"{len(core)} stars, V {core[0].v_mag:.3f} to {core[-1].v_mag:.3f}, {out}")

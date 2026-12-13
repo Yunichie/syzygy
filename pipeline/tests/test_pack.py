@@ -53,7 +53,7 @@ class GoldenPackTest(unittest.TestCase):
         entries = sections(self.data)
         self.assertEqual(
             [kind for kind, _, _, _ in entries],
-            [pack.MANIFEST, pack.STARS, pack.STAR_COLOURS, 99, pack.EPHEMERIS],
+            [pack.MANIFEST, pack.STARS, pack.STAR_COLOURS, 99, pack.EPHEMERIS, pack.TIME_ZONES],
         )
         for _, crc, offset, length in entries:
             self.assertEqual(offset % 8, 0)
@@ -122,6 +122,31 @@ class EphemerisSectionTest(unittest.TestCase):
                 pack.encode_ephemeris(
                     ratio, [pack.SeriesRecord(10, 2_415_018.5, interval_days, coefficients)]
                 )
+
+
+class ZonesSectionTest(unittest.TestCase):
+    def test_encode_zones_layout(self) -> None:
+        data = pack.encode_zones([("Asia/Kolkata", 81120, 318120), ("Europe/London", 185430, -451)])
+        self.assertEqual(len(data), 80)
+        self.assertEqual(
+            pack.ZONE.unpack_from(data, 0), (b"Asia/Kolkata" + 20 * b"\0", 81120, 318120)
+        )
+        self.assertEqual(
+            pack.ZONE.unpack_from(data, 40), (b"Europe/London" + 19 * b"\0", 185430, -451)
+        )
+
+    def test_encode_zones_rejects_bad_rows(self) -> None:
+        for rows in (
+            [("Europe/London", 0, 0), ("Asia/Kolkata", 0, 0)],
+            [("Europe/London", 0, 0), ("Europe/London", 0, 0)],
+            [("A" * 33, 0, 0)],
+            [("Zürich", 0, 0)],
+            [("", 0, 0)],
+            [("Europe/London", 324001, 0)],
+            [("Europe/London", 0, -648001)],
+        ):
+            with self.subTest(rows), self.assertRaises(ValueError):
+                pack.encode_zones(rows)
 
 
 if __name__ == "__main__":

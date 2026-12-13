@@ -26,7 +26,7 @@ Linux or macOS. Versions are pinned in the repo; install only these:
 ## Build and check
 
 ```sh
-# Core pack (needed by the app build; downloads the ESA star catalogues and JPL DE440s, 33 MB, into build/cache on first run, then fits the ephemeris in about 6 minutes)
+# Core pack (needed by the app build; downloads the ESA star catalogues and JPL DE440s (33 MB) and IANA tzdata (about 480 KB) into build/cache on first run, then fits the ephemeris in about 6 minutes)
 # Gaia DR3 is CC BY-NC 3.0 IGO, so the pack (and any APK carrying it) is for non-commercial use only
 cd pipeline
 uv run python -m syzygy_pipeline build-core --cache build/cache --out build/assets/core.syzp
