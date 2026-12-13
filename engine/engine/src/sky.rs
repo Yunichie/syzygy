@@ -248,6 +248,7 @@ impl Sky {
             )
             .map(|row| row.map(to_f32)),
             fov_rad: to_f32(self.fov_rad),
+            zenith_view: [0.0, self.altitude_rad.cos(), -self.altitude_rad.sin()].map(to_f32),
         }
     }
 
@@ -481,6 +482,7 @@ mod tests {
             )
             .map(|row| row.map(to_f32)),
             fov_rad: to_f32(sky.fov_rad),
+            zenith_view: [0.0, sky.altitude_rad.cos(), -sky.altitude_rad.sin()].map(to_f32),
         };
         assert_eq!(ticked, expected);
         let hour_ns = tick_ns + 3_600_000_000_000;
@@ -984,6 +986,17 @@ mod tests {
     }
 
     #[test]
+    fn camera_zenith_points_up_the_screen() {
+        let zenith_view = phone().camera().zenith_view;
+        for (actual, expected) in zenith_view.into_iter().zip([0.0, 0.866_025, -0.5]) {
+            assert!(
+                (f64::from(actual) - expected).abs() <= 1e-6,
+                "{zenith_view:?}"
+            );
+        }
+    }
+
+    #[test]
     fn set_observer_redraws_for_the_new_place() {
         let mut sky = phone();
         assert!(draw_at(&mut sky, 0));
@@ -1032,6 +1045,7 @@ mod tests {
                     .world_to_view
                     .iter()
                     .flatten()
+                    .chain(&camera.zenith_view)
                     .chain(sky.body_points().iter().flat_map(|point| &point.direction))
                     .all(|value| value.is_finite()),
                 "({latitude_deg}, {longitude_east_deg}) gave {camera:?} and {:?}",

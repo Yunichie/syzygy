@@ -1,7 +1,11 @@
+mod ground;
 mod points;
+mod view;
 
+use ground::GroundPipeline;
 use points::PointsPipeline;
 use raw_window_handle::{RawDisplayHandle, RawWindowHandle};
+use view::ViewUniforms;
 
 pub const MAX_BODIES: usize = 16;
 
@@ -23,6 +27,7 @@ pub struct GpuInfo {
 pub struct Camera {
     pub world_to_view: [[f32; 3]; 3],
     pub fov_rad: f32,
+    pub zenith_view: [f32; 3],
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -47,7 +52,9 @@ pub struct SurfaceRenderer {
     config: wgpu::SurfaceConfiguration,
     configured: bool,
     pixels_per_dp: f32,
+    view: ViewUniforms,
     points: PointsPipeline,
+    ground: GroundPipeline,
     gpu: Gpu,
 }
 
@@ -108,13 +115,17 @@ impl SurfaceRenderer {
                 .unwrap_or(wgpu::CompositeAlphaMode::Auto),
             view_formats: Vec::new(),
         };
-        let points = PointsPipeline::new(&gpu.device, format, points)?;
+        let view = ViewUniforms::new(&gpu.device, format);
+        let points = PointsPipeline::new(&gpu.device, format, view.layout(), points)?;
+        let ground = GroundPipeline::new(&gpu.device, format, view.layout());
         let mut renderer = Self {
             surface,
             config,
             configured: false,
             pixels_per_dp,
+            view,
             points,
+            ground,
             gpu,
         };
         renderer.resize(width_px, height_px);
@@ -180,10 +191,18 @@ impl SurfaceRenderer {
     }
 
     fn present(&self, frame: wgpu::SurfaceTexture, camera: &Camera) {
-        let view = frame
+        let target = frame
             .texture
             .create_view(&wgpu::TextureViewDescriptor::default());
-        draw_frame(&self.gpu, &self.points, &view, self.pixels_per_dp, camera);
+        draw_frame(
+            &self.gpu,
+            &self.view,
+            &self.points,
+            &self.ground,
+            &target,
+            self.pixels_per_dp,
+            camera,
+        );
         self.gpu.queue.present(frame);
     }
 }
@@ -259,13 +278,15 @@ fn open_gpu(
 
 fn draw_frame(
     gpu: &Gpu,
+    view: &ViewUniforms,
     points: &PointsPipeline,
+    ground: &GroundPipeline,
     target: &wgpu::TextureView,
     pixels_per_dp: f32,
     camera: &Camera,
 ) {
     let size = target.texture().size();
-    points.write_uniforms(&gpu.queue, size.width, size.height, pixels_per_dp, camera);
+    view.write(&gpu.queue, size.width, size.height, pixels_per_dp, camera);
     let mut encoder = gpu
         .device
         .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
@@ -282,7 +303,8 @@ fn draw_frame(
             })],
             ..wgpu::RenderPassDescriptor::default()
         });
-        points.draw(&mut pass);
+        points.draw(&mut pass, view.bind_group());
+        ground.draw(&mut pass, view.bind_group());
     }
     gpu.queue.submit([encoder.finish()]);
 }
@@ -297,6 +319,7 @@ mod tests {
     const IDENTITY: Camera = Camera {
         world_to_view: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
         fov_rad: std::f32::consts::PI,
+        zenith_view: [0.0, 0.0, 0.0],
     };
 
     fn point(direction: [f32; 3], size_dp: f32) -> PointInstance {
@@ -353,10 +376,20 @@ mod tests {
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
             view_formats: &[],
         });
-        let mut pipeline = PointsPipeline::new(&gpu.device, format, points)?;
-        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        let view = ViewUniforms::new(&gpu.device, format);
+        let mut pipeline = PointsPipeline::new(&gpu.device, format, view.layout(), points)?;
+        let ground = GroundPipeline::new(&gpu.device, format, view.layout());
+        let target = texture.create_view(&wgpu::TextureViewDescriptor::default());
         pipeline.write_bodies(&gpu.queue, bodies)?;
-        draw_frame(&gpu, &pipeline, &view, pixels_per_dp, camera);
+        draw_frame(
+            &gpu,
+            &view,
+            &pipeline,
+            &ground,
+            &target,
+            pixels_per_dp,
+            camera,
+        );
 
         let bytes_per_row = width_px * 4;
         let readback = gpu.device.create_buffer(&wgpu::BufferDescriptor {
@@ -577,6 +610,7 @@ mod tests {
         let camera = Camera {
             world_to_view: [[0.0, -1.0, 0.0], [0.0, 0.0, 1.0], [-1.0, 0.0, 0.0]],
             fov_rad: std::f32::consts::FRAC_PI_2,
+            ..IDENTITY
         };
         for backend in BOTH_BACKENDS {
             let image = render_offscreen(
@@ -626,6 +660,43 @@ mod tests {
             .unwrap();
             assert!(pixel(&image, 64, 32, 32)[0] > 200, "{backend:?}");
             assert_eq!(pixel(&image, 64, 0, 0), [0, 0, 0, 255], "{backend:?}");
+        }
+    }
+
+    #[test]
+    fn ground_fills_below_the_horizon() {
+        let camera = Camera {
+            zenith_view: [0.0, 1.0, 0.0],
+            ..IDENTITY
+        };
+        for backend in BOTH_BACKENDS {
+            let image = render_offscreen(backend, 64, 64, 1.0, &[], &camera, &[]).unwrap();
+            let [red, green, ..] = pixel(&image, 64, 32, 60);
+            assert!((27..=30).contains(&red), "{backend:?}: {red}");
+            assert!((23..=27).contains(&green), "{backend:?}: {green}");
+            assert_eq!(pixel(&image, 64, 32, 4), [0, 0, 0, 255], "{backend:?}");
+        }
+    }
+
+    #[test]
+    fn star_below_the_horizon_is_hidden() {
+        let camera = Camera {
+            zenith_view: [0.0, 1.0, 0.0],
+            ..IDENTITY
+        };
+        for backend in BOTH_BACKENDS {
+            let image = render_offscreen(
+                backend,
+                64,
+                64,
+                1.0,
+                &[point([0.0, -0.5, -0.866], 8.0)],
+                &camera,
+                &[],
+            )
+            .unwrap();
+            let red = pixel(&image, 64, 32, 40)[0];
+            assert!(red <= 30, "{backend:?}: {red}");
         }
     }
 
