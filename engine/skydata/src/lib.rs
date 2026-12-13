@@ -3,7 +3,7 @@
 mod crc32;
 
 use crc32::crc32;
-use std::f64::consts::TAU;
+use std::f64::consts::{PI, TAU};
 
 const MAGIC: &[u8] = b"SYZP";
 const HEADER_LEN: usize = 32;
@@ -15,13 +15,19 @@ const EPHEMERIS_HEADER_LEN: usize = 16;
 const SERIES_HEADER_LEN: usize = 32;
 const MAX_SERIES: usize = 64;
 const MAX_DEGREE: usize = 63;
+const ZONE_LEN: usize = 40;
+const ZONE_NAME_LEN: usize = 32;
+const MAX_LATITUDE_ARCSEC: u32 = 324_000;
+const MAX_LONGITUDE_ARCSEC: u32 = 648_000;
 const MANIFEST: u32 = 1;
 const STARS: u32 = 2;
 const STAR_COLOURS: u32 = 3;
 const EPHEMERIS: u32 = 4;
+const TIME_ZONES: u32 = 5;
 const UNKNOWN_B_V: i16 = i16::MIN;
 const SUN_B_V_MAG: f64 = 0.65;
 const RAD_PER_UNIT: f64 = TAU / 4_294_967_296.0;
+const RAD_PER_ARCSEC: f64 = PI / 648_000.0;
 
 #[derive(Debug, PartialEq, thiserror::Error)]
 pub enum PackError {
@@ -49,6 +55,12 @@ pub struct Star {
     pub dec_rad: f64,
     pub v_mag: f64,
     pub b_v_mag: Option<f64>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ZoneCentre {
+    pub latitude_rad: f64,
+    pub longitude_east_rad: f64,
 }
 
 #[derive(Clone, Debug)]
@@ -79,6 +91,7 @@ pub struct Pack<'a> {
     colours: Vec<[f64; 3]>,
     earth_moon_mass_ratio: f64,
     series: Vec<Series<'a>>,
+    zones: &'a [[u8; ZONE_LEN]],
 }
 
 impl<'a> Pack<'a> {
@@ -102,6 +115,7 @@ impl<'a> Pack<'a> {
         let mut stars = None;
         let mut colours = None;
         let mut ephemeris = None;
+        let mut zones = None;
         for entry in toc.as_chunks::<TOC_ENTRY_LEN>().0 {
             let kind = u32::from_le_bytes(field(entry, 0)?);
             let offset = usize::try_from(u64::from_le_bytes(field(entry, 8)?))
@@ -127,6 +141,7 @@ impl<'a> Pack<'a> {
                 STARS => Some(&mut stars),
                 STAR_COLOURS => Some(&mut colours),
                 EPHEMERIS => Some(&mut ephemeris),
+                TIME_ZONES => Some(&mut zones),
                 _ => continue,
             };
             if crc32(section) != u32::from_le_bytes(field(entry, 4)?) {
@@ -142,6 +157,7 @@ impl<'a> Pack<'a> {
         let stars = stars.ok_or(PackError::MissingSection { kind: STARS })?;
         let colours = colours.ok_or(PackError::MissingSection { kind: STAR_COLOURS })?;
         let ephemeris = ephemeris.ok_or(PackError::MissingSection { kind: EPHEMERIS })?;
+        let zones = zones.ok_or(PackError::MissingSection { kind: TIME_ZONES })?;
         let (stars, remainder) = stars.as_chunks::<STAR_LEN>();
         if !remainder.is_empty() {
             return Err(bad_section(
@@ -157,6 +173,7 @@ impl<'a> Pack<'a> {
         }
         let (colour_start_mag, colour_step_mag, colours) = read_colours(colours)?;
         let (earth_moon_mass_ratio, series) = read_ephemeris(ephemeris)?;
+        let zones = read_zones(zones)?;
         Ok(Self {
             stars,
             colour_start_mag,
@@ -164,6 +181,7 @@ impl<'a> Pack<'a> {
             colours,
             earth_moon_mass_ratio,
             series,
+            zones,
         })
     }
 
@@ -177,6 +195,18 @@ impl<'a> Pack<'a> {
 
     pub fn series(&self) -> &[Series<'a>] {
         &self.series
+    }
+
+    pub fn time_zone(&self, name: &str) -> Option<ZoneCentre> {
+        let index = self
+            .zones
+            .binary_search_by(|zone| zone_name(zone).cmp(name.as_bytes()))
+            .ok()?;
+        let (latitude_arcsec, longitude_east_arcsec) = zone_arcsec(self.zones.get(index)?);
+        Some(ZoneCentre {
+            latitude_rad: f64::from(latitude_arcsec) * RAD_PER_ARCSEC,
+            longitude_east_rad: f64::from(longitude_east_arcsec) * RAD_PER_ARCSEC,
+        })
     }
 
     pub fn star_colour(&self, b_v_mag: Option<f64>) -> [f64; 3] {
@@ -328,6 +358,54 @@ fn read_ephemeris(section: &[u8]) -> Result<(f64, Vec<Series<'_>>), PackError> {
     Ok((ratio, series))
 }
 
+fn zone_name(zone: &[u8; ZONE_LEN]) -> &[u8] {
+    let name = &zone[..ZONE_NAME_LEN];
+    let length = name
+        .iter()
+        .position(|&byte| byte == 0)
+        .unwrap_or(ZONE_NAME_LEN);
+    &name[..length]
+}
+
+fn zone_arcsec(zone: &[u8; ZONE_LEN]) -> (i32, i32) {
+    (
+        i32::from_le_bytes([zone[32], zone[33], zone[34], zone[35]]),
+        i32::from_le_bytes([zone[36], zone[37], zone[38], zone[39]]),
+    )
+}
+
+fn read_zones(section: &[u8]) -> Result<&[[u8; ZONE_LEN]], PackError> {
+    let bad = |reason| bad_section(TIME_ZONES, reason);
+    let (zones, remainder) = section.as_chunks::<ZONE_LEN>();
+    if zones.is_empty() || !remainder.is_empty() {
+        return Err(bad("length is not a positive whole number of records"));
+    }
+    for zone in zones {
+        let name = zone_name(zone);
+        if name.is_empty()
+            || !name.iter().all(|byte| (0x21..=0x7E).contains(byte))
+            || zone[name.len()..ZONE_NAME_LEN]
+                .iter()
+                .any(|&byte| byte != 0)
+        {
+            return Err(bad("a name is not padded printable ASCII"));
+        }
+        let (latitude_arcsec, longitude_east_arcsec) = zone_arcsec(zone);
+        if latitude_arcsec.unsigned_abs() > MAX_LATITUDE_ARCSEC
+            || longitude_east_arcsec.unsigned_abs() > MAX_LONGITUDE_ARCSEC
+        {
+            return Err(bad("a coordinate is out of range"));
+        }
+    }
+    if !zones
+        .array_windows()
+        .all(|[before, after]| zone_name(before) < zone_name(after))
+    {
+        return Err(bad("names are not strictly ascending"));
+    }
+    Ok(zones)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -343,6 +421,8 @@ mod tests {
     const UNKNOWN_SECTION: usize = 0x168;
     const EPHEMERIS_SECTION: usize = 376;
     const EPHEMERIS_ENTRY_KIND: usize = 32 + 4 * 24;
+    const TIME_ZONES_SECTION: usize = 832;
+    const TIME_ZONES_ENTRY_KIND: usize = 32 + 5 * 24;
     const SERIES_LEN: usize = 44;
 
     fn assert_near(actual: f64, expected: f64, tolerance: f64) {
@@ -416,7 +496,9 @@ mod tests {
     fn flipped_bytes_never_panic() {
         for (index, byte) in GOLDEN.iter().enumerate() {
             let pack = patched(index, &[byte ^ 0xFF]);
-            let pack = if index >= EPHEMERIS_SECTION {
+            let pack = if index >= TIME_ZONES_SECTION {
+                resealed(pack, 5)
+            } else if index >= EPHEMERIS_SECTION {
                 resealed(pack, 4)
             } else {
                 pack
@@ -576,6 +658,52 @@ mod tests {
         assert_eq!(
             Pack::open(&pack).err(),
             Some(PackError::MissingSection { kind: 4 })
+        );
+    }
+
+    #[test]
+    fn reads_golden_time_zones() {
+        let pack = Pack::open(GOLDEN).unwrap();
+        let london = pack.time_zone("Europe/London").unwrap();
+        assert_near(london.latitude_rad, 185_430.0 * PI / 648_000.0, 1e-12);
+        assert_near(london.longitude_east_rad, -451.0 * PI / 648_000.0, 1e-12);
+        assert_eq!(
+            pack.time_zone("Asia/Calcutta"),
+            pack.time_zone("Asia/Kolkata")
+        );
+        for name in ["Etc/UTC", "", "europe/london", &"A/".repeat(100)] {
+            assert_eq!(pack.time_zone(name), None, "{name}");
+        }
+    }
+
+    #[test]
+    fn rejects_invalid_time_zones() {
+        let first = TIME_ZONES_SECTION;
+        let second = first + 40;
+        let cases = [
+            patched(first, &[0x7F]),
+            patched(first + 3, &[0]),
+            patched(first, b"Zzz\0\0\0\0\0\0\0\0\0\0"),
+            patched(second, &GOLDEN[first..first + 32]),
+            patched(first, &[0; 32]),
+            patched(first + 32, &324_001_i32.to_le_bytes()),
+            patched(first + 36, &(-648_001_i32).to_le_bytes()),
+        ];
+        for (index, pack) in cases.into_iter().enumerate() {
+            let error = Pack::open(&resealed(pack, 5)).err();
+            assert!(
+                matches!(error, Some(PackError::BadSection { kind: 5, .. })),
+                "case {index}: {error:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn rejects_pack_without_time_zones() {
+        let pack = patched(TIME_ZONES_ENTRY_KIND, &98_u32.to_le_bytes());
+        assert_eq!(
+            Pack::open(&pack).err(),
+            Some(PackError::MissingSection { kind: 5 })
         );
     }
 
