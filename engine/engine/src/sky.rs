@@ -248,7 +248,8 @@ impl Sky {
             )
             .map(|row| row.map(to_f32)),
             fov_rad: to_f32(self.fov_rad),
-            zenith_view: [0.0, self.altitude_rad.cos(), -self.altitude_rad.sin()].map(to_f32),
+            zenith_view: world_to_view(self.azimuth_rad, self.altitude_rad)
+                .map(|row| to_f32(row[2])),
         }
     }
 
@@ -482,7 +483,7 @@ mod tests {
             )
             .map(|row| row.map(to_f32)),
             fov_rad: to_f32(sky.fov_rad),
-            zenith_view: [0.0, sky.altitude_rad.cos(), -sky.altitude_rad.sin()].map(to_f32),
+            zenith_view: world_to_view(sky.azimuth_rad, sky.altitude_rad).map(|row| to_f32(row[2])),
         };
         assert_eq!(ticked, expected);
         let hour_ns = tick_ns + 3_600_000_000_000;
