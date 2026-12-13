@@ -89,9 +89,7 @@ fn core_star_points(core_pack: &[u8]) -> Result<Vec<render::PointInstance>, SkyE
             ),
         });
     }
-    engine::star_points(core_pack).map_err(|error| SkyError::CorruptPack {
-        reason: error.to_string(),
-    })
+    Ok(engine::star_points(core_pack)?)
 }
 
 #[cfg_attr(
@@ -99,9 +97,7 @@ fn core_star_points(core_pack: &[u8]) -> Result<Vec<render::PointInstance>, SkyE
     expect(dead_code, reason = "only the Android SkyView calls it")
 )]
 fn core_bodies(core_pack: &[u8]) -> Result<engine::Bodies, SkyError> {
-    engine::bodies(core_pack).map_err(|error| SkyError::CorruptPack {
-        reason: error.to_string(),
-    })
+    Ok(engine::bodies(core_pack)?)
 }
 
 #[cfg_attr(
@@ -134,9 +130,7 @@ fn core_observer(
         Some(place) => observer_from_place(place),
         None => engine::zone_observer(core_pack, time_zone)
             .map(|observer| observer.unwrap_or(engine::DEFAULT_OBSERVER))
-            .map_err(|error| SkyError::CorruptPack {
-                reason: error.to_string(),
-            }),
+            .map_err(SkyError::from),
     }
 }
 
@@ -156,6 +150,14 @@ fn window_address(native_window: u64) -> Result<usize, SkyError> {
     usize::try_from(native_window).map_err(|_| SkyError::InvalidArgument {
         reason: format!("native_window {native_window} is not an address"),
     })
+}
+
+impl From<engine::PackError> for SkyError {
+    fn from(error: engine::PackError) -> Self {
+        Self::CorruptPack {
+            reason: error.to_string(),
+        }
+    }
 }
 
 impl From<render::RenderError> for SkyError {
