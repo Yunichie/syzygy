@@ -31,6 +31,9 @@ pub enum Command {
     Zoom {
         scale: f64,
     },
+    SetObserver {
+        observer: astro::Observer,
+    },
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -140,6 +143,10 @@ impl Sky {
                 if let Some(Drag { anchor, finger_px }) = self.drag {
                     self.solve(anchor, finger_px);
                 }
+            }
+            Command::SetObserver { observer } => {
+                self.observer = observer;
+                self.dirty = true;
             }
         }
     }
@@ -347,19 +354,30 @@ mod tests {
         utc
     }
 
-    fn sky(width_px: u32, height_px: u32, pixels_per_dp: f64) -> Sky {
+    fn golden_bodies() -> Bodies {
         let Ok(bodies) = crate::bodies(include_bytes!("../../skydata/tests/data/golden.syzp"))
         else {
             panic!("the golden pack did not read");
         };
+        bodies
+    }
+
+    fn sky(width_px: u32, height_px: u32, pixels_per_dp: f64) -> Sky {
         Sky::new(
             width_px,
             height_px,
             pixels_per_dp,
             utc_at(0),
             crate::DEFAULT_OBSERVER,
-            bodies,
+            golden_bodies(),
         )
+    }
+
+    fn observer_at(latitude_deg: f64, longitude_east_deg: f64) -> astro::Observer {
+        astro::Observer {
+            latitude_rad: latitude_deg.to_radians(),
+            longitude_east_rad: longitude_east_deg.to_radians(),
+        }
     }
 
     fn draw_at(sky: &mut Sky, now_ns: u64) -> bool {
@@ -963,5 +981,62 @@ mod tests {
             offset_rad <= 0.5_f64.to_radians(),
             "the pole is {offset_rad} rad from the centre"
         );
+    }
+
+    #[test]
+    fn set_observer_redraws_for_the_new_place() {
+        let mut sky = phone();
+        assert!(draw_at(&mut sky, 0));
+        assert!(!draw_at(&mut sky, FRAME_NS));
+        let sydney = observer_at(-33.867, 151.217);
+        sky.handle(Command::SetObserver { observer: sydney });
+        let now_ns = 2 * FRAME_NS;
+        let Some(camera) = sky.frame(now_ns, utc_at(now_ns)) else {
+            panic!("the new place did not draw");
+        };
+        let mut fresh = Sky::new(1080, 2400, 2.625, utc_at(now_ns), sydney, golden_bodies());
+        let Some(expected) = fresh.frame(now_ns, utc_at(now_ns)) else {
+            panic!("the fresh sky did not draw");
+        };
+        for (actual, expected) in camera
+            .world_to_view
+            .iter()
+            .flatten()
+            .zip(expected.world_to_view.iter().flatten())
+        {
+            assert!(
+                (actual - expected).abs() <= 1e-6,
+                "{camera:?} != {expected:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn poles_and_date_line_give_a_finite_sky() {
+        for (latitude_deg, longitude_east_deg) in [
+            (90.0, 0.0),
+            (-90.0, 0.0),
+            (0.0, 180.0),
+            (0.0, -180.0),
+            (89.9999, -179.9999),
+        ] {
+            let mut sky = phone();
+            sky.handle(Command::SetObserver {
+                observer: observer_at(latitude_deg, longitude_east_deg),
+            });
+            let Some(camera) = sky.frame(0, utc_at(0)) else {
+                panic!("({latitude_deg}, {longitude_east_deg}) did not draw");
+            };
+            assert!(
+                camera
+                    .world_to_view
+                    .iter()
+                    .flatten()
+                    .chain(sky.body_points().iter().flat_map(|point| &point.direction))
+                    .all(|value| value.is_finite()),
+                "({latitude_deg}, {longitude_east_deg}) gave {camera:?} and {:?}",
+                sky.body_points()
+            );
+        }
     }
 }

@@ -34,6 +34,18 @@ pub fn star_points(core_pack: &[u8]) -> Result<Vec<PointInstance>, PackError> {
     Ok(points)
 }
 
+pub fn zone_observer(
+    core_pack: &[u8],
+    time_zone: &str,
+) -> Result<Option<astro::Observer>, PackError> {
+    Ok(Pack::open(core_pack)?
+        .time_zone(time_zone)
+        .map(|centre| astro::Observer {
+            latitude_rad: centre.latitude_rad,
+            longitude_east_rad: centre.longitude_east_rad,
+        }))
+}
+
 fn appearance(v_mag: f64) -> (f32, f64) {
     let flux = 10.0_f64.powf(-0.4 * (v_mag - 6.0));
     (sky::to_f32(flux.powf(0.25).clamp(1.0, 6.0)), flux.min(1.0))
@@ -76,6 +88,22 @@ mod tests {
                 "{point:?}"
             );
         }
+    }
+
+    #[test]
+    fn zone_observer_reads_the_golden_pack() {
+        let golden = include_bytes!("../../skydata/tests/data/golden.syzp");
+        let Ok(Some(sydney)) = zone_observer(golden, "Australia/Sydney") else {
+            panic!("Sydney did not read");
+        };
+        let radians_per_arcsec = std::f64::consts::PI / 648_000.0;
+        assert!(
+            (sydney.latitude_rad - -121_920.0 * radians_per_arcsec).abs() <= 1e-12
+                && (sydney.longitude_east_rad - 544_380.0 * radians_per_arcsec).abs() <= 1e-12,
+            "{sydney:?}"
+        );
+        assert_eq!(zone_observer(golden, "Etc/UTC"), Ok(None));
+        assert_eq!(zone_observer(b"nope", "Etc/UTC"), Err(PackError::NotAPack));
     }
 
     #[test]
