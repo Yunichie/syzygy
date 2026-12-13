@@ -29,7 +29,15 @@ fun requestPlace(
     val deliver = { location: Location? -> location?.let { placeOf(it.latitude, it.longitude) }?.let(onPlace) }
     try {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            manager.getCurrentLocation(provider, null, context.mainExecutor) { deliver(it) }
+            manager.getCurrentLocation(provider, null, context.mainExecutor) { location ->
+                deliver(
+                    location ?: try {
+                        manager.getLastKnownLocation(provider)
+                    } catch (_: SecurityException) {
+                        null
+                    },
+                )
+            }
         } else {
             @Suppress("DEPRECATION")
             manager.requestSingleUpdate(
