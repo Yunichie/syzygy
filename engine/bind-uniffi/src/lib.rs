@@ -106,6 +106,42 @@ fn core_bodies(core_pack: &[u8]) -> Result<engine::Bodies, SkyError> {
 
 #[cfg_attr(
     all(not(target_os = "android"), not(test)),
+    expect(dead_code, reason = "only the Android SkyView calls it")
+)]
+fn observer_from_place(place: Place) -> Result<astro::Observer, SkyError> {
+    if place.latitude_deg.abs() <= 90.0 && place.longitude_east_deg.abs() <= 180.0 {
+        Ok(astro::Observer {
+            latitude_rad: place.latitude_deg.to_radians(),
+            longitude_east_rad: place.longitude_east_deg.to_radians(),
+        })
+    } else {
+        Err(SkyError::InvalidArgument {
+            reason: format!("{place:?} is not finite or is outside ±90° latitude, ±180° longitude"),
+        })
+    }
+}
+
+#[cfg_attr(
+    all(not(target_os = "android"), not(test)),
+    expect(dead_code, reason = "only the Android SkyView calls it")
+)]
+fn core_observer(
+    core_pack: &[u8],
+    place: Option<Place>,
+    time_zone: &str,
+) -> Result<astro::Observer, SkyError> {
+    match place {
+        Some(place) => observer_from_place(place),
+        None => engine::zone_observer(core_pack, time_zone)
+            .map(|observer| observer.unwrap_or(engine::DEFAULT_OBSERVER))
+            .map_err(|error| SkyError::CorruptPack {
+                reason: error.to_string(),
+            }),
+    }
+}
+
+#[cfg_attr(
+    all(not(target_os = "android"), not(test)),
     expect(dead_code, reason = "only the Android JNI entry point calls it")
 )]
 fn window_to_jlong(address: usize) -> i64 {
@@ -134,6 +170,12 @@ impl From<render::RenderError> for SkyError {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, uniffi::Record)]
+pub struct Place {
+    pub latitude_deg: f64,
+    pub longitude_east_deg: f64,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, uniffi::Enum)]
 pub enum Command {
     DragStart {
@@ -151,6 +193,9 @@ pub enum Command {
     Zoom {
         scale: f32,
     },
+    SetPlace {
+        place: Place,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Record)]
@@ -166,6 +211,10 @@ pub struct FrameOutcome {
 )]
 fn to_engine(command: Command) -> Result<engine::Command, SkyError> {
     let (fields, command) = match command {
+        Command::SetPlace { place } => {
+            return observer_from_place(place)
+                .map(|observer| engine::Command::SetObserver { observer });
+        }
         Command::DragStart { x_px, y_px } => (
             &[x_px, y_px][..],
             engine::Command::DragStart {
@@ -211,6 +260,7 @@ fn to_engine(command: Command) -> Result<engine::Command, SkyError> {
 mod tests {
     use super::*;
     use render::RenderError;
+    use std::f64::consts::PI;
 
     #[test]
     fn tagged_arm64_heap_address_survives_the_jni_round_trip() {
@@ -297,6 +347,107 @@ mod tests {
             to_engine(Command::Zoom { scale: 2.0 }),
             Ok(engine::Command::Zoom { scale: 2.0 })
         );
+        assert!(matches!(
+            to_engine(Command::SetPlace {
+                place: Place {
+                    latitude_deg: -33.867,
+                    longitude_east_deg: 151.217
+                }
+            }),
+            Ok(engine::Command::SetObserver { observer })
+                if near(observer, degrees(-33.867, 151.217), 1e-15)
+        ));
+    }
+
+    fn degrees(latitude_deg: f64, longitude_east_deg: f64) -> astro::Observer {
+        astro::Observer {
+            latitude_rad: latitude_deg * PI / 180.0,
+            longitude_east_rad: longitude_east_deg * PI / 180.0,
+        }
+    }
+
+    fn arcseconds(latitude_arcsec: f64, longitude_east_arcsec: f64) -> astro::Observer {
+        degrees(latitude_arcsec / 3600.0, longitude_east_arcsec / 3600.0)
+    }
+
+    fn near(observer: astro::Observer, expected: astro::Observer, tolerance_rad: f64) -> bool {
+        (observer.latitude_rad - expected.latitude_rad).abs() <= tolerance_rad
+            && (observer.longitude_east_rad - expected.longitude_east_rad).abs() <= tolerance_rad
+    }
+
+    #[test]
+    fn places_are_checked_and_converted() {
+        assert!(
+            observer_from_place(Place {
+                latitude_deg: 51.5,
+                longitude_east_deg: -0.1
+            })
+            .is_ok_and(|observer| near(observer, degrees(51.5, -0.1), 1e-15))
+        );
+        for (latitude_deg, longitude_east_deg) in [
+            (90.0001, 0.0),
+            (0.0, 180.5),
+            (f64::NAN, 0.0),
+            (0.0, f64::NAN),
+        ] {
+            assert!(matches!(
+                observer_from_place(Place {
+                    latitude_deg,
+                    longitude_east_deg
+                }),
+                Err(SkyError::InvalidArgument { .. })
+            ));
+        }
+        assert!(
+            observer_from_place(Place {
+                latitude_deg: -90.0,
+                longitude_east_deg: -180.0
+            })
+            .is_ok_and(|observer| near(observer, degrees(-90.0, -180.0), 1e-15))
+        );
+    }
+
+    #[test]
+    fn observer_falls_back_from_place_to_zone_to_greenwich() {
+        let golden = include_bytes!("../../skydata/tests/data/golden.syzp");
+        let place = Place {
+            latitude_deg: 51.5,
+            longitude_east_deg: -0.1,
+        };
+        assert!(
+            core_observer(golden, Some(place), "Australia/Sydney").is_ok_and(|observer| near(
+                observer,
+                degrees(51.5, -0.1),
+                1e-15
+            ))
+        );
+        assert!(
+            core_observer(golden, None, "Australia/Sydney").is_ok_and(|observer| near(
+                observer,
+                arcseconds(-121_920.0, 544_380.0),
+                1e-12
+            ))
+        );
+        assert!(
+            core_observer(golden, None, "Asia/Calcutta").is_ok_and(|observer| near(
+                observer,
+                arcseconds(81_120.0, 318_120.0),
+                1e-12
+            ))
+        );
+        for time_zone in ["Etc/UTC", "", &"A".repeat(200)] {
+            assert!(
+                core_observer(golden, None, time_zone).is_ok_and(|observer| near(
+                    observer,
+                    engine::DEFAULT_OBSERVER,
+                    1e-15
+                ))
+            );
+        }
+        assert!(matches!(
+            core_observer(b"nope", None, "Etc/UTC"),
+            Err(SkyError::CorruptPack { .. })
+        ));
     }
 
     #[test]
@@ -347,6 +498,18 @@ mod tests {
             Command::Zoom { scale: 0.0 },
             Command::Zoom { scale: -2.0 },
             Command::Zoom { scale: f32::NAN },
+            Command::SetPlace {
+                place: Place {
+                    latitude_deg: f64::NAN,
+                    longitude_east_deg: 0.0,
+                },
+            },
+            Command::SetPlace {
+                place: Place {
+                    latitude_deg: 91.0,
+                    longitude_east_deg: 0.0,
+                },
+            },
         ] {
             assert!(matches!(
                 to_engine(command),

@@ -8,7 +8,7 @@ use raw_window_handle::{
 };
 use render::SurfaceRenderer;
 
-use crate::{Command, FrameOutcome, GpuInfo, GraphicsBackend, SkyError};
+use crate::{Command, FrameOutcome, GpuInfo, GraphicsBackend, Place, SkyError};
 
 #[link(name = "android")]
 unsafe extern "C" {
@@ -63,6 +63,10 @@ pub struct SkyView {
 #[uniffi::export]
 impl SkyView {
     #[uniffi::constructor]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "UniFFI constructors take each value as its own argument"
+    )]
     pub fn new(
         native_window: u64,
         width_px: u32,
@@ -71,6 +75,8 @@ impl SkyView {
         backend: GraphicsBackend,
         core_pack: Vec<u8>,
         utc_unix_ms: i64,
+        place: Option<Place>,
+        time_zone: String,
     ) -> Result<Arc<Self>, SkyError> {
         let address = crate::window_address(native_window)?;
         let window = NonNull::new(std::ptr::with_exposed_provenance_mut::<c_void>(address))
@@ -81,6 +87,7 @@ impl SkyView {
         let utc = crate::sky_time(utc_unix_ms)?;
         let stars = crate::core_star_points(&core_pack)?;
         let bodies = crate::core_bodies(&core_pack)?;
+        let observer = crate::core_observer(&core_pack, place, &time_zone)?;
         // SAFETY: `window` holds a reference that keeps the native window alive, and it is
         // stored after `renderer` in `SkyView`, so it is dropped after the renderer.
         let renderer = unsafe {
@@ -100,7 +107,7 @@ impl SkyView {
                 height_px,
                 f64::from(pixels_per_dp),
                 utc,
-                engine::DEFAULT_OBSERVER,
+                observer,
                 bodies,
             )),
             pixels_per_dp: f64::from(pixels_per_dp),

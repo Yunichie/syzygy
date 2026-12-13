@@ -7,6 +7,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import app.syzygy.engine.Command
 import app.syzygy.engine.FrameOutcome
 import app.syzygy.engine.GraphicsBackend
+import app.syzygy.engine.Place
 import app.syzygy.engine.SkyException
 import app.syzygy.engine.SkyView
 import org.junit.After
@@ -39,7 +40,7 @@ class SkyViewTest {
 
     @Test
     fun drawsOnVulkan() {
-        SkyView(window(), SIZE_PX, SIZE_PX, 1f, GraphicsBackend.VULKAN, corePack(), OPEN_MS).use { view ->
+        SkyView(window(), SIZE_PX, SIZE_PX, 1f, GraphicsBackend.VULKAN, corePack(), OPEN_MS, null, "Etc/UTC").use { view ->
             view.frameAt(0uL)
             assertEquals(GraphicsBackend.VULKAN, view.gpuInfo().backend)
         }
@@ -47,7 +48,7 @@ class SkyViewTest {
 
     @Test
     fun drawsOnGles() {
-        SkyView(window(), SIZE_PX, SIZE_PX, 1f, GraphicsBackend.GLES, corePack(), OPEN_MS).use { view ->
+        SkyView(window(), SIZE_PX, SIZE_PX, 1f, GraphicsBackend.GLES, corePack(), OPEN_MS, null, "Etc/UTC").use { view ->
             view.frameAt(0uL)
             assertEquals(GraphicsBackend.GLES, view.gpuInfo().backend)
         }
@@ -55,14 +56,14 @@ class SkyViewTest {
 
     @Test
     fun autoSettlesOnARealBackend() {
-        SkyView(window(), SIZE_PX, SIZE_PX, 1f, GraphicsBackend.AUTO, corePack(), OPEN_MS).use { view ->
+        SkyView(window(), SIZE_PX, SIZE_PX, 1f, GraphicsBackend.AUTO, corePack(), OPEN_MS, null, "Etc/UTC").use { view ->
             assertNotEquals(GraphicsBackend.AUTO, view.gpuInfo().backend)
         }
     }
 
     @Test
     fun zeroSizedWindowDrawsAfterResize() {
-        SkyView(window(), 0u, 0u, 1f, GraphicsBackend.AUTO, corePack(), OPEN_MS).use { view ->
+        SkyView(window(), 0u, 0u, 1f, GraphicsBackend.AUTO, corePack(), OPEN_MS, null, "Etc/UTC").use { view ->
             view.frameAt(0uL)
             view.resize(SIZE_PX, SIZE_PX)
             assertTrue(view.frameAt(FRAME_NS).drew)
@@ -71,7 +72,7 @@ class SkyViewTest {
 
     @Test
     fun idleViewWaitsForTheClock() {
-        SkyView(window(), SIZE_PX, SIZE_PX, 1f, GraphicsBackend.AUTO, corePack(), OPEN_MS).use { view ->
+        SkyView(window(), SIZE_PX, SIZE_PX, 1f, GraphicsBackend.AUTO, corePack(), OPEN_MS, null, "Etc/UTC").use { view ->
             val first = view.frameAt(0uL)
             assertTrue(first.drew)
             val tickNs = checkNotNull(first.nextFrameNs)
@@ -88,7 +89,7 @@ class SkyViewTest {
 
     @Test
     fun dragRedrawsAndFlingAnimates() {
-        SkyView(window(), SIZE_PX, SIZE_PX, 1f, GraphicsBackend.AUTO, corePack(), OPEN_MS).use { view ->
+        SkyView(window(), SIZE_PX, SIZE_PX, 1f, GraphicsBackend.AUTO, corePack(), OPEN_MS, null, "Etc/UTC").use { view ->
             view.frameAt(0uL)
             view.send(Command.DragStart(10f, 10f))
             view.send(Command.DragTo(40f, 10f))
@@ -100,7 +101,7 @@ class SkyViewTest {
 
     @Test
     fun frameRejectsTimeOutsideSupportedYears() {
-        SkyView(window(), SIZE_PX, SIZE_PX, 1f, GraphicsBackend.AUTO, corePack(), OPEN_MS).use { view ->
+        SkyView(window(), SIZE_PX, SIZE_PX, 1f, GraphicsBackend.AUTO, corePack(), OPEN_MS, null, "Etc/UTC").use { view ->
             assertThrows(SkyException.InvalidArgument::class.java) {
                 view.frame(0uL, Long.MAX_VALUE)
             }
@@ -109,7 +110,7 @@ class SkyViewTest {
 
     @Test
     fun rejectsNanCommand() {
-        SkyView(window(), SIZE_PX, SIZE_PX, 1f, GraphicsBackend.AUTO, corePack(), OPEN_MS).use { view ->
+        SkyView(window(), SIZE_PX, SIZE_PX, 1f, GraphicsBackend.AUTO, corePack(), OPEN_MS, null, "Etc/UTC").use { view ->
             assertThrows(SkyException.InvalidArgument::class.java) {
                 view.send(Command.Zoom(Float.NaN))
             }
@@ -117,23 +118,54 @@ class SkyViewTest {
     }
 
     @Test
+    fun setPlaceRedraws() {
+        SkyView(window(), SIZE_PX, SIZE_PX, 1f, GraphicsBackend.AUTO, corePack(), OPEN_MS, null, "Etc/UTC").use { view ->
+            view.frameAt(0uL)
+            view.frameAt(FRAME_NS)
+            view.send(Command.SetPlace(Place(-33.867, 151.217)))
+            assertTrue(view.frameAt(2uL * FRAME_NS).drew)
+        }
+    }
+
+    @Test
+    fun rejectsPlaceOutOfRange() {
+        SkyView(window(), SIZE_PX, SIZE_PX, 1f, GraphicsBackend.AUTO, corePack(), OPEN_MS, null, "Etc/UTC").use { view ->
+            assertThrows(SkyException.InvalidArgument::class.java) {
+                view.send(Command.SetPlace(Place(91.0, 0.0)))
+            }
+        }
+        assertThrows(SkyException.InvalidArgument::class.java) {
+            SkyView(window(), SIZE_PX, SIZE_PX, 1f, GraphicsBackend.AUTO, corePack(), OPEN_MS, Place(Double.NaN, 0.0), "Etc/UTC")
+        }
+    }
+
+    @Test
+    fun opensForAnyTimeZoneName() {
+        for (timeZone in listOf("Australia/Sydney", "", "Not/A_Zone")) {
+            SkyView(window(), SIZE_PX, SIZE_PX, 1f, GraphicsBackend.AUTO, corePack(), OPEN_MS, null, timeZone).use { view ->
+                assertTrue(view.frameAt(0uL).drew)
+            }
+        }
+    }
+
+    @Test
     fun rejectsMissingWindow() {
         assertThrows(SkyException.InvalidArgument::class.java) {
-            SkyView(0uL, SIZE_PX, SIZE_PX, 1f, GraphicsBackend.AUTO, corePack(), OPEN_MS)
+            SkyView(0uL, SIZE_PX, SIZE_PX, 1f, GraphicsBackend.AUTO, corePack(), OPEN_MS, null, "Etc/UTC")
         }
     }
 
     @Test
     fun rejectsZeroDensity() {
         assertThrows(SkyException.InvalidArgument::class.java) {
-            SkyView(window(), SIZE_PX, SIZE_PX, 0f, GraphicsBackend.AUTO, corePack(), OPEN_MS)
+            SkyView(window(), SIZE_PX, SIZE_PX, 0f, GraphicsBackend.AUTO, corePack(), OPEN_MS, null, "Etc/UTC")
         }
     }
 
     @Test
     fun rejectsCorruptPack() {
         assertThrows(SkyException.CorruptPack::class.java) {
-            SkyView(window(), SIZE_PX, SIZE_PX, 1f, GraphicsBackend.AUTO, "nope".toByteArray(), OPEN_MS)
+            SkyView(window(), SIZE_PX, SIZE_PX, 1f, GraphicsBackend.AUTO, "nope".toByteArray(), OPEN_MS, null, "Etc/UTC")
         }
     }
 
@@ -142,14 +174,23 @@ class SkyViewTest {
         val pack = corePack()
         pack[EPHEMERIS_KIND_OFFSET] = 98
         assertThrows(SkyException.CorruptPack::class.java) {
-            SkyView(window(), SIZE_PX, SIZE_PX, 1f, GraphicsBackend.AUTO, pack, OPEN_MS)
+            SkyView(window(), SIZE_PX, SIZE_PX, 1f, GraphicsBackend.AUTO, pack, OPEN_MS, null, "Etc/UTC")
+        }
+    }
+
+    @Test
+    fun rejectsPackWithoutTimeZones() {
+        val pack = corePack()
+        pack[TIME_ZONES_KIND_OFFSET] = 98
+        assertThrows(SkyException.CorruptPack::class.java) {
+            SkyView(window(), SIZE_PX, SIZE_PX, 1f, GraphicsBackend.AUTO, pack, OPEN_MS, null, "Etc/UTC")
         }
     }
 
     @Test
     fun rejectsTimeOutsideSupportedYears() {
         assertThrows(SkyException.InvalidArgument::class.java) {
-            SkyView(window(), SIZE_PX, SIZE_PX, 1f, GraphicsBackend.AUTO, corePack(), Long.MAX_VALUE)
+            SkyView(window(), SIZE_PX, SIZE_PX, 1f, GraphicsBackend.AUTO, corePack(), Long.MAX_VALUE, null, "Etc/UTC")
         }
     }
 
@@ -166,5 +207,6 @@ class SkyViewTest {
         const val FRAME_NS = 16_700_000uL
         const val OPEN_MS = 1_796_760_000_000L
         const val EPHEMERIS_KIND_OFFSET = 104
+        const val TIME_ZONES_KIND_OFFSET = 128
     }
 }

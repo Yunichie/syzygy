@@ -12,6 +12,7 @@ import app.syzygy.engine.Command
 import app.syzygy.engine.GraphicsBackend
 import app.syzygy.engine.SkyView
 import app.syzygy.engine.engineVersion
+import java.util.TimeZone
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
@@ -138,7 +139,18 @@ class SkySurfaceView(
     ): SkyView {
         val pack = corePack
         val window = NativeWindows.fromSurface(surface).toULong()
-        val opened = SkyView(window, width.toUInt(), height.toUInt(), density, backend, pack, System.currentTimeMillis())
+        val opened =
+            SkyView(
+                window,
+                width.toUInt(),
+                height.toUInt(),
+                density,
+                backend,
+                pack,
+                System.currentTimeMillis(),
+                null,
+                TimeZone.getDefault().id,
+            )
         Log.i(TAG, "Engine ${engineVersion()} on ${opened.gpuInfo()}")
         view = opened
         awaitingFirstFrame = true
