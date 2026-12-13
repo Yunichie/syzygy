@@ -116,7 +116,7 @@ fn observer_from_place(place: Place) -> Result<astro::Observer, SkyError> {
         })
     } else {
         Err(SkyError::InvalidArgument {
-            reason: format!("{place:?} is not finite or is outside ±90° latitude, ±180° longitude"),
+            reason: "place is not finite or out of range".to_owned(),
         })
     }
 }
