@@ -1,3 +1,7 @@
+use std::sync::{Arc, Mutex, MutexGuard};
+
+use engine::Sky;
+
 uniffi::setup_scaffolding!();
 
 #[cfg(target_os = "android")]
@@ -66,20 +70,12 @@ pub enum SkyError {
 
 const MAX_CORE_PACK_BYTES: usize = 64 * 1024 * 1024;
 
-#[cfg_attr(
-    all(not(target_os = "android"), not(test)),
-    expect(dead_code, reason = "only the Android SkyView calls it")
-)]
 fn sky_time(utc_unix_ms: i64) -> Result<astro::Utc, SkyError> {
     astro::Utc::from_unix_ms(utc_unix_ms).ok_or_else(|| SkyError::InvalidArgument {
         reason: format!("utc_unix_ms {utc_unix_ms} is outside 1900–2100"),
     })
 }
 
-#[cfg_attr(
-    all(not(target_os = "android"), not(test)),
-    expect(dead_code, reason = "only the Android SkyView calls it")
-)]
 fn open_core(
     core_pack: &[u8],
     time_zone: &str,
@@ -95,10 +91,6 @@ fn open_core(
     Ok(engine::open_core(core_pack, time_zone)?)
 }
 
-#[cfg_attr(
-    all(not(target_os = "android"), not(test)),
-    expect(dead_code, reason = "only the Android SkyView calls it")
-)]
 fn observer_from_place(place: Place) -> Result<astro::Observer, SkyError> {
     if place.latitude_deg.abs() <= 90.0 && place.longitude_east_deg.abs() <= 180.0 {
         Ok(astro::Observer {
@@ -112,10 +104,6 @@ fn observer_from_place(place: Place) -> Result<astro::Observer, SkyError> {
     }
 }
 
-#[cfg_attr(
-    all(not(target_os = "android"), not(test)),
-    expect(dead_code, reason = "only the Android SkyView calls it")
-)]
 fn core_observer(
     zone: Option<astro::Observer>,
     place: Option<Place>,
@@ -136,7 +124,7 @@ fn window_to_jlong(address: usize) -> i64 {
 
 #[cfg_attr(
     all(not(target_os = "android"), not(test)),
-    expect(dead_code, reason = "only the Android SkyView calls it")
+    expect(dead_code, reason = "only the Android attach calls it")
 )]
 fn window_address(native_window: u64) -> Result<usize, SkyError> {
     usize::try_from(native_window).map_err(|_| SkyError::InvalidArgument {
@@ -199,10 +187,6 @@ pub struct FrameOutcome {
     pub next_frame_ns: Option<u64>,
 }
 
-#[cfg_attr(
-    all(not(target_os = "android"), not(test)),
-    expect(dead_code, reason = "only the Android SkyView calls it")
-)]
 fn to_engine(command: Command) -> Result<engine::Command, SkyError> {
     let (fields, command) = match command {
         Command::SetPlace { place } => {
@@ -246,6 +230,112 @@ fn to_engine(command: Command) -> Result<engine::Command, SkyError> {
     } else {
         Err(SkyError::InvalidArgument {
             reason: format!("{command:?} has a non-finite field or a non-positive scale"),
+        })
+    }
+}
+
+struct Attached {
+    renderer: render::SurfaceRenderer,
+    _window: Box<dyn Send + Sync>,
+}
+
+#[derive(uniffi::Object)]
+pub struct SkyEngine {
+    sky: Mutex<Sky>,
+    pixels_per_dp: f32,
+    surface: Mutex<Option<Attached>>,
+}
+
+#[uniffi::export]
+impl SkyEngine {
+    #[uniffi::constructor]
+    pub fn new(
+        core_pack: Vec<u8>,
+        utc_unix_ms: i64,
+        place: Option<Place>,
+        time_zone: String,
+        pixels_per_dp: f32,
+    ) -> Result<Arc<Self>, SkyError> {
+        render::check_pixels_per_dp(pixels_per_dp)?;
+        let utc = sky_time(utc_unix_ms)?;
+        let (core, zone) = open_core(&core_pack, &time_zone)?;
+        let observer = core_observer(zone, place)?;
+        Ok(Arc::new(Self {
+            sky: Mutex::new(Sky::new(
+                core,
+                0,
+                0,
+                f64::from(pixels_per_dp),
+                utc,
+                observer,
+            )),
+            pixels_per_dp,
+            surface: Mutex::new(None),
+        }))
+    }
+
+    pub fn detach(&self) -> Result<(), SkyError> {
+        *self.surface()? = None;
+        Ok(())
+    }
+
+    pub fn resize(&self, width_px: u32, height_px: u32) -> Result<(), SkyError> {
+        self.sky()?.handle(self.resize_command(width_px, height_px));
+        if let Some(attached) = self.surface()?.as_mut() {
+            attached.renderer.resize(width_px, height_px);
+        }
+        Ok(())
+    }
+
+    pub fn send(&self, command: Command) -> Result<(), SkyError> {
+        self.sky()?.handle(to_engine(command)?);
+        Ok(())
+    }
+
+    pub fn frame(&self, now_ns: u64, utc_unix_ms: i64) -> Result<FrameOutcome, SkyError> {
+        let utc = sky_time(utc_unix_ms)?;
+        let mut sky = self.sky()?;
+        let mut surface = self.surface()?;
+        let Some(attached) = surface.as_mut() else {
+            return Ok(FrameOutcome {
+                drew: false,
+                animating: sky.is_animating(),
+                next_frame_ns: None,
+            });
+        };
+        let drew = match sky.frame(now_ns, utc) {
+            Some(draw) => {
+                attached.renderer.render(draw)?;
+                true
+            }
+            None => false,
+        };
+        Ok(FrameOutcome {
+            drew,
+            animating: sky.is_animating(),
+            next_frame_ns: sky.next_frame_ns(),
+        })
+    }
+}
+
+impl SkyEngine {
+    fn resize_command(&self, width_px: u32, height_px: u32) -> engine::Command {
+        engine::Command::Resize {
+            width_px,
+            height_px,
+            pixels_per_dp: f64::from(self.pixels_per_dp),
+        }
+    }
+
+    fn sky(&self) -> Result<MutexGuard<'_, Sky>, SkyError> {
+        self.sky.lock().map_err(|_| SkyError::GraphicsSetup {
+            reason: "the sky failed earlier and can't be used".to_owned(),
+        })
+    }
+
+    fn surface(&self) -> Result<MutexGuard<'_, Option<Attached>>, SkyError> {
+        self.surface.lock().map_err(|_| SkyError::GraphicsSetup {
+            reason: "the renderer failed earlier and can't be used".to_owned(),
         })
     }
 }
@@ -403,13 +493,12 @@ mod tests {
 
     #[test]
     fn observer_falls_back_from_place_to_zone_to_greenwich() {
-        let golden = include_bytes!("../../skydata/tests/data/golden.syzp");
         let place = Place {
             latitude_deg: 51.5,
             longitude_east_deg: -0.1,
         };
         let core_observer = |place, time_zone: &str| {
-            let (_, zone) = open_core(golden, time_zone)?;
+            let (_, zone) = open_core(GOLDEN, time_zone)?;
             core_observer(zone, place)
         };
         assert!(
@@ -447,22 +536,6 @@ mod tests {
     }
 
     #[test]
-    fn pack_errors_become_corrupt_pack() {
-        assert!(matches!(
-            open_core(b"nope", "Etc/UTC"),
-            Err(SkyError::CorruptPack { .. })
-        ));
-    }
-
-    #[test]
-    fn oversized_pack_is_rejected() {
-        assert!(matches!(
-            open_core(&vec![0; MAX_CORE_PACK_BYTES + 1], "Etc/UTC"),
-            Err(SkyError::InvalidArgument { .. })
-        ));
-    }
-
-    #[test]
     fn time_outside_supported_years_is_rejected() {
         assert!(matches!(
             sky_time(i64::MAX),
@@ -474,6 +547,93 @@ mod tests {
         ));
         assert!(sky_time(4_133_980_799_999).is_ok());
         assert!(sky_time(0).is_ok());
+    }
+
+    const GOLDEN: &[u8] = include_bytes!("../../skydata/tests/data/golden.syzp");
+    const OPEN_MS: i64 = 1_796_760_000_000;
+
+    fn golden_engine() -> Arc<SkyEngine> {
+        SkyEngine::new(GOLDEN.to_vec(), OPEN_MS, None, "Etc/UTC".to_owned(), 2.0)
+            .expect("golden pack opens")
+    }
+
+    #[test]
+    fn engine_opens_without_a_surface() {
+        let engine = golden_engine();
+        let outcome = engine.frame(0, OPEN_MS).expect("frame");
+        assert!(!outcome.drew);
+        assert_eq!(outcome.next_frame_ns, None);
+    }
+
+    #[test]
+    fn commands_apply_without_a_surface() {
+        let engine = golden_engine();
+        assert_eq!(engine.resize(64, 64), Ok(()));
+        for command in [
+            Command::DragStart {
+                x_px: 10.0,
+                y_px: 10.0,
+            },
+            Command::DragTo {
+                x_px: 40.0,
+                y_px: 10.0,
+            },
+            Command::DragEnd {
+                velocity_x_px_per_s: 3000.0,
+                velocity_y_px_per_s: 0.0,
+            },
+        ] {
+            assert_eq!(engine.send(command), Ok(()));
+        }
+        let outcome = engine.frame(0, OPEN_MS).expect("frame");
+        assert!(!outcome.drew && outcome.animating);
+    }
+
+    #[test]
+    fn frame_without_a_surface_keeps_the_sky_dirty() {
+        let engine = golden_engine();
+        engine.frame(0, OPEN_MS).expect("frame");
+        let utc = sky_time(OPEN_MS).expect("supported time");
+        assert!(engine.sky.lock().expect("sky").frame(0, utc).is_some());
+    }
+
+    #[test]
+    fn detach_without_attach_is_harmless() {
+        let engine = golden_engine();
+        assert_eq!(engine.detach(), Ok(()));
+        assert_eq!(engine.detach(), Ok(()));
+    }
+
+    #[test]
+    fn rejects_bad_density_size_and_time() {
+        let open = |pack: &[u8], utc_unix_ms, pixels_per_dp| {
+            SkyEngine::new(
+                pack.to_vec(),
+                utc_unix_ms,
+                None,
+                "Etc/UTC".to_owned(),
+                pixels_per_dp,
+            )
+            .map(|_| ())
+        };
+        for pixels_per_dp in [0.0, -1.0, f32::NAN] {
+            assert!(matches!(
+                open(GOLDEN, OPEN_MS, pixels_per_dp),
+                Err(SkyError::InvalidArgument { .. })
+            ));
+        }
+        assert!(matches!(
+            open(&vec![0; MAX_CORE_PACK_BYTES + 1], OPEN_MS, 2.0),
+            Err(SkyError::InvalidArgument { .. })
+        ));
+        assert!(matches!(
+            open(GOLDEN, -2_240_524_800_000, 2.0),
+            Err(SkyError::InvalidArgument { .. })
+        ));
+        assert!(matches!(
+            open(b"nope", OPEN_MS, 2.0),
+            Err(SkyError::CorruptPack { .. })
+        ));
     }
 
     #[test]

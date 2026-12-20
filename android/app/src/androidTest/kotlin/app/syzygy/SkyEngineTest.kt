@@ -1,0 +1,298 @@
+package app.syzygy
+
+import android.graphics.SurfaceTexture
+import android.view.Surface
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import app.syzygy.engine.Command
+import app.syzygy.engine.FrameOutcome
+import app.syzygy.engine.GraphicsBackend
+import app.syzygy.engine.Place
+import app.syzygy.engine.SkyEngine
+import app.syzygy.engine.SkyException
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+
+@RunWith(AndroidJUnit4::class)
+class SkyEngineTest {
+    private val texture = SurfaceTexture(false).apply { setDefaultBufferSize(SIZE_PX.toInt(), SIZE_PX.toInt()) }
+    private val surface = Surface(texture)
+
+    @After
+    fun releaseSurface() {
+        surface.release()
+        texture.release()
+    }
+
+    private fun window(): ULong = NativeWindows.fromSurface(surface).toULong()
+
+    private fun withNewWindow(block: (ULong) -> Unit) {
+        val texture = SurfaceTexture(false).apply { setDefaultBufferSize(SIZE_PX.toInt(), SIZE_PX.toInt()) }
+        val surface = Surface(texture)
+        try {
+            block(NativeWindows.fromSurface(surface).toULong())
+        } finally {
+            surface.release()
+            texture.release()
+        }
+    }
+
+    private fun corePack(): ByteArray =
+        InstrumentationRegistry
+            .getInstrumentation()
+            .targetContext.assets
+            .open("core.syzp")
+            .use { it.readBytes() }
+
+    @Test
+    fun drawsOnVulkan() {
+        SkyEngine(corePack(), OPEN_MS, null, "Etc/UTC", 1f).use { engine ->
+            val gpu = engine.attach(window(), SIZE_PX, SIZE_PX, GraphicsBackend.VULKAN)
+            engine.frameAt(0uL)
+            assertEquals(GraphicsBackend.VULKAN, gpu.backend)
+        }
+    }
+
+    @Test
+    fun drawsOnGles() {
+        SkyEngine(corePack(), OPEN_MS, null, "Etc/UTC", 1f).use { engine ->
+            val gpu = engine.attach(window(), SIZE_PX, SIZE_PX, GraphicsBackend.GLES)
+            engine.frameAt(0uL)
+            assertEquals(GraphicsBackend.GLES, gpu.backend)
+        }
+    }
+
+    @Test
+    fun autoSettlesOnARealBackend() {
+        SkyEngine(corePack(), OPEN_MS, null, "Etc/UTC", 1f).use { engine ->
+            assertNotEquals(GraphicsBackend.AUTO, engine.attach(window(), SIZE_PX, SIZE_PX, GraphicsBackend.AUTO).backend)
+        }
+    }
+
+    @Test
+    fun zeroSizedWindowDrawsAfterResize() {
+        SkyEngine(corePack(), OPEN_MS, null, "Etc/UTC", 1f).use { engine ->
+            engine.attach(window(), 0u, 0u, GraphicsBackend.AUTO)
+            engine.frameAt(0uL)
+            engine.resize(SIZE_PX, SIZE_PX)
+            assertTrue(engine.frameAt(FRAME_NS).drew)
+        }
+    }
+
+    @Test
+    fun idleViewWaitsForTheClock() {
+        SkyEngine(corePack(), OPEN_MS, null, "Etc/UTC", 1f).use { engine ->
+            engine.attach(window(), SIZE_PX, SIZE_PX, GraphicsBackend.AUTO)
+            val first = engine.frameAt(0uL)
+            assertTrue(first.drew)
+            val tickNs = checkNotNull(first.nextFrameNs)
+            assertTrue(tickNs in 100_000_000_000uL..160_000_000_000uL)
+            for (frame in 1uL..100uL) {
+                assertEquals(
+                    FrameOutcome(drew = false, animating = false, nextFrameNs = tickNs),
+                    engine.frameAt(frame * FRAME_NS),
+                )
+            }
+            assertTrue(engine.frameAt(tickNs).drew)
+        }
+    }
+
+    @Test
+    fun dragRedrawsAndFlingAnimates() {
+        SkyEngine(corePack(), OPEN_MS, null, "Etc/UTC", 1f).use { engine ->
+            engine.attach(window(), SIZE_PX, SIZE_PX, GraphicsBackend.AUTO)
+            engine.frameAt(0uL)
+            engine.send(Command.DragStart(10f, 10f))
+            engine.send(Command.DragTo(40f, 10f))
+            engine.send(Command.DragEnd(3000f, 0f))
+            val outcome = engine.frameAt(FRAME_NS)
+            assertTrue(outcome.drew && outcome.animating && outcome.nextFrameNs != null)
+        }
+    }
+
+    @Test
+    fun frameRejectsTimeOutsideSupportedYears() {
+        SkyEngine(corePack(), OPEN_MS, null, "Etc/UTC", 1f).use { engine ->
+            engine.attach(window(), SIZE_PX, SIZE_PX, GraphicsBackend.AUTO)
+            assertThrows(SkyException.InvalidArgument::class.java) {
+                engine.frame(0uL, Long.MAX_VALUE)
+            }
+        }
+    }
+
+    @Test
+    fun rejectsNanCommand() {
+        SkyEngine(corePack(), OPEN_MS, null, "Etc/UTC", 1f).use { engine ->
+            engine.attach(window(), SIZE_PX, SIZE_PX, GraphicsBackend.AUTO)
+            assertThrows(SkyException.InvalidArgument::class.java) {
+                engine.send(Command.Zoom(Float.NaN))
+            }
+        }
+    }
+
+    @Test
+    fun setPlaceRedraws() {
+        SkyEngine(corePack(), OPEN_MS, null, "Etc/UTC", 1f).use { engine ->
+            engine.attach(window(), SIZE_PX, SIZE_PX, GraphicsBackend.AUTO)
+            engine.frameAt(0uL)
+            engine.frameAt(FRAME_NS)
+            engine.send(Command.SetPlace(Place(-33.867, 151.217)))
+            assertTrue(engine.frameAt(2uL * FRAME_NS).drew)
+        }
+    }
+
+    @Test
+    fun rejectsPlaceOutOfRange() {
+        SkyEngine(corePack(), OPEN_MS, null, "Etc/UTC", 1f).use { engine ->
+            engine.attach(window(), SIZE_PX, SIZE_PX, GraphicsBackend.AUTO)
+            assertThrows(SkyException.InvalidArgument::class.java) {
+                engine.send(Command.SetPlace(Place(91.0, 0.0)))
+            }
+        }
+        assertThrows(SkyException.InvalidArgument::class.java) {
+            SkyEngine(corePack(), OPEN_MS, Place(Double.NaN, 0.0), "Etc/UTC", 1f)
+        }
+    }
+
+    @Test
+    fun opensForAnyTimeZoneName() {
+        for (timeZone in listOf("Australia/Sydney", "", "Not/A_Zone")) {
+            SkyEngine(corePack(), OPEN_MS, null, timeZone, 1f).use { engine ->
+                engine.attach(window(), SIZE_PX, SIZE_PX, GraphicsBackend.AUTO)
+                assertTrue(engine.frameAt(0uL).drew)
+            }
+        }
+    }
+
+    @Test
+    fun rejectsMissingWindow() {
+        SkyEngine(corePack(), OPEN_MS, null, "Etc/UTC", 1f).use { engine ->
+            assertThrows(SkyException.InvalidArgument::class.java) {
+                engine.attach(0uL, SIZE_PX, SIZE_PX, GraphicsBackend.AUTO)
+            }
+        }
+    }
+
+    @Test
+    fun rejectsZeroDensity() {
+        assertThrows(SkyException.InvalidArgument::class.java) {
+            SkyEngine(corePack(), OPEN_MS, null, "Etc/UTC", 0f)
+        }
+    }
+
+    @Test
+    fun rejectsCorruptPack() {
+        assertThrows(SkyException.CorruptPack::class.java) {
+            SkyEngine("nope".toByteArray(), OPEN_MS, null, "Etc/UTC", 1f)
+        }
+    }
+
+    @Test
+    fun rejectsPackWithoutEphemeris() {
+        val pack = corePack()
+        pack[EPHEMERIS_KIND_OFFSET] = 98
+        assertThrows(SkyException.CorruptPack::class.java) {
+            SkyEngine(pack, OPEN_MS, null, "Etc/UTC", 1f)
+        }
+    }
+
+    @Test
+    fun rejectsPackWithoutTimeZones() {
+        val pack = corePack()
+        pack[TIME_ZONES_KIND_OFFSET] = 98
+        assertThrows(SkyException.CorruptPack::class.java) {
+            SkyEngine(pack, OPEN_MS, null, "Etc/UTC", 1f)
+        }
+    }
+
+    @Test
+    fun rejectsTimeOutsideSupportedYears() {
+        assertThrows(SkyException.InvalidArgument::class.java) {
+            SkyEngine(corePack(), Long.MAX_VALUE, null, "Etc/UTC", 1f)
+        }
+    }
+
+    @Test
+    fun surfaceWithoutWindowGivesZero() {
+        surface.release()
+        assertEquals(0L, NativeWindows.fromSurface(surface))
+    }
+
+    @Test
+    fun reattachesToANewSurface() {
+        SkyEngine(corePack(), OPEN_MS, null, "Etc/UTC", 1f).use { engine ->
+            engine.attach(window(), SIZE_PX, SIZE_PX, GraphicsBackend.AUTO)
+            assertTrue(engine.frameAt(0uL).drew)
+            engine.detach()
+            withNewWindow { window ->
+                engine.attach(window, SIZE_PX, SIZE_PX, GraphicsBackend.AUTO)
+                assertTrue(engine.frameAt(FRAME_NS).drew)
+                engine.detach()
+            }
+        }
+    }
+
+    @Test
+    fun flingSurvivesReattach() {
+        SkyEngine(corePack(), OPEN_MS, null, "Etc/UTC", 1f).use { engine ->
+            engine.attach(window(), SIZE_PX, SIZE_PX, GraphicsBackend.AUTO)
+            engine.frameAt(0uL)
+            engine.send(Command.DragStart(10f, 10f))
+            engine.send(Command.DragTo(40f, 10f))
+            engine.send(Command.DragEnd(3000f, 0f))
+            engine.detach()
+            withNewWindow { window ->
+                engine.attach(window, SIZE_PX, SIZE_PX, GraphicsBackend.AUTO)
+                assertTrue(engine.frameAt(FRAME_NS).animating)
+                engine.detach()
+            }
+        }
+    }
+
+    @Test
+    fun survivesManyAttachCycles() {
+        SkyEngine(corePack(), OPEN_MS, null, "Etc/UTC", 1f).use { engine ->
+            for (cycle in 0uL until 20uL) {
+                withNewWindow { window ->
+                    engine.attach(window, SIZE_PX, SIZE_PX, GraphicsBackend.AUTO)
+                    engine.frameAt(cycle * FRAME_NS)
+                    engine.detach()
+                }
+            }
+        }
+    }
+
+    @Test
+    fun failedAttachLeavesEngineUsable() {
+        SkyEngine(corePack(), OPEN_MS, null, "Etc/UTC", 1f).use { engine ->
+            assertThrows(SkyException.InvalidArgument::class.java) {
+                engine.attach(0uL, SIZE_PX, SIZE_PX, GraphicsBackend.AUTO)
+            }
+            engine.attach(window(), SIZE_PX, SIZE_PX, GraphicsBackend.AUTO)
+            assertTrue(engine.frameAt(0uL).drew)
+        }
+    }
+
+    @Test
+    fun closeWhileAttached() {
+        val engine = SkyEngine(corePack(), OPEN_MS, null, "Etc/UTC", 1f)
+        engine.attach(window(), SIZE_PX, SIZE_PX, GraphicsBackend.AUTO)
+        engine.frameAt(0uL)
+        engine.close()
+    }
+
+    private fun SkyEngine.frameAt(ns: ULong): FrameOutcome = frame(ns, OPEN_MS + (ns / 1_000_000uL).toLong())
+
+    private companion object {
+        const val SIZE_PX = 64u
+        const val FRAME_NS = 16_700_000uL
+        const val OPEN_MS = 1_796_760_000_000L
+        const val EPHEMERIS_KIND_OFFSET = 104
+        const val TIME_ZONES_KIND_OFFSET = 128
+    }
+}

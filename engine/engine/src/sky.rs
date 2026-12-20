@@ -180,7 +180,7 @@ impl Sky {
     }
 
     pub fn star_points(&self) -> &[render::PointInstance] {
-        self.core.star_points()
+        &self.core.star_points
     }
 
     pub fn next_frame_ns(&self) -> Option<u64> {

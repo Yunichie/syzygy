@@ -11,7 +11,7 @@ import android.view.ViewConfiguration
 import app.syzygy.engine.Command
 import app.syzygy.engine.GraphicsBackend
 import app.syzygy.engine.Place
-import app.syzygy.engine.SkyView
+import app.syzygy.engine.SkyEngine
 import app.syzygy.engine.engineVersion
 import java.util.TimeZone
 import java.util.concurrent.ConcurrentLinkedQueue
@@ -37,7 +37,8 @@ class SkySurfaceView(
 ) : SurfaceView(context),
     SurfaceHolder.Callback {
     private val engineThread: ExecutorService = Executors.newSingleThreadExecutor()
-    private var view: SkyView? = null
+    private var engine: SkyEngine? = null
+    private var attached = false
     private var awaitingFirstFrame = false
     private val framePending = AtomicBoolean(false)
     private val commands = ConcurrentLinkedQueue<Command>()
@@ -75,7 +76,14 @@ class SkySurfaceView(
         height: Int,
     ) {
         val density = resources.displayMetrics.density
-        onEngine { (view ?: open(holder.surface, width, height, density)).resize(width.toUInt(), height.toUInt()) }
+        onEngine {
+            val engine = engine ?: open(density)
+            if (attached) {
+                engine.resize(width.toUInt(), height.toUInt())
+            } else {
+                attach(engine, holder.surface, width, height)
+            }
+        }
         requestFrame()
     }
 
@@ -93,9 +101,10 @@ class SkySurfaceView(
 
     private fun drawFrame(frameTimeNanos: Long) {
         framePending.set(false)
-        generateSequence { commands.poll() }.forEach { view?.send(it) }
+        val engine = engine?.takeIf { attached } ?: return
+        generateSequence { commands.poll() }.forEach { engine.send(it) }
         val frameUnixMs = System.currentTimeMillis() - (System.nanoTime() - frameTimeNanos) / 1_000_000
-        val outcome = view?.frame(frameTimeNanos.toULong(), frameUnixMs) ?: return
+        val outcome = engine.frame(frameTimeNanos.toULong(), frameUnixMs)
         if (outcome.drew && awaitingFirstFrame) {
             awaitingFirstFrame = false
             if (BuildConfig.DEBUG) FirstFrames.record()
@@ -127,11 +136,11 @@ class SkySurfaceView(
         engineThread
             .submit {
                 try {
-                    view?.close()
+                    engine?.detach()
                 } catch (error: Exception) {
-                    Log.e(TAG, "Couldn't release the sky", error)
+                    Log.e(TAG, "Couldn't release the surface", error)
                 }
-                view = null
+                attached = false
             }.get()
         removeCallbacks(tick)
     }
@@ -139,33 +148,23 @@ class SkySurfaceView(
     override fun onDetachedFromWindow() {
         super.onDetachedFromWindow()
         removeCallbacks(tick)
+        onEngine { engine?.close() }
         engineThread.shutdown()
     }
 
-    private fun open(
+    private fun open(density: Float): SkyEngine =
+        SkyEngine(corePack, System.currentTimeMillis(), place, TimeZone.getDefault().id, density).also { engine = it }
+
+    private fun attach(
+        engine: SkyEngine,
         surface: Surface,
         width: Int,
         height: Int,
-        density: Float,
-    ): SkyView {
-        val pack = corePack
-        val window = NativeWindows.fromSurface(surface).toULong()
-        val opened =
-            SkyView(
-                window,
-                width.toUInt(),
-                height.toUInt(),
-                density,
-                backend,
-                pack,
-                System.currentTimeMillis(),
-                place,
-                TimeZone.getDefault().id,
-            )
-        Log.i(TAG, "Engine ${engineVersion()} on ${opened.gpuInfo()}")
-        view = opened
+    ) {
+        val gpu = engine.attach(NativeWindows.fromSurface(surface).toULong(), width.toUInt(), height.toUInt(), backend)
+        Log.i(TAG, "Engine ${engineVersion()} on $gpu")
+        attached = true
         awaitingFirstFrame = true
-        return opened
     }
 
     private companion object {

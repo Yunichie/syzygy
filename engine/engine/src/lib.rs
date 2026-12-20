@@ -21,12 +21,6 @@ pub struct Core {
     bodies: Bodies,
 }
 
-impl Core {
-    pub fn star_points(&self) -> &[PointInstance] {
-        &self.star_points
-    }
-}
-
 pub fn open_core(
     core_pack: &[u8],
     time_zone: &str,
@@ -94,7 +88,7 @@ mod tests {
         let Ok((core, Some(sydney))) = open_core(GOLDEN, "Australia/Sydney") else {
             panic!("Sydney did not read");
         };
-        assert_eq!(core.star_points().len(), 4);
+        assert_eq!(core.star_points.len(), 4);
         let radians_per_arcsec = std::f64::consts::PI / 648_000.0;
         assert!(
             (sydney.latitude_rad - -121_920.0 * radians_per_arcsec).abs() <= 1e-12
@@ -113,7 +107,7 @@ mod tests {
         let Ok((core, _)) = open_core(GOLDEN, "Etc/UTC") else {
             panic!("the golden pack did not read");
         };
-        let points = core.star_points();
+        let points = core.star_points;
         assert_eq!(points.len(), 4);
         assert!((points[0].size_dp - 5.57).abs() <= 0.01, "{:?}", points[0]);
         for point in points {

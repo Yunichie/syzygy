@@ -230,7 +230,7 @@ fn backends_to_try(backend: Backend) -> &'static [wgpu::Backends] {
     }
 }
 
-fn check_pixels_per_dp(pixels_per_dp: f32) -> Result<(), RenderError> {
+pub fn check_pixels_per_dp(pixels_per_dp: f32) -> Result<(), RenderError> {
     if pixels_per_dp.is_finite() && pixels_per_dp > 0.0 {
         Ok(())
     } else {
