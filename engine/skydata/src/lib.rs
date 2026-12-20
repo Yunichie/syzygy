@@ -19,11 +19,20 @@ const ZONE_LEN: usize = 40;
 const ZONE_NAME_LEN: usize = 32;
 const MAX_LATITUDE_ARCSEC: u32 = 324_000;
 const MAX_LONGITUDE_ARCSEC: u32 = 648_000;
+const DESIGNATION_LEN: usize = 12;
+const NAMES_HEADER_LEN: usize = 8;
+const NAME_ENTRY_LEN: usize = 12;
+const MAX_NAME_LEN: usize = 64;
+const MAX_HIPPARCOS: u32 = 120_416;
+const MAX_TYCHO_REGION: u16 = 9_537;
+const MAX_GAIA_DR3: u64 = (1 << 63) - 1;
 const MANIFEST: u32 = 1;
 const STARS: u32 = 2;
 const STAR_COLOURS: u32 = 3;
 const EPHEMERIS: u32 = 4;
 const TIME_ZONES: u32 = 5;
+const DESIGNATIONS: u32 = 6;
+const NAMES: u32 = 7;
 const UNKNOWN_B_V: i16 = i16::MIN;
 const SUN_B_V_MAG: f64 = 0.65;
 const RAD_PER_UNIT: f64 = TAU / 4_294_967_296.0;
@@ -63,6 +72,17 @@ pub struct ZoneCentre {
     pub longitude_east_rad: f64,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Designation {
+    Hipparcos(u32),
+    Tycho2 {
+        region: u16,
+        number: u16,
+        component: u8,
+    },
+    GaiaDr3(u64),
+}
+
 #[derive(Clone, Debug)]
 pub struct Series<'a> {
     pub naif_id: u32,
@@ -92,6 +112,8 @@ pub struct Pack<'a> {
     earth_moon_mass_ratio: f64,
     series: Vec<Series<'a>>,
     zones: &'a [[u8; ZONE_LEN]],
+    designations: &'a [[u8; DESIGNATION_LEN]],
+    names: Vec<(usize, &'a str)>,
 }
 
 impl<'a> Pack<'a> {
@@ -116,6 +138,8 @@ impl<'a> Pack<'a> {
         let mut colours = None;
         let mut ephemeris = None;
         let mut zones = None;
+        let mut designations = None;
+        let mut names = None;
         for entry in toc.as_chunks::<TOC_ENTRY_LEN>().0 {
             let kind = u32::from_le_bytes(field(entry, 0)?);
             let offset = usize::try_from(u64::from_le_bytes(field(entry, 8)?))
@@ -142,6 +166,8 @@ impl<'a> Pack<'a> {
                 STAR_COLOURS => Some(&mut colours),
                 EPHEMERIS => Some(&mut ephemeris),
                 TIME_ZONES => Some(&mut zones),
+                DESIGNATIONS => Some(&mut designations),
+                NAMES => Some(&mut names),
                 _ => continue,
             };
             if crc32(section) != u32::from_le_bytes(field(entry, 4)?) {
@@ -158,6 +184,8 @@ impl<'a> Pack<'a> {
         let colours = colours.ok_or(PackError::MissingSection { kind: STAR_COLOURS })?;
         let ephemeris = ephemeris.ok_or(PackError::MissingSection { kind: EPHEMERIS })?;
         let zones = zones.ok_or(PackError::MissingSection { kind: TIME_ZONES })?;
+        let designations = designations.ok_or(PackError::MissingSection { kind: DESIGNATIONS })?;
+        let names = names.ok_or(PackError::MissingSection { kind: NAMES })?;
         let (stars, remainder) = stars.as_chunks::<STAR_LEN>();
         if !remainder.is_empty() {
             return Err(bad_section(
@@ -174,6 +202,8 @@ impl<'a> Pack<'a> {
         let (colour_start_mag, colour_step_mag, colours) = read_colours(colours)?;
         let (earth_moon_mass_ratio, series) = read_ephemeris(ephemeris)?;
         let zones = read_zones(zones)?;
+        let designations = read_designations(designations, stars.len())?;
+        let names = read_names(names, stars.len())?;
         Ok(Self {
             stars,
             colour_start_mag,
@@ -182,11 +212,23 @@ impl<'a> Pack<'a> {
             earth_moon_mass_ratio,
             series,
             zones,
+            designations,
+            names,
         })
     }
 
     pub fn stars(&self) -> impl ExactSizeIterator<Item = Star> + use<'a> {
         self.stars.iter().map(read_star)
+    }
+
+    pub fn designations(&self) -> impl ExactSizeIterator<Item = Designation> + use<'a> {
+        self.designations
+            .iter()
+            .map(|record| read_designation(record).unwrap_or(Designation::GaiaDr3(0)))
+    }
+
+    pub fn names(&self) -> &[(usize, &'a str)] {
+        &self.names
     }
 
     pub fn earth_moon_mass_ratio(&self) -> f64 {
@@ -406,6 +448,97 @@ fn read_zones(section: &[u8]) -> Result<&[[u8; ZONE_LEN]], PackError> {
     Ok(zones)
 }
 
+fn read_designations(
+    section: &[u8],
+    star_count: usize,
+) -> Result<&[[u8; DESIGNATION_LEN]], PackError> {
+    let (records, remainder) = section.as_chunks::<DESIGNATION_LEN>();
+    if records.len() != star_count || !remainder.is_empty() {
+        return Err(bad_section(
+            DESIGNATIONS,
+            "length does not match the star count",
+        ));
+    }
+    if !records
+        .iter()
+        .all(|record| read_designation(record).is_some())
+    {
+        return Err(bad_section(DESIGNATIONS, "a designation is out of range"));
+    }
+    Ok(records)
+}
+
+fn read_designation(record: &[u8; DESIGNATION_LEN]) -> Option<Designation> {
+    let [catalogue, 0, 0, 0, number @ ..] = *record else {
+        return None;
+    };
+    let number = u64::from_le_bytes(number);
+    match catalogue {
+        1 => u32::try_from(number)
+            .ok()
+            .filter(|number| (1..=MAX_HIPPARCOS).contains(number))
+            .map(Designation::Hipparcos),
+        2 => Some(Designation::Tycho2 {
+            region: u16::try_from(number / 1_000_000)
+                .ok()
+                .filter(|region| (1..=MAX_TYCHO_REGION).contains(region))?,
+            number: u16::try_from(number % 1_000_000 / 10)
+                .ok()
+                .filter(|&number| number != 0)?,
+            component: u8::try_from(number % 10)
+                .ok()
+                .filter(|&component| component != 0)?,
+        }),
+        3 => (1..=MAX_GAIA_DR3)
+            .contains(&number)
+            .then_some(Designation::GaiaDr3(number)),
+        _ => None,
+    }
+}
+
+fn read_names(section: &[u8], star_count: usize) -> Result<Vec<(usize, &str)>, PackError> {
+    let bad = |reason| bad_section(NAMES, reason);
+    let (header, rest) = section
+        .split_at_checked(NAMES_HEADER_LEN)
+        .ok_or_else(|| bad("shorter than its header"))?;
+    let count = usize::try_from(u32::from_le_bytes(field(header, 0)?))
+        .map_err(|_| bad("name count does not fit in memory"))?;
+    let (entries, blob) = count
+        .checked_mul(NAME_ENTRY_LEN)
+        .and_then(|length| rest.split_at_checked(length))
+        .ok_or_else(|| bad("entries are truncated"))?;
+    let mut names: Vec<(usize, &str)> = Vec::with_capacity(count);
+    let mut blob_end = 0;
+    for entry in entries.as_chunks::<NAME_ENTRY_LEN>().0 {
+        let read = |at| -> Result<usize, PackError> {
+            usize::try_from(u32::from_le_bytes(field(entry, at)?))
+                .map_err(|_| bad("an entry does not fit in memory"))
+        };
+        let (index, offset, length) = (read(0)?, read(4)?, read(8)?);
+        if index >= star_count || names.last().is_some_and(|&(previous, _)| index <= previous) {
+            return Err(bad("star indices are not ascending below the star count"));
+        }
+        if offset != blob_end || !(1..=MAX_NAME_LEN).contains(&length) {
+            return Err(bad("names do not tile the blob"));
+        }
+        blob_end = offset
+            .checked_add(length)
+            .ok_or_else(|| bad("a name is past the blob"))?;
+        let name = blob
+            .get(offset..blob_end)
+            .ok_or_else(|| bad("a name is past the blob"))?;
+        let name = std::str::from_utf8(name)
+            .ok()
+            .filter(|name| !name.chars().any(char::is_control))
+            .ok_or_else(|| bad("a name is not printable UTF-8"))?;
+        names.push((index, name));
+    }
+    if blob_end != blob.len() {
+        return Err(bad("names do not tile the blob"));
+    }
+    Ok(names)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -423,6 +556,10 @@ mod tests {
     const EPHEMERIS_ENTRY_KIND: usize = 32 + 4 * 24;
     const TIME_ZONES_SECTION: usize = 880;
     const TIME_ZONES_ENTRY_KIND: usize = 32 + 5 * 24;
+    const DESIGNATIONS_SECTION: usize = 1040;
+    const DESIGNATIONS_ENTRY_KIND: usize = 32 + 6 * 24;
+    const NAMES_SECTION: usize = 1088;
+    const NAMES_ENTRY_KIND: usize = 32 + 7 * 24;
     const SERIES_LEN: usize = 44;
 
     fn assert_near(actual: f64, expected: f64, tolerance: f64) {
@@ -496,7 +633,11 @@ mod tests {
     fn flipped_bytes_never_panic() {
         for (index, byte) in GOLDEN.iter().enumerate() {
             let pack = patched(index, &[byte ^ 0xFF]);
-            let pack = if index >= TIME_ZONES_SECTION {
+            let pack = if index >= NAMES_SECTION {
+                resealed(pack, 7)
+            } else if index >= DESIGNATIONS_SECTION {
+                resealed(pack, 6)
+            } else if index >= TIME_ZONES_SECTION {
                 resealed(pack, 5)
             } else if index >= EPHEMERIS_SECTION {
                 resealed(pack, 4)
@@ -512,6 +653,10 @@ mod tests {
                 assert!(star.b_v_mag.is_none_or(f64::is_finite));
                 let colour = pack.star_colour(star.b_v_mag);
                 assert!(colour.iter().all(|channel| (0.0..=1.0).contains(channel)));
+            }
+            assert_eq!(pack.designations().len(), pack.stars().len());
+            for &(star, name) in pack.names() {
+                assert!(star < pack.stars().len() && !name.is_empty());
             }
             for b_v_mag in [None, Some(-1e9), Some(0.0), Some(1e9)] {
                 let colour = pack.star_colour(b_v_mag);
@@ -705,6 +850,86 @@ mod tests {
             Pack::open(&pack).err(),
             Some(PackError::MissingSection { kind: 5 })
         );
+    }
+
+    #[test]
+    fn reads_golden_designations_and_names() {
+        let pack = Pack::open(GOLDEN).unwrap();
+        assert_eq!(
+            pack.designations().collect::<Vec<_>>(),
+            [
+                Designation::Hipparcos(32349),
+                Designation::Hipparcos(87937),
+                Designation::Tycho2 {
+                    region: 4628,
+                    number: 237,
+                    component: 1
+                },
+                Designation::GaiaDr3(3),
+            ]
+        );
+        assert_eq!(pack.names(), [(0, "Sirius"), (1, "Barnard\u{2019}s Star")]);
+    }
+
+    #[test]
+    fn rejects_invalid_designations() {
+        let first = DESIGNATIONS_SECTION;
+        let tycho = first + 2 * 12;
+        let gaia = first + 3 * 12;
+        let cases = [
+            patched(first, &[0]),
+            patched(first, &[4]),
+            patched(first + 4, &0_u64.to_le_bytes()),
+            patched(first + 4, &120_417_u64.to_le_bytes()),
+            patched(first + 1, &[1]),
+            patched(tycho + 4, &4_628_002_370_u64.to_le_bytes()),
+            patched(gaia + 4, &(1_u64 << 63).to_le_bytes()),
+            patched(DESIGNATIONS_ENTRY_KIND + 16, &36_u64.to_le_bytes()),
+        ];
+        for (index, pack) in cases.into_iter().enumerate() {
+            let error = Pack::open(&resealed(pack, 6)).err();
+            assert!(
+                matches!(error, Some(PackError::BadSection { kind: 6, .. })),
+                "case {index}: {error:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn rejects_invalid_names() {
+        let first = NAMES_SECTION + 8;
+        let second = first + 12;
+        let blob = second + 12;
+        let cases = [
+            patched(NAMES_SECTION, &3_u32.to_le_bytes()),
+            patched(second, &4_u32.to_le_bytes()),
+            patched(first, &3_u32.to_le_bytes()),
+            patched(first + 4, &1_u32.to_le_bytes()),
+            patched(first + 8, &0_u32.to_le_bytes()),
+            patched(first + 8, &65_u32.to_le_bytes()),
+            patched(blob, &[0xFF]),
+            patched(blob, b"\n"),
+            patched(second + 8, &17_u32.to_le_bytes()),
+            patched(second + 8, &15_u32.to_le_bytes()),
+        ];
+        for (index, pack) in cases.into_iter().enumerate() {
+            let error = Pack::open(&resealed(pack, 7)).err();
+            assert!(
+                matches!(error, Some(PackError::BadSection { kind: 7, .. })),
+                "case {index}: {error:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn rejects_pack_without_designations_or_names() {
+        for (entry, kind) in [(DESIGNATIONS_ENTRY_KIND, 6), (NAMES_ENTRY_KIND, 7)] {
+            let pack = patched(entry, &98_u32.to_le_bytes());
+            assert_eq!(
+                Pack::open(&pack).err(),
+                Some(PackError::MissingSection { kind })
+            );
+        }
     }
 
     #[test]
