@@ -2,11 +2,12 @@ import csv
 import dataclasses
 import unittest
 
-from syzygy_pipeline.__main__ import PIPELINE, _validate, read_stars
+from syzygy_pipeline.__main__ import BRIGHT_STARS, PIPELINE, STAR_NAMES, _validate, read_stars
 from syzygy_pipeline.merge import MergeReport
+from syzygy_pipeline.names import read_star_names
 from syzygy_pipeline.pack import StarRecord
 
-with (PIPELINE / "reference" / "bright-stars.csv").open(newline="") as file:
+with BRIGHT_STARS.open(newline="") as file:
     CORE = [
         StarRecord(
             i,
@@ -68,6 +69,11 @@ class ReadStarsTest(unittest.TestCase):
             [(star.source_id, star.hip, star.tyc) for star in stars],
             [(1, 87937, None), (2, None, "4628-237-1"), (3, None, None), (4, 32349, None)],
         )
+
+
+class StarNamesTest(unittest.TestCase):
+    def test_core_reads_the_reference_star_names(self) -> None:
+        self.assertEqual(read_star_names(STAR_NAMES)[32349], "Sirius")
 
 
 if __name__ == "__main__":

@@ -7,10 +7,12 @@ from pathlib import Path
 
 import numpy as np
 
-from syzygy_pipeline import colours, ephemeris, merge, pack, stars, zones
+from syzygy_pipeline import colours, ephemeris, merge, names, pack, stars, zones
 from syzygy_pipeline.fetch import fetch
 
 PIPELINE = Path(__file__).parent.parent
+BRIGHT_STARS = PIPELINE / "reference" / "bright-stars.csv"
+STAR_NAMES = PIPELINE / "reference" / "star-names.csv"
 V_LIMIT_MAG = 8.0
 CORE_STAR_COUNT = range(40_000, 60_001)
 SOURCES = {
@@ -83,6 +85,7 @@ def golden(stars: Path, out: Path) -> None:
                 ),
             ),
             (pack.DESIGNATIONS, pack.encode_designations(records)),
+            (pack.NAMES, pack.encode_names(records, {87937: "Barnard’s Star", 32349: "Sirius"})),
         ],
     )
 
@@ -103,7 +106,7 @@ def _validate(
         raise SystemExit(f"{hipparcos_stars} core stars with a HIP number, expected 41000+")
     if not all(math.isfinite(channel) for row in rows for channel in row):
         raise SystemExit("non-finite colour row")
-    missing = stars.missing_bright_stars(core, PIPELINE / "reference" / "bright-stars.csv")
+    missing = stars.missing_bright_stars(core, BRIGHT_STARS)
     if missing:
         raise SystemExit(f"missing bright stars: {', '.join(missing)}")
     contributing = {name for key in report.stars_per_combination for name in key.split("+")}
@@ -120,9 +123,24 @@ def _validate(
         raise SystemExit(f"suspected duplicates brighter than V 6.5: {bright_duplicates}")
 
 
-def build_core(cache: Path, out: Path) -> None:
+def _sources() -> dict:
     with (PIPELINE / "sources.toml").open("rb") as file:
-        sources = tomllib.load(file)
+        return tomllib.load(file)
+
+
+def write_names(cache: Path, out: Path) -> None:
+    sources = _sources()
+    wikidata_names, several = names.read_names(fetch(sources["wikidata_star_names"], cache))
+    iau_names = names.read_iau_names(fetch(sources["iau_star_names"], cache))
+    print(
+        f"{len(iau_names)} IAU names, {len(wikidata_names)} Wikidata names,"
+        f" {several} HIP numbers with several Wikidata candidates"
+    )
+    names.write_star_names(out, wikidata_names | iau_names)
+
+
+def build_core(cache: Path, out: Path) -> None:
+    sources = _sources()
     gaia, hipparcos, tycho = (fetch(sources[name], cache) for name in SOURCES)
     tycho_rows, dropped_tycho = stars.read_tycho_rows(tycho)
     core, report = merge.merge(
@@ -133,6 +151,10 @@ def build_core(cache: Path, out: Path) -> None:
         print(f"{name}: {value}")
     start_mag, step_mag, rows = colours.colour_table()
     _validate(core, rows, report)
+    star_names = names.read_star_names(STAR_NAMES)
+    print(f"{sum(star.hip in star_names for star in core)} named core stars")
+    for difference in names.validate(core, star_names, BRIGHT_STARS):
+        print(f"name differs: {difference}")
     time_zones = zones.read_tzdata(fetch(sources["tzdata"], cache))
     zones.validate(time_zones)
     print(f"{len(time_zones)} time zones")
@@ -154,6 +176,10 @@ def build_core(cache: Path, out: Path) -> None:
         ("credit", "NASA/JPL-Caltech"),
         ("source", "IANA Time Zone Database, public domain"),
         ("credit", "IANA Time Zone Database"),
+        ("source", "Wikidata, CC0 1.0"),
+        ("credit", "Wikidata"),
+        ("source", "IAU Catalog of Star Names (WGSN), public domain"),
+        ("credit", "IAU Working Group on Star Names"),
     ]
     out.parent.mkdir(parents=True, exist_ok=True)
     pack.write_pack(
@@ -167,6 +193,7 @@ def build_core(cache: Path, out: Path) -> None:
             (pack.EPHEMERIS, pack.encode_ephemeris(ratio, series)),
             (pack.TIME_ZONES, pack.encode_zones(time_zones)),
             (pack.DESIGNATIONS, pack.encode_designations(core)),
+            (pack.NAMES, pack.encode_names(core, star_names)),
         ],
     )
     print(f"{len(core)} stars, V {core[0].v_mag:.3f} to {core[-1].v_mag:.3f}, {out}")
@@ -183,9 +210,16 @@ def main(argv: Sequence[str] | None = None) -> None:
     )
     core_parser.add_argument("--cache", type=Path, required=True)
     core_parser.add_argument("--out", type=Path, required=True)
+    names_parser = commands.add_parser(
+        "names", help="write the star names from the IAU and Wikidata to a CSV"
+    )
+    names_parser.add_argument("--cache", type=Path, required=True)
+    names_parser.add_argument("--out", type=Path, required=True)
     arguments = parser.parse_args(argv)
     if arguments.command == "golden":
         golden(arguments.stars, arguments.out)
+    elif arguments.command == "names":
+        write_names(arguments.cache, arguments.out)
     else:
         build_core(arguments.cache, arguments.out)
 

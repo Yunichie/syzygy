@@ -2,6 +2,7 @@ import hashlib
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from syzygy_pipeline.fetch import fetch
 
@@ -40,6 +41,21 @@ class FetchUrlTest(unittest.TestCase):
         with self.assertRaises(SystemExit) as raised:
             fetch(self.source(""), self.cache)
         self.assertIn(DIGEST, str(raised.exception))
+
+
+class FetchSparqlTest(unittest.TestCase):
+    def test_sparql_source_queries_wikidata_as_csv(self) -> None:
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            mock.patch("urllib.request.urlopen") as urlopen,
+        ):
+            urlopen.return_value.__enter__.return_value.read.return_value = DATA
+            source = {"sparql": "SELECT ?hip", "file": "names.csv", "sha256": DIGEST}
+            self.assertEqual(fetch(source, Path(directory)).read_bytes(), DATA)
+        request = urlopen.call_args.args[0]
+        self.assertEqual(request.full_url, "https://query.wikidata.org/sparql?query=SELECT+%3Fhip")
+        self.assertEqual(request.get_header("Accept"), "text/csv")
+        self.assertEqual(request.get_header("User-agent"), "syzygy-pipeline/0.1")
 
 
 if __name__ == "__main__":

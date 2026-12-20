@@ -31,6 +31,9 @@ Linux or macOS. Versions are pinned in the repo; install only these:
 cd pipeline
 uv run python -m syzygy_pipeline build-core --cache build/cache --out build/assets/core.syzp
 
+# Star names (build-core reads reference/star-names.csv; to refresh it, fetch from the IAU and Wikidata, review the diff and commit)
+uv run python -m syzygy_pipeline names --cache build/cache --out reference/star-names.csv
+
 # App (builds the Rust engine for arm64-v8a and x86_64, generates Kotlin bindings)
 cd android
 ./gradlew assembleDebug                 # app/build/outputs/apk/debug/
@@ -54,4 +57,4 @@ The Rust library is rebuilt on every Gradle build (cargo skips the work when not
 
 ## License
 
-Code: [MPL-2.0](LICENSE). Data packs: [CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/), with sources credited in the app. The star data comes from ESA's Gaia DR3, Hipparcos and Tycho-2 catalogues, which are CC BY-NC 3.0 IGO (credit: ESA, Gaia DPAC), so the packs and any build that ships them are for non-commercial use only. Sun, Moon and planet positions are our own fit to JPL's DE440 (credit: NASA/JPL-Caltech). Time-zone places come from the IANA Time Zone Database, which is in the public domain.
+Code: [MPL-2.0](LICENSE). Data packs: [CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/), with sources credited in the app. The star data comes from ESA's Gaia DR3, Hipparcos and Tycho-2 catalogues, which are CC BY-NC 3.0 IGO (credit: ESA, Gaia DPAC), so the packs and any build that ships them are for non-commercial use only. Sun, Moon and planet positions are our own fit to JPL's DE440 (credit: NASA/JPL-Caltech). Time-zone places come from the IANA Time Zone Database, which is in the public domain. Star names come from the IAU Catalog of Star Names (public domain) and Wikidata (CC0).

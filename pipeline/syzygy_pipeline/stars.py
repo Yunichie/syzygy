@@ -1,6 +1,6 @@
 import csv
 import math
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -131,20 +131,24 @@ def _separation_deg(ra1_deg: float, dec1_deg: float, ra2_deg: float, dec2_deg: f
     return math.degrees(2 * math.asin(math.sqrt(min(haversine, 1.0))))
 
 
-def missing_bright_stars(core: Iterable[StarRecord], reference: Path) -> list[str]:
-    stars = list(core)
-    with reference.open(newline="") as file:
-        rows = list(csv.DictReader(file))
-    return [
-        row["name"]
-        for row in rows
-        if not any(
-            abs(star.dec_deg - float(row["dec_deg"])) <= MATCH_RADIUS_DEG
-            and abs(star.v_mag - float(row["v_mag"])) <= MATCH_MAG
-            and _separation_deg(
-                star.ra_deg, star.dec_deg, float(row["ra_deg"]), float(row["dec_deg"])
-            )
-            <= MATCH_RADIUS_DEG
-            for star in stars
+def match_reference(core: Sequence[StarRecord], reference: Path) -> dict[str, StarRecord | None]:
+    return {
+        row["name"]: next(
+            (
+                star
+                for star in core
+                if abs(star.dec_deg - float(row["dec_deg"])) <= MATCH_RADIUS_DEG
+                and abs(star.v_mag - float(row["v_mag"])) <= MATCH_MAG
+                and _separation_deg(
+                    star.ra_deg, star.dec_deg, float(row["ra_deg"]), float(row["dec_deg"])
+                )
+                <= MATCH_RADIUS_DEG
+            ),
+            None,
         )
-    ]
+        for row in _read_csv(reference)
+    }
+
+
+def missing_bright_stars(core: Iterable[StarRecord], reference: Path) -> list[str]:
+    return [name for name, star in match_reference(list(core), reference).items() if star is None]

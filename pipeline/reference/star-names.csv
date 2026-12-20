@@ -1,0 +1,5450 @@
+hip,name
+8,Z Pegasi
+63,CG Andromedae
+88,Tau Phoenicis
+99,WZ Cassiopeiae
+109,DR Piscium
+122,Theta Octantis
+145,29 Piscium
+154,30 Piscium
+159,BU Piscium
+171,85 Pegasi
+183,Zeta Sculptoris
+186,31 Piscium
+194,32 Piscium
+262,TW Andromedae
+301,Hydor
+330,9 Cassiopeiae
+344,SV Andromedae
+355,3 Ceti
+363,SU Andromedae
+443,33 Piscium
+457,BH Phoenicis
+476,86 Pegasi
+516,SW Sculptoris
+520,CE Ceti
+531,10 Cassiopeiae
+632,BK Phoenicis
+635,4 Ceti
+664,AP Piscium
+677,Alpheratz
+696,CF Ceti
+720,CG Ceti
+729,87 Pegasi
+746,Caph
+765,Epsilon Phoenicis
+813,34 Piscium
+841,Tianjiu
+852,NO Pegasi
+893,AC Ceti
+910,6 Ceti
+950,Theta Sculptoris
+989,NQ Pegasi
+1007,Omicron Octantis
+1032,CH Ceti
+1067,Algenib
+1086,23 Andromedae
+1146,CR Tucanae
+1158,AD Ceti
+1168,Chi Pegasi
+1170,7 Ceti
+1196,35 Piscium
+1217,CS Tucanae
+1236,S Sculptoris
+1319,36 Piscium
+1325,BV Piscium
+1340,37 Piscium
+1366,Theta Andromedae
+1392,38 Piscium
+1415,AO Cassiopeiae
+1427,39 Piscium
+1429,BW Piscium
+1473,Sigma Andromedae
+1475,GX Andromedae
+1497,BY Piscium
+1501,26 Andromedae
+1547,Citadelle
+1555,BN Phoenicis
+1562,Iota Ceti
+1593,VX Andromedae
+1595,40 Piscium
+1599,Zeta Tucanae
+1609,BZ Piscium
+1627,BO Phoenicis
+1645,Simmakh
+1686,Rho Andromedae
+1708,Iota Sculptoris
+1728,T Ceti
+1771,V Piscium
+1772,42 Piscium
+1799,LR Andromedae
+1803,9 Ceti
+1830,AV Sculptoris
+1834,T Cassiopeiae
+1878,SW Andromedae
+1880,BP Phoenicis
+1901,R Andromedae
+1902,47 Tucanae
+1938,CD Piscium
+1941,CE Piscium
+1948,43 Piscium
+1960,12 Cassiopeiae
+2006,44 Piscium
+2021,Beta Hydri
+2025,45 Piscium
+2072,Kappa Phoenicis
+2081,Ankaa
+2085,TU Cassiopeiae
+2100,10 Ceti
+2123,CG Piscium
+2180,AQ Andromedae
+2210,Eta Sculptoris
+2213,46 Piscium
+2215,AG Ceti
+2219,47 Piscium
+2224,48 Piscium
+2243,GR Andromedae
+2247,Felixvarela
+2274,CL Ceti
+2286,T Sculptoris
+2340,CH Piscium
+2343,11 Ceti
+2353,12 Ceti
+2355,28 Andromedae
+2388,BB Phoenicis
+2415,49 Piscium
+2474,13 Cassiopeiae
+2505,Lambda Cassiopeiae
+2546,TU Andromedae
+2568,52 Piscium
+2599,Cexing
+2629,Theta Tucanae
+2707,16 Cassiopeiae
+2731,EN Tucanae
+2762,13 Ceti
+2787,14 Ceti
+2852,BG Ceti
+2880,AA Sculptoris
+2903,53 Piscium
+2912,Pi Andromedae
+2920,Fulu
+2960,BS Phoenicis
+2962,BZ Andromedae
+2994,15 Ceti
+3031,Anunitu
+3092,Kuda
+3093,54 Piscium
+3138,55 Piscium
+3179,Schedar
+3231,32 Andromedae
+3245,Mu Phoenicis
+3277,Xi Phoenicis
+3300,Xi Cassiopeiae
+3330,Rho Tucanae
+3362,FF Andromedae
+3405,Eta Phoenicis
+3414,Pi Cassiopeiae
+3419,Diphda
+3432,CC Andromedae
+3479,Cocibolca
+3494,EG Andromedae
+3504,Omicron Cassiopeiae
+3518,CI Piscium
+3559,18 Ceti
+3572,YZ Cassiopeiae
+3632,57 Piscium
+3634,CV Tucanae
+3675,58 Piscium
+3685,59 Piscium
+3693,Shimu
+3697,60 Piscium
+3721,23 Cassiopeiae
+3730,61 Piscium
+3760,62 Piscium
+3781,Lambda Hydri
+3786,Waiping
+3801,Nu Cassiopeiae
+3808,CK Piscium
+3810,64 Piscium
+3821,Achird
+3829,Van Maanen's star
+3881,Nu Andromedae
+3885,65 Piscium
+3886,XY Cassiopeiae
+3894,BU Phoenicis
+3903,AZ Phoenicis
+3905,RX Cephei
+3919,GO Andromedae
+3949,Rho Phoenicis
+4008,VY Cassiopeiae
+4106,CO Ceti
+4147,Tianhun
+4157,CF Tucanae
+4257,21 Ceti
+4267,66 Piscium
+4284,W Cassiopeiae
+4288,36 Andromedae
+4322,GP Andromedae
+4366,67 Piscium
+4406,CX Tucanae
+4422,Castula
+4427,Tiansi
+4433,CN Piscium
+4436,Mu Andromedae
+4452,CO Piscium
+4463,Kui
+4488,BC Ceti
+4510,68 Piscium
+4530,CP Ceti
+4541,W Tucanae
+4577,Alpha Sculptoris
+4586,CQ Ceti
+4639,DQ Andromedae
+4652,W Piscium
+4655,WW Piscium
+4658,BX Phoenicis
+4707,AK Ceti
+4726,CR Ceti
+4770,Xi Sculptoris
+4829,Omega Phoenicis
+4832,70 Piscium
+4843,U Cephei
+4852,Sigma Sculptoris
+4879,CC Tucanae
+4889,Sigma Piscium
+4903,39 Andromedae
+4906,Epsilon Piscium
+4914,25 Ceti
+4945,CQ Piscium
+4979,26 Ceti
+5054,Nenque
+5074,73 Piscium
+5081,72 Piscium
+5121,27 Ceti
+5141,77 Piscium
+5164,28 Ceti
+5165,Beta Phoenicis
+5175,76 Piscium
+5193,AW Sculptoris
+5204,75 Piscium
+5268,Iota Tucanae
+5296,30 Ceti
+5300,Upsilon Phoenicis
+5315,29 Ceti
+5317,41 Andromedae
+5319,78 Piscium
+5336,Mu Cassiopeiae
+5346,80 Piscium
+5348,Wurren
+5364,Gajahmina
+5368,AL Ceti
+5372,Tarandus
+5434,Junnanmen
+5438,AI Phoenicis
+5447,Mirach
+5485,32 Ceti
+5493,44 Andromedae
+5510,33 Ceti
+5518,31 Cassiopeiae
+5525,CT Piscium
+5529,Emiw
+5542,Theta Cassiopeiae
+5544,82 Piscium
+5550,45 Andromedae
+5559,AM Ceti
+5571,Chi Piscium
+5586,Tau Piscium
+5589,32 Cassiopeiae
+5594,34 Ceti
+5643,YZ Ceti
+5646,35 Ceti
+5661,AI Sculptoris
+5666,36 Ceti
+5684,QU Andromedae
+5737,Revati
+5742,Phi Piscium
+5743,Paushna
+5746,RT Piscium
+5772,DT Piscium
+5778,87 Piscium
+5803,RU Piscium
+5824,Buranun
+5833,38 Ceti
+5862,Nu Phoenicis
+5896,Kappa Tucanae AB
+5914,Z Piscium
+5916,VV Sculptoris
+5939,QV Andromedae
+5951,39 Ceti
+5955,AD Phoenicis
+5980,UV Piscium
+5985,40 Ceti
+6029,XX Andromedae
+6039,DE Tucanae
+6048,41 Ceti
+6061,89 Piscium
+6191,AA Cassiopeiae
+6193,Upsilon Piscium
+6207,AK Phoenicis
+6220,CV Piscium
+6226,42 Ceti
+6242,Phi Cassiopeiae
+6286,CU Ceti
+6307,AQ Piscium
+6312,35 Cassiopeiae
+6315,91 Piscium
+6325,RU Cephei
+6411,Adhil
+6429,43 Ceti
+6430,CV Ceti
+6453,CW Piscium
+6514,47 Andromedae
+6527,92 Piscium
+6536,BF Sculptoris
+6537,Tiancang
+6539,44 Ceti
+6560,HN Andromedae
+6584,BY Phoenicis
+6643,Bélénos
+6659,BV Sculptoris
+6670,46 Ceti
+6686,Ruchbah
+6692,Psi Cassiopeiae
+6706,Rho Piscium
+6732,94 Piscium
+6748,47 Ceti
+6759,R Sculptoris
+6813,Omega Andromedae
+6815,95 Piscium
+6867,Gamma Phoenicis
+6888,WZ Sculptoris
+6915,96 Piscium
+6952,AW Phoenicis
+6960,48 Ceti
+6981,97 Piscium
+6999,49 Andromedae
+7007,Mu Piscium
+7078,38 Cassiopeiae
+7083,Delta Phoenicis
+7097,Alpherg
+7134,BF Piscium
+7139,IM Cassiopeiae
+7183,AE Phoenicis
+7218,CY Ceti
+7289,YZ Trianguli
+7294,Chi Cassiopeiae
+7315,BG Sculptoris
+7321,KK Andromedae
+7323,BH Sculptoris
+7345,49 Ceti
+7364,100 Piscium
+7436,101 Piscium
+7450,50 Ceti
+7463,Tau Sculptoris
+7493,OP Andromedae
+7496,CD Hydri
+7505,CY Piscium
+7513,Titawin
+7535,Idigna
+7576,EX Ceti
+7588,Achernar
+7607,Nembus
+7650,40 Cassiopeiae
+7651,GY Andromedae
+7709,103 Piscium
+7710,104 Piscium
+7719,Chi Andromedae
+7740,105 Piscium
+7751,p Eridani A
+7757,CZ Ceti
+7818,Tau Andromedae
+7884,Nu Piscium
+7948,1 Trianguli
+7951,OQ Andromedae
+7955,Pi Sculptoris
+7965,43 Cassiopeiae
+7981,107 Piscium
+7986,DD Ceti
+7987,HU Piscium
+8016,42 Cassiopeiae
+8046,44 Cassiopeiae
+8068,Dajiangjunbei
+8102,Tau Ceti
+8159,109 Piscium
+8196,DE Ceti
+8198,Torcular
+8209,Epsilon Sculptoris
+8271,VY Piscium
+8337,DF Ceti
+8344,CE Phoenicis
+8387,4 Arietis
+8481,VZ Fornacis
+8486,EZ Ceti
+8497,Chi Ceti
+8521,AQ Ceti
+8544,1 Arietis
+8565,TT Persei
+8588,54 Ceti
+8593,BD Phoenicis
+8619,VV Arietis
+8645,Baten Kaitos
+8646,DI Ceti
+8681,WW Fornacis
+8698,WX Fornacis
+8704,1 Persei
+8714,2 Persei
+8778,BK Ceti
+8796,Mothallah
+8814,55 Andromedae
+8832,Gamma Arietis
+8833,Xi Piscium
+8837,Psi Phoenicis
+8882,Phi Phoenicis
+8886,Segin
+8903,Sheratan
+8939,CI Andromedae
+8953,XX Fornacis
+8968,ZZ Arietis
+8991,Sigma Hydri
+8993,7 Arietis
+9007,Chi Eridani
+9009,Omega Cassiopeiae
+9021,56 Andromedae
+9057,X Cassiopeiae
+9061,56 Ceti
+9110,Iota Arietis
+9153,Lambda Arietis
+9165,58 Ceti
+9171,AA Trianguli
+9222,3 Persei
+9236,Alpha Hydri
+9258,AA Ceti
+9306,U Persei
+9326,57 Ceti
+9347,Alnaamaat
+9353,Zibbatu
+9355,DE Piscium
+9361,XZ Ceti
+9372,AR Ceti
+9383,X Trianguli
+9440,Pi Fornacis
+9443,XZ Fornacis
+9459,Chi Phoenicis
+9472,CH Hydri
+9480,48 Cassiopeiae
+9487,Alrescha
+9505,4 Persei
+9564,52 Cassiopeiae
+9570,Epsilon Trianguli
+9573,53 Cassiopeiae
+9589,60 Ceti
+9598,Gang
+9619,AA Arietis
+9621,10 Arietis
+9630,XX Trianguli
+9640,Almach
+9677,Nu Fornacis
+9701,DM Ceti
+9727,47 Cassiopeiae
+9763,Rangifer
+9767,Y Eridani
+9802,51 Cassiopeiae
+9809,WZ Piscium
+9812,CF Phoenicis
+9836,Kappa Arietis
+9854,DN Ceti
+9859,11 Arietis
+9884,Hamal
+9963,AC Arietis
+9977,58 Andromedae
+10013,AU Arietis
+10027,BX Andromedae
+10031,54 Cassiopeiae
+10033,62 Ceti
+10053,14 Arietis
+10064,Alaybasan
+10155,15 Arietis
+10192,RV Andromedae
+10203,16 Arietis
+10212,64 Ceti
+10220,5 Trianguli
+10227,5 Persei
+10234,63 Ceti
+10270,GZ Andromedae
+10280,Triminus
+10304,CV Phoenicis
+10306,Zuogeng
+10320,Mu Fornacis
+10324,Bawy
+10328,19 Arietis
+10340,60 Andromedae
+10366,6 Persei
+10438,55 Cassiopeiae
+10472,V Arietis
+10522,DQ Ceti
+10535,21 Arietis
+10540,20 Arietis
+10559,7 Trianguli
+10576,R Arietis
+10591,DR Ceti
+10602,Phi Eridani
+10642,67 Ceti
+10644,Deltoton
+10670,Apdu
+10687,W Andromedae
+10718,8 Persei
+10729,7 Persei
+10732,Theta Arietis
+10733,AS Ceti
+10793,10 Trianguli
+10810,23 Arietis
+10819,62 Andromedae
+10826,Mira
+10829,T Persei
+10851,AA Fornacis
+10944,63 Andromedae
+10964,AE Arietis
+10995,PR Persei
+11001,Delta Hydri
+11021,69 Ceti
+11035,AF Arietis
+11046,70 Ceti
+11060,9 Persei
+11072,Kappa Fornacis
+11093,S Persei
+11095,Kappa Hydri
+11192,EP Ceti
+11220,64 Andromedae
+11249,Xi Arietis
+11258,Lambda Horologii
+11261,71 Ceti
+11272,AE Trianguli
+11279,10 Persei
+11293,TZ Horologii
+11313,65 Andromedae
+11345,Chugao
+11346,DM Persei
+11348,AB Ceti
+11350,R Ceti
+11407,Kappa Eridani
+11421,AF Trianguli
+11423,S Trianguli
+11427,25 Arietis
+11432,11 Trianguli
+11455,CL Hydri
+11465,66 Andromedae
+11477,Phi Fornacis
+11486,12 Trianguli
+11548,13 Trianguli
+11569,Huagai
+11582,R Fornacis
+11644,TY Fornacis
+11648,TV Horologii
+11678,26 Arietis
+11698,27 Arietis
+11757,Mu Hydri
+11767,Polaris
+11783,Sigma Ceti
+11784,14 Trianguli
+11791,75 Ceti
+11843,29 Arietis
+11910,U Ceti
+11918,Omega Fornacis
+11964,CC Eridani
+11982,AH Arietis
+11998,DW Ceti
+12002,77 Ceti
+12016,FH Eridani
+12031,FS Ceti
+12048,79 Ceti
+12086,15 Trianguli
+12093,Nu Ceti
+12107,80 Ceti
+12153,31 Arietis
+12158,FT Ceti
+12163,AD Fornacis
+12191,Buna
+12193,R Trianguli
+12225,Eta Horologii
+12247,81 Ceti
+12298,UY Andromedae
+12332,Nu Arietis
+12387,Sawyqed
+12390,Epsilon Ceti
+12394,Epsilon Hydri
+12413,s Eridani
+12468,AK Arietis
+12484,Zeta Horologii
+12486,Iota Eridani
+12489,33 Arietis
+12530,84 Ceti
+12557,W Trianguli
+12594,AT Ceti
+12600,AY Arietis
+12623,12 Persei
+12640,Mu Arietis
+12647,85 Ceti
+12653,Iota Horologii
+12674,CM Hydri
+12682,X Fornacis
+12692,11 Persei
+12706,Kaffaljidhma
+12719,Weixiu
+12731,AM Arietis
+12768,14 Persei
+12770,Pi Ceti
+12777,Theta Persei A
+12784,36 Arietis
+12788,UY Fornacis
+12803,Omicron Arietis
+12817,DF Cassiopeiae
+12828,Mu Ceti
+12832,38 Arietis
+12833,FK Eridani
+12871,Gamma Horologii
+12876,Zeta Hydri
+12884,CN Hydri
+12906,TW Cassiopeiae
+12953,KU Eridani
+12961,Koeia
+13061,Lilii Borea
+13064,Z Eridani
+13092,T Arietis
+13108,40 Arietis
+13121,VZ Arietis
+13130,FL Eridani
+13133,RZ Cassiopeiae
+13141,Nu Horologii
+13147,Beta Fornacis
+13165,Pi Arietis
+13185,XY Horologii
+13192,Nushagak
+13209,Bharani
+13244,Nu Hydri
+13254,Tobo
+13262,W Persei
+13268,Miram
+13288,Angetenar
+13327,Sigma Arietis
+13328,17 Persei
+13367,SU Cassiopeiae
+13384,RR Eridani
+13473,Psi Fornacis
+13490,20 Persei
+13495,EG Ceti
+13502,R Horologii
+13531,Tau Persei
+13701,Azha
+13756,EH Ceti
+13775,21 Persei
+13782,4 Eridani
+13834,47 Arietis
+13835,6 Eridani
+13847,Acamar
+13879,Pi Persei
+13884,Beta Horologii
+13905,24 Persei
+13914,Epsilon Arietis
+13937,XY Ceti
+13942,Zeta Fornacis
+13951,5 Eridani
+13954,Lambda Ceti
+13993,Ayeyarwady
+14021,50 Arietis
+14026,BT Hydri
+14040,7 Eridani
+14042,T Horologii
+14086,Epsilon Fornacis
+14109,49 Arietis
+14131,Theta Hydri
+14135,Menkar
+14143,93 Ceti
+14150,51 Arietis
+14229,V Horologii
+14240,Mu Horologii
+14328,Shugi-Enmesharra
+14354,Rho Persei
+14376,52 Arietis
+14382,k Persei
+14433,AQ Arietis
+14514,53 Arietis
+14521,BN Hydri
+14542,RX Cassiopeiae
+14576,Algol
+14586,54 Arietis
+14601,X Arietis
+14605,AF Fornacis
+14632,Alsaaid
+14656,YZ Horologii
+14668,Misam
+14677,55 Arietis
+14700,CP Octantis
+14750,AG Fornacis
+14817,Omega Persei
+14838,Botein
+14862,Shangcheng
+14870,OU Cephei
+14879,Dalim
+14893,56 Arietis
+14915,EL Ceti
+14919,FV Eridani
+14930,TW Horologii
+14954,94 Ceti
+15063,CC Cassiopeiae
+15092,TZ Fornacis
+15110,Zeta Arietis
+15197,Zibal
+15201,Iota Hydri
+15244,14 Eridani
+15316,AA Horologii
+15338,30 Persei
+15382,15 Eridani
+15383,95 Ceti
+15404,29 Persei
+15444,31 Persei
+15465,X Ceti
+15479,AI Fornacis
+15514,59 Arietis
+15520,BK Camelopardalis
+15530,UZ Persei
+15557,60 Arietis
+15578,Intan
+15648,32 Persei
+15653,VW Eridani
+15696,62 Arietis
+15861,64 Arietis
+15863,Mirfak
+15870,65 Arietis
+15890,CQ Camelopardalis
+15900,Tianlin
+15926,VX Eridani
+15931,CQ Hydri
+16042,UX Arietis
+16071,AT Arietis
+16083,Xi Tauri
+16092,VY Reticuli
+16126,Y Persei
+16181,66 Arietis
+16204,UU Reticuli
+16228,CS Camelopardalis
+16244,34 Persei
+16245,Kappa Reticuli A
+16247,AK Fornacis
+16281,CE Camelopardalis
+16322,4 Tauri
+16335,Almabid
+16339,TU Horologii
+16341,17 Eridani
+16366,AL Fornacis
+16369,5 Tauri
+16496,AS Eridani
+16499,36 Persei
+16511,6 Tauri
+16516,KP Persei
+16537,Ran
+16591,IW Persei
+16664,7 Tauri
+16803,20 Eridani
+16807,UV Reticuli
+16826,Psi Persei
+16852,Psalterium
+16859,9 Tauri
+16870,y Eridani
+16974,KZ Camelopardalis
+17007,Tau Fornacis
+17027,21 Eridani
+17096,Tupi
+17103,12 Tauri
+17145,FZ Eridani
+17167,22 Eridani
+17181,11 Tauri
+17257,U Camelopardalis
+17296,BD Camelopardalis
+17304,Delta Fornacis
+17309,13 Tauri
+17313,40 Persei
+17351,h Eridani
+17358,Sarvvis
+17373,AM Fornacis
+17378,Rana
+17408,14 Tauri
+17440,Beta Reticuli
+17442,GI Eridani
+17447,EU Eridani
+17448,Atik
+17457,24 Eridani
+17489,Celaeno
+17499,Electra
+17506,25 Eridani
+17527,18 Tauri
+17529,Aladud
+17531,Taygeta
+17563,29 Tauri
+17573,Maia
+17579,Asterope
+17588,22 Tauri
+17590,CX Camelopardalis
+17593,Pi Eridani
+17600,S Fornacis
+17608,Merope
+17618,Sigma Fornacis
+17678,Gamma Hydri
+17702,Alcyone
+17738,Rho Fornacis
+17771,30 Tauri
+17797,f Eridani
+17821,BR Eridani
+17832,26 Tauri
+17847,Atlas
+17851,Pleione
+17874,g Eridani
+17884,Custos
+17886,Tianchan
+17955,AI Mensae
+17959,Shaowei
+17968,UW Reticuli
+17993,GL Eridani
+18012,MM Camelopardalis
+18048,GM Eridani
+18080,BV Eridani
+18089,31 Tauri
+18122,29 Eridani
+18141,30 Eridani
+18174,X Tauri
+18213,i Eridani
+18246,Juanshe
+18255,32 Eridani
+18260,RW Camelopardalis
+18291,GP Eridani
+18336,T Eridani
+18339,DO Eridani
+18350,X Persei
+18453,43 Persei
+18455,DL Eridani
+18471,32 Tauri
+18485,33 Tauri
+18532,Áldu
+18543,Zaurak
+18597,Delta Reticuli
+18614,Menkib
+18691,XY Doradus
+18694,GR Eridani
+18724,Bibing
+18744,Gamma Reticuli
+18772,Iota Reticuli
+18788,35 Eridani
+18907,Nu Tauri
+18928,CX Eridani
+18931,DP Eridani
+18957,40 Tauri
+19004,V Eridani
+19009,36 Tauri
+19038,37 Tauri
+19076,39 Tauri
+19116,CY Eridani
+19167,Lambda Persei
+19171,GS Tauri
+19205,Psi Tauri
+19238,CZ Eridani
+19270,SZ Camelopardalis
+19302,49 Persei
+19340,XX Camelopardalis
+19343,48 Persei
+19383,IK Eridani
+19398,GU Eridani
+19424,U Mensae
+19431,EI Eridani
+19483,37 Eridani
+19513,44 Tauri
+19515,Delta Horologii
+19517,SW Persei
+19530,UZ Reticuli
+19533,DE Eridani
+19554,45 Tauri
+19567,W Eridani
+19571,GW Eridani
+19587,Beid
+19694,DF Eridani
+19700,GX Eridani
+19717,BM Eridani
+19719,46 Tauri
+19722,WW Doradus
+19725,GY Eridani
+19740,47 Tauri
+19747,Alpha Horologii
+19777,39 Eridani
+19780,Rhombus
+19811,52 Persei
+19812,Mu Persei
+19826,WX Doradus
+19849,Keid
+19860,Mu Tauri
+19877,48 Tauri
+19893,Gamma Doradus
+19917,TT Reticuli
+19921,Epsilon Reticuli A
+20004,DH Camelopardalis
+20020,Theta Reticuli
+20027,ZZ Camelopardalis
+20049,Delta Mensae
+20070,b Persei
+20075,GZ Eridani
+20087,51 Tauri
+20171,53 Tauri
+20186,56 Tauri
+20205,Prima Hyadum
+20215,55 Tauri
+20219,57 Tauri
+20243,DQ Eridani
+20245,RW Persei
+20250,Phi Tauri
+20252,54 Persei
+20261,58 Tauri
+20263,EK Eridani
+20269,DG Eridani
+20271,EM Eridani
+20297,Nu Mensae
+20304,VV Reticuli
+20354,53 Persei
+20384,Eta Reticuli
+20387,RY Tauri
+20390,T Tauri
+20400,60 Tauri
+20430,Chi Tauri
+20455,Secunda Hyadum
+20484,Agaanim
+20506,DH Eridani
+20507,Xi Eridani
+20522,66 Tauri
+20533,62 Tauri
+20535,Beemim
+20579,55 Persei
+20591,56 Persei
+20635,Guanna
+20648,Kleeia
+20661,70 Tauri
+20670,RU Caeli
+20711,Alkalban
+20713,71 Tauri
+20732,Pi Tauri
+20777,DF Tauri
+20789,72 Tauri
+20856,RV Caeli
+20873,76 Tauri
+20877,Shakata
+20884,44 Eridani
+20889,Ain
+20894,Chamukuy
+20896,DI Camelopardalis
+20901,79 Tauri
+20922,DU Eridani
+20943,CT Eridani
+20961,RW Caeli
+20979,EQ Eridani
+20990,UX Tauri
+20995,Aret
+21036,83 Tauri
+21039,Islee
+21046,RV Camelopardalis
+21059,RY Camelopardalis
+21060,Delta Caeli
+21063,RX Caeli
+21080,HM Eridani
+21082,84 Tauri
+21109,Hoggar
+21137,Ulfskeptr
+21139,45 Eridani
+21148,1 Camelopardalis
+21190,RY Caeli
+21233,DM Camelopardalis
+21242,57 Persei
+21252,R Reticuli
+21273,Rho Tauri
+21278,46 Eridani
+21281,Alpha Doradus
+21296,47 Eridani
+21339,SS Caeli
+21393,Theemin
+21402,88 Tauri
+21421,Aldebaran
+21444,Nu Eridani
+21464,UU Eridani
+21476,58 Persei
+21479,R Doradus
+21515,49 Eridani
+21517,SZ Tauri
+21547,51 Eridani
+21588,89 Tauri
+21589,90 Tauri
+21594,Sceptrum
+21604,HU Tauri
+21683,Fuer
+21727,3 Camelopardalis
+21730,2 Camelopardalis
+21735,93 Tauri
+21763,54 Eridani
+21766,R Caeli
+21770,Alpha Caeli
+21825,HR Eridani
+21861,Beta Caeli
+21881,Gaja
+21913,DN Camelopardalis
+21914,Lambda Pictoris
+21928,59 Persei
+21949,Mu Mensae
+21961,95 Tauri
+21986,55 Eridani
+21998,Lambda Caeli
+22024,56 Eridani
+22040,Kappa Doradus
+22109,Mu Eridani
+22127,X Camelopardalis
+22170,R Pictoris
+22192,EX Eridani
+22247,T Caeli
+22260,XZ Mensae
+22263,58 Eridani
+22280,Zeta Caeli
+22287,4 Camelopardalis
+22325,59 Eridani
+22340,SY Pictoris
+22365,KS Persei
+22370,TV Pictoris
+22379,CR Octantis
+22381,XZ Doradus
+22383,DO Camelopardalis
+22441,96 Tauri
+22449,Tabit
+22453,1 Aurigae
+22466,U Pictoris
+22479,60 Eridani
+22488,Nu Caeli
+22491,Mouhoun
+22531,Iota Pictoris A
+22534,Iota Pictoris B
+22552,ST Camelopardalis
+22565,Lembu
+22578,TT Tauri
+22674,Z Caeli
+22678,2 Aurigae
+22701,Omega Eridani
+22730,5 Orionis
+22783,Alpha Camelopardalis
+22796,AU Aurigae
+22833,6 Orionis
+22854,5 Camelopardalis
+22871,Eta Mensae
+22881,R Eridani
+22910,AB Aurigae
+22925,SU Aurigae
+22952,U Leporis
+22958,62 Eridani
+22994,6 Camelopardalis
+23015,Hassaleh
+23033,DR Camelopardalis
+23040,7 Camelopardalis
+23068,99 Tauri
+23088,98 Tauri
+23148,Xi Mensae
+23165,R Orionis
+23179,Omega Aurigae
+23203,R Leporis
+23210,AN Aurigae
+23214,101 Tauri
+23216,8 Camelopardalis
+23221,63 Eridani
+23231,64 Eridani
+23261,5 Aurigae
+23268,6 Aurigae
+23321,SV Caeli
+23360,RX Aurigae
+23364,Psi Eridani
+23416,Almaaz
+23453,Saclateni
+23467,Beta Mensae
+23474,1 Leporis
+23491,VX Pictoris
+23497,Iota Tauri
+23520,EL Aurigae
+23522,Beta Camelopardalis
+23596,X Caeli
+23602,UX Orionis
+23607,11 Orionis
+23636,T Leporis
+23657,BF Aurigae
+23680,W Orionis
+23685,Ping
+23693,Zeta Doradus
+23733,HZ Aurigae
+23734,11 Camelopardalis
+23743,12 Camelopardalis
+23755,TU Leporis
+23767,Haedus
+23783,9 Aurigae
+23794,66 Eridani
+23815,UZ Columbae
+23835,104 Tauri
+23840,WZ Doradus
+23842,UY Leporis
+23852,13 Orionis
+23868,SU Columbae
+23871,106 Tauri
+23873,RW Aurigae
+23875,Cursa
+23879,14 Orionis
+23883,105 Tauri
+23900,103 Tauri
+23928,UZ Leporis
+23941,68 Eridani
+23949,107 Tauri
+23950,Y Leporis
+23965,TX Aurigae
+23972,Lambda Eridani
+23981,VV Columbae
+23983,16 Orionis
+24003,Mago
+24010,15 Orionis
+24025,SY Eridani
+24055,U Doradus
+24064,AQ Doradus
+24085,YZ Mensae
+24105,BK Aurigae
+24126,S Pictoris
+24169,RX Leporis
+24186,Kapteyn's Star
+24201,SX Aurigae
+24226,BH Aurigae
+24244,Iota Leporis
+24254,BN Camelopardalis
+24281,SY Aurigae
+24305,Bade
+24327,Kappa Leporis
+24331,Rho Orionis
+24340,Mu Aurigae
+24348,14 Camelopardalis
+24372,Theta Doradus
+24390,DT Camelopardalis
+24430,UU Leporis
+24436,Rigel
+24468,T Pictoris
+24471,RY Columbae
+24476,UZ Aurigae
+24500,YZ Aurigae
+24504,14 Aurigae
+24512,108 Tauri
+24514,RS Columbae
+24549,UX Aurigae
+24555,18 Orionis
+24575,AE Aurigae
+24603,TT Pictoris
+24608,Capella
+24621,SW Leporis
+24645,R Aurigae
+24659,Omicron Columbae
+24674,Tau Orionis
+24707,VW Leporis
+24710,VW Columbae
+24713,VX Columbae
+24738,PU Aurigae
+24740,AR Aurigae
+24744,EO Aurigae
+24760,CL Camelopardalis
+24799,IQ Aurigae
+24813,Lambda Aurigae
+24817,21 Orionis
+24822,Gigir
+24824,T Columbae
+24825,YZ Leporis
+24827,TX Leporis
+24829,Zeta Pictoris
+24832,18 Aurigae
+24836,15 Camelopardalis
+24840,VX Leporis
+24845,Lambda Leporis
+24873,Nu Leporis
+24879,19 Aurigae
+24938,MZ Aurigae
+24943,WW Pictoris
+24947,AS Columbae
+25007,AN Columbae
+25044,22 Orionis
+25048,Rho Aurigae
+25050,UV Aurigae
+25098,Kappa Pictoris
+25142,23 Orionis
+25192,22 Aurigae
+25194,SW Columbae
+25197,16 Camelopardalis
+25202,8 Leporis
+25216,110 Tauri
+25234,VY Leporis
+25247,29 Orionis
+25281,Eta Orionis
+25282,27 Orionis
+25292,Sigma Aurigae
+25303,Theta Pictoris AB
+25336,Bellatrix
+25410,113 Tauri
+25412,R Octantis
+25428,Elnath
+25429,Lambda Doradus
+25486,AF Leporis
+25499,115 Tauri
+25539,114 Tauri
+25541,Phi Aurigae
+25555,116 Tauri
+25565,IU Aurigae
+25583,117 Tauri
+25606,Nihal
+25642,Y Aurigae
+25647,AB Doradus A
+25672,AD Aurigae
+25673,S Orionis
+25689,GW Orionis
+25704,CM Aurigae
+25710,VY Columbae
+25733,LY Aurigae
+25737,31 Orionis
+25769,17 Camelopardalis
+25775,VZ Columbae
+25776,TZ Mensae
+25785,CK Orionis
+25813,32 Orionis
+25853,10 Leporis
+25859,Epsilon Columbae
+25861,33 Orionis
+25864,AL Mensae
+25918,Gamma Mensae
+25923,Upsilon Orionis
+25930,Mintaka
+25945,119 Tauri
+25973,18 Camelopardalis
+25981,VZ Leporis
+25984,Chi Aurigae
+25985,Arneb
+26001,G Doradus
+26063,VV Orionis
+26064,120 Tauri
+26069,Beta Doradus
+26093,35 Orionis
+26123,WW Columbae
+26126,38 Orionis
+26207,Meissa
+26237,42 Orionis
+26241,Hatysa
+26248,121 Tauri
+26264,Iota Mensae
+26268,45 Orionis
+26311,Alnilam
+26324,AU Doradus
+26368,AZ Doradus
+26373,UY Pictoris
+26380,Bubup
+26382,122 Tauri
+26394,Pi Mensae
+26401,WX Columbae
+26403,BF Orionis
+26408,19 Camelopardalis
+26426,20 Camelopardalis
+26451,Tianguan
+26517,DZ Camelopardalis
+26536,26 Aurigae
+26549,Sigma Orionis
+26551,Sigma Orionis D
+26563,49 Orionis
+26587,22 Camelopardalis
+26594,Omega Orionis
+26619,HH Aurigae
+26620,WY Columbae
+26634,Phact
+26640,125 Tauri
+26675,RU Aurigae
+26679,WY Pictoris
+26700,21 Camelopardalis
+26718,NO Aurigae
+26727,Alnitak
+26753,S Camelopardalis
+26760,AV Doradus
+26777,126 Tauri
+26865,12 Leporis
+26868,WZ Columbae
+26885,51 Orionis
+26925,127 Tauri
+26942,24 Camelopardalis
+26958,W Pictoris
+26959,XX Columbae
+26983,XX Pictoris
+27027,25 Camelopardalis
+27046,23 Camelopardalis
+27072,Arshaljawza
+27100,Delta Doradus
+27106,128 Tauri
+27119,ST Tauri
+27170,XY Pictoris
+27181,Y Tauri
+27196,Omicron Aurigae
+27199,EE Camelopardalis
+27204,Mu Columbae
+27221,XY Columbae
+27229,WY Leporis
+27249,26 Camelopardalis
+27265,129 Tauri
+27283,28 Camelopardalis
+27286,S Columbae
+27288,Darlugal
+27316,131 Tauri
+27318,WZ Leporis
+27321,Beta Pictoris
+27338,130 Tauri
+27364,133 Tauri
+27366,Saiph
+27369,Lambda Mensae
+27386,52 Orionis
+27398,FU Aurigae
+27400,RY Leporis
+27407,XZ Columbae
+27458,28 Aurigae
+27468,132 Tauri
+27473,YY Columbae
+27483,Tau Aurigae
+27511,134 Tauri
+27530,Gamma Pictoris
+27534,Epsilon Doradus
+27566,Kappa Mensae
+27581,135 Tauri
+27592,29 Camelopardalis
+27628,Wazn
+27639,Upsilon Aurigae
+27654,Delta Leporis
+27656,YZ Columbae
+27658,55 Orionis
+27673,Nu Aurigae
+27727,TZ Columbae
+27731,30 Camelopardalis
+27743,137 Tauri
+27750,56 Orionis
+27776,ZZ Columbae
+27810,Lambda Columbae
+27830,136 Tauri
+27874,YZ Pictoris
+27925,AA Columbae
+27949,Xi Aurigae
+27965,57 Orionis
+27971,31 Camelopardalis
+27989,Betelgeuse
+28010,Xi Columbae
+28017,AB Columbae
+28041,U Orionis
+28045,Z Orionis
+28098,Sigma Columbae
+28103,Eta Leporis
+28166,BQ Orionis
+28199,Gamma Columbae
+28214,33 Camelopardalis
+28237,139 Tauri
+28271,59 Orionis
+28296,60 Orionis
+28321,1 Monocerotis
+28325,2 Monocerotis
+28328,Eta Columbae
+28358,Bagu
+28360,Menkalinan
+28380,Mahasim
+28385,34 Camelopardalis
+28404,Gasha
+28440,AN Mensae
+28455,140 Tauri
+28456,DN Orionis
+28472,SV Geminorum
+28489,TW Columbae
+28499,36 Aurigae
+28537,RW Geminorum
+28561,141 Tauri
+28574,3 Monocerotis
+28614,Mu Orionis
+28625,RZ Geminorum
+28677,38 Aurigae
+28691,64 Orionis
+28699,RW Columbae
+28714,RS Aurigae
+28715,CQ Aurigae
+28734,1 Geminorum
+28770,AC Columbae
+28812,63 Orionis
+28814,66 Orionis
+28816,17 Leporis
+28823,39 Aurigae
+28836,AW Columbae
+28874,S Leporis
+28910,Theta Leporis
+28945,AA Geminorum
+28946,40 Aurigae
+28969,2 Geminorum
+29034,Elkurud
+29038,Nu Orionis
+29048,19 Leporis
+29096,AE Columbae
+29118,4 Monocerotis
+29134,Nu Doradus
+29159,AU Columbae
+29225,3 Geminorum
+29246,37 Camelopardalis
+29263,AF Columbae
+29271,Hoerikwaggo
+29276,Delta Pictoris
+29288,4 Geminorum
+29315,38 Camelopardalis
+29348,39 Camelopardalis
+29365,UV Leporis
+29379,5 Geminorum
+29388,41 Aurigae
+29416,TV Geminorum
+29425,WY Geminorum
+29426,Xi Orionis
+29433,68 Orionis
+29434,69 Orionis
+29441,X Aurigae
+29450,6 Geminorum
+29455,IO Canis Majoris
+29474,IQ Canis Majoris
+29488,IP Canis Majoris
+29490,36 Camelopardalis
+29528,RX Columbae
+29550,Amadioha
+29565,QR Aurigae
+29589,PV Geminorum
+29592,AG Columbae
+29604,IR Canis Majoris
+29650,71 Orionis
+29651,Gamma Monocerotis
+29655,Propus
+29687,LR Geminorum
+29696,Kappa Aurigae
+29704,72 Orionis
+29730,40 Camelopardalis
+29736,73 Orionis
+29757,PW Geminorum
+29789,8 Geminorum
+29800,74 Orionis
+29807,Kappa Columbae
+29850,75 Orionis
+29884,42 Aurigae
+29885,6 Monocerotis
+29896,GK Orionis
+29919,1 Lyncis
+29949,43 Aurigae
+29964,AO Mensae
+29997,Shangwei
+30003,10 Geminorum
+30034,AB Pictoris
+30046,11 Geminorum
+30049,12 Geminorum
+30060,2 Lyncis
+30073,7 Monocerotis
+30089,Red Rectangle
+30122,Furud
+30174,IS Canis Majoris
+30214,FR Canis Majoris
+30219,SV Monocerotis
+30237,AC Pictoris
+30247,45 Aurigae
+30263,IT Canis Majoris
+30277,Delta Columbae
+30278,3 Lyncis
+30319,AD Pictoris
+30324,Mirzam
+30326,V Monocerotis
+30342,Nu Pictoris
+30343,Tejat
+30351,IM Monocerotis
+30409,IV Canis Majoris
+30419,Epsilon Monocerotis A
+30422,Epsilon Monocerotis B
+30438,Canopus
+30449,V Aurigae
+30452,PY Geminorum
+30541,T Monocerotis
+30564,BL Orionis
+30583,IW Canis Majoris
+30587,AH Columbae
+30588,14 Geminorum
+30618,AH Aurigae
+30630,OU Geminorum
+30651,RR Lyncis
+30679,5 Lyncis
+30700,9 Monocerotis
+30717,77 Orionis
+30720,78 Orionis
+30722,PZ Geminorum
+30757,15 Geminorum
+30769,16 Geminorum
+30772,10 Monocerotis
+30786,IX Canis Majoris
+30788,Lambda Canis Majoris
+30800,FS Canis Majoris
+30827,RT Aurigae
+30840,IY Canis Majoris
+30860,Lucilinburhuc
+30867,Beta Monocerotis
+30875,AI Columbae
+30883,Nu Geminorum
+30903,IZ Canis Majoris
+30905,Lusitânia
+30945,V Lyncis
+30965,BK Geminorum
+30972,47 Aurigae
+31008,KK Canis Majoris
+31017,KL Canis Majoris
+31039,6 Lyncis
+31057,AY Doradus
+31068,AE Pictoris
+31086,KM Canis Majoris
+31099,SX Columbae
+31105,19 Geminorum
+31108,HX Geminorum
+31113,AK Columbae
+31116,AL Columbae
+31137,Mu Pictoris
+31159,12 Monocerotis
+31173,WW Aurigae
+31180,KN Canis Majoris
+31205,HR Canis Majoris
+31216,13 Monocerotis
+31236,QQ Geminorum
+31296,KO Canis Majoris
+31306,DX Geminorum
+31349,CR Geminorum
+31359,7 Lyncis
+31361,BB Geminorum
+31368,22 Geminorum
+31379,RV Aurigae
+31385,14 Monocerotis
+31404,W Geminorum
+31407,N Carinae
+31434,49 Aurigae
+31481,RR Pictoris
+31484,TU Aurigae
+31525,23 Geminorum
+31526,9 Lyncis
+31579,UU Aurigae
+31646,Plaskett's star
+31676,8 Lyncis
+31678,AP Mensae
+31681,Alhena
+31685,Pipit
+31701,AM Columbae
+31711,AK Pictoris
+31737,53 Aurigae
+31763,10 Lyncis
+31771,51 Aurigae
+31829,NY Geminorum
+31852,54 Aurigae
+31895,Nosaxa
+31897,Zeta Mensae
+31940,Kamelos
+31944,41 Camelopardalis
+31978,S Monocerotis A
+31982,QR Geminorum
+32019,25 Geminorum
+32083,VW Geminorum
+32085,EO Camelopardalis
+32101,NZ Canis Majoris
+32104,26 Geminorum
+32180,AD Geminorum
+32246,Mebsuta
+32249,30 Geminorum
+32311,28 Geminorum
+32349,Sirius
+32362,Alzirr
+32385,HP Canis Majoris
+32404,32 Geminorum
+32408,KP Canis Majoris
+32427,GX Geminorum
+32438,12 Lyncis
+32442,GO Canis Majoris
+32459,QS Geminorum
+32463,16 Monocerotis
+32512,X Geminorum
+32520,MR Monocerotis
+32533,17 Monocerotis
+32570,KQ Canis Majoris
+32578,18 Monocerotis
+32607,Alpha Pictoris
+32612,QT Geminorum
+32647,EP Camelopardalis
+32653,EQ Camelopardalis
+32671,KR Canis Majoris
+32696,KS Canis Majoris
+32740,IS Geminorum
+32743,QU Geminorum
+32753,33 Geminorum
+32758,KT Canis Majoris
+32759,Kappa Canis Majoris
+32768,Tau Puppis
+32776,QV Geminorum
+32791,RX Geminorum
+32810,HZ Canis Majoris
+32814,35 Geminorum
+32815,KU Canis Majoris
+32845,QW Geminorum
+32856,KV Canis Majoris
+32864,42 Camelopardalis
+32900,HS Aurigae
+32912,Iota Volantis
+32916,Nervia
+32921,36 Geminorum
+32937,KW Canis Majoris
+33018,Theta Geminorum
+33040,KX Canis Majoris
+33041,59 Aurigae
+33042,KY Canis Majoris
+33064,60 Aurigae
+33100,BR Lyncis
+33104,43 Camelopardalis
+33119,KZ Canis Majoris
+33160,Theta Canis Majoris
+33165,EZ Canis Majoris
+33166,QX Geminorum
+33200,LL Canis Majoris
+33202,38 Geminorum
+33260,LM Canis Majoris
+33277,37 Geminorum
+33302,Pi Canis Majoris A
+33345,Mu Canis Majoris
+33347,Iota Canis Majoris
+33368,CX Aurigae
+33384,Theta Mensae
+33441,X Monocerotis
+33443,LN Canis Majoris
+33447,HH Canis Majoris
+33449,15 Lyncis
+33450,UW Aurigae
+33485,16 Lyncis
+33493,QY Geminorum
+33550,RV Monocerotis
+33579,Adhara
+33583,QZ Geminorum
+33592,LO Canis Majoris
+33595,39 Geminorum
+33614,62 Aurigae
+33643,NY Aurigae
+33650,40 Geminorum
+33673,LQ Canis Majoris
+33676,LP Canis Majoris
+33694,Tonglingxing
+33715,41 Geminorum
+33719,Citalá
+33721,FU Canis Majoris
+33756,RV Canis Majoris
+33778,LR Canis Majoris
+33804,LS Canis Majoris
+33824,R Lyncis
+33856,Nganurganity
+33868,GU Canis Majoris
+33927,Omega Geminorum
+33929,NP Geminorum
+33953,FZ Canis Majoris
+33971,19 Monocerotis
+34038,PS Geminorum
+34042,Z Canis Majoris
+34045,Muliphein
+34080,LT Canis Majoris
+34088,Mekbuda
+34161,LU Canis Majoris
+34182,44 Geminorum
+34221,FM Canis Majoris
+34248,IL Canis Majoris
+34287,LV Canis Majoris
+34301,FN Canis Majoris
+34302,VV Canis Majoris
+34310,AC Carinae
+34339,D Puppis
+34342,LW Canis Majoris
+34343,BT Lyncis
+34356,R Geminorum
+34360,FV Canis Majoris
+34362,BU Lyncis
+34413,W Canis Majoris
+34431,SW Canis Majoris
+34435,BV Lyncis
+34440,45 Geminorum
+34444,Wezen
+34448,LX Canis Majoris
+34463,BN Canis Minoris
+34473,γ¹ Volantis
+34474,R Canis Minoris
+34481,γ² Volantis
+34527,TV Canis Majoris
+34561,OS Canis Majoris
+34569,LY Canis Majoris
+34572,17 Lyncis
+34579,LZ Canis Majoris
+34622,20 Monocerotis
+34641,ES Camelopardalis
+34646,FF Canis Majoris
+34693,Tau Geminorum
+34722,47 Geminorum
+34724,21 Monocerotis
+34743,TZ Aurigae
+34752,63 Aurigae
+34769,Delta Monocerotis
+34814,HN Canis Majoris
+34819,48 Geminorum
+34834,QW Puppis
+34852,HI Canis Majoris
+34859,VX Geminorum
+34861,49 Geminorum
+34895,RW Canis Majoris
+34898,HO Canis Majoris
+34899,OU Puppis
+34904,23 Monocerotis
+34909,51 Geminorum
+34912,UY Lyncis
+34924,GY Canis Majoris
+34937,GG Canis Majoris
+34986,MN Canis Majoris
+35015,MO Canis Majoris
+35025,52 Geminorum
+35036,MP Canis Majoris
+35037,Omega Canis Majoris
+35045,AA Camelopardalis
+35080,24 Monocerotis
+35109,MQ Canis Majoris
+35152,53 Geminorum
+35156,MR Canis Majoris
+35168,MS Canis Majoris
+35187,GZ Canis Majoris
+35201,MT Canis Majoris
+35212,RY Canis Majoris
+35228,Delta Volantis
+35247,EU Camelopardalis
+35264,Pi Puppis
+35341,64 Aurigae
+35350,Lambda Geminorum
+35355,MU Canis Majoris
+35356,MV Canis Majoris
+35363,NV Puppis
+35398,44 Camelopardalis
+35406,NW Puppis
+35407,MW Canis Majoris
+35412,UW Canis Majoris
+35415,Tau Canis Majoris
+35457,45 Camelopardalis
+35461,MX Canis Majoris
+35464,WW Volantis
+35487,R Canis Majoris (Rommel)
+35517,46 Camelopardalis
+35525,BW Lyncis
+35549,MY Canis Majoris
+35550,Wasat
+35611,HQ Canis Majoris
+35617,BM Geminorum
+35626,MZ Canis Majoris
+35665,RZ Canis Majoris
+35667,RR Geminorum
+35681,RU Camelopardalis
+35699,56 Geminorum
+35708,TW Canis Majoris
+35710,65 Aurigae
+35735,47 Camelopardalis
+35746,GH Canis Majoris
+35769,NN Canis Majoris
+35793,VY Canis Majoris
+35795,NO Canis Majoris
+35812,V Geminorum
+35829,NP Canis Majoris
+35842,58 Geminorum
+35846,57 Geminorum
+35865,BE Canis Majoris
+35904,Aludra
+35907,66 Aurigae
+35915,ZZ Canis Minoris
+35926,NQ Canis Majoris
+35933,OT Geminorum
+35941,59 Geminorum
+35951,FW Canis Majoris
+36039,Epsilon Mensae
+36041,Epsilon Canis Minoris
+36046,Iota Geminorum
+36088,SS Canis Majoris
+36125,VZ Canis Majoris
+36145,21 Lyncis
+36156,61 Geminorum
+36168,FY Canis Majoris
+36186,NR Canis Majoris
+36188,Gomeisa
+36208,Luyten's Star
+36209,RY Geminorum
+36238,63 Geminorum
+36265,Eta Canis Minoris
+36284,Gamma Canis Minoris
+36288,Y Lyncis
+36314,VX Aurigae
+36334,BY Lyncis
+36366,Rho Geminorum
+36377,Sigma Puppis
+36393,64 Geminorum
+36423,S Volantis
+36429,65 Geminorum
+36439,22 Lyncis
+36521,U Monocerotis
+36545,BZ Lyncis
+36547,VZ Camelopardalis
+36623,NQ Geminorum
+36626,VV Lyncis
+36666,VX Puppis
+36669,Z Puppis
+36675,S Canis Minoris
+36685,X Puppis
+36739,67 Geminorum
+36746,BP Canis Minoris
+36760,68 Geminorum
+36773,KQ Puppis
+36817,n Puppis
+36850,Castor
+36888,BQ Canis Minoris
+36917,p Puppis
+36942,Q Carinae
+36945,EY Camelopardalis
+36948,Moth
+36962,Upsilon Geminorum
+36983,EZ Camelopardalis
+37036,PT Puppis
+37074,BN Geminorum
+37088,25 Monocerotis
+37096,f Puppis
+37120,W Volantis
+37173,PU Puppis
+37204,70 Geminorum
+37232,BR CMi
+37265,Jishui
+37279,Procyon
+37284,Ceibo
+37300,74 Geminorum
+37346,48 Camelopardalis
+37379,140 Puppis
+37391,OV Cephei
+37406,23 Virginis
+37415,R Puppis
+37438,Y Geminorum
+37440,Y Camelopardalis
+37447,Alpha Monocerotis
+37459,U Canis Minoris
+37504,Zeta Volantis A
+37521,NZ Geminorum
+37609,24 Lyncis
+37615,CD Lyncis
+37629,Sigma Geminorum
+37648,1 Puppis
+37677,3 Puppis
+37695,WX Volantis
+37701,50 Camelopardalis
+37704,76 Geminorum
+37705,AZ Canis Minoris
+37707,CE Lyncis
+37740,Kappa Geminorum
+37766,YZ Canis Minoris
+37811,79 Geminorum
+37819,c Puppis
+37826,Pollux
+37863,DO Lyncis
+37891,4 Puppis
+37893,W Puppis
+37908,81 Geminorum
+37934,49 Camelopardalis
+37946,DU Lyncis
+37949,51 Camelopardalis
+37973,CH Lyncis
+37982,OX Puppis
+37999,CI Lyncis
+38016,Pi Geminorum
+38031,QY Puppis
+38041,Tapecue
+38048,5 Puppis
+38070,Omicron Puppis
+38074,T Puppis
+38089,Q Puppis
+38106,82 Geminorum
+38138,DD Canis Minoris
+38146,188 Puppis
+38164,P Puppis
+38170,Azmidi
+38211,6 Puppis
+38257,CK Lyncis
+38372,8 Puppis
+38373,Zeta Canis Minoris
+38382,9 Puppis
+38406,BC Canis Minoris
+38423,212 Puppis
+38427,10 Puppis
+38455,QZ Puppis
+38473,AD Canis Minoris
+38495,84 Geminorum
+38502,NQ Puppis
+38518,J Puppis
+38538,Phi Geminorum
+38561,SZ Geminorum
+38581,DM Canis Minoris
+38623,25 Lyncis
+38639,26 Lyncis
+38722,85 Geminorum
+38800,52 Camelopardalis
+38807,BS Canis Minoris
+38827,Chi Carinae
+38835,11 Puppis
+38848,1 Cancri
+38901,Chi Puppis
+38917,O Puppis
+38945,BU Canis Minoris
+38957,V Puppis
+38965,AQ Puppis
+38987,BV CMi
+39023,12 Puppis
+39042,UX Monocerotis
+39079,27 Monocerotis
+39138,D Carinae
+39153,PY Puppis
+39177,3 Cancri
+39211,28 Monocerotis
+39236,5 Cancri
+39261,53 Camelopardalis
+39311,G Canis Minoris
+39348,54 Camelopardalis
+39424,Chi Geminorum
+39429,Naos
+39433,SV Lyncis
+39447,7 Cancri
+39487,MZ Puppis
+39524,14 Puppis
+39567,8 Cancri
+39583,RT Puppis
+39722,28 Lyncis
+39751,RU Puppis
+39757,Tureis
+39794,Epsilon Volantis
+39847,27 Lyncis
+39863,Zeta Monocerotis
+39873,KW Velorum
+39874,12 Cancri
+39878,Z Lyncis
+39888,11 Cancri
+39906,16 Puppis
+39953,Gamma Velorum
+39986,DE Canis Minoris
+40035,18 Puppis
+40060,RZ Ursae Majoris
+40084,19 Puppis
+40091,NS Puppis
+40155,AH Velorum
+40167,Tegmine
+40186,DD Hydrae
+40215,55 Camelopardalis
+40230,CQ Lyncis
+40233,RS Puppis
+40240,15 Cancri
+40259,20 Puppis
+40274,MX Puppis
+40330,AI Velorum
+40388,RX Cancri
+40395,EE Lyncis
+40429,C Carinae
+40462,KO Ursae Majoris
+40474,56 Camelopardalis
+40526,Tarf
+40534,R Cancri
+40546,W Lyncis
+40604,21 Puppis
+40646,29 Lyncis
+40662,IT Velorum
+40687,Násti
+40689,MQ Hydrae
+40702,Alpha Chamaeleontis
+40706,q Puppis
+40750,MR Hydrae
+40763,MS Hydrae
+40766,HQ Hydrae
+40772,57 Camelopardalis
+40817,Kappa Volantis A
+40843,Chi Cancri
+40875,30 Lyncis
+40881,Piautos
+40888,Theta Chamaeleontis
+40892,MT Hydrae
+40902,FL Ursae Majoris
+40931,CT Lyncis
+40977,V Cancri
+41003,Eta Volantis
+41028,Z Cancri
+41037,Avior
+41039,B Velorum
+41058,T Lyncis
+41067,22 Puppis
+41075,Alsciaukat
+41117,20 Cancri
+41149,CU Lyncis
+41163,21 Cancri
+41201,FK Hydrae
+41274,LU Hydrae
+41307,30 Monocerotis
+41312,Beta Volantis
+41319,25 Cancri
+41375,2 Hydrae
+41389,24 Cancri
+41400,27 Cancri
+41437,FG Hydrae
+41488,LS Ursae Majoris
+41564,LO Hydrae
+41574,28 Cancri
+41578,29 Cancri
+41581,FM Ursae Majoris
+41588,V Carinae
+41616,33 Velorum
+41664,RT Hydrae
+41704,Muscida
+41714,AA Pyxidis
+41749,FQ Cancri
+41751,GK Hydrae
+41784,AL Velorum
+41793,X Carinae
+41822,Theta Cancri
+41834,VZ Hydrae
+41875,FI Cancri
+41904,34 Cancri
+41909,Eta Cancri A
+41975,32 Lyncis
+41978,FS Cancri
+41980,DK Pyxidis
+42013,MU Hydrae
+42068,FN Ursae Majoris
+42088,C Velorum
+42090,33 Lyncis
+42110,AD Pyxidis
+42133,35 Cancri
+42146,3 Hydrae
+42239,FO Ursae Majoris
+42257,RZ Velorum
+42265,36 Cancri
+42313,Delta Hydrae
+42315,GO Velorum
+42321,T Velorum
+42334,Eta Pyxidis
+42353,37 Cancri
+42399,NW Velorum
+42402,Minchir
+42425,Theta Volantis
+42438,Pi¹ Ursae Majoris
+42446,Gakyid
+42469,AE Pyxidis
+42483,Zeta Pyxidis
+42485,38 Cancri
+42489,RV Hydrae
+42502,AK Hydrae
+42509,6 Hydrae
+42515,Beta Pyxidis
+42516,39 Cancri
+42519,OO Velorum
+42523,40 Cancri
+42536,Omicron Velorum
+42556,Meleph
+42570,b Velorum
+42578,42 Cancri
+42594,VZ Cancri
+42604,34 Lyncis
+42637,Eta Chamaeleontis
+42662,9 Hydrae
+42674,MV Hydrae
+42700,MW Hydrae
+42712,HX Velorum
+42726,HY Velorum
+42744,CX Lyncis
+42753,KX Cancri
+42791,44 Cancri
+42794,RS Chamaeleontis
+42795,45 Cancri
+42799,Eta Hydrae
+42802,AH Pyxidis
+42806,Asellus Borealis
+42826,FT Cancri
+42828,Alpha Pyxidis
+42835,F Hydrae
+42841,WZ Volantis
+42853,S Cancri
+42874,FL Cancri
+42911,Asellus Australis
+42913,Alsephina
+42917,49 Cancri
+42919,LT Ursae Majoris
+42921,FU Cancri
+42926,SX Velorum
+42931,10 Hydrae
+42951,MX Hydrae
+42954,46 Cancri
+42975,R Pyxidis
+43023,a Velorum
+43039,MY Hydrae
+43063,EY Hydrae
+43067,12 Hydrae
+43093,UZ Pyxidis
+43103,Yuyu
+43109,Ashlesha
+43121,50 Cancri
+43185,KP Ursae Majoris
+43205,FQ Ursae Majoris
+43207,FP Ursae Majoris
+43215,AK Pyxidis
+43234,Rho Hydrae
+43245,FW Cancri
+43251,FX Cancri
+43305,14 Hydrae
+43308,MZ Hydrae
+43347,G Velorum
+43409,Gamma Pyxidis
+43431,FL Camelopardalis
+43438,RS Camelopardalis
+43454,54 Cancri
+43463,52 Cancri
+43469,FR Ursae Majoris
+43493,OT Velorum
+43496,15 Hydrae
+43515,FS Ursae Majoris
+43531,35 Lyncis
+43541,RZ Pyxidis
+43575,53 Cancri
+43587,Copernicus
+43653,S Hydrae
+43674,Stribor
+43721,57 Cancri
+43736,VY Pyxidis
+43738,FT Ursae Majoris
+43746,NN Hydrae
+43783,c Carinae
+43811,X Cancri
+43812,OV Velorum
+43813,Zeta Hydrae
+43822,17 Hydrae
+43825,Delta Pyxidis
+43835,T Hydrae
+43851,60 Cancri
+43905,T Cancri
+43908,Zeta Octantis
+43936,OW Velorum
+43963,CZ Lyncis
+43967,FY Cancri
+44021,FU Ursae Majoris
+44031,61 Cancri
+44050,RT Cancri
+44066,Acubens
+44093,FZ Velorum
+44123,NO Hydrae
+44126,FZ Cancri
+44127,Talitha
+44164,TY Pyxidis
+44189,DN Chamaeleontis
+44281,AL Pyxidis
+44307,66 Cancri
+44336,68 Cancri
+44337,OY Velorum
+44342,67 Cancri
+44359,NP Hydrae
+44382,Alpha Volantis
+44390,Rho Ursae Majoris
+44397,FV Ursae Majoris
+44405,Nu Cancri
+44439,DH Ursae Majoris
+44457,FW Ursae Majoris
+44464,PV Ursae Majoris
+44471,Alkaphrah
+44481,UX Lyncis
+44511,c Velorum
+44512,70 Cancri
+44530,GH Cancri
+44599,G Carinae
+44601,TT Ursae Majoris
+44609,NQ Hydrae
+44612,PQ Velorum
+44632,RX Hydrae
+44637,71 Cancri
+44659,Omega Hydrae
+44666,FY Ursae Majoris
+44675,NR Hydrae
+44683,FX Ursae Majoris
+44718,GI Cancri
+44738,NS Hydrae
+44798,Kappa Cancri
+44813,NT Hydrae
+44816,Suhail
+44818,Tau Cancri
+44824,Kappa Pyxidis
+44846,V Ursae Majoris
+44847,BG Velorum
+44862,CW Cancri
+44883,19 Hydrae
+44892,75 Cancri
+44918,78 Cancri
+44925,FZ Ursae Majoris
+44943,FM Camelopardalis
+44946,Nahn
+44961,20 Hydrae
+44995,W Cancri
+45001,Epsilon Pyxidis
+45030,NU Hydrae
+45033,79 Cancri
+45058,RS Cancri
+45075,Tau Ursae Majoris
+45079,PT Velorum
+45080,a Carinae
+45085,GX Velorum
+45101,i Carinae
+45153,80 Cancri
+45184,21 Hydrae
+45238,Miaplacidus
+45266,IQ Hydrae
+45290,36 Lyncis
+45292,SZ Hydrae
+45336,Theta Hydrae
+45373,AO Pyxidis
+45448,k Velorum
+45483,GN Cancri
+45496,g Carinae
+45526,24 Hydrae
+45527,23 Hydrae
+45547,NV Hydrae
+45548,PX Velorum
+45556,Aspidiske
+45588,25 Hydrae
+45597,GO Cancri
+45649,BE Lyncis
+45658,LX Hydrae
+45688,38 Lyncis
+45693,GG Ursae Majoris
+45699,83 Cancri
+45706,AQ Pyxidis
+45751,26 Hydrae
+45755,NW Hydrae
+45811,27 Hydrae
+45824,IN Hydrae
+45846,NX Hydrae
+45856,k Carinae
+45860,Alpha Lyncis
+45887,NY Hydrae
+45902,Theta Pyxidis
+45915,CG Ursae Majoris
+45935,GH Ursae Majoris
+45941,Markeb
+45949,V Velorum
+45974,39 Lyncis
+45999,KU Hydrae
+46002,NZ Hydrae
+46026,Lambda Pyxidis
+46053,DF Leonis
+46099,LU Ursae Majoris
+46107,Iota Chamaeleontis
+46146,Kappa Leonis
+46159,IL Hydrae
+46188,GI Velorum
+46221,28 Hydrae
+46247,EZ Ursae Majoris
+46323,OO Hydrae
+46344,GI Ursae Majoris
+46365,29 Hydrae
+46371,G Hydrae
+46390,Alphard
+46435,OP Hydrae
+46454,Omega Leonis
+46457,3 Leonis
+46471,Intercrus
+46502,Y Velorum
+46515,Epsilon Antliae
+46521,AL Antliae
+46570,EG Leonis
+46642,QR Ursae Majoris
+46651,Psi Velorum
+46689,EH Leonis
+46701,N Velorum
+46722,OQ Hydrae
+46741,H Carinae
+46748,KZ Ursae Majoris
+46750,Alterf
+46771,Xi Leonis
+46774,6 Leonis
+46806,R Carinae
+46810,S Antliae
+46816,LQ Hydrae
+46833,AM Antliae
+46853,Theta Ursae Majoris
+46881,S Velorum
+46919,FF Ursae Majoris
+46924,T Antliae
+46928,Zeta Chamaeleontis
+46948,OR Hydrae
+46959,QU Velorum
+46974,h Carinae
+46982,33 Hydrae
+46987,OS Hydrae
+46988,OT Hydrae
+46994,EI Leonis
+47066,X Hydrae
+47076,RR Antliae
+47087,Illyrian
+47102,OV Hydrae
+47130,OU Hydrae
+47165,DL Ursae Majoris
+47178,Y Leonis
+47181,AE Ursae Majoris
+47189,8 Leonis
+47202,Kalausi
+47205,10 Leonis
+47247,9 Leonis
+47249,34 Hydrae
+47266,11 Leonis
+47272,IO Velorum
+47279,VV Ursae Majoris
+47300,42 Lyncis
+47310,2 Sextantis
+47364,GK Ursae Majoris
+47382,12 Leonis
+47391,m Carinae
+47427,37 Hydrae
+47431,Ukdah
+47452,Kappa Hydrae
+47467,AO Antliae
+47508,Subra
+47522,I Hydrae
+47550,13 Leonis
+47570,43 Lyncis
+47630,R Sextantis
+47701,15 Leonis
+47717,O Velorum
+47723,Psi Leonis
+47727,W Ursae Majoris
+47733,EK Leonis
+47756,YY Ursae Majoris
+47758,Theta Antliae
+47761,TU Leonis Minoris
+47780,Añañuca
+47833,FO Camelopardalis
+47854,l Carinae
+47886,R Leonis Minoris
+47904,VX Hydrae
+47908,Epsilon Leonis
+47924,LM Ursae Majoris
+47956,Nu Chamaeleontis
+47959,18 Leonis
+47965,44 Lyncis
+48002,Upsilon Carinae
+48020,EL Leonis
+48027,DP Chamaeleontis
+48029,19 Leonis
+48036,R Leonis
+48054,KN Velorum
+48063,TV Sextantis
+48087,3 Sextantis
+48106,T Leonis Minoris
+48120,QW Velorum
+48129,IX Ursae Majoris
+48215,DY Leonis
+48218,20 Leonis
+48235,Natasha
+48273,4 Sextantis
+48286,5 Sextantis
+48292,EM Leonis
+48298,21 Leonis
+48316,W Sextantis
+48319,Upsilon Ursae Majoris
+48324,23 Leonis
+48327,Y Hydrae
+48341,6 Sextantis
+48356,Zhang
+48390,22 Leonis
+48402,Phi Ursae Majoris
+48405,Z Leonis
+48414,7 Sextantis
+48422,GL Ursae Majoris
+48437,Gamma Sextantis
+48455,Rasalas
+48472,EN Leonis
+48494,OX Hydrae
+48503,T Sextantis
+48520,S Leonis Minoris
+48540,DV Leonis
+48552,9 Sextantis
+48598,LZ Velorum
+48615,Felis
+48662,X Velorum
+48711,Bibhā
+48734,10 Sextantis
+48774,Phi Velorum
+48776,BF Antliae
+48876,11 Sextantis
+48881,26 Leonis
+48883,Nu Leonis
+48923,TX Sextantis
+48926,Eta Antliae
+48943,OY Hydrae
+48990,12 Sextantis
+49026,V Leonis
+49029,Pi Leonis
+49118,YY Antliae
+49177,OZ Hydrae
+49209,PP Hydrae
+49217,Y Sextantis
+49271,TW Leonis Minoris
+49300,EP Leonis
+49322,PQ Hydrae
+49328,GM Leonis
+49329,13 Sextantis
+49463,PR Hydrae
+49477,R Velorum
+49524,X Antliae
+49530,14 Sextantis
+49583,Eta Leonis
+49610,IO Hydrae
+49611,CM Velorum
+49613,TZ Sextantis
+49637,Yunü
+49641,Alpha Sextantis
+49669,Regulus
+49712,Q Velorum
+49739,16 Sextantis
+49751,S Carinae
+49755,PS Hydrae
+49783,PT Hydrae
+49784,R Antliae
+49812,17 Sextantis
+49841,Lambda Hydrae
+49850,33 Leonis
+49865,18 Sextantis
+49929,34 Leonis
+49934,QY Carinae
+49944,TX Leonis Minoris
+49960,AQ Antliae
+49989,RT Sextantis
+50027,19 Sextantis
+50073,WZ Hydrae
+50083,M Carinae
+50099,Omega Carinae
+50100,20 Sextantis
+50140,21 Sextantis
+50160,AR Antliae
+50167,GO Ursae Majoris
+50169,GN Ursae Majoris
+50180,LX Ursae Majoris
+50212,PU Hydrae
+50222,U Ursae Majoris
+50230,W Velorum
+50319,35 Leonis
+50333,37 Leonis
+50335,Adhafera
+50371,q Carinae
+50372,Tania Borealis
+50384,39 Leonis
+50389,GP Ursae Majoris
+50407,WZ Velorum
+50414,Epsilon Sextantis
+50502,TZ Leonis Minoris
+50555,GZ Velorum
+50564,40 Leonis
+50583,Algieba
+50655,RY Velorum
+50676,J Velorum
+50684,23 Sextantis
+50685,EN Ursae Majoris
+50697,V Antliae
+50749,UU Sextantis
+50752,FG Ursae Majoris
+50755,42 Leonis
+50801,Tania Australis
+50827,UV Sextantis
+50843,HR Carinae
+50847,L Carinae
+50851,43 Leonis
+50885,25 Sextantis
+50887,24 Sextantis
+50933,ET Ursae Majoris
+50951,UU Leonis Minoris
+50954,I Carinae
+50966,HS Hydrae
+50979,GQ Ursae Majoris
+51008,44 Leonis
+51069,Mu Hydrae
+51084,X Octantis
+51110,GR Ursae Majoris
+51112,AU Antliae
+51117,26 Sextantis
+51135,27 Sextantis
+51172,Alpha Antliae
+51175,AV Antliae
+51213,45 Leonis
+51232,s Carinae
+51233,Beta Leonis Minoris
+51289,PV Hydrae
+51361,GS Ursae Majoris
+51362,Delta Sextantis
+51376,Delta Antliae
+51411,ZZ Ursae Majoris
+51437,Beta Sextantis
+51438,K Carinae
+51451,31 Sextantis
+51496,PW Hydrae
+51576,p Carinae
+51585,46 Leonis
+51592,32 Sextantis
+51624,Shaomin
+51632,DQ Chamaeleontis
+51653,Y Carinae
+51683,PX Hydrae
+51718,44 Hydrae
+51740,QS Carinae
+51775,48 Leonis
+51791,S Sextantis
+51802,49 Leonis
+51821,U Antliae
+51839,Gamma Chamaeleontis
+51847,AW Antliae
+51849,r Carinae
+51876,GT Ursae Majoris
+51884,LR Hydrae
+51909,UZ Carinae
+51924,AX Antliae
+51986,p Velorum
+52009,U Hydrae
+52066,UV Leonis
+52120,50 Leonis
+52215,GU Ursae Majoris
+52265,GV Ursae Majoris
+52299,UV Leonis Minoris
+52315,EU Leonis
+52316,33 Sextantis
+52329,EV Leonis
+52340,DR Chamaeleontis
+52346,WY Ursae Majoris
+52401,34 Sextantis
+52419,Theta Carinae
+52452,35 Sextantis
+52508,GW Ursae Majoris
+52509,PY Hydrae
+52521,Macondo
+52526,QZ Carinae
+52538,VY Carinae
+52546,R Ursae Majoris
+52562,RT Carinae
+52565,PZ Hydrae
+52577,VY Ursae Majoris
+52580,EX Leonis
+52584,36 Sextantis
+52599,TX Ursae Majoris
+52602,EO Ursae Majoris
+52623,UX Leonis Minoris
+52660,37 Sextantis
+52663,GX Ursae Majoris
+52686,51 Leonis
+52689,52 Leonis
+52723,UY Leonis Minoris
+52727,Mu Velorum
+52789,QQ Hydrae
+52794,GY Ursae Majoris
+52884,39 Sextantis
+52889,UZ Leonis Minoris
+52892,GZ Ursae Majoris
+52911,53 Leonis
+52913,40 Sextantis
+52943,Nu Hydrae
+52980,41 Sextantis
+52991,IX Carinae
+53008,LZ Ursae Majoris
+53078,BB Antliae
+53079,FF Draconis
+53085,V Hydrae
+53209,NU Ursae Majoris
+53229,Praecipua
+53253,u Carinae
+53265,W Leonis
+53295,Omega Ursae Majoris
+53300,BZ Carinae
+53325,BC Antliae
+53379,KQ Velorum
+53394,T Carinae
+53417,54 Leonis
+53423,55 Leonis
+53425,DM Ursae Majoris
+53444,GG Carinae
+53449,56 Leonis
+53460,57 Leonis
+53461,AG Carinae
+53487,QR Hydrae
+53502,Iota Antliae
+53524,Aiolos
+53564,FG Draconis
+53589,U Carinae
+53653,EZ Leonis
+53682,VW Ursae Majoris
+53702,Eta Octantis
+53721,Chalawan
+53732,FH Draconis
+53740,Alkes
+53753,QS Hydrae
+53807,58 Leonis
+53809,R Crateris
+53824,59 Leonis
+53907,61 Leonis
+53910,Merak
+53911,TW Hydrae
+53932,VV Leonis Minoris
+53954,60 Leonis
+53963,8 Crateris
+54049,62 Leonis
+54060,LL Velorum
+54061,Dubhe
+54101,XZ Carinae
+54108,FG Leonis
+54158,Dingolay
+54165,HH Ursae Majoris
+54182,Chi Leonis
+54230,VX Leonis Minoris
+54243,HI Ursae Majoris
+54251,HK Ursae Majoris
+54268,FH Leonis
+54336,65 Leonis
+54365,DI Chamaeleontis
+54382,CV Ursae Majoris
+54388,64 Leonis
+54396,HL Ursae Majoris
+54487,67 Leonis
+54515,66 Leonis
+54518,HM Ursae Majoris
+54522,CO Ursae Majoris
+54539,Psi Ursae Majoris
+54540,EP Ursae Majoris
+54613,FI Leonis
+54682,Beta Crateris
+54723,FL Leonis
+54742,Psi Crateris
+54744,CV Chamaeleontis
+54745,MN Ursae Majoris
+54765,FI Ursae Majoris
+54799,TY Crateris
+54807,TT Hydrae
+54820,TZ Crateris
+54849,69 Leonis
+54862,GI Carinae
+54872,Zosma
+54879,Chertan
+54951,72 Leonis
+54974,UU Crateris
+54999,SY Crateris
+55016,73 Leonis
+55030,HN Ursae Majoris
+55042,Innes' star
+55084,Phi Leonis
+55106,SV Crateris
+55135,FK Ursae Majoris
+55137,75 Leonis
+55173,RX Crateris
+55174,Hunahpú
+55203,Alula Australis
+55219,Alula Borealis
+55249,76 Leonis
+55274,UV Crateris
+55282,Delta Crateris
+55292,LS Hydrae
+55294,UW Crateris
+55347,BK Hydrae
+55360,SZ Ursae Majoris
+55425,Pi Centauri
+55434,Sigma Leonis
+55454,SZ Crateris
+55471,HO Ursae Majoris
+55533,71 Leonis
+55563,LR Ursae Majoris
+55598,Lambda Crateris
+55639,T Crateris
+55641,CX Ursae Majoris
+55642,Iota Leonis
+55650,79 Leonis
+55664,Shama
+55687,Epsilon Crateris
+55705,Gamma Crateris
+55726,AY Centauri
+55765,81 Leonis
+55769,82 Leonis
+55791,80 Leonis
+55795,UX Crateris
+55825,W Crateris
+55874,Kappa Crateris
+55936,ST Ursae Majoris
+55945,Tau Leonis
+55952,FS Leonis
+55953,QT Hydrae
+56012,HP Ursae Majoris
+56080,85 Leonis
+56088,TU Ursae Majoris
+56100,UZ Crateris
+56109,AW Ursae Majoris
+56127,87 Leonis
+56135,EE Ursae Majoris
+56146,86 Leonis
+56158,HQ Ursae Majoris
+56196,TU Muscae
+56211,Giausar
+56217,FU Leonis
+56242,88 Leonis
+56267,FV Leonis
+56275,NY Ursae Majoris
+56280,17 Crateris
+56300,QU Hydrae
+56330,HR Ursae Majoris
+56332,18 Crateris
+56343,Xi Hydrae
+56445,89 Leonis
+56473,90 Leonis
+56480,A Centauri
+56508,Formosa
+56533,HS Ursae Majoris
+56555,SS Crateris
+56561,Lambda Centauri
+56572,Sagarmatha
+56583,2 Draconis
+56633,Theta Crateris
+56647,Upsilon Leonis
+56675,Pi Chamaeleontis
+56685,DF Ursae Majoris
+56709,Przybylski's Star
+56724,IW Virginis
+56779,Omega Virginis
+56802,Iota Crateris
+56829,MV Ursae Majoris
+56835,VW Crateris
+56862,GT Muscae
+56899,VX Crateris
+56922,Omicron Hydrae
+56923,FI Draconis
+56947,AI Leonis
+56974,RW Ursae Majoris
+56975,92 Leonis
+56976,AK Leonis
+57002,CT Draconis
+57009,DN Hydrae
+57047,26 Crateris
+57087,Noquisi
+57111,3 Draconis
+57198,HL Leonis
+57264,IX Virginis
+57283,Zeta Crateris
+57291,Uklun
+57328,Xi Virginis
+57348,Z Draconis
+57362,TV Ursae Majoris
+57363,Lambda Muscae
+57370,Flegetonte
+57380,Nu Virginis
+57399,Taiyangshou
+57411,WW Crateris
+57480,FX Leonis
+57498,KW Ursae Majoris
+57504,AZ Ursae Majoris
+57505,DU Chamaeleontis
+57558,MX Ursae Majoris
+57562,4 Virginis
+57565,93 Leonis
+57581,Mu Muscae
+57582,HT Ursae Majoris
+57613,II Hydrae
+57625,X Crateris
+57632,Denebola
+57642,X Centauri
+57655,FY Leonis
+57658,PQ Virginis
+57669,j Centauri
+57678,QV Hydrae
+57731,HU Ursae Majoris
+57757,Zavijava
+57803,B Centauri
+57820,Aniara
+57850,TY Virginis
+57859,MY Ursae Majoris
+57917,S Crateris
+57936,Beta Hydrae
+58001,Phecda
+58002,IQ Virginis
+58016,CV Leonis
+58107,W Centauri
+58110,6 Virginis
+58112,DN Ursae Majoris
+58157,HV Ursae Majoris
+58159,95 Leonis
+58188,Eta Crateris
+58203,WX Leonis
+58225,Z Ursae Majoris
+58237,PR Virginis
+58272,LV Hydrae
+58285,T Chamaeleontis
+58295,HW Ursae Majoris
+58372,IY Virginis
+58484,Epsilon Chamaeleontis
+58510,7 Virginis
+58519,GK Comae Berenices
+58579,TX Corvi
+58587,31 Crateris
+58590,Pi Virginis
+58596,TZ Corvi
+58605,AG Virginis
+58648,HX Ursae Majoris
+58795,HY Ursae Majoris
+58799,89 Centauri
+58802,QW Hydrae
+58854,R Comae Berenices
+58866,IZ Virginis
+58905,Kappa Chamaeleontis
+58907,IK Hydrae
+58927,HZ Ursae Majoris
+58946,QX Hydrae
+58948,Omicron Virginis
+58952,Tonatiuh
+58954,DI Crucis
+58981,OX Virginis
+58997,UU Corvi
+59015,MS Comae Berenices
+59072,Eta Crucis
+59108,RW Virginis
+59136,BS Canum Venaticorum
+59151,Lambda Chamaeleontis
+59152,LV Comae Berenices
+59181,IU Comae Berenices
+59184,E Centauri
+59196,Delta Centauri
+59199,Alchiba
+59203,NZ Ursae Majoris
+59208,UU Virginis
+59259,QY Hydrae
+59267,RU Centauri
+59285,10 Virginis
+59289,KK Virginis
+59309,11 Virginis
+59316,Epsilon Corvi
+59346,II Virginis
+59394,3 Corvi
+59411,AB Ursae Majoris
+59432,MZ Ursae Majoris
+59443,QZ Hydrae
+59449,Rho Centauri
+59483,W Crucis
+59504,CO Camelopardalis
+59527,GM Comae Berenices
+59549,KL Virginis
+59551,S Muscae
+59600,HU Virginis
+59602,IV Comae Berenices
+59608,12 Virginis
+59654,D Centauri
+59676,FG Virginis
+59678,DL Crucis
+59683,AH Virginis
+59747,Imai
+59774,Megrez
+59803,Gienah
+59844,BH Crucis
+59889,IW Comae Berenices
+59914,UV Corvi
+59929,Epsilon Muscae
+59943,AO Crucis
+59995,HY Comae Berenices
+60000,Beta Chamaeleontis
+60009,Zeta Crucis
+60030,13 Virginis
+60059,F Centauri
+60066,FM Comae Berenices
+60088,14 Virginis
+60106,R Corvi
+60117,UW Corvi
+60126,KM Virginis
+60129,Zaniah
+60172,16 Virginis
+60180,RY Ursae Majoris
+60189,Zeta Corvi
+60213,UX Corvi
+60259,T Crucis
+60260,Ginan
+60266,KU Comae Berenices
+60298,KN Virginis
+60333,KO Virginis
+60353,17 Virginis
+60384,BT Canum Venaticorum
+60421,TT Corvi
+60425,6 Corvi
+60438,UY Corvi
+60455,R Crucis
+60477,BU Canum Venaticorum
+60500,FK Virginis
+60520,UZ Corvi
+60534,S Centauri
+60564,UY Canum Venaticorum
+60571,DD Canum Venaticorum
+60582,IL Comae Berenices
+60644,Tupã
+60693,NN Ursae Majoris
+60710,G Centauri
+60718,Acrux
+60742,Gamma Comae Berenices
+60781,BL Crucis
+60812,KP Virginis
+60813,FT Virginis
+60823,Sigma Centauri
+60855,u Centauri
+60867,IX Comae Berenices
+60924,FZ Virginis
+60938,KQ Virginis
+60965,Algorab
+60998,4 Draconis
+60999,IY Comae Berenices
+61006,FK Draconis
+61009,T Canum Venaticorum
+61011,MY Comae Berenices
+61022,BK Virginis
+61029,UZ Canum Venaticorum
+61031,SV Hydrae
+61084,Gacrux
+61100,NO Ursae Majoris
+61136,BG Crucis
+61163,BV Canum Venaticorum
+61174,Eta Corvi
+61177,Funi
+61180,IZ Comae Berenices
+61186,BW Canum Venaticorum
+61199,Gamma Muscae
+61225,S Comae Berenices
+61237,II Ursae Majoris
+61243,RW Comae Berenices
+61246,20 Virginis
+61281,Kappa Draconis
+61286,U Centauri
+61290,KL Comae Berenices
+61317,Chara
+61318,21 Virginis
+61359,Kraz
+61384,6 Draconis
+61394,Phyllon Kissinou
+61404,BO Muscae
+61414,RZ Comae Berenices
+61473,CK Virginis
+61481,DO Canum Venaticorum
+61496,TU Corvi
+61520,DP Canum Venaticorum
+61532,T Ursae Majoris
+61558,25 Virginis
+61585,Alpha Muscae
+61620,RV Corvi
+61622,Tau Centauri
+61658,FW Virginis
+61667,R Virginis
+61686,IK Ursae Majoris
+61701,KM Comae Berenices
+61740,Chi Virginis
+61748,AX Canum Venaticorum
+61789,l Centauri
+61809,U Comae Berenices
+61825,SX Corvi
+61839,Y Ursae Majoris
+61882,LL Muscae
+61899,KR Virginis
+61902,NO Comae Berenices
+61903,KS Virginis
+61932,Gamma Centauri
+61937,27 Virginis
+61941,Porrima
+61946,NP Ursae Majoris
+61960,Rho Virginis
+61966,Lumbung
+61968,31 Virginis
+61969,28 Virginis
+61976,KN Comae Berenices
+61981,R Muscae
+62012,w Centauri
+62027,BZ Crucis
+62070,KT Virginis
+62097,BX Canum Venaticorum
+62115,CD Crucis
+62126,S Ursae Majoris
+62157,HW Virginis
+62168,KU Virginis
+62216,KO Comae Berenices
+62223,La Superba
+62247,LM Muscae
+62267,32 Virginis
+62268,Iota Crucis
+62322,Beta Muscae
+62325,33 Virginis
+62355,BY Canum Venaticorum
+62376,EP Virginis
+62394,34 Virginis
+62401,RU Virginis
+62423,Tianyi
+62434,Mimosa
+62443,35 Virginis
+62452,Gar
+62484,KP Comae Berenices
+62494,KQ Comae Berenices
+62505,VZ Corvi
+62518,X Corvi
+62581,IL Ursae Majoris
+62611,SV Corvi
+62641,DT Canum Venaticorum
+62683,p Centauri
+62712,U Virginis
+62732,DS Crucis
+62738,IM Ursae Majoris
+62757,37 Virginis
+62758,LX Comae Berenices
+62772,NQ Comae Berenices
+62788,MO Hydrae
+62853,VW Corvi
+62867,e Centauri
+62875,38 Virginis
+62891,BZ Canum Venaticorum
+62896,n Centauri
+62913,BU Crucis
+62918,DU Crucis
+62931,Kappa Crucis
+62933,41 Virginis
+62936,IN Ursae Majoris
+62956,Alioth
+62981,EF Muscae
+62985,Psi Virginis
+62986,S Crucis
+63007,Lambda Crucis
+63024,TU Canum Venaticorum
+63031,Iota Octantis
+63054,AT Virginis
+63076,Taiyi
+63090,Minelauva
+63125,Cor Caroli
+63152,DY Draconis
+63159,LN Hydrae
+63175,V Crucis
+63210,H Centauri
+63253,BF Canum Venaticorum
+63313,KV Virginis
+63344,CN Virginis
+63360,CC Canum Venaticorum
+63368,BQ Canum Venaticorum
+63389,TT Canum Venaticorum
+63414,44 Virginis
+63432,9 Draconis
+63442,CD Canum Venaticorum
+63487,OY Virginis
+63494,46 Virginis
+63501,BZ Virginis
+63510,DT Virginis
+63560,KW Virginis
+63561,UX Comae Berenices
+63592,UY Virginis
+63608,Vindemiatrix
+63613,Delta Muscae
+63622,DW Canum Venaticorum
+63642,RT Virginis
+63653,CE Canum Venaticorum
+63701,BI Canum Venaticorum
+63706,CF Canum Venaticorum
+63742,PX Virginis
+63750,48 Virginis
+63752,KX Virginis
+63850,CG Canum Venaticorum
+63911,Y Muscae
+63945,f Centauri
+63951,MP Comae Berenices
+63958,IS Virginis
+64078,49 Virginis
+64094,Theta Muscae
+64120,HY Virginis
+64122,g Virginis
+64166,Psi Hydrae
+64210,KY Virginis
+64224,50 Virginis
+64238,Theta Virginis
+64241,Diadem
+64267,SY Canum Venaticorum
+64293,RS Canum Venaticorum
+64394,Beta Comae Berenices
+64407,53 Virginis
+64433,KZ Virginis
+64460,LL Virginis
+64463,NW Comae Berenices
+64488,S Canum Venaticorum
+64498,GZ Virginis
+64508,CH Canum Venaticorum
+64520,54 Virginis
+64528,CI Canum Venaticorum
+64569,SW Virginis
+64577,55 Virginis
+64607,LN Virginis
+64625,56 Virginis
+64636,IO Ursae Majoris
+64645,LO Virginis
+64661,Eta Muscae
+64672,UW Virginis
+64725,57 Virginis
+64768,FH Virginis
+64769,DK Virginis
+64778,UY Centauri
+64792,59 Virginis
+64803,r Centauri
+64834,58 Virginis
+64852,Sigma Virginis
+64875,ST Comae Berenices
+64924,61 Virginis
+64935,LQ Virginis
+64936,HH Comae Berenices
+64956,BL Canum Venaticorum
+64959,LR Virginis
+64962,Naga
+65006,V Canum Venaticorum
+65035,FM Draconis
+65063,AV Virginis
+65069,KR Comae Berenices
+65074,62 Virginis
+65109,Kulou
+65122,LS Virginis
+65150,IO Comae Berenices
+65166,T Muscae
+65187,BM Canum Venaticorum
+65225,LT Virginis
+65241,64 Virginis
+65271,J Centauri
+65296,CK Canum Venaticorum
+65301,63 Virginis
+65309,BR Canum Venaticorum
+65323,65 Virginis
+65344,AM Virginis
+65376,CL Canum Venaticorum
+65378,Mizar
+65380,EL Canum Venaticorum
+65387,m Centauri
+65411,IN Virginis
+65420,66 Virginis
+65426,Matza
+65445,AU Virginis
+65474,Spica
+65477,Alcor
+65515,NQ Ursae Majoris
+65531,W Virginis
+65547,SX Ursae Majoris
+65575,BD Virginis
+65581,68 Virginis
+65590,LU Virginis
+65633,CM Canum Venaticorum
+65639,69 Virginis
+65660,AX Virginis
+65721,70 Virginis
+65746,CN Canum Venaticorum
+65790,71 Virginis
+65810,K Centauri
+65835,R Hydrae
+65839,FO Virginis
+65841,KS Comae Berenices
+65876,CO Canum Venaticorum
+65892,72 Virginis
+65896,SS Hydrae
+65913,VY Canum Venaticorum
+65915,FK Comae Berenices
+65933,PP Comae Berenices
+65936,d Centauri
+65953,CP Canum Venaticorum
+66006,Apamvatsa
+66015,73 Virginis
+66017,VZ Canum Venaticorum
+66047,Dofida
+66077,VW Comae Berenices
+66091,75 Virginis
+66098,76 Virginis
+66100,S Virginis
+66122,RV Ursae Majoris
+66124,CQ Canum Venaticorum
+66131,77 Virginis
+66179,KT Comae Berenices
+66192,Liesma
+66200,78 Virginis
+66247,y Virginis
+66249,Heze
+66252,EQ Virginis
+66257,BH Canum Venaticorum
+66266,LW Virginis
+66286,IT Comae Berenices
+66320,80 Virginis
+66324,LX Virginis
+66339,GP Virginis
+66345,FP Virginis
+66407,LY Virginis
+66433,TV Hydrae
+66458,Jordanus
+66465,81 Virginis
+66470,CR Canum Venaticorum
+66496,DH Boötis
+66538,BZ Boötis
+66562,V Ursae Minoris
+66609,IP Ursae Majoris
+66657,Epsilon Centauri
+66682,CS Canum Venaticorum
+66700,CQ Ursae Majoris
+66753,Kappa Octantis
+66783,LY Muscae
+66803,82 Virginis
+66821,Q Centauri
+66825,T Centauri
+66875,LZ Virginis
+66899,DI Boötis
+66936,84 Virginis
+67010,DK Boötis
+67057,83 Virginis
+67064,SX Hydrae
+67087,RZ Canum Venaticorum
+67139,85 Virginis
+67153,1 Centauri
+67172,86 Virginis
+67234,M Centauri
+67238,FN Draconis
+67244,z Centauri
+67254,MM Virginis
+67263,CT Canum Venaticorum
+67275,Tepiamenit
+67288,87 Virginis
+67301,Alkaid
+67313,BF Virginis
+67325,DL Boötis
+67354,SS Canum Venaticorum
+67355,88 Virginis
+67357,CU Canum Venaticorum
+67410,R Canum Venaticorum
+67419,W Hydrae
+67431,XY Boötis
+67439,CE Virginis
+67449,DM Boötis
+67457,2 Centauri
+67459,Upsilon Boötis
+67464,Heng
+67471,MN Virginis
+67472,Mu Centauri
+67481,FQ Boötis
+67494,89 Virginis
+67511,IR Ursae Majoris
+67556,SZ Centauri
+67626,RX Centauri
+67627,10 Draconis
+67653,BB Virginis
+67657,DN Boötis
+67662,CV Canum Venaticorum
+67665,AW Canum Venaticorum
+67669,3 Centauri
+67703,N Centauri A
+67705,QT Virginis
+67709,MO Virginis
+67744,DL Virginis
+67786,4 Centauri
+67799,EH Ursae Majoris
+67803,CW Canum Venaticorum
+67819,y Centauri
+67917,DO Boötis
+67927,Muphrid
+67929,90 Virginis
+68002,Leepwal
+68023,IT Virginis
+68064,ZZ Boötis
+68092,92 Virginis
+68137,CP Virginis
+68188,ST Canum Venaticorum
+68221,MP Virginis
+68245,Phi Centauri
+68258,BH Virginis
+68269,47 Hydrae
+68284,IS Ursae Majoris
+68292,UY Boötis
+68357,RW Canum Venaticorum
+68383,MQ Virginis
+68384,CX Canum Venaticorum
+68390,48 Hydrae
+68417,CY Canum Venaticorum
+68520,Tau Virginis
+68660,FR Boötis
+68702,Hadar
+68718,MR Virginis
+68744,IT Ursae Majoris
+68750,CE Circini
+68756,Thuban
+68790,PP Virginis
+68798,SW Ursae Minoris
+68815,Theta Apodis
+68832,FS Camelopardalis
+68837,U Circini
+68862,Chi Centauri
+68879,FZ Boötis
+68881,MS Virginis
+68888,94 Virginis
+68895,Pi Hydrae
+68904,CZ Canum Venaticorum
+68908,W Canum Venaticorum
+68913,DP Boötis
+68933,Menkent
+68937,ER Virginis
+68940,95 Virginis
+69029,DM Virginis
+69126,FR Virginis
+69127,96 Virginis
+69269,ET Virginis
+69306,AL Virginis
+69325,DN Virginis
+69346,RU Hydrae
+69348,MT Virginis
+69389,CU Virginis
+69403,97 Virginis
+69405,DQ Boötis
+69410,GY Boötis
+69415,50 Hydrae
+69427,Kang
+69449,EV Virginis
+69481,Kappa Boötis
+69502,IU Ursae Majoris
+69562,MV Virginis
+69614,FS Virginis
+69627,IV Ursae Majoris
+69673,Arcturus
+69695,DR Boötis
+69701,Syrma
+69712,DS Boötis
+69713,Iota Boötis
+69732,Xuange
+69754,R Centauri
+69759,TV Boötis
+69779,RR Centauri
+69816,U Ursae Minoris
+69826,VW Boötis
+69828,MW Virginis
+69829,101 Virginis
+69848,MX Virginis
+69850,NQ Apodis
+69867,DF Circini
+69896,Eta Apodis
+69929,CS Virginis
+69966,MY Virginis
+69974,Khambalia
+69981,EY Virginis
+69987,MZ Virginis
+69996,Iota Lupi
+70012,Upsilon Virginis
+70020,NN Virginis
+70069,v Centauri
+70090,Psi Centauri
+70134,EZ Virginis
+70142,GZ Boötis
+70188,NO Virginis
+70198,DT Boötis
+70220,103 Virginis
+70224,Y Boötis
+70240,DU Boötis
+70245,SX Ursae Minoris
+70248,Epsilon Apodis
+70259,UV Boötis
+70270,HX Lupi
+70287,DV Boötis
+70291,S Boötis
+70306,51 Hydrae
+70336,2 Librae
+70339,RS Lupi
+70401,RX Boötis
+70450,NP Virginis
+70497,Theta Boötis A
+70530,IP Lupi
+70553,FF Virginis
+70590,RW Lupi
+70621,DW Boötis
+70638,Delta Octantis
+70669,RS Virginis
+70680,104 Virginis
+70702,ST Virginis
+70751,AF Virginis
+70753,52 Hydrae
+70755,Elgafar
+70772,NQ Virginis
+70794,106 Virginis
+70800,DX Boötis
+70816,NR Virginis
+70826,HK Boötis
+70828,HL Boötis
+70836,HM Boötis
+70840,IQ Lupi
+70876,DY Boötis
+70885,V Boötis
+70890,Proxima Centauri
+70902,DZ Boötis
+70932,HS Librae
+70945,HL Librae
+70953,EI Draconis
+70969,Y Centauri
+70972,MP Hydrae
+70999,EE Boötis
+71052,NS Virginis
+71053,Kalasungsang
+71075,Seginus
+71107,EF Boötis
+71116,V Centauri
+71121,Sigma Lupi
+71128,IR Lupi
+71168,CP Boötis
+71186,RS Boötis
+71284,Genghe
+71319,CK Boötis
+71348,BQ Octantis
+71352,Eta Centauri
+71374,NT Virginis
+71380,RV Librae
+71386,Z Lupi
+71390,CI Circini
+71455,NU Virginis
+71487,BW Boötis
+71490,R Boötis
+71500,a Lupi
+71536,Rho Lupi
+71631,EK Draconis
+71644,RV Boötis
+71652,3 Librae
+71666,IS Lupi
+71681,Toliman
+71683,Rigil Kentaurus
+71712,EG Boötis
+71727,IT Lupi
+71743,KU Librae
+71762,Pi Boötis
+71795,Zeta Boötis
+71802,RW Boötis
+71820,OV Virginis
+71860,Uridim
+71868,NV Virginis
+71900,EH Boötis
+71908,Xami
+71957,Mu Virginis
+71965,EI Boötis
+71974,4 Librae
+71995,Alrumh
+72105,Izar
+72115,TW Boötis
+72121,BU Circini
+72125,Omicron Boötis
+72138,GR Virginis
+72154,108 Virginis
+72178,OO Lupi
+72194,5 Librae
+72197,54 Hydrae
+72200,HO Boötis
+72209,HT Librae
+72220,Maenalus
+72264,BP Circini
+72268,NW Virginis
+72290,b Lupi
+72300,RR Boötis
+72312,QY Virginis
+72323,55 Hydrae
+72339,Mönch
+72342,AE Boötis
+72357,56 Hydrae
+72367,CN Circini
+72370,Paradys
+72378,57 Hydrae
+72391,EL Boötis
+72426,EM Boötis
+72428,KL Librae
+72438,CO Circini
+72487,Merga
+72489,Mu Librae
+72566,HU Librae
+72571,Solitaire
+72583,AV Circini
+72607,Kochab
+72622,Zubenelgenubi
+72631,11 Librae
+72637,EN Boötis
+72659,Xi Boötis
+72680,EP Boötis
+72683,Omicron Lupi
+72689,EO Boötis
+72702,10 Librae
+72757,EQ Boötis
+72773,AX Circini
+72838,ER Boötis
+72845,Arcalís
+72848,DE Boötis
+72929,12 Librae
+72944,CE Boötis
+72965,Zeta Circini
+72992,TT Ursae Minoris
+73034,ES Boötis
+73095,c Lupi
+73103,AC Boötis
+73129,Theta Circini
+73136,Baekdu
+73165,16 Librae
+73189,14 Librae
+73193,1 Serpentis
+73199,RR Ursae Minoris
+73213,FY Librae
+73223,R Apodis
+73247,CS Circini
+73249,17 Librae
+73273,Beta Lupi
+73284,59 Hydrae
+73310,18 Librae
+73315,EH Librae
+73334,Kappa Centauri
+73346,ET Boötis
+73378,EU Boötis
+73381,V Lupi
+73445,HV Librae
+73454,BX Boötis
+73465,HW Librae
+73473,Delta Librae
+73479,IU Lupi
+73483,BV Circini
+73526,IV Lupi
+73536,2 Serpentis
+73555,Nekkar
+73566,60 Hydrae
+73568,Omega Boötis
+73589,EV Boötis
+73604,HX Librae
+73612,EW Boötis
+73620,110 Virginis
+73643,EY Boötis
+73662,EX Boötis
+73695,Quadrans
+73708,NW Librae
+73710,HY Librae
+73714,Brachium
+73745,Psi Boötis
+73763,IW Lupi
+73764,GM Lupi
+73776,Eta Circini
+73780,OR Lupi
+73807,Pi Lupi
+73937,HZ Lupi
+73945,Nu Librae
+73953,22 Librae
+73984,HZ Librae
+74005,II Librae
+74049,HS Lupi
+74061,TZ Boötis
+74063,YY Librae
+74066,HR Lupi
+74117,Lambda Lupi
+74119,IK Librae
+74127,IL Librae
+74145,HI Librae
+74152,IX Lupi
+74166,IY Lupi
+74179,S Apodis
+74192,T Trianguli Australis
+74214,EZ Boötis
+74245,IM Librae
+74252,IZ Lupi
+74253,FF Boötis
+74280,EU Draconis
+74296,Omega Octantis
+74321,HP Lupi
+74337,FG Boötis
+74348,OY Lupi
+74350,Y Librae
+74369,KK Lupi
+74395,Zeta Lupi
+74440,FH Boötis
+74451,TW Ursae Minoris
+74471,OP Serpentis
+74500,23 Librae
+74509,SS Boötis
+74558,Y Serpentis
+74582,X Trianguli Australis
+74596,Chi Boötis
+74600,26 Librae
+74604,1 Lupi
+74633,OQ Serpentis
+74649,3 Serpentis
+74666,Qigong
+74689,4 Serpentis
+74704,Z Serpentis
+74714,KL Lupi
+74765,ES Librae
+74778,Delta Circini
+74785,Zubeneschamali
+74793,Pherkad Minor
+74802,RT Boötis
+74807,KM Lupi
+74824,Beta Circini A
+74825,IN Librae
+74837,Epsilon Circini
+74838,IO Librae
+74857,2 Lupi
+74866,TY Ursae Minoris
+74881,U Coronae Borealis
+74911,Mu Lupi
+74946,Gamma Trianguli Australis
+74950,GG Lupi
+74961,Nikawiy
+74975,5 Serpentis
+74982,FZ Librae
+74999,OO Apodis
+75011,AX Coronae Borealis
+75018,R Trianguli Australis
+75035,KN Lupi
+75049,Omicron Coronae Borealis
+75054,CY Circini
+75097,Pherkad
+75110,28 Librae
+75118,Omicron Librae
+75119,6 Serpentis
+75141,Delta Lupi
+75143,S Coronae Borealis
+75144,S Librae
+75170,S Serpentis
+75203,FI Boötis
+75207,KO Lupi
+75230,7 Serpentis
+75233,UV CrB
+75234,FW Lupi
+75264,Epsilon Lupi
+75294,30 Librae
+75312,Eta Coronae Borealis
+75323,Gamma Circini
+75325,GX Librae
+75342,8 Serpentis
+75373,YZ Boötis
+75379,Epsilon Librae
+75393,RS Librae
+75411,Alkalurops
+75420,OP Apodis
+75430,GH Lupi
+75439,Upsilon Lupi
+75456,OV Serpentis
+75458,Edasich
+75558,HQ Lupi
+75563,IP Librae
+75584,OW Serpentis
+75620,KP Lupi
+75694,HM Librae
+75695,Nusakan
+75707,U Apodis
+75715,IQ Librae
+75720,FL Boötis
+75727,GO Lupi
+75761,10 Serpentis
+75818,KQ Lupi
+75836,IR Librae
+75847,S Ursae Minoris
+75861,OX Serpentis
+75886,TZ Ursae Minoris
+75924,KR Lupi
+75942,ST Boötis
+75961,LR TrA
+75992,IS Librae
+76008,Theta Ursae Minoris
+76036,FM Boötis
+76042,FN Boötis
+76044,KS Lupi
+76050,VZ Librae
+76075,GG Librae
+76086,UZ Librae
+76091,OY Serpentis
+76127,Guansuo
+76133,11 Serpentis
+76152,RU Librae
+76161,IT Librae
+76219,37 Librae
+76243,IU Librae
+76259,36 Librae
+76267,Alphecca
+76276,Delta Serpentis
+76279,LY Trianguli Australis
+76297,Gamma Lupi
+76307,Mu Coronae Borealis
+76313,CG Librae
+76330,AN Coronae Borealis
+76333,Zubenelhakrabi
+76351,Karaka
+76371,d Lupi
+76377,R Normae
+76425,16 Serpentis
+76427,14 Serpentis
+76440,Epsilon Trianguli Australis
+76460,SY Coronae Borealis
+76470,Upsilon Librae
+76480,IV Librae
+76485,NX Lupi
+76534,Phi Boötis
+76552,Omega Lupi
+76573,LY Serpentis
+76600,Tau Librae
+76627,FV Draconis
+76628,41 Librae
+76658,RW Coronae Borealis
+76669,Zeta Coronae Borealis
+76674,AO Coronae Borealis
+76684,FO Boötis
+76694,IW Librae
+76742,42 Librae
+76762,KU Lupi
+76791,SW Coronae Borealis
+76828,IX Librae
+76844,RR Coronae Borealis
+76852,Iota Serpentis
+76866,Chi Serpentis
+76880,Kappa Librae
+76909,IY Librae
+76918,U Normae
+76947,FW Draconis
+76952,Baltesha
+76957,BP Boötis
+76970,FP Boötis
+76987,KV Lupi
+76996,Rho Octantis
+77023,FQ Lupi
+77048,Stephanos
+77052,Psi Serpentis
+77055,Zeta Ursae Minoris
+77058,T Normae
+77060,Eta Librae
+77070,Unukalhai
+77157,HT Lupi
+77199,KW Lupi
+77227,25 Serpentis
+77233,Zhou
+77249,29 Serpentis
+77257,Lambda Serpentis
+77284,Y Coronae Borealis
+77336,Upsilon Serpentis
+77442,R Coronae Borealis
+77445,FY Draconis
+77450,Gudja
+77460,X Coronae Borealis
+77462,KX Lupi
+77464,30 Serpentis
+77471,SS Librae
+77501,V Coronae Borealis
+77512,Matrichakra
+77516,Mu Serpentis
+77578,Omega Serpentis
+77598,YY Coronae Borealis
+77615,R Serpentis
+77619,ST Herculis
+77622,Epsilon Serpentis
+77634,Chi Lupi
+77635,1 Scorpii
+77655,Kappa Coronae Borealis
+77657,KY Lupi
+77660,36 Serpentis
+77661,Rho Serpentis
+77663,VY Librae
+77691,KZ Lupi
+77707,KY Librae
+77760,Chi Herculis
+77801,39 Serpentis
+77811,Lambda Librae
+77840,2 Scorpii
+77841,YZ Coronae Borealis
+77853,Theta Librae
+77861,IZ Librae
+77907,2 Herculis
+77909,3 Scorpii
+77910,40 Serpentis
+77939,47 Librae
+77952,Beta Trianguli Australis
+77972,PP Lupi
+77982,Kappa Trianguli Australis
+77984,4 Scorpii
+77986,4 Herculis
+78012,Lambda Coronae Borealis
+78053,IM Lupi
+78061,ZZ Coronae Borealis
+78072,Muning
+78078,HR Librae
+78094,RU Lupi
+78104,Iklil
+78132,Phi Serpentis
+78159,Epsilon Coronae Borealis
+78180,CL Draconis
+78207,48 Librae
+78235,RS Coronae Borealis
+78265,Fang
+78317,RY Lupi
+78322,Blaze Star
+78384,Eta Lupi A
+78400,49 Librae
+78401,Dschubba
+78417,AR Herculis
+78435,IO Lupi
+78436,50 Librae
+78442,3 Herculis
+78459,Rho Coronae Borealis
+78476,S Trianguli Australis
+78481,5 Herculis
+78491,MO Trianguli Australis
+78493,Aurwandilsta
+78512,AG Draconis
+78519,EV Draconis
+78527,Theta Draconis
+78533,LL Lupi
+78539,LS Herculis
+78554,Pi Serpentis
+78574,X Herculis
+78592,Upsilon Herculis
+78639,Eta Normae
+78685,43 Serpentis
+78705,PU Serpentis
+78721,RR Herculis
+78727,Xi Scorpii
+78756,LM Lupi
+78781,LN Lupi
+78820,Acrab
+78872,Z Scorpii
+78913,AT Coronae Borealis
+78914,Delta Normae
+78918,Theta Lupi
+78933,Omega¹ Scorpii
+78976,U Serpentis
+78978,U Trianguli Australis
+78990,Omega² Scorpii
+78994,SX Herculis
+79005,11 Scorpii
+79007,45 Serpentis
+79043,Marsic
+79045,Kappa Herculis B
+79047,46 Serpentis
+79069,W Ursae Minoris
+79072,47 Serpentis
+79086,FQ Serpentis
+79101,Phi Herculis
+79102,8 Herculis
+79119,Tau Coronae Borealis
+79219,Kamuy
+79233,RU Herculis
+79248,14 Herculis
+79277,PY Serpentis
+79332,q Herculis
+79349,10 Herculis
+79374,Jabbah
+79375,Psi Scorpii
+79387,16 Scorpii
+79399,12 Scorpii
+79431,Sharjah
+79488,9 Herculis
+79492,49 Serpentis
+79497,Zeta Normae
+79509,Kappa Normae
+79540,Chi Scorpii
+79593,Yed Prior
+79607,Sigma Coronae Borealis AB
+79608,12 Herculis
+79634,13 Herculis
+79653,Theta Normae
+79664,Delta Trianguli Australis
+79666,16 Herculis
+79672,18 Scorpii
+79704,15 Herculis
+79724,17 Herculis
+79757,Upsilon Coronae Borealis
+79822,Eta Ursae Minoris
+79846,18 Herculis
+79882,Yed Posterior
+79889,19 Herculis
+79932,S Normae
+79963,Lambda Normae
+79992,Asuusiha
+80047,Delta Apodis
+80073,AH Coronae Borealis
+80076,Hunor
+80079,Omicron Scorpii
+80112,Alniyat
+80170,Gamma Herculis
+80179,Sigma Serpentis
+80181,Xi Coronae Borealis
+80247,23 Herculis
+80331,Athebyne
+80343,Psi Ophiuchi
+80351,21 Herculis
+80365,RT Normae
+80460,25 Herculis
+80461,Rho Ophiuchi D
+80463,Cujam
+80473,Rho Ophiuchi
+80474,Rho Ophiuchi C
+80488,U Herculis
+80503,UW Ursae Minoris
+80550,V Ophiuchi
+80569,Chi Ophiuchi
+80582,Yaqana
+80628,Upsilon Ophiuchi
+80645,Iota Trianguli Australis
+80648,26 Herculis
+80650,15 Draconis
+80686,Zeta Trianguli Australis
+80687,Timir
+80704,30 Herculis
+80763,Antares
+80782,QU Normae
+80802,R Ursae Minoris
+80809,34 Herculis
+80815,22 Scorpii
+80816,Kornephoros
+80838,Ogma
+80843,s Herculis
+80853,VX Herculis
+80883,Marfik
+80894,Phi Ophiuchi
+80903,DY Herculis
+80911,N Scorpii
+80927,31 Heruclis
+80961,GG Draconis
+80975,Omega Ophiuchi
+81007,28 Herculis
+81008,29 Herculis
+81014,R Draconis
+81022,Rosalíadecastro
+81026,SS Herculis
+81039,NP Trianguli Australis
+81065,Gamma Apodis
+81066,32 Herculis
+81122,Mu Normae
+81126,Sigma Herculis
+81157,RT Trianguli Australis
+81160,TZ Herculis
+81188,TX Draconis
+81238,RW Draconis
+81252,Theta Trianguli Australis
+81266,Paikauhale
+81272,UU Herculis
+81284,GI Draconis
+81291,TY Herculis
+81292,17 Draconis
+81300,12 Ophiuchi
+81304,H Scorpii
+81309,X Arae
+81354,33 Herculis
+81377,Zeta Ophiuchi
+81497,42 Herculis
+81506,AS Herculis
+81589,R Arae
+81634,36 Herculis
+81641,37 Herculis
+81646,AZ Draconis
+81660,18 Draconis
+81693,Tianji
+81710,Eta Trianguli Australis
+81717,38 Herculis
+81724,24 Scorpii
+81729,39 Herculis
+81747,AX Scorpii
+81753,MV Trianguli Australis
+81833,Khiba
+81835,S Draconis
+81852,Beta Apodis
+81991,41 Herculis
+82000,46 Herculis
+82007,15 Ophiuchi
+82037,16 Ophiuchi
+82073,43 Herculis
+82080,Epsilon Ursae Minoris
+82140,25 Scorpii
+82162,19 Ophiuchi
+82216,45 Herculis
+82249,AH Draconis
+82257,DN Draconis
+82273,Atria
+82321,52 Herculis
+82324,48 Herculis
+82363,Eta Arae
+82369,20 Ophiuchi
+82392,V Trianguli Australis
+82396,Larawag
+82402,47 Herculis
+82422,50 Herculis
+82480,21 Ophiuchi
+82504,51 Herculis
+82514,Xamidimura
+82516,S Herculis
+82526,49 Herculis
+82545,Pipirima
+82587,53 Herculis
+82651,Mahsati
+82673,Iota Ophiuchi
+82695,Z Arae
+82710,TT Herculis
+82720,UX Ursae Minoris
+82730,23 Ophiuchi
+82758,22 Ophiuchi
+82780,56 Herculis
+82802,54 Herculis
+82833,RS Scorpii
+82860,19 Draconis
+82884,AI Draconis
+82898,20 Draconis
+82912,RR Scorpii
+82925,24 Ophiuchi
+82936,Prawn Nebula
+82960,27 Scorpii
+82987,57 Herculis
+83000,Kappa Ophiuchi
+83081,Zeta Arae
+83100,Shengong
+83102,GL Draconis
+83196,26 Ophiuchi
+83207,Khepdenreret
+83255,CW Octantis
+83262,30 Ophiuchi
+83304,SY Herculis
+83313,59 Herculis
+83317,VX Ursae Minoris
+83331,29 Ophiuchi
+83387,T Arae
+83430,32 Ophiuchi
+83462,61 Herculis
+83478,33 Ophiuchi
+83504,34 Ophiuchi
+83508,28 Ophiuchi
+83547,Rapeto
+83566,31 Ophiuchi
+83574,K Scorpii
+83608,Alrakis
+83613,60 Herculis
+83674,BF Ophiuchi
+83684,28 Scorpii
+83719,WZ Ophiuchi
+83838,c Herculis
+83876,62 Herculis
+83895,Aldhibah
+84012,Sabik
+84027,CX Herculis
+84054,63 Herculis
+84071,AH Scorpii
+84143,Eta Scorpii
+84177,37 Ophiuchi
+84213,TT Draconis
+84282,FV Scorpii
+84293,AK Herculis
+84345,Rasalgethi
+84379,Sarin
+84380,Nüchuang
+84405,Guniibuu
+84496,VW Draconis
+84500,U Ophiuchi
+84514,41 Ophiuchi
+84535,Lambda Ursae Minoris
+84556,Uñallamacha
+84573,68 Herculis
+84605,38 Ophiuchi
+84606,69 Herculis
+84625,Omicron Ophiuchi B
+84626,Omicron Ophiuchi A
+84670,TX Herculis
+84671,e Ophiuchi
+84763,Z Ophiuchi
+84787,Inquill
+84835,74 Herculis
+84862,72 Herculis
+84880,Nu Serpentis
+84887,70 Herculis
+84893,Xi Ophiuchi
+84948,RS Herculis
+84969,Zeta Apodis
+84970,Theta Ophiuchi
+84979,Iota Apodis
+85076,GP Draconis
+85079,Iota Arae
+85084,43 Ophiuchi
+85125,GO Draconis
+85157,73 Herculis
+85258,Beta Arae
+85267,Gamma Arae
+85312,Kappa Arae
+85340,44 Ophiuchi
+85355,Sigma Ophiuchi
+85365,47 Ophiuchi
+85379,77 Herculis
+85423,45 Ophiuchi
+85522,GR Draconis
+85670,Rastaban
+85693,Maasym
+85696,Lesath
+85703,50 Ophiuchi
+85727,Delta Arae
+85755,51 Ophiuchi
+85760,NO Apodis
+85790,78 Herculis
+85792,Alpha Arae
+85805,27 Draconis
+85822,Yildun
+85829,Alawaidh
+85852,29 Draconis
+85927,Shaula
+85979,54 Ophiuchi
+86032,Rasalhague
+86036,26 Draconis
+86041,56 Ophiuchi
+86060,52 Ophiuchi
+86080,AN Herculis
+86092,Sigma Arae
+86131,AT Herculis
+86167,DZ Draconis
+86170,Q Scorpii
+86182,82 Herculis
+86201,Adfar Aldib I
+86228,Sargas
+86254,79 Herculis
+86263,Xi Serpentis
+86284,Mu Ophiuchi
+86305,Pi Arae
+86352,2 Sagittarii
+86414,Tianbang
+86430,SZ Herculis
+86486,Lambda Arae
+86527,BM Scorpii
+86565,Omicron Serpentis
+86614,Dziban
+86667,83 Herculis
+86670,Kappa Scorpii
+86728,V Pavonis
+86731,84 Herculis
+86736,58 Ophiuchi
+86742,Cebalrai
+86777,XX Ophiuchi
+86782,Alruba
+86796,Cervantes
+86836,Z Octantis
+86873,SZ Sagittarii
+86929,Eta Pavonis
+86974,Mu Herculis A
+87072,X Sagittarii
+87108,Bake-eo
+87194,87 Herculis
+87212,30 Draconis
+87234,35 Draconis
+87261,Fuyue
+87280,88 Herculis
+87433,KW Sagittarii
+87495,Y Ophiuchi
+87563,90 Herculis
+87585,Grumium
+87643,UX Herculis
+87681,TW Herculis
+87706,63 Ophiuchi
+87747,89 Herculis
+87808,Theta Herculis
+87816,UY Draconis
+87818,OO Herculis
+87820,T Draconis
+87833,Eltanin
+87850,OP Herculis
+87913,UW Draconis
+87933,Xi Herculis
+87937,Barnard's Star
+87965,Z Herculis
+87980,SS Arae
+87998,Nu Herculis
+88008,MM Herculis
+88048,Nu Ophiuchi
+88064,S Arae
+88116,Tianyue
+88127,40 Draconis
+88128,93 Herculis
+88136,41 Draconis
+88142,5 Sagittarii
+88149,66 Ophiuchi
+88175,Zeta Serpentis
+88192,67 Ophiuchi
+88242,BL Herculis
+88258,6 Sagittarii
+88267,Bodu
+88290,68 Ophiuchi
+88326,QQ Serpentis
+88331,96 Herculis
+88346,97 Herculis
+88380,7 Sagittarii
+88397,OU Herculis
+88404,Tau Ophiuchi B
+88411,GX Draconis
+88414,Pincoya
+88469,9 Sagittarii
+88567,Dhanuśarāgra
+88584,W Coronae Australis
+88601,70 Ophiuchi
+88635,Alnasl
+88657,98 Herculis
+88714,Theta Arae
+88745,b Herculis
+88765,71 Ophiuchi
+88794,Omicron Herculis
+88838,VX Sagittarii
+88866,Pi Pavonis
+88886,Ramus
+88899,101 Herculis
+88923,T Herculis
+88964,73 Ophiuchi
+88994,W Serpentis
+89018,XZ Herculis
+89039,PW Herculis
+89042,Iota Pavonis
+89083,GY Draconis
+89112,Epsilon Telescopii
+89172,104 Herculis
+89258,R Pavonis
+89276,12 Sagittarii
+89341,Polis
+89348,36 Draconis
+89369,14 Sagittarii
+89419,W Lyrae
+89439,15 Sagittarii
+89440,16 Sagittarii
+89448,37 Draconis
+89567,17 Sagittarii
+89594,38 Draconis
+89596,WZ Sagittarii
+89605,QV Telescopii
+89637,RS Sagittarii
+89642,Heryibwia
+89669,IQ Herculis
+89739,RS Telescopii
+89769,CV Serpentis
+89773,105 Herculis
+89783,FO Serpentis
+89826,Kappa Lyrae
+89861,106 Herculis
+89908,Phi Draconis
+89918,74 Ophiuchi
+89925,108 Herculis
+89931,Kaus Media
+89935,107 Herculis
+89937,Chi Draconis
+89962,Eta Serpentis
+89968,Y Sagittarii
+90004,Alasia
+90037,Magur
+90098,Xi Pavonis
+90099,PV Telescopii
+90108,QX Telescopii
+90115,FR Scuti
+90133,Phi Octantis
+90135,Zeta Scuti
+90139,Tusizuo
+90156,39 Draconis
+90185,Kaus Australis
+90191,Mu Lyrae
+90225,W Scuti
+90260,18 Sagittarii
+90303,RY Scuti
+90312,AW Herculis
+90344,Fafnir
+90422,Alpha Telescopii
+90441,59 Serpentis
+90463,HH Draconis
+90496,Kaus Borealis
+90568,Zeta Telescopii
+90595,Gamma Scuti
+90642,60 Serpentis
+90697,AC Herculis
+90713,23 Sagittarii
+90727,RX Herculis
+90791,X Scuti
+90797,Nu Pavonis
+90799,V Sagittarii
+90836,U Sagittarii
+90844,61 Serpentis
+90883,T Lyrae
+90905,45 Draconis
+90982,Bie
+91004,24 Sagittarii
+91009,BY Draconis AB
+91014,Alwasl
+91052,HL Draconis
+91061,HK Draconis
+91066,25 Sagittarii
+91117,Tianbian
+91239,EV Scuti
+91262,Vega
+91322,e Serpentis
+91335,HM Draconis
+91366,Y Scuti
+91373,XY Lyrae
+91389,X Ophiuchi
+91689,26 Sagittarii
+91726,Delta Scuti
+91755,46 Draconis
+91774,HK Lyrae
+91785,Z Scuti
+91792,Zeta Pavonis
+91845,Epsilon Scuti
+91852,Xihe
+91867,SS Scuti
+91875,Lambda Coronae Australis
+91919,Pongaponga
+91926,Epsilon Lyrae
+91971,Kautoki
+91973,Urquchillay
+91975,4 Aquilae
+92041,Nandou
+92043,110 Herculis
+92067,BB Herculis
+92111,28 Sagittarii
+92112,50 Draconis
+92133,CX Draconis
+92161,111 Herculis
+92175,Beta Scuti
+92202,R Scuti
+92204,205 Draconis
+92207,V Coronae Australis
+92294,Theta Pavonis
+92370,YZ Sagittarii
+92390,29 Sagittarii
+92414,AD Herculis
+92420,Sheliak
+92442,S Scuti
+92452,AP Herculis
+92478,HS Herculis
+92480,30 Sagittarii
+92491,BB Sagittarii
+92501,7 Aquilae
+92512,Omicron Draconis
+92523,HO Draconis
+92524,8 Aquilae
+92602,31 Sagittarii
+92609,Lambda Pavonis
+92614,112 Herculis
+92646,Kappa Telescopii
+92680,PZ Telescopii
+92708,DI Herculis
+92747,33 Sagittarii
+92761,Ainalrami
+92782,Upsilon Draconis
+92791,Jiantai
+92818,113 Herculis
+92824,Chi Octantis
+92835,HP Draconis
+92845,Pabilsang
+92855,Nunki
+92862,Niandao
+92872,62 Serpentis
+92874,T Scuti
+92895,Kaveh
+92946,Alya
+92997,48 Draconis
+93015,Kappa Pavonis
+93026,Eta Scuti
+93051,64 Serpentis
+93082,CY Octantis
+93085,Jian
+93124,FF Aquilae
+93145,HR Draconis
+93148,Lambda Telescopii
+93163,Omega Pavonis
+93174,Epsilon Coronae Australis
+93179,10 Aquilae
+93194,Sulafat
+93203,11 Aquilae
+93244,Arin-majlep
+93279,Lambda Lyrae
+93340,49 Draconis
+93408,16 Lyrae
+93429,12 Aquilae
+93449,R Coronae Australis
+93506,Ascella
+93526,14 Aquilae
+93542,Zeta Coronae Australis
+93595,BH Draconis
+93666,V Aquilae
+93681,SZ Aquilae
+93683,Alqiladah
+93713,51 Draconis
+93717,15 Aquilae
+93747,Okab
+93805,Lambda Aquilae
+93815,Rho Telescopii
+93820,R Aquilae
+93825,Gamma Coronae Australis
+93844,BL Telescopii
+93864,Tau Sagittarii
+93867,18 Aquilae
+93903,Iota Lyrae
+93917,17 Lyrae
+93990,TT Aquilae
+94005,Qedty
+94068,19 Aquilae
+94083,59 Draconis
+94114,Meridiana
+94134,XZ Draconis
+94140,55 Draconis
+94141,Albaldah
+94160,Alqubba
+94162,SZ Draconis
+94302,53 Draconis
+94311,19 Lyrae
+94335,FL Lyrae
+94361,HS Draconis
+94376,Altais
+94385,20 Aquilae
+94402,FN Aquilae
+94477,21 Aquilae
+94481,Aladfar
+94490,54 Draconis
+94620,1 Sagittae
+94643,Psi Sagittarii
+94645,Gumala
+94648,Tau Draconis
+94703,1 Vulpeculae
+94706,T Sagittarii
+94713,Ninnisig
+94724,Tau Pavonis
+94727,22 Aquilae
+94730,RY Sagittarii
+94738,R Sagittarii
+94779,Kappa Cygni
+94820,43 Sagittarii
+94827,2 Vulpeculae
+94885,23 Aquilae
+94910,U Sagittae
+94913,24 Aquilae
+94978,HV Draconis
+94982,28 Aquilae
+95066,26 Aquilae
+95073,27 Aquilae
+95081,Pi Draconis
+95124,Belel
+95154,UX Draconis
+95163,Z Vulpeculae
+95168,Kenemu
+95173,T Sagittae
+95176,Upsilon Sagittarii
+95241,Arkab Prior
+95260,3 Vulpeculae
+95261,Eta Telescopii
+95262,Sika
+95294,Arkab Posterior
+95320,HU Draconis
+95347,Rukbat
+95372,2 Cygni
+95398,2 Sagittae
+95413,CH Cygni
+95435,3 Sagittae
+95447,31 Aquilae
+95492,3 Cygni
+95497,RR Lyrae
+95498,4 Vulpeculae
+95501,Guqi
+95556,4 Cygni
+95560,5 Vulpeculae
+95564,50 Sagittarii
+95585,Nu Aquilae
+95771,Anser
+95785,8 Vulpeculae
+95793,35 Aquilae
+95818,7 Vulpeculae
+95820,U Aquilae
+95902,AF Cygni
+95932,Mu Telescopii
+95937,36 Aquilae
+95947,Albireo
+96052,8 Cygni
+96078,Uruk
+96100,Alsafi
+96112,XZ Cygni
+96178,PW Telescopii
+96229,Mu Aquilae
+96275,9 Vulpeculae
+96327,37 Aquilae
+96341,Iota Telescopii
+96350,HW Draconis
+96387,11 Cygni
+96406,51 Sagittarii
+96441,Theta Cygni
+96458,U Vulpeculae
+96465,52 Sagittarii
+96468,Iota Aquilae
+96483,Kappa Aquilae
+96516,Epsilon Sagittae
+96547,HY Draconis
+96556,42 Aquilae
+96580,RT Aquilae
+96665,Hru
+96683,Phi Cygni
+96721,QQ Telescopii
+96729,53 Sagittarii
+96757,Sham
+96807,45 Aquilae
+96808,54 Sagittarii
+96836,TT Cygni
+96837,Shakh
+96840,QS Aquilae
+96931,46 Aquilae
+96950,55 Sagittarii
+96957,Chi Aquilae
+97068,RT Cygni
+97077,10 Vulpeculae
+97118,15 Cygni
+97139,Psi Aquilae
+97159,CZ Octantis
+97165,Fawaris
+97184,NO Aquilae
+97229,Upsilon Aquilae
+97278,Tarazed
+97290,56 Sagittarii
+97295,17 Cygni
+97365,Zuoqi
+97421,Nu Telescopii
+97433,Epsilon Draconis
+97456,QT Sagittae
+97473,Pi Aquilae
+97496,Zeta Sagittae
+97629,Chi Cygni
+97635,20 Cygni
+97644,T Pavonis
+97649,Altair
+97650,51 Aquilae
+97675,Omicron Aquilae
+97678,II Draconis
+97679,12 Vulpeculae
+97717,SV Vulpeculae
+97756,HO Telescopii
+97783,57 Sagittarii
+97796,9 Sagittae
+97804,Pagru
+97870,23 Cygni
+97886,13 Vulpeculae
+97928,56 Aquilae
+97938,Libertas
+97980,58 Aquilae
+98031,S Pavonis
+98032,Iota Sagittarii
+98036,Alshain
+98055,Psi Cygni
+98066,Terebellum
+98068,22 Cygni
+98085,S Sagittae
+98103,Phi Aquilae
+98110,Almighzal
+98162,59 Sagittarii
+98212,X Vulpeculae
+98220,RR Aquilae
+98234,11 Sagittae
+98258,61 Sagittarii
+98334,RU Sagittarii
+98337,Telum
+98353,60 Sagittarii
+98375,14 Vulpeculae
+98401,69 Draconis
+98425,25 Cygni
+98438,13 Sagittae
+98495,Epsilon Pavonis
+98543,15 Vulpeculae
+98571,26 Cygni
+98583,64 Draconis
+98608,NU Pavonis
+98633,63 Sagittarii
+98636,16 Vulpeculae
+98658,65 Draconis
+98688,Gouguo
+98702,Rho Draconis
+98754,14 Sagittae
+98780,HU Sagittae
+98819,15 Sagittae
+98823,Tianfu
+98844,62 Aquilae
+98909,X Sagittae
+98920,Eta Sagittae
+98932,IM Draconis
+98953,65 Sagittarii
+98962,66 Draconis
+99031,27 Cygni
+99080,17 Vulpeculae
+99120,Xi Telescopii
+99171,64 Aquilae
+99240,Delta Pavonis
+99249,BC Capricorni
+99255,Kappa Cephei
+99303,28 Cygni
+99352,Theta Sagittae
+99362,W Vulpeculae
+99404,18 Vulpeculae
+99457,BE Capricorni
+99473,Antinous
+99500,68 Draconis
+99503,S Aquilae
+99512,X Pavonis
+99518,19 Vulpeculae
+99527,FG Sagittae
+99531,20 Vulpeculae
+99631,66 Aquilae
+99639,30 Cygni
+99655,33 Cygni
+99711,Phoenicia
+99738,21 Vulpeculae
+99742,Rho Aquilae
+99770,29 Cygni
+99802,R Delphini
+99853,22 Vulpeculae
+99866,NS Delphini
+99874,23 Vulpeculae
+99894,Chechia
+99913,18 Sagittae
+99918,3 Capricorni
+99951,24 Vulpeculae
+100027,Sukhurmashu
+100044,P Cygni
+100062,4 Capricorni
+100064,Algedi
+100122,35 Cygni
+100137,X Telescopii
+100154,AE Capricorni
+100195,Sigma Capricorni
+100219,U Cygni
+100221,71 Draconis
+100234,BG Capricorni
+100261,AC Draconis
+100310,Alshat
+100345,Dabih
+100404,BC Cygni
+100435,25 Vulpeculae
+100453,Sadr
+100468,MN Delphini
+100565,72 Draconis
+100587,39 Cygni
+100751,Peacock
+100881,Pi Capricorni
+100935,T Microscopii
+100965,75 Draconis
+100977,68 Aquilae
+100981,MP Delphini
+101023,RW Cygni
+101027,Rho Capricorni
+101056,RS Delphini
+101063,U Microscopii
+101076,41 Cygni
+101079,CT Delphini
+101082,74 Draconis
+101093,Theta Cephei
+101098,AT Capricorni
+101101,69 Aquilae
+101120,Omicron Capricorni
+101156,KN Aquilae
+101160,1 Delphini
+101162,TZ Aquilae
+101195,MQ Delphini
+101238,MS Delphini
+101260,73 Draconis
+101270,AD Cygni
+101282,AI Cygni
+101316,MT Delphini
+101366,BL Indi
+101421,Aldulfin
+101474,47 Cygni
+101477,Nu Microscopii
+101483,Eta Delphini
+101500,AK Capricorni
+101512,MV Delphini
+101589,Zeta Delphini A
+101615,MW Delphini
+101641,26 Vulpeculae
+101692,70 Aquilae
+101716,27 Vulpeculae
+101748,GO Cygni
+101750,VW Cephei
+101765,48 Cygni
+101769,Rotanev
+101772,Alpha Indi
+101773,Rho Pavonis
+101780,W Delphini
+101800,Iota Delphini
+101810,EU Delphini
+101847,71 Aquilae
+101867,29 Vulpeculae
+101868,28 Vulpeculae
+101882,Theta Delphini
+101916,Kappa Delphini
+101926,IM Aquarii
+101936,1 Aquarii
+101958,Sualocin
+101960,IQ Draconis
+101984,Upsilon Capricorni
+101985,R Microscopii
+101988,IN Aquarii
+101991,AE Aquarii
+102041,IO Aquarii
+102064,BM Indi
+102080,10 Delphini
+102082,V Cygni
+102096,AV Microscopii
+102098,Deneb
+102141,AT Microscopii
+102157,Upsilon Pavonis
+102158,LU Delphini
+102160,BN Indi
+102190,HR Delphini
+102208,76 Draconis
+102246,S Delphini
+102253,4 Cephei
+102276,X Cygni
+102281,Delta Delphini
+102333,Eta Indi
+102355,BW Microscopii
+102388,30 Vulpeculae
+102395,Beta Pavonis
+102409,AU Microscopii
+102422,Eta Cephei
+102440,U Delphini
+102453,52 Cygni
+102485,Psi Capricorni
+102487,17 Capricorni
+102488,Aljanah
+102531,Dhanishta
+102546,V Aquarii
+102571,T Cygni
+102589,Lambda Cygni
+102593,DX Delphini
+102618,Albali
+102624,3 Aquarii
+102626,Speedy Mic
+102633,13 Delphini
+102693,Iota Microscopii
+102720,FI Vulpeculae
+102724,55 Cygni
+102770,IQ Aquarii
+102773,Sigma Pavonis
+102777,IP Aquarii
+102790,Zeta Indi
+102805,15 Delphini
+102819,14 Delphini
+102829,T Aquarii
+102831,Alpha Microscopii
+102843,56 Cygni
+102935,NP Aquarii
+102945,4 Aquarii
+102949,T Vulpeculae
+102950,Iota Indi
+102978,Omega Capricorni
+102989,Beta Microscopii
+102999,Y Cygni
+103004,31 Vulpeculae
+103005,5 Aquarii
+103026,IR Aquarii
+103045,Mu Aquarii
+103089,57 Cygni
+103191,BW Vulpeculae
+103200,32 Vulpeculae
+103215,SU Indi
+103226,19 Capricorni
+103227,Beta Indi
+103261,EM Aquarii
+103294,17 Delphini
+103298,16 Delphini
+103393,FR Aquarii
+103401,7 Aquarii
+103413,Nu Cygni
+103417,NR Delphini
+103419,S Equulei
+103433,VX Cygni
+103447,IS Aquarii
+103471,DQ Cephei
+103511,33 Vulpeculae
+103527,Musica
+103545,DV Aquarii
+103569,Epsilon Equulei
+103586,SX Equulei
+103616,20 Capricorni
+103625,BZ Microscopii
+103632,59 Cygni
+103640,8 Aquarii
+103681,10 Aquarii
+103682,11 Aquarii
+103703,21 Capricorni
+103728,9 Aquarii
+103732,60 Cygni
+103738,Gamma Microscopii
+103769,IT Aquarii
+103813,Lambda Equulei
+103833,ER Vulpeculae
+103851,IU Aquarii
+103882,Zeta Microscopii
+103899,FN Aquarii
+103933,DY Vulpeculae
+103981,12 Aquarii
+103992,Saturn Nebula
+104015,R Vulpeculae
+104019,Eta Capricorni
+104031,Zeta Equulei
+104043,Alpha Octantis
+104060,Xi Cygni
+104085,Mu Indi
+104101,4 Equulei
+104105,77 Draconis
+104139,Udang
+104148,Delta Microscopii
+104177,Eta Microscopii
+104185,DT Cygni
+104194,63 Cygni
+104234,24 Capricorni
+104279,IV Aquarii
+104285,V Capricorni
+104365,Chi Capricorni
+104382,Polaris Australis
+104424,AK Indi
+104429,26 Capricorni
+104451,T Cephei
+104452,27 Capricorni
+104456,NR Aquarii
+104459,Nu Aquarii
+104521,Gamma Equulei
+104538,Protome
+104604,BR Indi
+104613,V Indi
+104634,EW Aquarii
+104732,Tianjinnan
+104743,OR Aquarii
+104755,Omicron Pavonis
+104780,Solaris
+104858,Tepennekhet
+104887,Enduri Senggu
+104894,BN Microscopii
+104895,RV Equulei
+104923,NS Pegasi
+104930,SW Aquarii
+104963,Phi Capricorni
+104974,29 Capricorni
+104987,Kitalpha
+105019,14 Aquarii
+105026,Z Microscopii
+105066,NS Aquarii
+105102,Sigma Cygni
+105138,Upsilon Cygni
+105140,Aerostaticus
+105143,30 Capricorni
+105164,15 Aquarii
+105168,31 Capricorni
+105186,68 Cygni
+105199,Alderamin
+105249,AW Microscopii
+105303,FZ Cephei
+105319,Theta Indi
+105334,T Indi
+105389,IX Aquarii
+105411,34 Vulpeculae
+105412,16 Aquarii
+105413,9 Equulei
+105464,CD Microscopii
+105498,T Capricorni
+105502,1 Pegasi
+105515,Iota Capricorni
+105570,Beta Equulei
+105574,17 Aquarii
+105575,IY Aquarii
+105581,DI Octantis
+105614,SY Equulei
+105638,V Microscopii
+105665,33 Capricorni
+105668,18 Aquarii
+105678,Y Pavonis
+105729,20 Aquarii
+105761,19 Aquarii
+105767,21 Aquarii
+105788,CF Microscopii
+105841,Gamma Indi
+105858,Gamma Pavonis
+105860,IK Pegasi
+105881,Zeta Capricorni
+105928,35 Capricorni
+105966,35 Vulpeculae
+105972,7 Cephei
+106032,Alfirk
+106039,36 Capricorni
+106044,SX Pavonis
+106077,CL Gruis
+106093,71 Cygni
+106140,2 Pegasi
+106226,GK Cephei
+106232,NW Pegasi
+106234,CQ Indi
+106278,Sadalsuud
+106316,BT Indi
+106327,Xi Gruis
+106335,HZ Aquarii
+106360,CM Indi
+106481,Rho Cygni
+106544,IZ Aquarii
+106551,72 Cygni
+106559,37 Capricorni
+106565,WW Aquarii
+106568,38 Capricorni
+106583,S Cephei
+106642,W Cygni
+106645,SX Aquarii
+106652,CM Gruis
+106653,UU Capricorni
+106690,AB Cygni
+106711,74 Cygni
+106723,Epsilon Capricorni
+106739,BP Capricorni
+106752,CP Cygni
+106783,3 Pegasi
+106786,Bunda
+106787,5 Pegasi
+106801,9 Cephei
+106824,Sāmaya
+106856,4 Pegasi
+106897,NZ Pegasi
+106929,UX Piscis Austrini
+106942,24 Aquarii
+106944,25 Aquarii
+106981,EE Pegasi
+106985,Nashira
+106999,75 Cygni
+107036,RU Cygni
+107089,Nu Octantis
+107095,42 Capricorni
+107097,76 Cygni
+107119,11 Cephei
+107128,41 Capricorni
+107135,UZ Piscis Austrini
+107136,Azelfafage
+107144,26 Aquarii
+107151,7 Pegasi
+107162,77 Cygni
+107188,Kappa Capricorni
+107230,78 Draconis
+107232,44 Capricorni
+107251,Bosona
+107253,79 Cygni
+107259,Garnet Star
+107302,45 Capricorni
+107310,Mu Cygni
+107315,Enif
+107348,9 Pegasi
+107350,HN Pegasi
+107354,Kappa Pegasi
+107380,Baijiu
+107382,46 Capricorni
+107418,Nu Cephei
+107472,12 Pegasi
+107487,47 Capricorni
+107516,EP Aquarii
+107517,Lambda Capricorni
+107527,50 Capricorni
+107556,Deneb Algedi
+107575,11 Pegasi
+107608,Theta Piscis Austrini
+107745,CN Gruis
+107763,14 Pegasi
+107788,13 Pegasi
+107835,Omicron Indi
+107843,Lambda Octantis
+107845,BS Capricorni
+107848,AG Pegasi
+107960,AW Pegasi
+107975,15 Pegasi
+107995,79 Draconis
+108022,16 Pegasi
+108036,Mu Capricorni
+108061,OR Pegasi
+108085,Aldhanab
+108128,CO Gruis
+108165,13 Cephei
+108236,BT Capricorni
+108274,BU Capricorni
+108281,Pi Indi
+108298,BV Capricorni
+108317,VV Cephei
+108339,17 Pegasi
+108340,BD Indi
+108375,Itonda
+108431,Delta Indi
+108478,BG Indi
+108486,CP Gruis
+108524,BW Indi
+108535,16 Cephei
+108562,KK Aquarii
+108584,BE Indi
+108588,OU Pegasi
+108606,CM Lacertae
+108612,18 Pegasi
+108644,FF Aquarii
+108661,Eta Piscis Austrini
+108691,28 Aquarii
+108693,20 Pegasi
+108699,19 Pegasi
+108728,RT Lacertae
+108772,14 Cephei
+108797,29 Aquarii
+108839,BV Aquarii
+108844,KL Aquarii
+108868,30 Aquarii
+108869,TT Piscis Austrini
+108870,Epsilon Indi A
+108874,Omicron Aquarii
+108875,21 Pegasi
+108876,U Aquarii
+108909,KM Aquarii
+108917,Kurhah
+108924,18 Cephei
+108925,15 Cephei
+108982,VW Piscis Austrini
+108991,32 Aquarii
+109017,19 Cephei
+109056,23 Pegasi
+109068,Nu Pegasi
+109074,Sadalmelik
+109110,NT Aquarii
+109111,Lambda Gruis
+109139,Iota Aquarii
+109165,BM Aquarii
+109176,Jiu
+109201,KN Aquarii
+109240,25 Pegasi
+109268,Alnair
+109273,DM Cephei
+109282,VX Piscis Austrini
+109285,Mu Piscis Austrini
+109289,Upsilon Piscis Austrini
+109303,AR Lacertae
+109332,35 Aquarii
+109340,Y Lacertae
+109369,36 Aquarii
+109376,OZ Pegasi
+109382,KO Aquarii
+109395,KP Aquarii
+109400,24 Cephei
+109410,Neichu
+109422,Tau Piscis Austrini
+109427,Biham
+109434,80 Draconis
+109437,PP Pegasi
+109458,28 Pegasi
+109460,37 Aquarii
+109472,38 Aquarii
+109476,KQ Aquarii
+109492,Zeta Cephei
+109556,Lambda Cephei
+109613,KR Aquarii
+109624,39 Aquarii
+109642,DV Gruis
+109666,CR Gruis
+109720,40 Aquarii
+109763,DG Tucanae
+109770,DH Tucanae
+109786,41 Aquarii
+109789,Lambda Piscis Austrini
+109857,Epsilon Cephei
+109937,1 Lacertae
+109955,DI Tucanae
+110000,42 Aquarii
+110003,Ancha
+110023,44 Aquarii
+110037,KS Aquarii
+110058,PQ Pegasi
+110078,Psi Octantis
+110112,TX Pegasi
+110130,Lang-Exster
+110146,X Aquarii
+110179,45 Aquarii
+110251,PS Pegasi
+110256,Epsilon Octantis
+110273,Rho Aquarii
+110298,30 Pegasi
+110351,2 Lacertae
+110364,DN Octantis
+110371,32 Pegasi
+110386,31 Pegasi
+110388,KT Aquarii
+110391,47 Aquarii
+110395,Sadachbia
+110396,DZ Aquarii
+110493,BB Pegasi
+110504,RW Cephei
+110509,RT Aquarii
+110514,BW Aquarii
+110528,KU Aquarii
+110529,49 Aquarii
+110538,Alsamaka
+110548,33 Pegasi
+110569,PV Pegasi
+110578,51 Aquarii
+110602,50 Aquarii
+110609,4 Lacertae
+110616,FI Aquarii
+110618,Nu Indi
+110624,BK Gruis
+110672,Pi Aquarii
+110697,T Gruis
+110703,CT Gruis
+110707,KV Aquarii
+110736,S Gruis
+110743,T Piscis Austrini
+110778,53 Aquarii
+110785,34 Pegasi
+110786,54 Aquarii
+110813,Lionrock
+110838,Delta Tucanae
+110881,KW Aquarii
+110882,35 Pegasi
+110936,Nu Gruis
+110960,Zeta Aquarii
+110972,S Lacertae
+110986,36 Pegasi
+110988,Delta Cephei B
+110991,Delta Cephei
+111022,5 Lacertae
+111062,37 Pegasi
+111068,38 Pegasi
+111086,56 Aquarii
+111104,6 Lacertae
+111119,PY Pegasi
+111123,Sigma Aquarii
+111138,Zeta Piscis Austrini
+111162,KX Aquarii
+111169,Stellio
+111188,Tiangang
+111191,GX Pegasi
+111196,Upsilon Octantis
+111200,58 Aquarii
+111219,CV Gruis
+111257,XZ Cephei
+111278,39 Pegasi
+111310,Nu Tucanae
+111315,KY Aquarii
+111350,UW PsA
+111365,KZ Aquarii
+111394,60 Aquarii
+111411,DR Gruis
+111449,Upsilon Aquarii
+111452,EE Aquarii
+111454,LL Aquarii
+111497,Fenmu
+111506,HM Aquarii
+111532,31 Cephei
+111539,61 Aquarii
+111581,LM Aquarii
+111592,W Cephei
+111606,LN Aquarii
+111610,CW Gruis
+111647,LO Aquarii
+111674,9 Lacertae
+111710,Situla
+111719,CY Aquarii
+111726,NU Aquarii
+111771,CY Gruis
+111802,FK Aquarii
+111809,VZ PsA
+111810,40 Pegasi
+111841,10 Lacertae
+111843,64 Aquarii
+111849,GQ Cephei
+111856,CZ Gruis
+111870,NV Aquarii
+111884,41 Pegasi
+111932,QQ Pegasi
+111944,11 Lacertae
+111946,T Tucanae
+111954,Epsilon Piscis Austrini
+111972,Z Lacertae
+111989,DD Gruis
+112009,W Gruis
+112029,Homam
+112031,12 Lacertae
+112050,QS Pegasi
+112051,Omicron Pegasi
+112078,LP Aquarii
+112122,Tiaki
+112155,BD Pegasi
+112158,Matar
+112161,65 Aquarii
+112179,67 Aquarii
+112203,Rho Gruis
+112205,DE Gruis
+112211,66 Aquarii
+112212,QU Pegasi
+112242,13 Lacertae
+112247,GL Lacertae
+112250,QV Pegasi
+112294,QW Pegasi
+112312,WW PsA
+112355,54 Octantis
+112358,45 Pegasi
+112374,Eta Gruis
+112405,Beta Octantis
+112420,LQ Aquarii
+112436,CO Lacertae
+112440,Ligong
+112447,Tugongli
+112460,EV Lacertae
+112529,68 Aquarii
+112545,U Lacertae
+112574,QY Pegasi
+112615,70 Aquarii
+112623,Epsilon Gruis
+112626,V Lacertae
+112675,X Lacertae
+112680,ST Pegasi
+112716,Lintangkumba
+112724,Iota Cephei
+112748,Sadalbari
+112778,14 Lacertae
+112781,Xi Octantis
+112813,72 Aquarii
+112882,AR Cephei
+112917,15 Lacertae
+112935,Sigma Pegasi
+112948,Gamma Piscis Austrini
+112961,Shatabhisha
+112997,IM Pegasi
+113021,DS Aquarii
+113031,74 Aquarii
+113085,75 Aquarii
+113095,DH Piscium
+113127,78 Aquarii
+113131,HR Pegasi
+113136,Skat
+113137,Rho Indi
+113148,77 Aquarii
+113167,1 Piscium
+113173,GO Pegasi
+113186,Leidian
+113246,Delta Piscis Austrini
+113252,SX Lacertae
+113260,TV Lacertae
+113283,TW Piscis Austrini
+113288,Tengshe
+113327,EW Lacertae
+113330,DM Tucanae
+113357,Helvetios
+113368,Fomalhaut
+113402,EE Tucanae
+113405,TV Andromedae
+113442,DF Gruis
+113461,NY Cephei
+113503,52 Pegasi
+113521,2 Piscium
+113610,3 Piscium
+113638,Zeta Gruis
+113674,81 Aquarii
+113711,BP Gruis
+113715,VY Andromedae
+113726,Alfarasalkamil
+113781,82 Aquarii
+113788,2 Andromedae
+113802,LN Andromedae
+113829,MT Pegasi
+113860,Pi Piscis Austrini
+113881,Scheat
+113889,Fumalsamakah
+113919,3 Andromedae
+113930,EQ Aquarii
+113957,Kappa Gruis
+113963,Markab
+113996,83 Aquarii
+114006,84 Aquarii
+114012,AA Andromedae
+114017,ER Aquarii
+114022,WZ Piscis Austrini
+114054,85 Aquarii
+114094,LR Aquarii
+114104,1 Cassiopeiae
+114112,Theta Gruis C
+114114,R Pegasi
+114119,86 Aquarii
+114131,Theta Gruis
+114132,Upsilon Gruis
+114144,55 Pegasi
+114154,KX Andromedae
+114155,56 Pegasi
+114164,87 Aquarii
+114200,4 Andromedae
+114206,BN Sculptoris
+114210,5 Andromedae
+114217,DK Gruis
+114222,Pi Cephei
+114252,HK Aquarii
+114273,5 Piscium
+114318,Y Sculptoris
+114322,Ebla
+114329,KY Andromedae
+114341,Safina
+114345,RZ Andromedae
+114347,57 Pegasi
+114365,2 Cassiopeiae
+114375,89 Aquarii
+114379,KZ Andromedae
+114389,58 Pegasi
+114400,BO Sculptoris
+114414,BP Sculptoris
+114421,Iota Gruis
+114426,LS Aquarii
+114430,6 Andromedae
+114451,DP Octantis
+114484,RT Andromedae
+114489,DL Piscium
+114507,SS Andromedae
+114508,AB Andromedae
+114515,V Cassiopeiae
+114520,59 Pegasi
+114526,60 Pegasi
+114570,Honores
+114724,Phi Aquarii
+114757,TY Andromedae
+114844,61 Pegasi
+114855,91 Aquarii
+114889,DO Octantis
+114917,CC Indi
+114930,EO Pegasi
+114939,Chi Aquarii
+114971,Yunyu
+114996,Gamma Tucanae
+115022,8 Andromedae
+115036,ET Andromedae
+115046,AC Andromedae
+115054,Phi Gruis
+115065,9 Andromedae
+115088,Omicron Cephei
+115102,Gamma Sculptoris
+115135,DN Aquarii
+115142,96 Aquarii
+115152,11 Andromedae
+115188,W Pegasi
+115191,10 Andromedae
+115200,OT Andromedae
+115211,Danfeng
+115227,7 Piscium
+115242,S Pegasi
+115250,Salm
+115271,63 Pegasi
+115280,12 Andromedae
+115355,64 Pegasi
+115404,97 Aquarii
+115407,65 Pegasi
+115438,98 Aquarii
+115444,66 Pegasi
+115527,NX Aquarii
+115553,RU Aquarii
+115590,4 Cassiopeiae
+115591,67 Pegasi
+115609,DQ Octantis
+115623,Alkarab
+115657,LT Aquarii
+115669,99 Aquarii
+115675,OV Aquarii
+115713,Omicron Gruis
+115738,Kappa Piscium
+115743,EW Andromedae
+115755,13 Andromedae
+115768,9 Piscium
+115806,69 Pegasi
+115819,VZ Piscium
+115830,Theta Piscium
+115836,Tau Octantis
+115844,LU Aquarii
+115858,BS Sculptoris
+115908,CG Tucanae
+115919,70 Pegasi
+115945,11 Piscium
+115951,12 Piscium
+115990,AR Cassiopeiae
+116039,KQ Andromedae
+116076,Veritate
+116084,Poerava
+116118,100 Aquarii
+116132,EQ Pegasi
+116146,13 Piscium
+116223,DM Piscium
+116231,Beta Sculptoris
+116247,101 Aquarii
+116264,71 Pegasi
+116287,Z Andromedae
+116310,72 Pegasi
+116323,14 Piscium
+116339,Y Piscium
+116354,15 Andromedae
+116355,73 Pegasi
+116389,Iota Phoenicis
+116422,15 Piscium
+116495,16 Piscium
+116584,Udkadua
+116592,74 Pegasi
+116601,AY Phoenicis
+116611,75 Pegasi
+116631,Rasalnaqa
+116640,CH Phoenicis
+116648,XX Cephei
+116664,BR Aquarii
+116681,ST Andromedae
+116709,18 Andromedae
+116727,Errai
+116737,Theta Phoenicis
+116748,DS Tucanae
+116771,Puwuh Atarung
+116805,Kaffalmusalsala
+116820,Mu Sculptoris
+116883,WY Andromedae
+116889,103 Aquarii
+116901,104 Aquarii
+116928,Lambda Piscium
+116958,AT Andromedae
+116972,76 Pegasi
+117020,77 Pegasi
+117054,R Aquarii
+117073,78 Pegasi
+117078,PZ Cassiopeiae
+117089,106 Aquarii
+117099,CI Phoenicis
+117143,WW Andromedae
+117218,107 Aquarii
+117221,Psi Andromedae
+117245,TX Piscium
+117254,SX Phoenicis
+117276,CK Phoenicis
+117301,Tau Cassiopeiae
+117315,Sigma Phoenicis
+117317,EL Aquarii
+117375,20 Piscium
+117431,DT Tucanae
+117439,BS Aquarii
+117447,6 Cassiopeiae
+117452,Delta Sculptoris
+117491,21 Piscium
+117500,79 Pegasi
+117503,OU Andromedae
+117520,DU Tucanae
+117591,TZ Andromedae
+117628,80 Pegasi
+117629,108 Aquarii
+117683,22 Piscium
+117703,Z Aquarii
+117710,23 Piscium
+117718,Phi Pegasi
+117730,82 Pegasi
+117735,83 Pegasi
+117738,LV Aquarii
+117747,LW Aquarii
+117756,h Aquarii
+117761,24 Piscium
+117763,TZ Cassiopeiae
+117774,25 Piscium
+117853,DV Tucanae
+117863,Rho Cassiopeiae
+117883,Uúba
+117915,II Pegasi
+117927,26 Piscium
+117963,PV Andromedae
+118002,LX Aquarii
+118027,V Cephei
+118121,Eta Tucanae
+118122,DD Cassiopeiae
+118131,Psi Pegasi
+118149,U Pegasi
+118174,CF Cassiopeiae
+118178,1 Ceti
+118188,R Cassiopeiae
+118209,27 Piscium
+118214,LQ Andromedae
+118222,DP Piscium
+118234,Pi Phoenicis
+118243,Sigma Cassiopeiae
+118249,S Phoenicis
+118268,Pili
+118307,DQ Piscium
+118319,Axólotl
+118322,Epsilon Tucanae
+120212,SS Virginis

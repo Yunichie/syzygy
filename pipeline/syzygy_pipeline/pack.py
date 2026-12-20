@@ -1,7 +1,8 @@
 import math
 import struct
+import unicodedata
 import zlib
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -21,6 +22,9 @@ EPHEMERIS_HEADER = struct.Struct("<dI4x")
 SERIES_HEADER = struct.Struct("<IIIIdd")
 ZONE = struct.Struct("<32sii")
 DESIGNATION = struct.Struct("<B3xQ")
+NAMES_HEADER = struct.Struct("<I4x")
+NAME_ENTRY = struct.Struct("<III")
+MAX_NAME_BYTES = 64
 FULL_TURN = 2**32
 I16, I32 = (-(2**15), 2**15 - 1), (-(2**31), 2**31 - 1)
 LATITUDE_ARCSEC, LONGITUDE_ARCSEC = (-324_000, 324_000), (-648_000, 648_000)
@@ -104,6 +108,25 @@ def _designation(star: StarRecord) -> bytes:
 
 def encode_designations(stars: Iterable[StarRecord]) -> bytes:
     return b"".join(map(_designation, core_order(stars)))
+
+
+def is_printable(name: str) -> bool:
+    return 1 <= len(name.encode()) <= MAX_NAME_BYTES and not any(
+        unicodedata.category(character).startswith("C") for character in name
+    )
+
+
+def encode_names(stars: Iterable[StarRecord], names: Mapping[int, str]) -> bytes:
+    entries, blob = [], bytearray()
+    for index, star in enumerate(core_order(stars)):
+        if star.hip in names:
+            name = names[star.hip]
+            data = name.encode()
+            if not is_printable(name):
+                raise ValueError(f"name {name!r} must be 1-64 bytes without control characters")
+            entries.append(NAME_ENTRY.pack(index, len(blob), len(data)))
+            blob += data
+    return NAMES_HEADER.pack(len(entries)) + b"".join(entries) + blob
 
 
 def encode_colours(

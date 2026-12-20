@@ -416,12 +416,12 @@ mod tests {
     const COLOURS_ENTRY_KIND: usize = 32 + 2 * 24;
     const STARS_ENTRY_LENGTH: usize = STARS_ENTRY_KIND + 16;
     const COLOURS_ENTRY_OFFSET: usize = COLOURS_ENTRY_KIND + 8;
-    const STAR_RECORDS: usize = 0xE8;
-    const COLOURS: usize = 0x148;
-    const UNKNOWN_SECTION: usize = 0x180;
-    const EPHEMERIS_SECTION: usize = 400;
+    const STAR_RECORDS: usize = 0x100;
+    const COLOURS: usize = 0x160;
+    const UNKNOWN_SECTION: usize = 0x198;
+    const EPHEMERIS_SECTION: usize = 424;
     const EPHEMERIS_ENTRY_KIND: usize = 32 + 4 * 24;
-    const TIME_ZONES_SECTION: usize = 856;
+    const TIME_ZONES_SECTION: usize = 880;
     const TIME_ZONES_ENTRY_KIND: usize = 32 + 5 * 24;
     const SERIES_LEN: usize = 44;
 
@@ -562,11 +562,11 @@ mod tests {
                 bad_colours("a value is outside [0, 1]"),
             ),
             (
-                patched(COLOURS_ENTRY_OFFSET, &0x14C_u64.to_le_bytes()),
+                patched(COLOURS_ENTRY_OFFSET, &0x164_u64.to_le_bytes()),
                 Some(bad_layout("section 3 is not 8-byte aligned")),
             ),
             (
-                patched(COLOURS_ENTRY_OFFSET, &0x140_u64.to_le_bytes()),
+                patched(COLOURS_ENTRY_OFFSET, &0x158_u64.to_le_bytes()),
                 Some(bad_layout("section 3 overlaps its predecessor")),
             ),
         ];

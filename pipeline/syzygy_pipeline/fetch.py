@@ -4,16 +4,24 @@ import time
 import urllib.parse
 import urllib.request
 from collections.abc import Mapping
+from http.client import HTTPResponse
 from pathlib import Path
 
 POLL_INTERVAL_S = 2
 POLL_LIMIT_S = 600
 TAP_ROW_LIMIT = 50_000
 TIMEOUT_S = 60
+USER_AGENT = "syzygy-pipeline/0.1"
+WDQS = "https://query.wikidata.org/sparql"
 
 
-def _get(url: str) -> bytes:
-    with urllib.request.urlopen(url, timeout=TIMEOUT_S) as response:  # noqa: S310
+def _open(url: str, data: bytes | None = None, accept: str = "*/*") -> HTTPResponse:
+    request = urllib.request.Request(url, data, {"User-Agent": USER_AGENT, "Accept": accept})  # noqa: S310
+    return urllib.request.urlopen(request, timeout=TIMEOUT_S)  # noqa: S310
+
+
+def _get(url: str, accept: str = "*/*") -> bytes:
+    with _open(url, accept=accept) as response:
         return response.read()
 
 
@@ -21,7 +29,7 @@ def _run_query(tap: str, adql: str) -> bytes:
     form = urllib.parse.urlencode(
         {"REQUEST": "doQuery", "LANG": "ADQL", "FORMAT": "csv", "PHASE": "RUN", "QUERY": adql}
     ).encode()
-    with urllib.request.urlopen(f"{tap}/async", data=form, timeout=TIMEOUT_S) as response:  # noqa: S310
+    with _open(f"{tap}/async", form) as response:
         job = response.url
     deadline = time.monotonic() + POLL_LIMIT_S
     while (phase := _get(f"{job}/phase").decode().strip()) != "COMPLETED":
@@ -39,6 +47,8 @@ def fetch(source: Mapping[str, str], cache_dir: Path) -> Path:
         return path
     if "url" in source:
         data = _get(source["url"])
+    elif "sparql" in source:
+        data = _get(f"{WDQS}?{urllib.parse.urlencode({'query': source['sparql']})}", "text/csv")
     else:
         data = _run_query(source["tap"], source["adql"])
         if data.count(b"\n") > TAP_ROW_LIMIT:

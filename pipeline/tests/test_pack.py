@@ -61,9 +61,10 @@ class GoldenPackTest(unittest.TestCase):
                 pack.EPHEMERIS,
                 pack.TIME_ZONES,
                 pack.DESIGNATIONS,
+                pack.NAMES,
             ],
         )
-        self.assertEqual(pack.DESIGNATIONS, 6)
+        self.assertEqual((pack.DESIGNATIONS, pack.NAMES), (6, 7))
         for _, crc, offset, length in entries:
             self.assertEqual(offset % 8, 0)
             self.assertLessEqual(offset + length, len(self.data))
@@ -138,6 +139,25 @@ class DesignationsSectionTest(unittest.TestCase):
             [35_791_394, 71_582_788, 107_374_182],
         )
         self.assertEqual([star.source_id for star in pack.core_order(stars)], [3, 6, 9])
+
+
+class NamesSectionTest(unittest.TestCase):
+    def test_encode_names_layout(self) -> None:
+        data = pack.encode_names(
+            read_stars(GOLDEN_STARS), {87937: "Barnard’s Star", 32349: "Sirius"}
+        )
+        self.assertEqual(data[:8], struct.pack("<I4x", 2))
+        self.assertEqual(
+            [struct.unpack_from("<III", data, offset) for offset in (8, 20)],
+            [(0, 0, 6), (1, 6, 16)],
+        )
+        self.assertEqual(data[32:], "SiriusBarnard’s Star".encode())
+
+    def test_encode_names_rejects_bad_names(self) -> None:
+        stars = read_stars(GOLDEN_STARS)
+        for name in ("", "x" * 65, "A\nB", "A\u202eB"):
+            with self.subTest(name), self.assertRaises(ValueError):
+                pack.encode_names(stars, {32349: name})
 
 
 class EphemerisSectionTest(unittest.TestCase):
