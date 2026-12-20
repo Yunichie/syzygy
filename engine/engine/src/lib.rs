@@ -5,7 +5,7 @@ mod sky;
 
 use bodies::{BODY_COUNT, Bodies};
 pub use sky::{Command, Sky};
-pub use skydata::PackError;
+pub use skydata::{Designation, PackError};
 
 use render::PointInstance;
 use skydata::Pack;
@@ -19,6 +19,26 @@ pub const DEFAULT_OBSERVER: astro::Observer = astro::Observer {
 pub struct Core {
     star_points: Vec<PointInstance>,
     bodies: Bodies,
+    designations: Vec<Designation>,
+    names: Vec<(usize, Box<str>)>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct StarIdentity<'a> {
+    pub designation: Designation,
+    pub name: Option<&'a str>,
+}
+
+impl Core {
+    pub fn star(&self, index: usize) -> Option<StarIdentity<'_>> {
+        let designation = *self.designations.get(index)?;
+        let name = self
+            .names
+            .binary_search_by_key(&index, |(star, _)| *star)
+            .ok()
+            .map(|found| &*self.names[found].1);
+        Some(StarIdentity { designation, name })
+    }
 }
 
 pub fn open_core(
@@ -48,6 +68,12 @@ pub fn open_core(
         Core {
             star_points,
             bodies: bodies::from_pack(&pack)?,
+            designations: pack.designations().collect(),
+            names: pack
+                .names()
+                .iter()
+                .map(|&(star, name)| (star, name.into()))
+                .collect(),
         },
         observer,
     ))
@@ -100,6 +126,35 @@ mod tests {
             open_core(b"nope", "Etc/UTC"),
             Err(PackError::NotAPack)
         ));
+    }
+
+    #[test]
+    fn core_knows_star_identities() {
+        let Ok((core, _)) = open_core(GOLDEN, "Etc/UTC") else {
+            panic!("the golden pack did not read");
+        };
+        assert_eq!(
+            core.star(0),
+            Some(StarIdentity {
+                designation: Designation::Hipparcos(32349),
+                name: Some("Sirius"),
+            })
+        );
+        assert_eq!(
+            core.star(1),
+            Some(StarIdentity {
+                designation: Designation::Hipparcos(87937),
+                name: Some("Barnard’s Star"),
+            })
+        );
+        assert_eq!(
+            core.star(3),
+            Some(StarIdentity {
+                designation: Designation::GaiaDr3(3),
+                name: None,
+            })
+        );
+        assert_eq!(core.star(4), None);
     }
 
     #[test]

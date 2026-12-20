@@ -211,6 +211,15 @@ class SkyEngineTest {
     }
 
     @Test
+    fun rejectsPackWithoutDesignations() {
+        val pack = corePack()
+        pack[DESIGNATIONS_KIND_OFFSET] = 98
+        assertThrows(SkyException.CorruptPack::class.java) {
+            SkyEngine(pack, OPEN_MS, null, "Etc/UTC", 1f)
+        }
+    }
+
+    @Test
     fun rejectsTimeOutsideSupportedYears() {
         assertThrows(SkyException.InvalidArgument::class.java) {
             SkyEngine(corePack(), Long.MAX_VALUE, null, "Etc/UTC", 1f)
@@ -294,5 +303,6 @@ class SkyEngineTest {
         const val OPEN_MS = 1_796_760_000_000L
         const val EPHEMERIS_KIND_OFFSET = 104
         const val TIME_ZONES_KIND_OFFSET = 128
+        const val DESIGNATIONS_KIND_OFFSET = 152
     }
 }
