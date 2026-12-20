@@ -36,6 +36,8 @@ def read_stars(path: Path) -> list[pack.StarRecord]:
                 parallax_mas=_optional(row["parallax_mas"]),
                 v_mag=float(row["v_mag"]),
                 b_v_mag=_optional(row["b_v_mag"]),
+                hip=int(row["hip"]) if row["hip"] else None,
+                tyc=row["tyc"] or None,
             )
             for row in csv.DictReader(file)
         ]
@@ -94,6 +96,9 @@ def _validate(
         values = [value for value in vars(star).values() if isinstance(value, float)]
         if not all(map(math.isfinite, values)) or star.v_mag > V_LIMIT_MAG:
             raise SystemExit(f"invalid star {star}")
+    hipparcos_stars = sum(star.hip is not None for star in core)
+    if hipparcos_stars < 41_000:
+        raise SystemExit(f"{hipparcos_stars} core stars with a HIP number, expected 41000+")
     if not all(math.isfinite(channel) for row in rows for channel in row):
         raise SystemExit("non-finite colour row")
     missing = stars.missing_bright_stars(core, PIPELINE / "reference" / "bright-stars.csv")

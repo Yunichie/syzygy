@@ -173,6 +173,7 @@ class MergeTest(unittest.TestCase):
         self.assertEqual(report.joined_by_position, {"hipparcos": 1, "tycho2": 1})
         self.assertEqual(stars[0].v_mag, 7.1)
         self.assertEqual(stars[1].source_id, 2 * 10**19 + 1_000_011)
+        self.assertEqual([(s.hip, s.tyc) for s in stars], [(5, "1-2-1"), (None, "1-1-1")])
 
     def test_near_coincident_rows_join_despite_v_difference(self) -> None:
         stars, report = merge(
@@ -224,7 +225,7 @@ class MergeTest(unittest.TestCase):
         self.assertEqual((tycho.v_mag, tycho.b_v_mag, tycho.parallax_mas), (7.5, None, 0.0))
         for star in stars:
             for value in vars(star).values():
-                self.assertTrue(value is None or math.isfinite(value))
+                self.assertTrue(value is None or isinstance(value, str) or math.isfinite(value))
         self.assertEqual(report.sources_per_field["v"]["gaia_g"], 1)
 
     def test_tycho_conversions_match_esa(self) -> None:
@@ -276,6 +277,18 @@ class MergeTest(unittest.TestCase):
     def test_v_limit_applies_to_merged_v(self) -> None:
         stars, _ = merge([gaia_row(1, hip=7, g_mag=7.9)], [hipparcos_row(7, v_mag=8.1)], [], 8.0)
         self.assertEqual(stars, [])
+
+    def test_stars_keep_their_joined_hipparcos_and_tycho_ids(self) -> None:
+        stars, _ = merge(
+            [gaia_row(1, hip=7, tyc="1-1-1"), gaia_row(2, ra_deg=50.0)],
+            [hipparcos_row(7)],
+            [tycho_row("1631-432-1", ra_deg=100.0)],
+            8.0,
+        )
+        self.assertEqual(
+            {star.source_id: (star.hip, star.tyc) for star in stars},
+            {1: (7, None), 2: (None, None), 2 * 10**19 + 1_631_004_321: (None, "1631-432-1")},
+        )
 
     def test_gaia_row_of_an_unfetched_hipparcos_star_is_dropped(self) -> None:
         stars, _ = merge([gaia_row(1, hip=7, g_mag=7.9)], [], [], 8.0)

@@ -33,6 +33,8 @@ class StarRecord:
     parallax_mas: float | None
     v_mag: float
     b_v_mag: float | None
+    hip: int | None = None
+    tyc: str | None = None
 
 
 @dataclass(frozen=True)

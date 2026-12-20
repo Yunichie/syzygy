@@ -2,7 +2,7 @@ import csv
 import dataclasses
 import unittest
 
-from syzygy_pipeline.__main__ import PIPELINE, _validate
+from syzygy_pipeline.__main__ import PIPELINE, _validate, read_stars
 from syzygy_pipeline.merge import MergeReport
 from syzygy_pipeline.pack import StarRecord
 
@@ -17,10 +17,11 @@ with (PIPELINE / "reference" / "bright-stars.csv").open(newline="") as file:
             None,
             float(row["v_mag"]),
             None,
+            hip=1,
         )
         for i, row in enumerate(csv.DictReader(file))
     ]
-CORE += [StarRecord(99, 0.0, 0.0, None, None, None, 8.0, None)] * (40_000 - len(CORE))
+CORE += [StarRecord(99, 0.0, 0.0, None, None, None, 8.0, None, hip=1)] * (41_000 - len(CORE))
 REPORT = MergeReport(
     stars_per_combination={"gaia+hipparcos": 1, "tycho2": 1},
     joined_by_id={},
@@ -54,6 +55,19 @@ class ValidateTest(unittest.TestCase):
         ):
             with self.subTest(change), self.assertRaises(SystemExit):
                 _validate(CORE, [(0.5, 0.5, 0.5)], dataclasses.replace(REPORT, **change))
+        with self.assertRaises(SystemExit):
+            _validate(
+                [dataclasses.replace(CORE[0], hip=None), *CORE[1:]], [(0.5, 0.5, 0.5)], REPORT
+            )
+
+
+class ReadStarsTest(unittest.TestCase):
+    def test_golden_stars_keep_their_identities(self) -> None:
+        stars = read_stars(PIPELINE / "tests" / "data" / "golden-stars.csv")
+        self.assertEqual(
+            [(star.source_id, star.hip, star.tyc) for star in stars],
+            [(1, 87937, None), (2, None, "4628-237-1"), (3, None, None), (4, 32349, None)],
+        )
 
 
 if __name__ == "__main__":

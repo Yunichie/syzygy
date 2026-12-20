@@ -159,6 +159,8 @@ def _star(
         parallax_mas=0.0 if astrometry == "tycho2" else best.parallax_mas,
         v_mag=v_mag,
         b_v_mag=b_v_mag,
+        hip=hipparcos.hip if hipparcos else None,
+        tyc=tycho.tyc if tycho else None,
     )
     combination = "+".join(
         name for name, row in (("gaia", gaia), ("hipparcos", hipparcos), ("tycho2", tycho)) if row
