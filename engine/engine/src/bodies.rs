@@ -14,8 +14,7 @@ pub struct Bodies {
     colours_linear: [[f64; 3]; BODY_COUNT],
 }
 
-pub fn bodies(core_pack: &[u8]) -> Result<Bodies, PackError> {
-    let pack = Pack::open(core_pack)?;
+pub(crate) fn from_pack(pack: &Pack) -> Result<Bodies, PackError> {
     Ok(Bodies {
         ephemeris: ephemeris_from(
             pack.earth_moon_mass_ratio(),
@@ -117,7 +116,7 @@ mod tests {
     const GOLDEN: &[u8] = include_bytes!("../../skydata/tests/data/golden.syzp");
 
     fn golden() -> Bodies {
-        let Ok(bodies) = bodies(GOLDEN) else {
+        let Ok(bodies) = Pack::open(GOLDEN).and_then(|pack| from_pack(&pack)) else {
             panic!("the golden pack did not read");
         };
         bodies
@@ -203,7 +202,7 @@ mod tests {
             pack[index] ^= 0xFF;
             let crc = crc32(&pack[offset..offset + length]);
             pack[entry + 4..entry + 8].copy_from_slice(&crc.to_le_bytes());
-            let Ok(bodies) = bodies(&pack) else {
+            let Ok(bodies) = Pack::open(&pack).and_then(|pack| from_pack(&pack)) else {
                 continue;
             };
             for unix_ms in [-2_208_988_800_000, 4_133_980_799_999] {

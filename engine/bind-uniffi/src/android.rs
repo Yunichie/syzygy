@@ -85,9 +85,8 @@ impl SkyView {
                 reason: "native_window is 0".to_owned(),
             })?;
         let utc = crate::sky_time(utc_unix_ms)?;
-        let stars = crate::core_star_points(&core_pack)?;
-        let bodies = crate::core_bodies(&core_pack)?;
-        let observer = crate::core_observer(&core_pack, place, &time_zone)?;
+        let (core, zone) = crate::open_core(&core_pack, &time_zone)?;
+        let observer = crate::core_observer(zone, place)?;
         // SAFETY: `window` holds a reference that keeps the native window alive, and it is
         // stored after `renderer` in `SkyView`, so it is dropped after the renderer.
         let renderer = unsafe {
@@ -98,7 +97,7 @@ impl SkyView {
                 height_px,
                 pixels_per_dp,
                 backend.into(),
-                &stars,
+                core.star_points(),
             )
         }?;
         Ok(Arc::new(Self {
@@ -108,7 +107,7 @@ impl SkyView {
                 f64::from(pixels_per_dp),
                 utc,
                 observer,
-                bodies,
+                core.into_bodies(),
             )),
             pixels_per_dp: f64::from(pixels_per_dp),
             renderer: Mutex::new(renderer),

@@ -357,11 +357,13 @@ mod tests {
     }
 
     fn golden_bodies() -> Bodies {
-        let Ok(bodies) = crate::bodies(include_bytes!("../../skydata/tests/data/golden.syzp"))
-        else {
+        let Ok((core, _)) = crate::open_core(
+            include_bytes!("../../skydata/tests/data/golden.syzp"),
+            "Etc/UTC",
+        ) else {
             panic!("the golden pack did not read");
         };
-        bodies
+        core.into_bodies()
     }
 
     fn sky(width_px: u32, height_px: u32, pixels_per_dp: f64) -> Sky {

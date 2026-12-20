@@ -80,7 +80,10 @@ fn sky_time(utc_unix_ms: i64) -> Result<astro::Utc, SkyError> {
     all(not(target_os = "android"), not(test)),
     expect(dead_code, reason = "only the Android SkyView calls it")
 )]
-fn core_star_points(core_pack: &[u8]) -> Result<Vec<render::PointInstance>, SkyError> {
+fn open_core(
+    core_pack: &[u8],
+    time_zone: &str,
+) -> Result<(engine::Core, Option<astro::Observer>), SkyError> {
     if core_pack.len() > MAX_CORE_PACK_BYTES {
         return Err(SkyError::InvalidArgument {
             reason: format!(
@@ -89,15 +92,7 @@ fn core_star_points(core_pack: &[u8]) -> Result<Vec<render::PointInstance>, SkyE
             ),
         });
     }
-    Ok(engine::star_points(core_pack)?)
-}
-
-#[cfg_attr(
-    all(not(target_os = "android"), not(test)),
-    expect(dead_code, reason = "only the Android SkyView calls it")
-)]
-fn core_bodies(core_pack: &[u8]) -> Result<engine::Bodies, SkyError> {
-    Ok(engine::bodies(core_pack)?)
+    Ok(engine::open_core(core_pack, time_zone)?)
 }
 
 #[cfg_attr(
@@ -122,15 +117,12 @@ fn observer_from_place(place: Place) -> Result<astro::Observer, SkyError> {
     expect(dead_code, reason = "only the Android SkyView calls it")
 )]
 fn core_observer(
-    core_pack: &[u8],
+    zone: Option<astro::Observer>,
     place: Option<Place>,
-    time_zone: &str,
 ) -> Result<astro::Observer, SkyError> {
     match place {
         Some(place) => observer_from_place(place),
-        None => engine::zone_observer(core_pack, time_zone)
-            .map(|observer| observer.unwrap_or(engine::DEFAULT_OBSERVER))
-            .map_err(SkyError::from),
+        None => Ok(zone.unwrap_or(engine::DEFAULT_OBSERVER)),
     }
 }
 
@@ -416,38 +408,40 @@ mod tests {
             latitude_deg: 51.5,
             longitude_east_deg: -0.1,
         };
+        let core_observer = |place, time_zone: &str| {
+            let (_, zone) = open_core(golden, time_zone)?;
+            core_observer(zone, place)
+        };
         assert!(
-            core_observer(golden, Some(place), "Australia/Sydney").is_ok_and(|observer| near(
+            core_observer(Some(place), "Australia/Sydney").is_ok_and(|observer| near(
                 observer,
                 degrees(51.5, -0.1),
                 1e-15
             ))
         );
         assert!(
-            core_observer(golden, None, "Australia/Sydney").is_ok_and(|observer| near(
+            core_observer(None, "Australia/Sydney").is_ok_and(|observer| near(
                 observer,
                 arcseconds(-121_920.0, 544_380.0),
                 1e-12
             ))
         );
         assert!(
-            core_observer(golden, None, "Asia/Calcutta").is_ok_and(|observer| near(
+            core_observer(None, "Asia/Calcutta").is_ok_and(|observer| near(
                 observer,
                 arcseconds(81_120.0, 318_120.0),
                 1e-12
             ))
         );
         for time_zone in ["Etc/UTC", "", &"A".repeat(200)] {
-            assert!(
-                core_observer(golden, None, time_zone).is_ok_and(|observer| near(
-                    observer,
-                    engine::DEFAULT_OBSERVER,
-                    1e-15
-                ))
-            );
+            assert!(core_observer(None, time_zone).is_ok_and(|observer| near(
+                observer,
+                engine::DEFAULT_OBSERVER,
+                1e-15
+            )));
         }
         assert!(matches!(
-            core_observer(b"nope", None, "Etc/UTC"),
+            open_core(b"nope", "Etc/UTC").map(|_| ()),
             Err(SkyError::CorruptPack { .. })
         ));
     }
@@ -455,11 +449,7 @@ mod tests {
     #[test]
     fn pack_errors_become_corrupt_pack() {
         assert!(matches!(
-            core_star_points(b"nope"),
-            Err(SkyError::CorruptPack { .. })
-        ));
-        assert!(matches!(
-            core_bodies(b"nope"),
+            open_core(b"nope", "Etc/UTC"),
             Err(SkyError::CorruptPack { .. })
         ));
     }
@@ -467,7 +457,7 @@ mod tests {
     #[test]
     fn oversized_pack_is_rejected() {
         assert!(matches!(
-            core_star_points(&vec![0; MAX_CORE_PACK_BYTES + 1]),
+            open_core(&vec![0; MAX_CORE_PACK_BYTES + 1], "Etc/UTC"),
             Err(SkyError::InvalidArgument { .. })
         ));
     }

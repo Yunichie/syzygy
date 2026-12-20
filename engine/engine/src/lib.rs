@@ -3,7 +3,7 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 mod bodies;
 mod sky;
 
-pub use bodies::{BODY_COUNT, Bodies, bodies};
+pub use bodies::{BODY_COUNT, Bodies};
 pub use sky::{Command, Sky};
 pub use skydata::PackError;
 
@@ -15,15 +15,33 @@ pub const DEFAULT_OBSERVER: astro::Observer = astro::Observer {
     longitude_east_rad: (-0.0005_f64).to_radians(),
 };
 
-pub fn star_points(core_pack: &[u8]) -> Result<Vec<PointInstance>, PackError> {
+pub struct Core {
+    star_points: Vec<PointInstance>,
+    bodies: Bodies,
+}
+
+impl Core {
+    pub fn star_points(&self) -> &[PointInstance] {
+        &self.star_points
+    }
+
+    pub fn into_bodies(self) -> Bodies {
+        self.bodies
+    }
+}
+
+pub fn open_core(
+    core_pack: &[u8],
+    time_zone: &str,
+) -> Result<(Core, Option<astro::Observer>), PackError> {
     let pack = Pack::open(core_pack)?;
     let stars = pack.stars();
-    let mut points = Vec::with_capacity(stars.len());
+    let mut star_points = Vec::with_capacity(stars.len());
     for star in stars {
         let (sin_ra, cos_ra) = star.ra_rad.sin_cos();
         let (sin_dec, cos_dec) = star.dec_rad.sin_cos();
         let (size_dp, brightness) = appearance(star.v_mag);
-        points.push(PointInstance {
+        star_points.push(PointInstance {
             direction: [cos_dec * cos_ra, cos_dec * sin_ra, sin_dec].map(sky::to_f32),
             size_dp,
             color_linear: pack
@@ -31,19 +49,17 @@ pub fn star_points(core_pack: &[u8]) -> Result<Vec<PointInstance>, PackError> {
                 .map(|channel| sky::to_f32(channel * brightness)),
         });
     }
-    Ok(points)
-}
-
-pub fn zone_observer(
-    core_pack: &[u8],
-    time_zone: &str,
-) -> Result<Option<astro::Observer>, PackError> {
-    Ok(Pack::open(core_pack)?
-        .time_zone(time_zone)
-        .map(|centre| astro::Observer {
-            latitude_rad: centre.latitude_rad,
-            longitude_east_rad: centre.longitude_east_rad,
-        }))
+    let observer = pack.time_zone(time_zone).map(|centre| astro::Observer {
+        latitude_rad: centre.latitude_rad,
+        longitude_east_rad: centre.longitude_east_rad,
+    });
+    Ok((
+        Core {
+            star_points,
+            bodies: bodies::from_pack(&pack)?,
+        },
+        observer,
+    ))
 }
 
 fn appearance(v_mag: f64) -> (f32, f64) {
@@ -74,40 +90,41 @@ mod tests {
         }
     }
 
-    #[test]
-    fn star_points_read_the_golden_pack() {
-        let Ok(points) = star_points(include_bytes!("../../skydata/tests/data/golden.syzp")) else {
-            panic!("the golden pack did not read");
-        };
-        assert_eq!(points.len(), 4);
-        assert!((points[0].size_dp - 5.57).abs() <= 0.01, "{:?}", points[0]);
-        for point in &points {
-            let [x, y, z] = point.direction.map(f64::from);
-            assert!(
-                ((x * x + y * y + z * z).sqrt() - 1.0).abs() <= 1e-6,
-                "{point:?}"
-            );
-        }
-    }
+    const GOLDEN: &[u8] = include_bytes!("../../skydata/tests/data/golden.syzp");
 
     #[test]
-    fn zone_observer_reads_the_golden_pack() {
-        let golden = include_bytes!("../../skydata/tests/data/golden.syzp");
-        let Ok(Some(sydney)) = zone_observer(golden, "Australia/Sydney") else {
+    fn open_core_reads_stars_bodies_and_zone() {
+        let Ok((core, Some(sydney))) = open_core(GOLDEN, "Australia/Sydney") else {
             panic!("Sydney did not read");
         };
+        assert_eq!(core.star_points().len(), 4);
         let radians_per_arcsec = std::f64::consts::PI / 648_000.0;
         assert!(
             (sydney.latitude_rad - -121_920.0 * radians_per_arcsec).abs() <= 1e-12
                 && (sydney.longitude_east_rad - 544_380.0 * radians_per_arcsec).abs() <= 1e-12,
             "{sydney:?}"
         );
-        assert_eq!(zone_observer(golden, "Etc/UTC"), Ok(None));
-        assert_eq!(zone_observer(b"nope", "Etc/UTC"), Err(PackError::NotAPack));
+        assert!(matches!(open_core(GOLDEN, "Etc/UTC"), Ok((_, None))));
+        assert!(matches!(
+            open_core(b"nope", "Etc/UTC"),
+            Err(PackError::NotAPack)
+        ));
     }
 
     #[test]
-    fn star_points_reject_a_corrupt_pack() {
-        assert_eq!(star_points(b"nope"), Err(PackError::NotAPack));
+    fn star_points_read_the_golden_pack() {
+        let Ok((core, _)) = open_core(GOLDEN, "Etc/UTC") else {
+            panic!("the golden pack did not read");
+        };
+        let points = core.star_points();
+        assert_eq!(points.len(), 4);
+        assert!((points[0].size_dp - 5.57).abs() <= 0.01, "{:?}", points[0]);
+        for point in points {
+            let [x, y, z] = point.direction.map(f64::from);
+            assert!(
+                ((x * x + y * y + z * z).sqrt() - 1.0).abs() <= 1e-6,
+                "{point:?}"
+            );
+        }
     }
 }
