@@ -60,13 +60,14 @@ def _golden_series() -> list[pack.SeriesRecord]:
 
 
 def golden(stars: Path, out: Path) -> None:
+    records = read_stars(stars)
     pack.write_pack(
         out,
         "golden",
         1,
         [
             (pack.MANIFEST, pack.encode_manifest([("pack", "golden"), ("licence", "CC0-1.0")])),
-            (pack.STARS, pack.encode_stars(read_stars(stars))),
+            (pack.STARS, pack.encode_stars(records)),
             (pack.STAR_COLOURS, pack.encode_colours(-0.5, 1.0, [(0, 0, 1), (0, 1, 0), (1, 0, 0)])),
             (99, b"ignore me"),
             (pack.EPHEMERIS, pack.encode_ephemeris(81.3, _golden_series())),
@@ -81,6 +82,7 @@ def golden(stars: Path, out: Path) -> None:
                     ]
                 ),
             ),
+            (pack.DESIGNATIONS, pack.encode_designations(records)),
         ],
     )
 
@@ -164,6 +166,7 @@ def build_core(cache: Path, out: Path) -> None:
             (pack.STAR_COLOURS, pack.encode_colours(start_mag, step_mag, rows)),
             (pack.EPHEMERIS, pack.encode_ephemeris(ratio, series)),
             (pack.TIME_ZONES, pack.encode_zones(time_zones)),
+            (pack.DESIGNATIONS, pack.encode_designations(core)),
         ],
     )
     print(f"{len(core)} stars, V {core[0].v_mag:.3f} to {core[-1].v_mag:.3f}, {out}")

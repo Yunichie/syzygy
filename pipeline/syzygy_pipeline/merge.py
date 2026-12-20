@@ -4,7 +4,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from statistics import median
 
-from syzygy_pipeline.pack import StarRecord
+from syzygy_pipeline.pack import StarRecord, tycho_number
 from syzygy_pipeline.stars import GaiaRow, HipparcosRow, TychoRow, _separation_deg, v_from_g
 
 GAIA_EPOCH, HIPPARCOS_EPOCH, TYCHO_EPOCH = 2016.0, 1991.25, 2000.0
@@ -82,11 +82,6 @@ def _clamp(value: float, limits: tuple[float, float]) -> float:
     return min(max(value, limits[0]), limits[1])
 
 
-def _tycho_key(tyc: str) -> int:
-    region, number, component = map(int, tyc.split("-"))
-    return 2 * 10**19 + region * 10**6 + number * 10 + component
-
-
 def _median_and_p95(values: Sequence[float]) -> tuple[float | None, float | None]:
     if not values:
         return None, None
@@ -149,7 +144,7 @@ def _star(
     elif hipparcos:
         key = 10**19 + hipparcos.hip
     else:
-        key = _tycho_key(tycho.tyc)
+        key = 2 * 10**19 + tycho_number(tycho.tyc)
     star = StarRecord(
         source_id=key,
         ra_deg=ra_deg,

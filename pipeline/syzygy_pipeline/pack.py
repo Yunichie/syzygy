@@ -8,6 +8,8 @@ from pathlib import Path
 import numpy as np
 
 MANIFEST, STARS, STAR_COLOURS, EPHEMERIS, TIME_ZONES = 1, 2, 3, 4, 5
+DESIGNATIONS, NAMES = 6, 7
+HIPPARCOS, TYCHO2, GAIA_DR3 = 1, 2, 3
 UNKNOWN_B_V = -32768
 
 HEADER = struct.Struct("<4sHH16sII")
@@ -18,9 +20,11 @@ COLOUR_ROW = struct.Struct("<fff")
 EPHEMERIS_HEADER = struct.Struct("<dI4x")
 SERIES_HEADER = struct.Struct("<IIIIdd")
 ZONE = struct.Struct("<32sii")
+DESIGNATION = struct.Struct("<B3xQ")
 FULL_TURN = 2**32
 I16, I32 = (-(2**15), 2**15 - 1), (-(2**31), 2**31 - 1)
 LATITUDE_ARCSEC, LONGITUDE_ARCSEC = (-324_000, 324_000), (-648_000, 648_000)
+HIP_NUMBERS, GAIA_DR3_IDS = (1, 120_416), (1, 2**63 - 1)
 
 
 @dataclass(frozen=True)
@@ -58,27 +62,48 @@ def _thousandths(value: float | None) -> int:
     return 0 if value is None else _integer(value * 1000, I32)
 
 
-def _encode_star(star: StarRecord) -> tuple[int, int, bytes]:
-    v = _integer(star.v_mag * 1000, I16)
+def core_order(stars: Iterable[StarRecord]) -> list[StarRecord]:
+    return sorted(stars, key=lambda star: (_integer(star.v_mag * 1000, I16), star.source_id))
+
+
+def _encode_star(star: StarRecord) -> bytes:
     b_v = (
         UNKNOWN_B_V
         if star.b_v_mag is None
         else _integer(star.b_v_mag * 1000, (UNKNOWN_B_V + 1, I16[1]))
     )
-    record = STAR.pack(
+    return STAR.pack(
         _integer(star.ra_deg / 360 * FULL_TURN, (0, FULL_TURN)) % FULL_TURN,
         _integer(star.dec_deg / 360 * FULL_TURN, (-(2**30), 2**30)),
         _thousandths(star.pm_ra_cosdec_mas_per_yr),
         _thousandths(star.pm_dec_mas_per_yr),
         _thousandths(star.parallax_mas),
-        v,
+        _integer(star.v_mag * 1000, I16),
         b_v,
     )
-    return v, star.source_id, record
 
 
 def encode_stars(stars: Iterable[StarRecord]) -> bytes:
-    return b"".join(record for _, _, record in sorted(map(_encode_star, stars)))
+    return b"".join(map(_encode_star, core_order(stars)))
+
+
+def tycho_number(tyc: str) -> int:
+    region, number, component = map(int, tyc.split("-"))
+    if not (1 <= region <= 9_537 and 1 <= number <= 65_535 and 1 <= component <= 9):
+        raise ValueError(f"TYC {tyc} is outside the Tycho-2 ranges")
+    return region * 1_000_000 + number * 10 + component
+
+
+def _designation(star: StarRecord) -> bytes:
+    if star.hip is not None:
+        return DESIGNATION.pack(HIPPARCOS, _integer(star.hip, HIP_NUMBERS))
+    if star.tyc is not None:
+        return DESIGNATION.pack(TYCHO2, tycho_number(star.tyc))
+    return DESIGNATION.pack(GAIA_DR3, _integer(star.source_id, GAIA_DR3_IDS))
+
+
+def encode_designations(stars: Iterable[StarRecord]) -> bytes:
+    return b"".join(map(_designation, core_order(stars)))
 
 
 def encode_colours(
@@ -153,5 +178,5 @@ def write_pack(
         body += bytes(padding)
         toc += TOC_ENTRY.pack(kind, zlib.crc32(data), offset + len(body), len(data))
         body += data
-    header = HEADER.pack(b"SYZP", 0, 2, pack_id_bytes, pack_version, len(sections))
+    header = HEADER.pack(b"SYZP", 0, 3, pack_id_bytes, pack_version, len(sections))
     path.write_bytes(header + toc + body)

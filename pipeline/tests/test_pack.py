@@ -7,7 +7,7 @@ from pathlib import Path
 import numpy as np
 
 from syzygy_pipeline import pack
-from syzygy_pipeline.__main__ import main
+from syzygy_pipeline.__main__ import main, read_stars
 
 GOLDEN_STARS = Path(__file__).parent / "data" / "golden-stars.csv"
 CHECKED_IN_GOLDEN = (
@@ -48,13 +48,22 @@ class GoldenPackTest(unittest.TestCase):
 
     def test_header_and_toc_layout(self) -> None:
         magic, major, minor, pack_id = struct.unpack_from("<4sHH16s", self.data, 0)
-        self.assertEqual((magic, major, minor), (b"SYZP", 0, 2))
+        self.assertEqual((magic, major, minor), (b"SYZP", 0, 3))
         self.assertEqual(pack_id, b"golden" + 10 * b"\0")
         entries = sections(self.data)
         self.assertEqual(
             [kind for kind, _, _, _ in entries],
-            [pack.MANIFEST, pack.STARS, pack.STAR_COLOURS, 99, pack.EPHEMERIS, pack.TIME_ZONES],
+            [
+                pack.MANIFEST,
+                pack.STARS,
+                pack.STAR_COLOURS,
+                99,
+                pack.EPHEMERIS,
+                pack.TIME_ZONES,
+                pack.DESIGNATIONS,
+            ],
         )
+        self.assertEqual(pack.DESIGNATIONS, 6)
         for _, crc, offset, length in entries:
             self.assertEqual(offset % 8, 0)
             self.assertLessEqual(offset + length, len(self.data))
@@ -84,6 +93,51 @@ class EncodeStarsTest(unittest.TestCase):
         star = pack.StarRecord(1, 0.0, 0.0, None, None, None, 40.0, None)
         with self.assertRaises(ValueError):
             pack.encode_stars([star])
+
+
+class DesignationsSectionTest(unittest.TestCase):
+    def test_tycho_number(self) -> None:
+        self.assertEqual(pack.tycho_number("4628-237-1"), 4_628_002_371)
+        self.assertEqual(pack.tycho_number("9537-65535-9"), 9_537_655_359)
+        for tyc in ("1-2", "0-1-1", "1-1-10", "9538-1-1", "1-65536-1", "a-b-c"):
+            with self.subTest(tyc), self.assertRaises(ValueError):
+                pack.tycho_number(tyc)
+
+    def test_encode_designations_layout(self) -> None:
+        data = pack.encode_designations(read_stars(GOLDEN_STARS))
+        self.assertEqual(len(data), 48)
+        self.assertEqual(
+            [pack.DESIGNATION.unpack_from(data, offset) for offset in range(0, 48, 12)],
+            [(1, 32349), (1, 87937), (2, 4_628_002_371), (3, 3)],
+        )
+
+    def test_designations_reject_synthetic_keys(self) -> None:
+        star = pack.StarRecord(10**19 + 5, 0.0, 0.0, None, None, None, 5.0, None)
+        with self.assertRaises(ValueError):
+            pack.encode_designations([star])
+
+    def test_designations_reject_hip_outside_range(self) -> None:
+        for hip in (0, 120_417):
+            star = pack.StarRecord(1, 0.0, 0.0, None, None, None, 5.0, None, hip=hip)
+            with self.subTest(hip), self.assertRaises(ValueError):
+                pack.encode_designations([star])
+
+    def test_sections_share_core_order(self) -> None:
+        stars = [
+            pack.StarRecord(source_id, float(source_id), 0.0, None, None, None, v_mag, None)
+            for source_id, v_mag in [(9, 5.0001), (3, 5.0004), (6, 4.9996)]
+        ]
+        designations = pack.encode_designations(stars)
+        self.assertEqual(
+            [pack.DESIGNATION.unpack_from(designations, offset) for offset in range(0, 36, 12)],
+            [(3, 3), (3, 6), (3, 9)],
+        )
+        records = pack.encode_stars(stars)
+        self.assertEqual(
+            [RECORD.unpack_from(records, offset)[0] for offset in range(0, 72, 24)],
+            [35_791_394, 71_582_788, 107_374_182],
+        )
+        self.assertEqual([star.source_id for star in pack.core_order(stars)], [3, 6, 9])
 
 
 class EphemerisSectionTest(unittest.TestCase):
