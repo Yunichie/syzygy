@@ -3,7 +3,7 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 mod bodies;
 mod sky;
 
-pub use bodies::{BODY_COUNT, Bodies};
+use bodies::{BODY_COUNT, Bodies};
 pub use sky::{Command, Sky};
 pub use skydata::PackError;
 
@@ -15,6 +15,7 @@ pub const DEFAULT_OBSERVER: astro::Observer = astro::Observer {
     longitude_east_rad: (-0.0005_f64).to_radians(),
 };
 
+#[derive(Debug)]
 pub struct Core {
     star_points: Vec<PointInstance>,
     bodies: Bodies,
@@ -23,10 +24,6 @@ pub struct Core {
 impl Core {
     pub fn star_points(&self) -> &[PointInstance] {
         &self.star_points
-    }
-
-    pub fn into_bodies(self) -> Bodies {
-        self.bodies
     }
 }
 

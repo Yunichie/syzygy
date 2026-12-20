@@ -30,6 +30,12 @@ pub struct Camera {
     pub zenith_view: [f32; 3],
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct DrawList {
+    pub camera: Camera,
+    pub bodies: Vec<PointInstance>,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PointInstance {
     pub direction: [f32; 3],
@@ -142,16 +148,16 @@ impl SurfaceRenderer {
         }
     }
 
-    pub fn render(&mut self, camera: &Camera, bodies: &[PointInstance]) -> Result<(), RenderError> {
+    pub fn render(&mut self, draw: &DrawList) -> Result<(), RenderError> {
         if !self.configured {
             return Ok(());
         }
-        self.points.write_bodies(&self.gpu.queue, bodies)?;
+        self.points.write_bodies(&self.gpu.queue, &draw.bodies)?;
         for _ in 0..2 {
             let frame = match self.surface.get_current_texture() {
                 wgpu::CurrentSurfaceTexture::Success(frame) => frame,
                 wgpu::CurrentSurfaceTexture::Suboptimal(frame) => {
-                    self.present(frame, camera);
+                    self.present(frame, draw);
                     self.surface.configure(&self.gpu.device, &self.config);
                     return Ok(());
                 }
@@ -168,7 +174,7 @@ impl SurfaceRenderer {
                     });
                 }
             };
-            self.present(frame, camera);
+            self.present(frame, draw);
             return Ok(());
         }
         Err(RenderError::Setup {
@@ -190,7 +196,7 @@ impl SurfaceRenderer {
         }
     }
 
-    fn present(&self, frame: wgpu::SurfaceTexture, camera: &Camera) {
+    fn present(&self, frame: wgpu::SurfaceTexture, draw: &DrawList) {
         let target = frame
             .texture
             .create_view(&wgpu::TextureViewDescriptor::default());
@@ -201,7 +207,7 @@ impl SurfaceRenderer {
             &self.ground,
             &target,
             self.pixels_per_dp,
-            camera,
+            draw,
         );
         self.gpu.queue.present(frame);
     }
@@ -283,10 +289,16 @@ fn draw_frame(
     ground: &GroundPipeline,
     target: &wgpu::TextureView,
     pixels_per_dp: f32,
-    camera: &Camera,
+    draw: &DrawList,
 ) {
     let size = target.texture().size();
-    view.write(&gpu.queue, size.width, size.height, pixels_per_dp, camera);
+    view.write(
+        &gpu.queue,
+        size.width,
+        size.height,
+        pixels_per_dp,
+        &draw.camera,
+    );
     let mut encoder = gpu
         .device
         .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
@@ -330,14 +342,20 @@ mod tests {
         }
     }
 
+    fn list(camera: Camera, bodies: &[PointInstance]) -> DrawList {
+        DrawList {
+            camera,
+            bodies: bodies.to_vec(),
+        }
+    }
+
     fn render_offscreen(
         backend: Backend,
         width_px: u32,
         height_px: u32,
         pixels_per_dp: f32,
         points: &[PointInstance],
-        camera: &Camera,
-        bodies: &[PointInstance],
+        draw: &DrawList,
     ) -> Result<Vec<u8>, RenderError> {
         render_offscreen_as(
             backend,
@@ -345,8 +363,7 @@ mod tests {
             [width_px, height_px],
             pixels_per_dp,
             points,
-            camera,
-            bodies,
+            draw,
         )
     }
 
@@ -356,8 +373,7 @@ mod tests {
         [width_px, height_px]: [u32; 2],
         pixels_per_dp: f32,
         points: &[PointInstance],
-        camera: &Camera,
-        bodies: &[PointInstance],
+        draw: &DrawList,
     ) -> Result<Vec<u8>, RenderError> {
         check_pixels_per_dp(pixels_per_dp)?;
         let (gpu, _) = open_gpu(backend, &|_| Ok(None))?;
@@ -380,7 +396,7 @@ mod tests {
         let mut pipeline = PointsPipeline::new(&gpu.device, format, view.layout(), points)?;
         let ground = GroundPipeline::new(&gpu.device, format, view.layout());
         let target = texture.create_view(&wgpu::TextureViewDescriptor::default());
-        pipeline.write_bodies(&gpu.queue, bodies)?;
+        pipeline.write_bodies(&gpu.queue, &draw.bodies)?;
         draw_frame(
             &gpu,
             &view,
@@ -388,7 +404,7 @@ mod tests {
             &ground,
             &target,
             pixels_per_dp,
-            camera,
+            draw,
         );
 
         let bytes_per_row = width_px * 4;
@@ -444,9 +460,15 @@ mod tests {
                 wgpu::TextureFormat::Rgba8UnormSrgb,
                 wgpu::TextureFormat::Rgba8Unorm,
             ] {
-                let image =
-                    render_offscreen_as(backend, format, [64, 64], 1.0, &[grey], &IDENTITY, &[])
-                        .unwrap();
+                let image = render_offscreen_as(
+                    backend,
+                    format,
+                    [64, 64],
+                    1.0,
+                    &[grey],
+                    &list(IDENTITY, &[]),
+                )
+                .unwrap();
                 let red = pixel(&image, 64, 32, 32)[0];
                 assert!((187..=189).contains(&red), "{backend:?} {format:?}: {red}");
             }
@@ -489,8 +511,7 @@ mod tests {
                 64,
                 1.0,
                 &[point([0.0, 0.0, -1.0], 8.0)],
-                &IDENTITY,
-                &[],
+                &list(IDENTITY, &[]),
             )
             .unwrap();
             assert!(pixel(&image, 64, 32, 32)[0] > 200, "{backend:?}");
@@ -501,7 +522,7 @@ mod tests {
     #[test]
     fn no_points_draws_a_black_frame() {
         for backend in BOTH_BACKENDS {
-            let image = render_offscreen(backend, 64, 64, 1.0, &[], &IDENTITY, &[]).unwrap();
+            let image = render_offscreen(backend, 64, 64, 1.0, &[], &list(IDENTITY, &[])).unwrap();
             assert!(
                 image
                     .as_chunks::<4>()
@@ -522,8 +543,7 @@ mod tests {
                 64,
                 1.0,
                 &[point([0.0, 0.0, 1.0], 8.0)],
-                &IDENTITY,
-                &[],
+                &list(IDENTITY, &[]),
             )
             .unwrap();
             assert!(
@@ -550,8 +570,7 @@ mod tests {
                 192,
                 1.0,
                 &[point([0.0, 0.866_025_4, 0.5], 8.0)],
-                &camera,
-                &[],
+                &list(camera, &[]),
             )
             .unwrap();
             assert!(pixel(&image, 64, 32, 40)[0] > 200, "{backend:?}");
@@ -569,8 +588,7 @@ mod tests {
                 64,
                 1.0,
                 &[point(direction, 8.0)],
-                &IDENTITY,
-                &[],
+                &list(IDENTITY, &[]),
             )
             .unwrap();
             assert!(pixel(&image, 128, 71, 32)[0] > 200, "{backend:?}");
@@ -582,7 +600,14 @@ mod tests {
     fn rejects_non_positive_pixels_per_dp() {
         for pixels_per_dp in [0.0, -1.0, f32::NAN, f32::INFINITY] {
             assert!(matches!(
-                render_offscreen(Backend::Auto, 64, 64, pixels_per_dp, &[], &IDENTITY, &[]),
+                render_offscreen(
+                    Backend::Auto,
+                    64,
+                    64,
+                    pixels_per_dp,
+                    &[],
+                    &list(IDENTITY, &[])
+                ),
                 Err(RenderError::InvalidArgument { .. })
             ));
         }
@@ -597,9 +622,15 @@ mod tests {
         let angle = 20f32.to_radians();
         let direction = [angle.sin(), 0.0, -angle.cos()];
         for backend in BOTH_BACKENDS {
-            let image =
-                render_offscreen(backend, 64, 64, 1.0, &[point(direction, 8.0)], &camera, &[])
-                    .unwrap();
+            let image = render_offscreen(
+                backend,
+                64,
+                64,
+                1.0,
+                &[point(direction, 8.0)],
+                &list(camera, &[]),
+            )
+            .unwrap();
             assert!(pixel(&image, 64, 45, 32)[0] > 200, "{backend:?}");
             assert!(pixel(&image, 64, 32, 32)[0] < 10, "{backend:?}");
         }
@@ -619,8 +650,7 @@ mod tests {
                 64,
                 1.0,
                 &[point([1.0, 0.0, 0.0], 8.0)],
-                &camera,
-                &[],
+                &list(camera, &[]),
             )
             .unwrap();
             assert!(pixel(&image, 64, 32, 32)[0] > 200, "{backend:?}");
@@ -630,8 +660,7 @@ mod tests {
                 64,
                 1.0,
                 &[point([-1.0, 0.0, 0.0], 8.0)],
-                &camera,
-                &[],
+                &list(camera, &[]),
             )
             .unwrap();
             assert!(
@@ -654,8 +683,7 @@ mod tests {
                 64,
                 1.0,
                 &[],
-                &IDENTITY,
-                &[point([0.0, 0.0, -1.0], 8.0)],
+                &list(IDENTITY, &[point([0.0, 0.0, -1.0], 8.0)]),
             )
             .unwrap();
             assert!(pixel(&image, 64, 32, 32)[0] > 200, "{backend:?}");
@@ -670,7 +698,7 @@ mod tests {
             ..IDENTITY
         };
         for backend in BOTH_BACKENDS {
-            let image = render_offscreen(backend, 64, 64, 1.0, &[], &camera, &[]).unwrap();
+            let image = render_offscreen(backend, 64, 64, 1.0, &[], &list(camera, &[])).unwrap();
             let [red, green, ..] = pixel(&image, 64, 32, 60);
             assert!((27..=30).contains(&red), "{backend:?}: {red}");
             assert!((23..=27).contains(&green), "{backend:?}: {green}");
@@ -691,8 +719,7 @@ mod tests {
                 64,
                 1.0,
                 &[point([0.0, -0.5, -0.866], 8.0)],
-                &camera,
-                &[],
+                &list(camera, &[]),
             )
             .unwrap();
             let red = pixel(&image, 64, 32, 40)[0];
@@ -702,9 +729,9 @@ mod tests {
 
     #[test]
     fn too_many_bodies_are_rejected() {
-        let bodies = [point([0.0, 0.0, -1.0], 8.0); MAX_BODIES + 1];
+        let draw = list(IDENTITY, &[point([0.0, 0.0, -1.0], 8.0); MAX_BODIES + 1]);
         assert!(matches!(
-            points::body_bytes(&bodies),
+            points::body_bytes(&draw.bodies),
             Err(RenderError::InvalidArgument { .. })
         ));
     }

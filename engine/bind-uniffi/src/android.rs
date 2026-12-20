@@ -102,12 +102,12 @@ impl SkyView {
         }?;
         Ok(Arc::new(Self {
             sky: Mutex::new(Sky::new(
+                core,
                 width_px,
                 height_px,
                 f64::from(pixels_per_dp),
                 utc,
                 observer,
-                core.into_bodies(),
             )),
             pixels_per_dp: f64::from(pixels_per_dp),
             renderer: Mutex::new(renderer),
@@ -132,23 +132,18 @@ impl SkyView {
 
     pub fn frame(&self, now_ns: u64, utc_unix_ms: i64) -> Result<FrameOutcome, SkyError> {
         let utc = crate::sky_time(utc_unix_ms)?;
-        let (camera, bodies, animating, next_frame_ns) = {
-            let mut sky = self.sky()?;
-            let camera = sky.frame(now_ns, utc);
-            (
-                camera,
-                sky.body_points(),
-                sky.is_animating(),
-                sky.next_frame_ns(),
-            )
+        let mut sky = self.sky()?;
+        let drew = match sky.frame(now_ns, utc) {
+            Some(draw) => {
+                self.renderer()?.render(draw)?;
+                true
+            }
+            None => false,
         };
-        if let Some(camera) = camera {
-            self.renderer()?.render(&camera, &bodies)?;
-        }
         Ok(FrameOutcome {
-            drew: camera.is_some(),
-            animating,
-            next_frame_ns,
+            drew,
+            animating: sky.is_animating(),
+            next_frame_ns: sky.next_frame_ns(),
         })
     }
 
