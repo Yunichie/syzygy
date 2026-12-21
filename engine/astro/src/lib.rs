@@ -1,10 +1,12 @@
 #![forbid(unsafe_code)]
 
+mod atmosphere;
 mod ephemeris;
 mod frames;
 mod nutation;
 mod time;
 
+pub use atmosphere::{airmass, refraction_rad};
 pub use ephemeris::{
     Apparent, Body, CatalogueStar, ChebyshevSeries, Ephemeris, EphemerisError, StarVectors,
     julian_years_since, moved_direction,
@@ -464,5 +466,51 @@ mod tests {
         assert!(Utc::from_unix_ms(range.end - 1).is_some());
         assert!(Utc::from_unix_ms(range.end).is_none());
         assert!(Utc::from_unix_ms(range.start - 1).is_none());
+    }
+
+    #[test]
+    fn refraction_matches_hand_values() {
+        let arcmin_rad = std::f64::consts::PI / 10_800.0;
+        for (altitude_deg, expected_arcmin, tolerance) in [
+            (90.0, 0.0, 1e-6),
+            (45.0, 1.014_636, 1e-4),
+            (10.0, 5.409_609, 1e-4),
+            (0.0, 28.983_855, 1e-4),
+            (-0.5667, 34.361_731, 1e-4),
+            (-1.0, 38.796_765, 1e-4),
+            (-5.0, 38.796_765, 1e-4),
+        ] {
+            let got = refraction_rad(f64::to_radians(altitude_deg)) / arcmin_rad;
+            assert!(
+                (got - expected_arcmin).abs() < tolerance,
+                "{altitude_deg}: {got} vs {expected_arcmin}"
+            );
+        }
+    }
+
+    #[test]
+    fn refraction_falls_with_altitude() {
+        for h in -1..89 {
+            let low = refraction_rad(f64::from(h).to_radians());
+            let high = refraction_rad(f64::from(h + 1).to_radians());
+            assert!(low > high, "{h}: {low} <= {high}");
+        }
+    }
+
+    #[test]
+    fn airmass_matches_hand_values() {
+        for (altitude_deg, expected) in [
+            (90.0, 0.999_712),
+            (30.0, 1.994_293),
+            (10.0, 5.586_036),
+            (0.0, 37.919_608),
+            (-3.0, 37.919_608),
+        ] {
+            let got = airmass(f64::to_radians(altitude_deg));
+            assert!(
+                (got - expected).abs() < 1e-5,
+                "{altitude_deg}: {got} vs {expected}"
+            );
+        }
     }
 }
