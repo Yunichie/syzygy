@@ -114,6 +114,10 @@ impl Sky {
                     fov_rad: 0.0,
                     zenith_view: [0.0; 3],
                 },
+                star_motion: render::StarMotion {
+                    earth_beta: [0.0; 3],
+                    years: 0.0,
+                },
                 bodies: Vec::with_capacity(BODY_COUNT),
                 labels: Vec::with_capacity(MAX_LABELS),
             },

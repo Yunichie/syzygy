@@ -5,6 +5,7 @@ struct View {
     projection_scale: vec2<f32>,
     world_to_view: mat3x3<f32>,
     zenith_view: vec3<f32>,
+    star_motion: vec4<f32>,
 }
 
 @group(0) @binding(0) var<uniform> view: View;

@@ -89,6 +89,8 @@ impl Bodies {
                     direction: [0.0; 3],
                     size_dp: 0.0,
                     color_linear: [0.0; 3],
+                    motion_rad_per_year: [0.0; 3],
+                    moves: false,
                 };
             };
             let (size_dp, brightness) = crate::appearance(place.v_mag);
@@ -97,6 +99,8 @@ impl Bodies {
                 size_dp,
                 color_linear: self.colours_linear[index]
                     .map(|channel| crate::sky::to_f32(channel * brightness)),
+                motion_rad_per_year: [0.0; 3],
+                moves: false,
             }
         })
     }

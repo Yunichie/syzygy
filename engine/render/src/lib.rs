@@ -37,6 +37,7 @@ pub struct Camera {
 #[derive(Clone, Debug, PartialEq)]
 pub struct DrawList {
     pub camera: Camera,
+    pub star_motion: StarMotion,
     pub bodies: Vec<PointInstance>,
     pub labels: Vec<LabelInstance>,
 }
@@ -46,6 +47,14 @@ pub struct PointInstance {
     pub direction: [f32; 3],
     pub size_dp: f32,
     pub color_linear: [f32; 3],
+    pub motion_rad_per_year: [f32; 3],
+    pub moves: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct StarMotion {
+    pub earth_beta: [f32; 3],
+    pub years: f32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -354,6 +363,7 @@ fn draw_frame(
         size.height,
         pixels_per_dp,
         &draw.camera,
+        draw.star_motion,
     );
     let mut encoder = gpu
         .device
@@ -385,6 +395,11 @@ mod tests {
     const WHITE: [f32; 3] = [1.0, 1.0, 1.0];
     const BOTH_BACKENDS: [Backend; 2] = [Backend::Vulkan, Backend::Gles];
 
+    const STILL: StarMotion = StarMotion {
+        earth_beta: [0.0; 3],
+        years: 0.0,
+    };
+
     const IDENTITY: Camera = Camera {
         world_to_view: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
         fov_rad: std::f32::consts::PI,
@@ -396,12 +411,15 @@ mod tests {
             direction,
             size_dp,
             color_linear: WHITE,
+            motion_rad_per_year: [0.0; 3],
+            moves: false,
         }
     }
 
     fn list(camera: Camera, bodies: &[PointInstance]) -> DrawList {
         DrawList {
             camera,
+            star_motion: STILL,
             bodies: bodies.to_vec(),
             labels: Vec::new(),
         }
@@ -538,6 +556,8 @@ mod tests {
             direction: [0.0, 0.0, -1.0],
             size_dp: 8.0,
             color_linear: [0.5, 0.5, 0.5],
+            motion_rad_per_year: [0.0; 3],
+            moves: false,
         };
         for backend in BOTH_BACKENDS {
             for format in [
@@ -821,6 +841,125 @@ mod tests {
         ));
     }
 
+    fn floats(bytes: &[u8]) -> Vec<f32> {
+        bytes
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|chunk| f32::from_ne_bytes(*chunk))
+            .collect()
+    }
+
+    #[test]
+    fn instances_carry_motion() {
+        let moving = PointInstance {
+            motion_rad_per_year: [1e-6, 2e-6, 3e-6],
+            moves: true,
+            ..point([0.0, 0.0, -1.0], 8.0)
+        };
+        let bytes = points::instance_bytes(&moving);
+        assert_eq!(bytes.len(), 44);
+        let values = floats(&bytes);
+        for (value, expected) in values[7..10].iter().zip([1e-6, 2e-6, 3e-6]) {
+            assert!((value - expected).abs() < 1e-12, "{values:?}");
+        }
+        assert!((values[10] - 1.0).abs() < f32::EPSILON, "{values:?}");
+        let still = floats(&points::instance_bytes(&PointInstance {
+            moves: false,
+            ..moving
+        }));
+        assert!(still[10].abs() < f32::EPSILON, "{still:?}");
+    }
+
+    #[test]
+    fn body_bytes_fit_every_body() {
+        let bytes = points::body_bytes(&[point([0.0, 0.0, -1.0], 8.0); MAX_BODIES]).unwrap();
+        assert_eq!(bytes.len(), MAX_BODIES * 44);
+        let values = floats(&bytes);
+        assert!((values[(MAX_BODIES - 1) * 11 + 3] - 8.0).abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn uniforms_carry_star_motion() {
+        let camera = Camera {
+            world_to_view: [[1.0, 2.0, 3.0], [4.0, 5.0, 6.0], [7.0, 8.0, 9.0]],
+            fov_rad: std::f32::consts::FRAC_PI_2,
+            zenith_view: [0.1, 0.2, 0.3],
+        };
+        let motion = StarMotion {
+            earth_beta: [1e-4, -2e-4, 3e-5],
+            years: 10.5,
+        };
+        let values = view::uniform_values(200, 100, 2.0, true, &camera, motion);
+        let scale = 1.0 / (std::f32::consts::FRAC_PI_2 / 4.0).tan();
+        let slice_10 = [
+            200.0,
+            100.0,
+            2.0,
+            1.0,
+            scale / 2.0,
+            scale,
+            0.0,
+            0.0,
+            1.0,
+            4.0,
+            7.0,
+            0.0,
+            2.0,
+            5.0,
+            8.0,
+            0.0,
+            3.0,
+            6.0,
+            9.0,
+            0.0,
+            0.1,
+            0.2,
+            0.3,
+            0.0,
+        ];
+        for (index, expected) in slice_10
+            .iter()
+            .chain(&[1e-4, -2e-4, 3e-5, 10.5])
+            .enumerate()
+        {
+            assert!(
+                (values[index] - expected).abs() < 1e-6,
+                "{index}: {}",
+                values[index]
+            );
+        }
+    }
+
+    #[test]
+    fn moving_star_lands_at_its_moved_and_aberrated_direction() {
+        let moving = PointInstance {
+            motion_rad_per_year: [0.0, 0.01, 0.0],
+            moves: true,
+            ..point([0.0, -0.1, -1.0], 8.0)
+        };
+        let draw = DrawList {
+            star_motion: StarMotion {
+                earth_beta: [0.6, 0.0, 0.0],
+                years: 10.0,
+            },
+            ..list(IDENTITY, &[])
+        };
+        for backend in BOTH_BACKENDS {
+            let moved = render_offscreen(backend, 64, 64, 1.0, &[moving], &draw).unwrap();
+            let expected =
+                render_offscreen(backend, 64, 64, 1.0, &[point([0.6, 0.0, -0.8], 8.0)], &draw)
+                    .unwrap();
+            let differs = moved
+                .iter()
+                .zip(&expected)
+                .filter(|(a, b)| a.abs_diff(**b) > 2)
+                .count();
+            assert_eq!(differs, 0, "{backend:?}");
+            assert!(expected.iter().any(|&channel| channel > 200), "{backend:?}");
+        }
+    }
+
     #[test]
     fn label_draws_its_atlas_rect() {
         let draw = labelled(label([0.0, 0.0, -1.0], WHITE));
@@ -848,6 +987,8 @@ mod tests {
             direction: [0.0, 0.0, -1.0],
             size_dp: 8.0,
             color_linear: [1.0, 0.0, 0.0],
+            motion_rad_per_year: [0.0; 3],
+            moves: false,
         };
         let draw = labelled(label([0.0, 0.0, -1.0], [0.0, 0.0, 1.0]));
         for backend in BOTH_BACKENDS {

@@ -2,18 +2,27 @@ use wgpu::util::DeviceExt;
 
 use crate::{MAX_BODIES, PointInstance, RenderError, write_f32s};
 
-const INSTANCE_BYTES: usize = 28;
+const INSTANCE_BYTES: usize = 44;
 
-fn instance_values(point: &PointInstance) -> [f32; 7] {
-    [
-        point.direction[0],
-        point.direction[1],
-        point.direction[2],
-        point.size_dp,
-        point.color_linear[0],
-        point.color_linear[1],
-        point.color_linear[2],
-    ]
+pub(crate) fn instance_bytes(point: &PointInstance) -> [u8; INSTANCE_BYTES] {
+    let mut bytes = [0; INSTANCE_BYTES];
+    write_f32s(
+        &mut bytes,
+        [
+            point.direction[0],
+            point.direction[1],
+            point.direction[2],
+            point.size_dp,
+            point.color_linear[0],
+            point.color_linear[1],
+            point.color_linear[2],
+            point.motion_rad_per_year[0],
+            point.motion_rad_per_year[1],
+            point.motion_rad_per_year[2],
+            if point.moves { 1.0 } else { 0.0 },
+        ],
+    );
+    bytes
 }
 
 pub(crate) fn body_bytes(
@@ -25,7 +34,9 @@ pub(crate) fn body_bytes(
         });
     }
     let mut bytes = [0; MAX_BODIES * INSTANCE_BYTES];
-    write_f32s(&mut bytes, bodies.iter().flat_map(instance_values));
+    for (chunk, body) in bytes.as_chunks_mut().0.iter_mut().zip(bodies) {
+        *chunk = instance_bytes(body);
+    }
     Ok(bytes)
 }
 
@@ -48,14 +59,10 @@ impl PointsPipeline {
             u32::try_from(points.len()).map_err(|_| RenderError::InvalidArgument {
                 reason: format!("too many points: {}", points.len()),
             })?;
-        let instance_bytes: Vec<u8> = points
-            .iter()
-            .flat_map(instance_values)
-            .flat_map(f32::to_ne_bytes)
-            .collect();
+        let bytes: Vec<u8> = points.iter().flat_map(instance_bytes).collect();
         let instances = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("points"),
-            contents: &instance_bytes,
+            contents: &bytes,
             usage: wgpu::BufferUsages::VERTEX,
         });
         let bodies = device.create_buffer(&wgpu::BufferDescriptor {
@@ -94,6 +101,8 @@ impl PointsPipeline {
                         0 => Float32x3,
                         1 => Float32,
                         2 => Float32x3,
+                        3 => Float32x3,
+                        4 => Float32,
                     ],
                 })],
             },

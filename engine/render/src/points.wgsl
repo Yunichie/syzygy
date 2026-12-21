@@ -2,12 +2,21 @@ struct Instance {
     @location(0) direction: vec3<f32>,
     @location(1) size_dp: f32,
     @location(2) color_linear: vec3<f32>,
+    @location(3) motion: vec3<f32>,
+    @location(4) moves: f32,
 }
 
 struct Varyings {
     @builtin(position) position: vec4<f32>,
     @location(0) corner: vec2<f32>,
     @location(1) color_linear: vec3<f32>,
+}
+
+fn aberrate(direction: vec3<f32>, beta: vec3<f32>) -> vec3<f32> {
+    let inverse_gamma = sqrt(1.0 - dot(beta, beta));
+    let p_dot_beta = dot(direction, beta);
+    let beta_scale = 1.0 + p_dot_beta / (1.0 + inverse_gamma);
+    return (inverse_gamma * direction + beta_scale * beta) / (1.0 + p_dot_beta);
 }
 
 @vertex
@@ -17,7 +26,14 @@ fn vertex_main(@builtin(vertex_index) vertex_index: u32, instance: Instance) -> 
     out.corner = corner;
     out.color_linear = instance.color_linear;
     let offset = corner * instance.size_dp * view.pixels_per_dp / view.viewport_px;
-    out.position = project(instance.direction) + vec4<f32>(offset, 0.0, 0.0);
+    var direction = instance.direction;
+    if instance.moves > 0.5 {
+        direction = aberrate(
+            normalize(direction + view.star_motion.w * instance.motion),
+            view.star_motion.xyz,
+        );
+    }
+    out.position = project(direction) + vec4<f32>(offset, 0.0, 0.0);
     return out;
 }
 

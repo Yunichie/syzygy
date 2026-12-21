@@ -94,6 +94,8 @@ pub fn open_core(
             color_linear: pack
                 .star_colour(star.b_v_mag)
                 .map(|channel| sky::to_f32(channel * brightness)),
+            motion_rad_per_year: [0.0; 3],
+            moves: false,
         });
         directions.push(direction);
         v_mags.push(sky::to_f32(star.v_mag));
