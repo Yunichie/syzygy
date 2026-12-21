@@ -80,7 +80,7 @@ pub fn open_core(
     let pack_stars = pack.stars();
     let mut star_points = Vec::with_capacity(pack_stars.len());
     let mut stars = Vec::with_capacity(pack_stars.len());
-    let mut v_mags = Vec::with_capacity(stars.len());
+    let mut v_mags = Vec::with_capacity(pack_stars.len());
     for star in pack_stars {
         let vectors = astro::CatalogueStar {
             ra_rad: star.ra_rad,

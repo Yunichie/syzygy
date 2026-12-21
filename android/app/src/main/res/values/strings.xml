@@ -39,6 +39,7 @@
     <string name="time_rate_real">Real time</string>
     <string name="time_rate_minute">1 min/s</string>
     <string name="time_rate_hour">1 h/s</string>
+    <string name="time_chip_description">Time: %1$s</string>
     <string name="time_limit">The sky can be shown only from 1900 to 2100.</string>
     <string name="designation_hip" translatable="false">HIP %1$s</string>
     <string name="designation_tyc" translatable="false">TYC %1$s-%2$s-%3$s</string>

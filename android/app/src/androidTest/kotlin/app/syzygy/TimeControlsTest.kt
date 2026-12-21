@@ -24,6 +24,8 @@ class TimeControlsTest {
         assertTrue(utc, "2026" in utc && "20:30" in utc)
         val jakarta = timeText(SHOWN_MS, Locale.UK, ZoneId.of("Asia/Jakarta"))
         assertTrue(jakarta, "03:30" in jakarta)
+        val arabic = timeText(SHOWN_MS, Locale.forLanguageTag("ar-EG"), ZoneId.of("UTC"))
+        assertTrue(arabic, arabic.any { it in '\u0660'..'\u0669' })
     }
 
     @Test

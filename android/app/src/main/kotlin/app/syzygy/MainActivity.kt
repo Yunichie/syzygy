@@ -13,9 +13,10 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -134,29 +135,35 @@ fun SkyScreen(
                     update = { view -> place?.let(view::setPlace) },
                 )
             }
-            if (time != null) {
-                Box(
-                    modifier = Modifier.fillMaxSize().statusBarsPadding().padding(16.dp),
-                    contentAlignment = Alignment.TopCenter,
-                ) {
-                    TimeChip(time, onClick = { showTimePanel = !showTimePanel })
-                }
-            }
             Column(
-                modifier = Modifier.fillMaxSize().navigationBarsPadding().padding(horizontal = 16.dp, vertical = 24.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.Bottom),
+                modifier = Modifier.fillMaxSize().systemBarsPadding().padding(16.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                if (askForLocation) {
-                    AssistChip(
-                        onClick = onUseLocation,
-                        label = { Text(stringResource(R.string.use_my_location)) },
-                    )
+                if (time != null && !failed) {
+                    TimeChip(time, onClick = { showTimePanel = !showTimePanel })
                 }
-                if (showTimePanel && time != null) {
-                    TimePanel(time, { command -> sky.get()?.send(command) }, Modifier.fillMaxWidth())
+                Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.BottomCenter) {
+                    Column(
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .verticalScroll(rememberScrollState(), reverseScrolling = true)
+                                .padding(top = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        if (askForLocation) {
+                            AssistChip(
+                                onClick = onUseLocation,
+                                label = { Text(stringResource(R.string.use_my_location)) },
+                            )
+                        }
+                        if (showTimePanel && time != null) {
+                            TimePanel(time, { command -> sky.get()?.send(command) }, Modifier.fillMaxWidth())
+                        }
+                        selected?.let { SelectionCard(it, Modifier.fillMaxWidth()) }
+                    }
                 }
-                selected?.let { SelectionCard(it, Modifier.fillMaxWidth()) }
             }
         }
     }

@@ -16,6 +16,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import app.syzygy.engine.Command
@@ -23,6 +25,7 @@ import app.syzygy.engine.TimeState
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import java.time.format.DecimalStyle
 import java.time.format.FormatStyle
 import java.util.Locale
 
@@ -58,6 +61,7 @@ fun timeText(
         .ofLocalizedDateTime(FormatStyle.MEDIUM, FormatStyle.SHORT)
         .withLocale(locale)
         .withZone(zone)
+        .withDecimalStyle(DecimalStyle.of(locale))
         .format(Instant.ofEpochMilli(unixMs))
 
 @Composable
@@ -67,10 +71,12 @@ fun TimeChip(
     modifier: Modifier = Modifier,
 ) {
     val locale = LocalConfiguration.current.locales[0]
+    val text = if (time.live) stringResource(R.string.time_now) else timeText(time.unixMs, locale, ZoneId.systemDefault())
+    val description = stringResource(R.string.time_chip_description, text)
     AssistChip(
         onClick = onClick,
-        label = { Text(if (time.live) stringResource(R.string.time_now) else timeText(time.unixMs, locale, ZoneId.systemDefault())) },
-        modifier = modifier,
+        label = { Text(text) },
+        modifier = modifier.semantics { contentDescription = description },
     )
 }
 
