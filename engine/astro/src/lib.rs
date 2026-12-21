@@ -5,7 +5,9 @@ mod frames;
 mod nutation;
 mod time;
 
-pub use ephemeris::{Apparent, Body, ChebyshevSeries, Ephemeris, EphemerisError};
+pub use ephemeris::{
+    Apparent, Body, CatalogueStar, ChebyshevSeries, Ephemeris, EphemerisError, star_direction,
+};
 pub use frames::{Observer, horizontal_from_icrs};
 pub use time::Utc;
 
@@ -385,5 +387,62 @@ mod tests {
             case_ephemeris(0).apparent(Body::Sun, utc(unix_ms), GREENWICH),
             Err(EphemerisError::OutOfRange { .. })
         ));
+    }
+
+    #[test]
+    fn stars_match_astropy_apparent_places() {
+        let ephemerides: Vec<Ephemeris> = (0..4).map(case_ephemeris).collect();
+        let mut largest = (0.0, "");
+        let mut rows = 0;
+        for line in include_str!("../tests/data/stars.csv").lines().skip(1) {
+            let cells: Vec<&str> = line.split(',').collect();
+            let case: usize = cells[0].parse().unwrap();
+            let [ra_deg, dec_deg, pm_ra_cosdec_mas, pm_dec_mas]: [f64; 4] =
+                std::array::from_fn(|index| cells[index + 2].parse().unwrap());
+            let unix_ms: i64 = cells[6].parse().unwrap();
+            let [lat_deg, lon_east_deg, alt_deg, az_deg]: [f64; 4] =
+                std::array::from_fn(|index| cells[index + 7].parse().unwrap());
+            let star = CatalogueStar {
+                ra_rad: ra_deg.to_radians(),
+                dec_rad: dec_deg.to_radians(),
+                pm_ra_cosdec_rad_per_year: pm_ra_cosdec_mas / 1000.0 * ARCSEC_RAD,
+                pm_dec_rad_per_year: pm_dec_mas / 1000.0 * ARCSEC_RAD,
+            };
+            let observer = Observer {
+                latitude_rad: lat_deg.to_radians(),
+                longitude_east_rad: lon_east_deg.to_radians(),
+            };
+            let earth_beta = ephemerides[case].earth_beta(utc(unix_ms)).unwrap();
+            let computed = rotate(
+                horizontal_from_icrs(utc(unix_ms), observer),
+                star_direction(&star, 2_457_389.0, utc(unix_ms), earth_beta),
+            );
+            let expected = unit_vector(-az_deg.to_radians(), alt_deg.to_radians());
+            let difference_arcsec = angle_between_rad(computed, expected) / ARCSEC_RAD;
+            if difference_arcsec > largest.0 {
+                largest = (difference_arcsec, line);
+            }
+            rows += 1;
+        }
+        assert_eq!(rows, 48);
+        assert!(largest.0 < 1.0, "{}″ at {}", largest.0, largest.1);
+    }
+
+    #[test]
+    fn proper_motion_matches_hand_calculation() {
+        let star = CatalogueStar {
+            ra_rad: 0.0,
+            dec_rad: 0.0,
+            pm_ra_cosdec_rad_per_year: ARCSEC_RAD,
+            pm_dec_rad_per_year: 0.0,
+        };
+        let [x, y, z] = star_direction(
+            &star,
+            2_451_545.0 - 36_525.0,
+            utc(946_727_935_816),
+            [0.0; 3],
+        );
+        assert!((y.atan2(x) / ARCSEC_RAD - 100.0).abs() < 1e-3);
+        assert!((z.asin() / ARCSEC_RAD).abs() < 1e-6);
     }
 }

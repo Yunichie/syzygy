@@ -4,6 +4,7 @@ use crate::time::{Utc, tt_from_utc};
 const SPEED_OF_LIGHT_KM_PER_S: f64 = 299_792.458;
 const SECONDS_PER_DAY: f64 = 86_400.0;
 const AU_KM: f64 = 149_597_870.7;
+const DAYS_PER_JULIAN_YEAR: f64 = 365.25;
 const SUN: u32 = 10;
 const EARTH_MOON_BARYCENTRE: u32 = 3;
 const MOON: u32 = 301;
@@ -127,6 +128,35 @@ pub struct Apparent {
     pub sun_distance_au: f64,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CatalogueStar {
+    pub ra_rad: f64,
+    pub dec_rad: f64,
+    pub pm_ra_cosdec_rad_per_year: f64,
+    pub pm_dec_rad_per_year: f64,
+}
+
+pub fn star_direction(
+    star: &CatalogueStar,
+    epoch_jd: f64,
+    utc: Utc,
+    earth_beta: [f64; 3],
+) -> [f64; 3] {
+    let tt = tt_from_utc(utc);
+    let years = ((tt.jd_whole - epoch_jd) + tt.jd_fraction) / DAYS_PER_JULIAN_YEAR;
+    let (sin_ra, cos_ra) = star.ra_rad.sin_cos();
+    let (sin_dec, cos_dec) = star.dec_rad.sin_cos();
+    let ra_motion = years * star.pm_ra_cosdec_rad_per_year;
+    let dec_motion = years * star.pm_dec_rad_per_year;
+    let moved = [
+        cos_dec * cos_ra - ra_motion * sin_ra - dec_motion * sin_dec * cos_ra,
+        cos_dec * sin_ra + ra_motion * cos_ra - dec_motion * sin_dec * sin_ra,
+        sin_dec + dec_motion * cos_dec,
+    ];
+    let moved_length = length(moved);
+    aberrate(moved.map(|value| value / moved_length), earth_beta)
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Ephemeris {
     earth_moon_mass_ratio: f64,
@@ -166,6 +196,11 @@ impl Ephemeris {
         })
     }
 
+    pub fn earth_beta(&self, utc: Utc) -> Result<[f64; 3], EphemerisError> {
+        let tt = tt_from_utc(utc);
+        Ok(self.earth(tt.jd_whole + tt.jd_fraction)?.1)
+    }
+
     pub fn apparent(
         &self,
         body: Body,
@@ -174,19 +209,8 @@ impl Ephemeris {
     ) -> Result<Apparent, EphemerisError> {
         let tt = tt_from_utc(utc);
         let tdb_jd = tt.jd_whole + tt.jd_fraction;
-        let (barycentre_km, barycentre_velocity_km_per_day) =
-            self.state(EARTH_MOON_BARYCENTRE, tdb_jd)?;
-        let (moon_km, moon_velocity_km_per_day) = self.state(MOON, tdb_jd)?;
-        let earth_share = 1.0 / (1.0 + self.earth_moon_mass_ratio);
-        let earth_velocity_km_per_day = combine(
-            barycentre_velocity_km_per_day,
-            moon_velocity_km_per_day,
-            -earth_share,
-        );
-        let origin_km = add(
-            combine(barycentre_km, moon_km, -earth_share),
-            observer_icrs_km(utc, observer),
-        );
+        let (earth_km, earth_beta) = self.earth(tdb_jd)?;
+        let origin_km = add(earth_km, observer_icrs_km(utc, observer));
         let mut light_time_days = 0.0;
         let mut target_km = self.barycentric_km(body, tdb_jd)?;
         for _ in 0..3 {
@@ -203,14 +227,26 @@ impl Ephemeris {
         let geometric_km = subtract(target_km, origin_km);
         let distance_km = length(geometric_km);
         Ok(Apparent {
-            direction: aberrate(
-                geometric_km.map(|value| value / distance_km),
-                earth_velocity_km_per_day
-                    .map(|value| value / SECONDS_PER_DAY / SPEED_OF_LIGHT_KM_PER_S),
-            ),
+            direction: aberrate(geometric_km.map(|value| value / distance_km), earth_beta),
             distance_au: distance_km / AU_KM,
             sun_distance_au,
         })
+    }
+
+    fn earth(&self, tdb_jd: f64) -> Result<([f64; 3], [f64; 3]), EphemerisError> {
+        let (barycentre_km, barycentre_velocity_km_per_day) =
+            self.state(EARTH_MOON_BARYCENTRE, tdb_jd)?;
+        let (moon_km, moon_velocity_km_per_day) = self.state(MOON, tdb_jd)?;
+        let earth_share = 1.0 / (1.0 + self.earth_moon_mass_ratio);
+        Ok((
+            combine(barycentre_km, moon_km, -earth_share),
+            combine(
+                barycentre_velocity_km_per_day,
+                moon_velocity_km_per_day,
+                -earth_share,
+            )
+            .map(|value| value / SECONDS_PER_DAY / SPEED_OF_LIGHT_KM_PER_S),
+        ))
     }
 
     fn barycentric_km(&self, body: Body, tdb_jd: f64) -> Result<[f64; 3], EphemerisError> {
