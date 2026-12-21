@@ -17,7 +17,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AssistChip
+import androidx.compose.material3.ElevatedAssistChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -148,7 +148,7 @@ fun SkyScreen(
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
                         if (askForLocation) {
-                            AssistChip(
+                            ElevatedAssistChip(
                                 onClick = onUseLocation,
                                 label = { Text(stringResource(R.string.use_my_location)) },
                             )

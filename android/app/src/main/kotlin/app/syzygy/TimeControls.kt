@@ -4,8 +4,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
+import androidx.compose.material3.ElevatedAssistChip
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -73,7 +73,7 @@ fun TimeChip(
     val locale = LocalConfiguration.current.locales[0]
     val text = if (time.live) stringResource(R.string.time_now) else timeText(time.unixMs, locale, ZoneId.systemDefault())
     val description = stringResource(R.string.time_chip_description, text)
-    AssistChip(
+    ElevatedAssistChip(
         onClick = onClick,
         label = { Text(text) },
         modifier = modifier.semantics { contentDescription = description },

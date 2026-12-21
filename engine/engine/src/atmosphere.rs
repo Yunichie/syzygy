@@ -2,6 +2,8 @@ pub(crate) const EXTINCTION_MAG_PER_AIRMASS: f64 = 0.25;
 pub(crate) const GROUND_NIGHT_LINEAR: [f64; 3] = [0.012, 0.010, 0.008];
 const GROUND_DAY_LINEAR: [f64; 3] = [0.10, 0.09, 0.07];
 const SKY_DAY_LINEAR: [f64; 3] = [0.16, 0.32, 0.75];
+const BLACK_LABEL_SKY_LUMINANCE: f64 = 0.18;
+const WHITE_LABEL_DAYLIGHT: f64 = 0.2;
 const NIGHT_SKY_MAG: f64 = 21.6;
 const DAY_SKY_MAG: f64 = 4.0;
 pub(crate) const NIGHT_LIMIT_MAG: f64 = 8.0;
@@ -54,6 +56,18 @@ pub(crate) fn ground_linear(sun_altitude_rad: f64) -> [f64; 3] {
     })
 }
 
+fn luminance([r, g, b]: [f64; 3]) -> f64 {
+    0.2126 * r + 0.7152 * g + 0.0722 * b
+}
+
+pub(crate) fn label_linear(night_linear: [f64; 3], sun_altitude_rad: f64) -> [f64; 3] {
+    if luminance(sky_linear(sun_altitude_rad)) > BLACK_LABEL_SKY_LUMINANCE {
+        return [0.0; 3];
+    }
+    let share = (daylight(sun_altitude_rad) / WHITE_LABEL_DAYLIGHT).min(1.0);
+    night_linear.map(|channel| channel + (1.0 - channel) * share)
+}
+
 pub(crate) fn extinction_mag(apparent_altitude_rad: f64) -> f64 {
     EXTINCTION_MAG_PER_AIRMASS * (astro::airmass(apparent_altitude_rad) - 1.0)
 }
@@ -61,6 +75,7 @@ pub(crate) fn extinction_mag(apparent_altitude_rad: f64) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::sky::{BODY_LABEL_LINEAR, STAR_LABEL_LINEAR};
 
     fn sun(degrees: f64) -> f64 {
         degrees.to_radians()
@@ -173,5 +188,38 @@ mod tests {
             ground_linear(night),
             display_limit(night)
         );
+    }
+
+    #[test]
+    fn labels_stand_out_from_the_sky() {
+        for quarter in -72..=60 {
+            let altitude = sun(f64::from(quarter) / 4.0);
+            let sky = luminance(sky_linear(altitude));
+            for night_linear in [BODY_LABEL_LINEAR, STAR_LABEL_LINEAR] {
+                let label = luminance(label_linear(night_linear, altitude));
+                let contrast = (label.max(sky) + 0.05) / (label.min(sky) + 0.05);
+                assert!(
+                    contrast >= 4.5,
+                    "{night_linear:?} has {contrast}:1 at {}°",
+                    altitude.to_degrees()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn night_labels_keep_their_colours() {
+        for degrees in [-18.0, -30.0, -90.0] {
+            for night_linear in [BODY_LABEL_LINEAR, STAR_LABEL_LINEAR] {
+                let label = label_linear(night_linear, sun(degrees));
+                assert!(
+                    label
+                        .iter()
+                        .zip(night_linear)
+                        .all(|(actual, expected)| (actual - expected).abs() <= 1e-6),
+                    "{night_linear:?} became {label:?} at {degrees}°"
+                );
+            }
+        }
     }
 }

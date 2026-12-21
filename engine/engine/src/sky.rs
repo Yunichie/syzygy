@@ -19,8 +19,8 @@ const TICK_PX: f64 = 0.5;
 const SELECT_RADIUS_DP: f64 = 24.0;
 const MAX_LABEL_REQUESTS: usize = 8;
 const LABEL_GAP_DP: f64 = 4.0;
-const BODY_LABEL_LINEAR: [f32; 3] = [0.60, 0.48, 0.30];
-const STAR_LABEL_LINEAR: [f32; 3] = [0.30, 0.36, 0.48];
+pub(crate) const BODY_LABEL_LINEAR: [f64; 3] = [0.60, 0.48, 0.30];
+pub(crate) const STAR_LABEL_LINEAR: [f64; 3] = [0.30, 0.36, 0.48];
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Command {
@@ -295,7 +295,7 @@ impl Sky {
             .tick_interval_ns()
             .and_then(|interval_ns| now_ns.checked_add(interval_ns));
         self.draw.camera = self.camera();
-        self.place_labels();
+        self.place_labels(sun_altitude_rad);
         Some(&self.draw)
     }
 
@@ -404,10 +404,14 @@ impl Sky {
             .then_some(glide);
     }
 
-    fn place_labels(&mut self) {
+    fn place_labels(&mut self, sun_altitude_rad: f64) {
         self.draw.labels.clear();
         self.requests.clear();
         self.placed_px.clear();
+        let [body_label_linear, star_label_linear] =
+            [BODY_LABEL_LINEAR, STAR_LABEL_LINEAR].map(|night_linear| {
+                atmosphere::label_linear(night_linear, sun_altitude_rad).map(to_f32)
+            });
         let body_v_mag =
             |index: usize| self.places[index].map_or(f64::INFINITY, |place| place.v_mag);
         let mut order: [usize; BODY_COUNT] = std::array::from_fn(|index| index);
@@ -420,7 +424,7 @@ impl Sky {
                     u32::try_from(index).ok()?,
                     place.direction,
                     place.v_mag,
-                    BODY_LABEL_LINEAR,
+                    body_label_linear,
                 ))
             })
             .peekable();
@@ -438,7 +442,7 @@ impl Sky {
                     u32::try_from(BODY_COUNT + index).ok()?,
                     self.core.star_direction(index, &self.epoch)?,
                     v_mag,
-                    STAR_LABEL_LINEAR,
+                    star_label_linear,
                 ))
             })
             .peekable();
@@ -1961,6 +1965,22 @@ mod tests {
                     .iter()
                     .all(|&id| usize::try_from(id).is_ok_and(|index| index < BODY_COUNT)),
             "{requests:?}"
+        );
+    }
+
+    #[test]
+    fn day_labels_turn_black() {
+        let (mut sky, now_ns) = sky_when(|sun_z, _| sun_z > 10.0_f64.to_radians().sin());
+        assert!(sky.add_label(0, 60, 20).is_some());
+        assert!(draw_at(&mut sky, now_ns + FRAME_NS));
+        let labels = &sky.draw.labels;
+        assert!(
+            !labels.is_empty()
+                && labels.iter().all(|label| label
+                    .color_linear
+                    .iter()
+                    .all(|channel| channel.abs() <= 1e-6)),
+            "{labels:?}"
         );
     }
 
