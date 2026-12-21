@@ -16,6 +16,7 @@ import app.syzygy.engine.LabelText
 import app.syzygy.engine.Place
 import app.syzygy.engine.Selected
 import app.syzygy.engine.SkyEngine
+import app.syzygy.engine.TimeState
 import app.syzygy.engine.engineVersion
 import java.util.TimeZone
 import java.util.concurrent.ConcurrentLinkedQueue
@@ -48,6 +49,7 @@ class SkySurfaceView(
     private val onFirstFrame: () -> Unit,
     private val onError: () -> Unit,
     private val onSelected: (Selected?) -> Unit,
+    private val onTime: (TimeState) -> Unit,
 ) : SurfaceView(context),
     SurfaceHolder.Callback {
     private val engineThread: ExecutorService = Executors.newSingleThreadExecutor()
@@ -55,6 +57,7 @@ class SkySurfaceView(
     private var attached = false
     private var awaitingFirstFrame = false
     private var selected: Selected? = null
+    private var shownMinute: TimeState? = null
     private val framePending = AtomicBoolean(false)
     private val commands = ConcurrentLinkedQueue<Command>()
     private val tick = Runnable { requestFrame() }
@@ -71,10 +74,8 @@ class SkySurfaceView(
                 config.scaledMaximumFlingVelocity.toFloat(),
                 config.scaledTouchSlop.toFloat(),
                 ViewConfiguration.getLongPressTimeout().toLong(),
-            ) { command ->
-                commands.add(command)
-                requestFrame()
-            }
+                ::send,
+            )
         }
 
     init {
@@ -112,7 +113,11 @@ class SkySurfaceView(
     fun setPlace(place: Place) {
         if (place == this.place) return
         this.place = place
-        commands.add(Command.SetPlace(place))
+        send(Command.SetPlace(place))
+    }
+
+    fun send(command: Command) {
+        commands.add(command)
         requestFrame()
     }
 
@@ -132,7 +137,10 @@ class SkySurfaceView(
             if (BuildConfig.DEBUG) FirstFrames.record()
             post(onFirstFrame)
         }
-        if (outcome.drew) engine.selected().let { if (it != selected) publish(it) }
+        if (outcome.drew) {
+            engine.selected().let { if (it != selected) publish(it) }
+            engine.time().let { if (it.toMinute() != shownMinute) publishTime(it) }
+        }
         for (request in outcome.labelRequests) {
             val label = labels.rasterize(labelString(resources, request.text))
             engine.addLabel(request.id, label.widthPx.toUInt(), label.heightPx.toUInt(), label.alpha)
@@ -193,6 +201,7 @@ class SkySurfaceView(
         attached = true
         awaitingFirstFrame = true
         publish(engine.selected())
+        publishTime(engine.time())
     }
 
     private fun publish(selected: Selected?) {
@@ -200,9 +209,17 @@ class SkySurfaceView(
         post { onSelected(selected) }
     }
 
+    private fun publishTime(time: TimeState) {
+        shownMinute = time.toMinute()
+        post { onTime(time) }
+    }
+
+    private fun TimeState.toMinute(): TimeState = copy(unixMs = Math.floorDiv(unixMs, MINUTE_MS))
+
     private companion object {
         const val TAG = "Syzygy"
         const val CORE_PACK = "core.syzp"
         const val LABEL_TEXT_SP = 14f
+        const val MINUTE_MS = 60_000L
     }
 }

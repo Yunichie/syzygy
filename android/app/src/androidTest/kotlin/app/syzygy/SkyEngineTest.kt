@@ -287,6 +287,40 @@ class SkyEngineTest {
         }
     }
 
+    @Test
+    fun timeSurvivesReattach() {
+        SkyEngine(corePack(), OPEN_MS, null, "Etc/UTC", 1f).use { engine ->
+            engine.attach(window(), SIZE_PX, SIZE_PX, GraphicsBackend.AUTO)
+            engine.frameAt(0uL)
+            engine.send(Command.ShiftTime(DAY_MS))
+            engine.send(Command.SetRate(60.0))
+            engine.frameAt(FRAME_NS)
+            engine.detach()
+            withNewWindow { window ->
+                engine.attach(window, SIZE_PX, SIZE_PX, GraphicsBackend.AUTO)
+                engine.frameAt(2uL * FRAME_NS)
+                val time = engine.time()
+                assertEquals(60.0, time.rate, 1e-9)
+                assertFalse(time.live)
+                val wallMs = OPEN_MS + (2uL * FRAME_NS / 1_000_000uL).toLong()
+                assertTrue(time.toString(), time.unixMs - wallMs in DAY_MS - 120_000..DAY_MS + 120_000)
+                engine.detach()
+            }
+        }
+    }
+
+    @Test
+    fun pausedEngineSchedulesNoTicks() {
+        SkyEngine(corePack(), OPEN_MS, null, "Etc/UTC", 1f).use { engine ->
+            engine.attach(window(), SIZE_PX, SIZE_PX, GraphicsBackend.AUTO)
+            engine.frameAt(0uL)
+            engine.send(Command.SetRate(0.0))
+            val outcome = engine.frameAt(FRAME_NS)
+            assertEquals(null, outcome.nextFrameNs)
+            assertFalse(outcome.animating)
+        }
+    }
+
     private fun SkyEngine.answer(outcome: FrameOutcome) {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val rasterizer = LabelRasterizer(LABEL_TEXT_PX)
@@ -373,6 +407,7 @@ class SkyEngineTest {
         const val SIZE_PX = 64u
         const val FRAME_NS = 16_700_000uL
         const val OPEN_MS = 1_796_760_000_000L
+        const val DAY_MS = 86_400_000L
         const val EPHEMERIS_KIND_OFFSET = 104
         const val TIME_ZONES_KIND_OFFSET = 128
         const val DESIGNATIONS_KIND_OFFSET = 152

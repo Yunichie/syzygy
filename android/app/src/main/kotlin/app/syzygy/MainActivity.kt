@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -23,6 +24,8 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -34,6 +37,8 @@ import androidx.compose.ui.viewinterop.AndroidView
 import app.syzygy.engine.GraphicsBackend
 import app.syzygy.engine.Place
 import app.syzygy.engine.Selected
+import app.syzygy.engine.TimeState
+import java.util.concurrent.atomic.AtomicReference
 
 class MainActivity : ComponentActivity() {
     private var skyFailed by mutableStateOf(false)
@@ -42,6 +47,7 @@ class MainActivity : ComponentActivity() {
     private var firstFrameShown by mutableStateOf(false)
     private var askForLocation by mutableStateOf(false)
     private var selected by mutableStateOf<Selected?>(null)
+    private var time by mutableStateOf<TimeState?>(null)
 
     private val locationPermission =
         registerForActivityResult(RequestPermission()) { granted ->
@@ -73,6 +79,7 @@ class MainActivity : ComponentActivity() {
                 place = place,
                 askForLocation = firstFrameShown && askForLocation,
                 selected = selected,
+                time = time,
                 onUseLocation = { locationPermission.launch(Manifest.permission.ACCESS_COARSE_LOCATION) },
                 onFirstFrame = {
                     firstFrameShown = true
@@ -81,8 +88,10 @@ class MainActivity : ComponentActivity() {
                 onError = {
                     skyFailed = true
                     selected = null
+                    time = null
                 },
                 onSelected = { selected = it },
+                onTime = { time = it },
             )
         }
     }
@@ -102,22 +111,36 @@ fun SkyScreen(
     place: Place?,
     askForLocation: Boolean,
     selected: Selected?,
+    time: TimeState?,
     onUseLocation: () -> Unit,
     onFirstFrame: () -> Unit,
     onError: () -> Unit,
     onSelected: (Selected?) -> Unit,
+    onTime: (TimeState) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    var showTimePanel by rememberSaveable { mutableStateOf(false) }
+    val sky = remember { AtomicReference<SkySurfaceView>() }
     MaterialTheme(colorScheme = darkColorScheme()) {
         Surface(modifier = modifier.fillMaxSize()) {
             if (failed) {
                 SkyUnavailable()
             } else {
                 AndroidView(
-                    factory = { context -> SkySurfaceView(context, backend, place, onFirstFrame, onError, onSelected) },
+                    factory = { context ->
+                        SkySurfaceView(context, backend, place, onFirstFrame, onError, onSelected, onTime).also(sky::set)
+                    },
                     modifier = Modifier.fillMaxSize(),
                     update = { view -> place?.let(view::setPlace) },
                 )
+            }
+            if (time != null) {
+                Box(
+                    modifier = Modifier.fillMaxSize().statusBarsPadding().padding(16.dp),
+                    contentAlignment = Alignment.TopCenter,
+                ) {
+                    TimeChip(time, onClick = { showTimePanel = !showTimePanel })
+                }
             }
             Column(
                 modifier = Modifier.fillMaxSize().navigationBarsPadding().padding(horizontal = 16.dp, vertical = 24.dp),
@@ -129,6 +152,9 @@ fun SkyScreen(
                         onClick = onUseLocation,
                         label = { Text(stringResource(R.string.use_my_location)) },
                     )
+                }
+                if (showTimePanel && time != null) {
+                    TimePanel(time, { command -> sky.get()?.send(command) }, Modifier.fillMaxWidth())
                 }
                 selected?.let { SelectionCard(it, Modifier.fillMaxWidth()) }
             }
@@ -155,10 +181,12 @@ private fun SkyPreview(askForLocation: Boolean) {
         place = null,
         askForLocation = askForLocation,
         selected = null,
+        time = null,
         onUseLocation = {},
         onFirstFrame = {},
         onError = {},
         onSelected = {},
+        onTime = {},
     )
 }
 
