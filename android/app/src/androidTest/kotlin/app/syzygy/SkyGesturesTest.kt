@@ -1,6 +1,7 @@
 package app.syzygy
 
 import android.view.MotionEvent
+import android.view.ViewConfiguration
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import app.syzygy.engine.Command
 import org.junit.Assert.assertEquals
@@ -11,7 +12,7 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class SkyGesturesTest {
     private val sent = mutableListOf<Command>()
-    private val gestures = SkyGestures(50f, 8_000f) { sent += it }
+    private val gestures = SkyGestures(50f, 8_000f, SLOP_PX, TAP_TIMEOUT_MS) { sent += it }
 
     private fun touch(
         action: Int,
@@ -98,5 +99,45 @@ class SkyGesturesTest {
         touch(MotionEvent.ACTION_CANCEL, 16, 100f to 100f)
 
         assertEquals(Command.DragEnd(0f, 0f), sent.last())
+    }
+
+    @Test
+    fun tapSelects() {
+        touch(MotionEvent.ACTION_DOWN, 0, 100f to 200f)
+        touch(MotionEvent.ACTION_UP, 50, 100f to 200f)
+
+        assertEquals(listOf(Command.DragEnd(0f, 0f), Command.Select(100f, 200f)), sent.takeLast(2))
+    }
+
+    @Test
+    fun dragDoesNotSelect() {
+        touch(MotionEvent.ACTION_DOWN, 0, 100f to 200f)
+        touch(MotionEvent.ACTION_MOVE, 16, 100f + 3 * SLOP_PX to 200f)
+        touch(MotionEvent.ACTION_UP, 32, 100f + 3 * SLOP_PX to 200f)
+
+        assertTrue(sent.toString(), sent.none { it is Command.Select })
+    }
+
+    @Test
+    fun longPressDoesNotSelect() {
+        touch(MotionEvent.ACTION_DOWN, 0, 100f to 200f)
+        touch(MotionEvent.ACTION_UP, TAP_TIMEOUT_MS + 100, 100f to 200f)
+
+        assertTrue(sent.toString(), sent.none { it is Command.Select })
+    }
+
+    @Test
+    fun pinchDoesNotSelect() {
+        touch(MotionEvent.ACTION_DOWN, 0, 100f to 100f)
+        touch(secondPointer(MotionEvent.ACTION_POINTER_DOWN), 16, 100f to 100f, 300f to 100f)
+        touch(secondPointer(MotionEvent.ACTION_POINTER_UP), 32, 100f to 100f, 300f to 100f)
+        touch(MotionEvent.ACTION_UP, 48, 100f to 100f)
+
+        assertTrue(sent.toString(), sent.none { it is Command.Select })
+    }
+
+    private companion object {
+        const val SLOP_PX = 2f
+        val TAP_TIMEOUT_MS = ViewConfiguration.getLongPressTimeout().toLong()
     }
 }

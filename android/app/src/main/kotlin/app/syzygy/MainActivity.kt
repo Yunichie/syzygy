@@ -8,8 +8,11 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts.RequestPermission
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.AssistChip
@@ -30,6 +33,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import app.syzygy.engine.GraphicsBackend
 import app.syzygy.engine.Place
+import app.syzygy.engine.Selected
 
 class MainActivity : ComponentActivity() {
     private var skyFailed by mutableStateOf(false)
@@ -37,6 +41,7 @@ class MainActivity : ComponentActivity() {
     private var place by mutableStateOf<Place?>(null)
     private var firstFrameShown by mutableStateOf(false)
     private var askForLocation by mutableStateOf(false)
+    private var selected by mutableStateOf<Selected?>(null)
 
     private val locationPermission =
         registerForActivityResult(RequestPermission()) { granted ->
@@ -67,12 +72,17 @@ class MainActivity : ComponentActivity() {
                 backend = backend,
                 place = place,
                 askForLocation = firstFrameShown && askForLocation,
+                selected = selected,
                 onUseLocation = { locationPermission.launch(Manifest.permission.ACCESS_COARSE_LOCATION) },
                 onFirstFrame = {
                     firstFrameShown = true
                     reportFullyDrawn()
                 },
-                onError = { skyFailed = true },
+                onError = {
+                    skyFailed = true
+                    selected = null
+                },
+                onSelected = { selected = it },
             )
         }
     }
@@ -91,9 +101,11 @@ fun SkyScreen(
     backend: GraphicsBackend,
     place: Place?,
     askForLocation: Boolean,
+    selected: Selected?,
     onUseLocation: () -> Unit,
     onFirstFrame: () -> Unit,
     onError: () -> Unit,
+    onSelected: (Selected?) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     MaterialTheme(colorScheme = darkColorScheme()) {
@@ -102,19 +114,23 @@ fun SkyScreen(
                 SkyUnavailable()
             } else {
                 AndroidView(
-                    factory = { context -> SkySurfaceView(context, backend, place, onFirstFrame, onError) },
+                    factory = { context -> SkySurfaceView(context, backend, place, onFirstFrame, onError, onSelected) },
                     modifier = Modifier.fillMaxSize(),
                     update = { view -> place?.let(view::setPlace) },
                 )
             }
-            if (askForLocation) {
-                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
+            Column(
+                modifier = Modifier.fillMaxSize().navigationBarsPadding().padding(horizontal = 16.dp, vertical = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.Bottom),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                if (askForLocation) {
                     AssistChip(
                         onClick = onUseLocation,
                         label = { Text(stringResource(R.string.use_my_location)) },
-                        modifier = Modifier.navigationBarsPadding().padding(bottom = 24.dp),
                     )
                 }
+                selected?.let { SelectionCard(it, Modifier.fillMaxWidth()) }
             }
         }
     }
@@ -138,9 +154,11 @@ private fun SkyPreview(askForLocation: Boolean) {
         backend = GraphicsBackend.AUTO,
         place = null,
         askForLocation = askForLocation,
+        selected = null,
         onUseLocation = {},
         onFirstFrame = {},
         onError = {},
+        onSelected = {},
     )
 }
 

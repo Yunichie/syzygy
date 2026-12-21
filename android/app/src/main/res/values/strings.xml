@@ -3,4 +3,32 @@
     <string name="app_name">Syzygy</string>
     <string name="sky_unavailable">The sky can\'t be shown on this device.</string>
     <string name="use_my_location">Use my location</string>
+    <string name="kind_star">Star</string>
+    <string name="kind_planet">Planet</string>
+    <string name="kind_moon">Moon</string>
+    <string name="card_kind_magnitude">%1$s · magnitude %2$s</string>
+    <string name="card_above">%1$s° above the horizon in the %2$s</string>
+    <string name="card_below">Below the horizon in the %1$s</string>
+    <string-array name="compass_points">
+        <item>north</item>
+        <item>north-east</item>
+        <item>east</item>
+        <item>south-east</item>
+        <item>south</item>
+        <item>south-west</item>
+        <item>west</item>
+        <item>north-west</item>
+    </string-array>
+    <string name="body_sun">Sun</string>
+    <string name="body_moon">Moon</string>
+    <string name="body_mercury">Mercury</string>
+    <string name="body_venus">Venus</string>
+    <string name="body_mars">Mars</string>
+    <string name="body_jupiter">Jupiter</string>
+    <string name="body_saturn">Saturn</string>
+    <string name="body_uranus">Uranus</string>
+    <string name="body_neptune">Neptune</string>
+    <string name="designation_hip" translatable="false">HIP %1$s</string>
+    <string name="designation_tyc" translatable="false">TYC %1$s-%2$s-%3$s</string>
+    <string name="designation_gaia" translatable="false">Gaia DR3 %1$s</string>
 </resources>

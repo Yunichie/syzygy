@@ -11,6 +11,7 @@ import android.view.ViewConfiguration
 import app.syzygy.engine.Command
 import app.syzygy.engine.GraphicsBackend
 import app.syzygy.engine.Place
+import app.syzygy.engine.Selected
 import app.syzygy.engine.SkyEngine
 import app.syzygy.engine.engineVersion
 import java.util.TimeZone
@@ -34,12 +35,14 @@ class SkySurfaceView(
     initialPlace: Place?,
     private val onFirstFrame: () -> Unit,
     private val onError: () -> Unit,
+    private val onSelected: (Selected?) -> Unit,
 ) : SurfaceView(context),
     SurfaceHolder.Callback {
     private val engineThread: ExecutorService = Executors.newSingleThreadExecutor()
     private var engine: SkyEngine? = null
     private var attached = false
     private var awaitingFirstFrame = false
+    private var selected: Selected? = null
     private val framePending = AtomicBoolean(false)
     private val commands = ConcurrentLinkedQueue<Command>()
     private val tick = Runnable { requestFrame() }
@@ -49,7 +52,12 @@ class SkySurfaceView(
     private val corePack: ByteArray by lazy { context.assets.open(CORE_PACK).use { it.readBytes() } }
     private val gestures =
         ViewConfiguration.get(context).let { config ->
-            SkyGestures(config.scaledMinimumFlingVelocity.toFloat(), config.scaledMaximumFlingVelocity.toFloat()) { command ->
+            SkyGestures(
+                config.scaledMinimumFlingVelocity.toFloat(),
+                config.scaledMaximumFlingVelocity.toFloat(),
+                config.scaledTouchSlop.toFloat(),
+                ViewConfiguration.getLongPressTimeout().toLong(),
+            ) { command ->
                 commands.add(command)
                 requestFrame()
             }
@@ -110,6 +118,7 @@ class SkySurfaceView(
             if (BuildConfig.DEBUG) FirstFrames.record()
             post(onFirstFrame)
         }
+        if (outcome.drew) engine.selected().let { if (it != selected) publish(it) }
         val nextFrameNs = outcome.nextFrameNs
         if (outcome.animating) {
             post(::requestFrame)
@@ -165,6 +174,12 @@ class SkySurfaceView(
         Log.i(TAG, "Engine ${engineVersion()} on $gpu")
         attached = true
         awaitingFirstFrame = true
+        publish(engine.selected())
+    }
+
+    private fun publish(selected: Selected?) {
+        this.selected = selected
+        post { onSelected(selected) }
     }
 
     private companion object {

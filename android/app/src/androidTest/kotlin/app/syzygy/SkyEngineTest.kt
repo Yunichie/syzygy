@@ -5,11 +5,13 @@ import android.view.Surface
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import app.syzygy.engine.Command
+import app.syzygy.engine.Designation
 import app.syzygy.engine.FrameOutcome
 import app.syzygy.engine.GraphicsBackend
 import app.syzygy.engine.Place
 import app.syzygy.engine.SkyEngine
 import app.syzygy.engine.SkyException
+import app.syzygy.engine.SkyObject
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
@@ -264,6 +266,26 @@ class SkyEngineTest {
     }
 
     @Test
+    fun selectionSurvivesReattach() {
+        SkyEngine(corePack(), OPEN_MS, SIRIUS_DUE_SOUTH_AT_30_DEG, "Etc/UTC", 1f).use { engine ->
+            engine.attach(window(), SIZE_PX, SIZE_PX, GraphicsBackend.AUTO)
+            engine.frameAt(0uL)
+            engine.send(Command.Zoom(8f))
+            engine.send(Command.Select(SIZE_PX.toFloat() / 2, SIZE_PX.toFloat() / 2))
+            engine.frameAt(FRAME_NS)
+            val selected = engine.selected()
+            assertEquals(SkyObject.Star("Sirius", Designation.Hipparcos(32349u)), selected?.`object`)
+            engine.detach()
+            withNewWindow { window ->
+                engine.attach(window, SIZE_PX, SIZE_PX, GraphicsBackend.AUTO)
+                engine.frameAt(FRAME_NS)
+                assertEquals(selected, engine.selected())
+                engine.detach()
+            }
+        }
+    }
+
+    @Test
     fun survivesManyAttachCycles() {
         SkyEngine(corePack(), OPEN_MS, null, "Etc/UTC", 1f).use { engine ->
             for (cycle in 0uL until 20uL) {
@@ -304,5 +326,6 @@ class SkyEngineTest {
         const val EPHEMERIS_KIND_OFFSET = 104
         const val TIME_ZONES_KIND_OFFSET = 128
         const val DESIGNATIONS_KIND_OFFSET = 152
+        val SIRIUS_DUE_SOUTH_AT_30_DEG = Place(43.3, 84.0)
     }
 }
