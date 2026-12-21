@@ -129,7 +129,7 @@ impl Sky {
                 earth_beta: [0.0; 3],
             },
             places: [None; BODY_COUNT],
-            limit_mag: 8.0,
+            limit_mag: atmosphere::NIGHT_LIMIT_MAG,
             selection: None,
             observer,
             core,
@@ -147,7 +147,7 @@ impl Sky {
                 labels: Vec::with_capacity(MAX_LABELS),
                 sky_linear: [0.0; 3],
                 ground_linear: atmosphere::GROUND_NIGHT_LINEAR.map(to_f32),
-                limit_mag: 8.0,
+                limit_mag: to_f32(atmosphere::NIGHT_LIMIT_MAG),
             },
             atlas: Atlas::new(render::ATLAS_SIZE_PX),
             rejected: BTreeSet::new(),
@@ -424,7 +424,7 @@ impl Sky {
                 ))
             })
             .peekable();
-        let limit_mag = labels::label_limit_mag(self.fov_rad);
+        let limit_mag = labels::label_limit_mag(self.fov_rad).min(self.limit_mag);
         let mut stars = self
             .core
             .names

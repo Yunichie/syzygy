@@ -583,6 +583,30 @@ mod tests {
     }
 
     #[test]
+    fn sky_colour_is_the_same_on_srgb_and_linear_targets() {
+        let draw = DrawList {
+            sky_linear: [0.16, 0.32, 0.75],
+            ..list(IDENTITY, &[])
+        };
+        for backend in BOTH_BACKENDS {
+            for format in [
+                wgpu::TextureFormat::Rgba8UnormSrgb,
+                wgpu::TextureFormat::Rgba8Unorm,
+            ] {
+                let image =
+                    render_offscreen_as(backend, format, [64, 64], 1.0, &[], &[], &draw).unwrap();
+                let sky = pixel(&image, 64, 32, 32);
+                assert!(
+                    sky.iter()
+                        .zip([111, 153, 225, 255])
+                        .all(|(actual, expected)| actual.abs_diff(expected) <= 1),
+                    "{backend:?} {format:?}: {sky:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn auto_reaches_gles_when_vulkan_cannot_make_a_surface() {
         let calls = std::cell::Cell::new(0);
         let fail_first = |_: &wgpu::Instance| {
@@ -852,6 +876,39 @@ mod tests {
         }
     }
 
+    fn red_at(backend: Backend, true_altitude_deg: f32, v_mag: f32) -> u8 {
+        let (sin_altitude, cos_altitude) = true_altitude_deg.to_radians().sin_cos();
+        let camera = Camera {
+            fov_rad: 20.0_f32.to_radians(),
+            zenith_view: [0.0, cos_altitude, -sin_altitude],
+            ..IDENTITY
+        };
+        let star = PointInstance {
+            v_mag,
+            ..point([0.0, 0.0, -1.0], 8.0)
+        };
+        let image = render_offscreen(backend, 64, 64, 1.0, &[star], &list(camera, &[])).unwrap();
+        pixel(&image, 64, 32, 31)[0]
+    }
+
+    #[test]
+    fn bright_point_near_the_horizon_stays_bright() {
+        for backend in BOTH_BACKENDS {
+            let red = red_at(backend, 1.7, 0.0);
+            assert!(red > 250, "{backend:?}: {red}");
+        }
+    }
+
+    #[test]
+    fn faint_point_near_the_horizon_is_dimmed() {
+        for backend in BOTH_BACKENDS {
+            let low = red_at(backend, 9.91, 6.0);
+            let zenith = red_at(backend, 90.0, 6.0);
+            assert!((144..=152).contains(&low), "{backend:?}: {low}");
+            assert!(zenith > 250, "{backend:?}: {zenith}");
+        }
+    }
+
     #[test]
     fn too_many_bodies_are_rejected() {
         let draw = list(IDENTITY, &[point([0.0, 0.0, -1.0], 8.0); MAX_BODIES + 1]);
@@ -921,7 +978,7 @@ mod tests {
             for channel in [color.r, color.g, color.b] {
                 assert!(
                     (channel - expected).abs() < 1e-4,
-                    "{encode_srgb}: {color:?}"
+                    "{encode_srgb}: {color:?}, render/src/view.wgsl repeats this curve in linear_to_srgb"
                 );
             }
             assert!((color.a - 1.0).abs() < f64::EPSILON, "{color:?}");

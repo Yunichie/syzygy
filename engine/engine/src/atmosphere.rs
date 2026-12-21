@@ -4,7 +4,7 @@ const GROUND_DAY_LINEAR: [f64; 3] = [0.10, 0.09, 0.07];
 const SKY_DAY_LINEAR: [f64; 3] = [0.16, 0.32, 0.75];
 const NIGHT_SKY_MAG: f64 = 21.6;
 const DAY_SKY_MAG: f64 = 4.0;
-const NIGHT_LIMIT_MAG: f64 = 8.0;
+pub(crate) const NIGHT_LIMIT_MAG: f64 = 8.0;
 const TWILIGHT: [(f64, f64); 5] = [
     (-18.0, NIGHT_SKY_MAG),
     (-12.0, 19.7),

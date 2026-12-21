@@ -23,6 +23,7 @@ pub const DEFAULT_OBSERVER: astro::Observer = astro::Observer {
 };
 
 const STAR_EPOCH_JD: f64 = 2_457_389.0;
+const FULL_BRIGHTNESS_MAG: f64 = 6.0;
 const RAD_PER_MAS: f64 = std::f64::consts::PI / 648_000_000.0;
 
 #[derive(Debug)]
@@ -126,7 +127,7 @@ pub fn open_core(
 }
 
 fn appearance(v_mag: f64) -> (f32, f64) {
-    let flux = 10.0_f64.powf(-0.4 * (v_mag - 6.0));
+    let flux = 10.0_f64.powf(-0.4 * (v_mag - FULL_BRIGHTNESS_MAG));
     (sky::to_f32(flux.powf(0.25).clamp(1.0, 6.0)), flux.min(1.0))
 }
 
@@ -151,6 +152,14 @@ mod tests {
                 "V {v_mag} gave ({actual_size_dp}, {actual_brightness})"
             );
         }
+    }
+
+    #[test]
+    fn full_brightness_matches_the_points_shader() {
+        assert!(
+            (FULL_BRIGHTNESS_MAG - 6.0).abs() <= 1e-12,
+            "render/src/points.wgsl repeats full brightness at V 6"
+        );
     }
 
     const GOLDEN: &[u8] = include_bytes!("../../skydata/tests/data/golden.syzp");
