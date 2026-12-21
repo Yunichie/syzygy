@@ -25,6 +25,12 @@ import app.syzygy.engine.Designation
 import app.syzygy.engine.Selected
 import app.syzygy.engine.SkyObject
 import java.text.NumberFormat
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.time.format.DecimalStyle
+import java.time.format.FormatStyle
+import java.util.Locale
 
 fun compassPoint(azimuthDeg: Double): Int = ((azimuthDeg + 22.5) / 45).toInt() % 8
 
@@ -70,9 +76,46 @@ private fun kindName(sky: SkyObject): Int =
             }
     }
 
+fun eventTime(
+    unixMs: Long,
+    shownUnixMs: Long,
+    locale: Locale,
+    zone: ZoneId,
+    resources: Resources,
+): String {
+    val event = Instant.ofEpochMilli(unixMs).atZone(zone)
+    val time =
+        DateTimeFormatter
+            .ofLocalizedTime(FormatStyle.SHORT)
+            .withLocale(locale)
+            .withDecimalStyle(DecimalStyle.of(locale))
+            .format(event)
+    if (event.toLocalDate() == Instant.ofEpochMilli(shownUnixMs).atZone(zone).toLocalDate()) return time
+    return resources.getString(R.string.event_day_time, DateTimeFormatter.ofPattern("EEE", locale).format(event), time)
+}
+
+@Composable
+private fun nextEventText(
+    selected: Selected,
+    shownUnixMs: Long,
+    locale: Locale,
+): String {
+    val resources = LocalResources.current
+    val time = { unixMs: Long -> eventTime(unixMs, shownUnixMs, locale, ZoneId.systemDefault(), resources) }
+    val rise = selected.riseUnixMs
+    val set = selected.setUnixMs
+    return when {
+        set != null && (rise == null || set < rise) -> stringResource(R.string.card_sets, time(set))
+        rise != null -> stringResource(R.string.card_rises, time(rise))
+        selected.altitudeDeg >= 0 -> stringResource(R.string.card_no_set)
+        else -> stringResource(R.string.card_no_rise)
+    }
+}
+
 @Composable
 fun SelectionCard(
     selected: Selected,
+    shownUnixMs: Long,
     modifier: Modifier = Modifier,
 ) {
     val resources = LocalResources.current
@@ -116,6 +159,7 @@ fun SelectionCard(
                     },
                 style = MaterialTheme.typography.bodyMedium,
             )
+            Text(text = nextEventText(selected, shownUnixMs, locale), style = MaterialTheme.typography.bodyMedium)
             if (namedDesignation != null) {
                 Text(text = namedDesignation, style = MaterialTheme.typography.bodyMedium)
             }
@@ -126,13 +170,18 @@ fun SelectionCard(
 @Composable
 private fun CardPreview(selected: Selected) {
     MaterialTheme(colorScheme = darkColorScheme()) {
-        SelectionCard(selected)
+        SelectionCard(selected, PREVIEW_MS)
     }
 }
 
-private val namedStar = Selected(SkyObject.Star("Sirius", Designation.Hipparcos(32349u)), -1.46, 29.6, 180.4, null, null, null)
+private const val PREVIEW_MS = 1_797_832_800_000L
+private const val PREVIEW_SET_MS = 1_797_847_200_000L
+private const val PREVIEW_RISE_MS = 1_797_926_760_000L
+private val namedStar =
+    Selected(SkyObject.Star("Sirius", Designation.Hipparcos(32349u)), -1.46, 29.6, 180.4, PREVIEW_RISE_MS, null, PREVIEW_SET_MS)
 private val planet = Selected(SkyObject.Body(BodyKind.JUPITER), -2.6, 41.2, 95.0, null, null, null)
-private val unnamedStarBelow = Selected(SkyObject.Star(null, Designation.Tycho2(4628u, 237u, 1u)), 9.8, -12.3, 310.0, null, null, null)
+private val unnamedStarBelow =
+    Selected(SkyObject.Star(null, Designation.Tycho2(4628u, 237u, 1u)), 9.8, -12.3, 310.0, PREVIEW_RISE_MS, null, null)
 
 @Preview
 @Composable

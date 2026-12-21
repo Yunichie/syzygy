@@ -156,7 +156,7 @@ fun SkyScreen(
                         if (showTimePanel && shownTime != null) {
                             TimePanel(shownTime, { command -> sky.get()?.send(command) }, Modifier.fillMaxWidth())
                         }
-                        selected?.let { SelectionCard(it, Modifier.fillMaxWidth()) }
+                        selected?.let { SelectionCard(it, time?.unixMs ?: System.currentTimeMillis(), Modifier.fillMaxWidth()) }
                     }
                 }
             }

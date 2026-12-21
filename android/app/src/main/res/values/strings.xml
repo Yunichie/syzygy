@@ -9,6 +9,11 @@
     <string name="card_kind_magnitude">%1$s · magnitude %2$s</string>
     <string name="card_above">%1$s° above the horizon in the %2$s</string>
     <string name="card_below">Below the horizon in the %1$s</string>
+    <string name="card_sets">Sets %1$s</string>
+    <string name="card_rises">Rises %1$s</string>
+    <string name="card_no_set">Doesn\'t set in the next day</string>
+    <string name="card_no_rise">Doesn\'t rise in the next day</string>
+    <string name="event_day_time">%1$s %2$s</string>
     <string-array name="compass_points">
         <item>north</item>
         <item>north-east</item>

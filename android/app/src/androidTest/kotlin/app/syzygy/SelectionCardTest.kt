@@ -4,6 +4,9 @@ import android.content.res.Configuration
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.activity.compose.setContent
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -14,7 +17,10 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.time.Instant
+import java.time.ZoneId
 import java.util.Locale
+import java.util.TimeZone
 
 @RunWith(AndroidJUnit4::class)
 class SelectionCardTest {
@@ -27,7 +33,6 @@ class SelectionCardTest {
     @Test
     fun designationTexts() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
-        val resources = context.resources
         val arabic = context.createConfigurationContext(Configuration().apply { setLocale(Locale.forLanguageTag("ar-EG")) }).resources
         assertEquals("HIP 32349", designationText(resources, Designation.Hipparcos(32349u)))
         assertEquals("TYC 4628-237-1", designationText(resources, Designation.Tycho2(4628u, 237u, 1u)))
@@ -36,17 +41,98 @@ class SelectionCardTest {
     }
 
     @Test
+    fun eventTimeOnTheSameDay() {
+        assertEquals("15:53", eventTime(ms("2026-12-21T15:53:00Z"), SHOWN_MS, Locale.UK, UTC, resources))
+    }
+
+    @Test
+    fun eventTimeNamesOtherDays() {
+        val event = ms("2026-12-22T08:06:00Z")
+        val british = eventTime(event, SHOWN_MS, Locale.UK, UTC, resources)
+        assertTrue(british, "Tue" in british && "08:06" in british)
+        val arabic = eventTime(event, SHOWN_MS, Locale.forLanguageTag("ar"), UTC, resources)
+        assertTrue(arabic, arabic.isNotEmpty() && arabic != british)
+        val egyptian = eventTime(event, SHOWN_MS, Locale.forLanguageTag("ar-EG"), UTC, resources)
+        assertTrue(egyptian, egyptian.any { it in '\u0660'..'\u0669' } && egyptian.none { it in '0'..'9' })
+    }
+
+    @Test
+    fun eventTimeTakesTheDayFromTheZone() {
+        val event = ms("2026-12-21T17:30:00Z")
+        assertEquals("17:30", eventTime(event, SHOWN_MS, Locale.UK, UTC, resources))
+        assertEquals("Tue 00:30", eventTime(event, SHOWN_MS, Locale.UK, ZoneId.of("Asia/Jakarta"), resources))
+    }
+
+    @Test
     fun belowTheHorizonText() {
-        val selected = Selected(SkyObject.Star(null, Designation.GaiaDr3(3uL)), 8.0, -5.0, 225.0, null, null, null)
-        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
-            scenario.onActivity { it.setContent { MaterialTheme { SelectionCard(selected) } } }
-            val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
-            val shown =
-                (1..50).any { attempt ->
-                    if (attempt > 1) Thread.sleep(100)
-                    BELOW in automation.rootInActiveWindow?.texts().orEmpty()
+        cardShows("Below the horizon in the south-west" to star(-5.0, null, null))
+    }
+
+    @Test
+    fun setText() {
+        cardShows("Sets 15:53" to star(20.0, null, "2026-12-21T15:53:00Z"))
+    }
+
+    @Test
+    fun noRiseText() {
+        cardShows("Doesn't rise in the next day" to star(-5.0, null, null))
+    }
+
+    @Test
+    fun noSetText() {
+        cardShows("Doesn't set in the next day" to star(20.0, null, null))
+    }
+
+    @Test
+    fun theNextEventIsShown() {
+        cardShows(
+            "Sets 15:01" to star(20.0, "2026-12-22T08:06:00Z", "2026-12-21T15:01:00Z"),
+            "Sets 15:02" to star(-0.3, "2026-12-22T08:06:00Z", "2026-12-21T15:02:00Z"),
+            "Rises 14:03" to star(-20.0, "2026-12-21T14:03:00Z", "2026-12-21T22:00:00Z"),
+            "Rises 14:04" to star(-0.3, "2026-12-21T14:04:00Z", "2026-12-21T22:00:00Z"),
+            "Rises 14:05" to star(0.3, "2026-12-21T14:05:00Z", "2026-12-21T22:00:00Z"),
+            "Rises Tue 08:06" to star(-20.0, "2026-12-22T08:06:00Z", null),
+        )
+    }
+
+    private val resources = InstrumentationRegistry.getInstrumentation().targetContext.resources
+
+    private fun ms(time: String): Long = Instant.parse(time).toEpochMilli()
+
+    private fun star(
+        altitudeDeg: Double,
+        rise: String?,
+        set: String?,
+    ) = Selected(SkyObject.Star(null, Designation.GaiaDr3(3uL)), 8.0, altitudeDeg, 225.0, rise?.let(::ms), null, set?.let(::ms))
+
+    private fun cardShows(vararg cases: Pair<String, Selected>) {
+        val zone = TimeZone.getDefault()
+        TimeZone.setDefault(TimeZone.getTimeZone("UTC"))
+        try {
+            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                for ((text, selected) in cases) {
+                    scenario.onActivity { it.setContent { BritishCard(selected) } }
+                    assertTrue(text, appears(text))
                 }
-            assertTrue(shown)
+            }
+        } finally {
+            TimeZone.setDefault(zone)
+        }
+    }
+
+    @Composable
+    private fun BritishCard(selected: Selected) {
+        val british = Configuration(LocalConfiguration.current).apply { setLocale(Locale.UK) }
+        CompositionLocalProvider(LocalConfiguration provides british) {
+            MaterialTheme { SelectionCard(selected, SHOWN_MS) }
+        }
+    }
+
+    private fun appears(text: String): Boolean {
+        val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
+        return (1..50).any { attempt ->
+            if (attempt > 1) Thread.sleep(100)
+            text in automation.rootInActiveWindow?.texts().orEmpty()
         }
     }
 
@@ -54,6 +140,7 @@ class SelectionCardTest {
         listOfNotNull(text?.toString()) + (0 until childCount).flatMap { getChild(it)?.texts().orEmpty() }
 
     private companion object {
-        const val BELOW = "Below the horizon in the south-west"
+        const val SHOWN_MS = 1_797_854_400_000L
+        val UTC: ZoneId = ZoneId.of("UTC")
     }
 }
