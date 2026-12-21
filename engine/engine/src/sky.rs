@@ -1,6 +1,10 @@
+use std::collections::BTreeSet;
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
+use render::{AtlasRect, LabelInstance, MAX_LABELS};
+
 use crate::bodies::BodyPlace;
+use crate::labels::{self, Atlas, LabelText};
 use crate::select::{self, Selected, Target};
 use crate::{BODY_COUNT, Core};
 
@@ -11,6 +15,10 @@ const GLIDE_STOP_DP_PER_S: f64 = 20.0;
 const EARTH_ROTATION_RAD_PER_S: f64 = 7.292_115_146_706_979e-5;
 const TICK_PX: f64 = 0.5;
 const SELECT_RADIUS_DP: f64 = 24.0;
+const MAX_LABEL_REQUESTS: usize = 8;
+const LABEL_GAP_DP: f64 = 4.0;
+const BODY_LABEL_LINEAR: [f32; 3] = [0.60, 0.48, 0.30];
+const STAR_LABEL_LINEAR: [f32; 3] = [0.30, 0.36, 0.48];
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Command {
@@ -69,6 +77,10 @@ pub struct Sky {
     observer: astro::Observer,
     core: Core,
     draw: render::DrawList,
+    atlas: Atlas,
+    rejected: BTreeSet<u32>,
+    requests: Vec<u32>,
+    placed_px: Vec<[f64; 4]>,
     drag: Option<Drag>,
     glide: Option<Glide>,
     dirty: bool,
@@ -103,8 +115,12 @@ impl Sky {
                     zenith_view: [0.0; 3],
                 },
                 bodies: Vec::with_capacity(BODY_COUNT),
-                labels: Vec::new(),
+                labels: Vec::with_capacity(MAX_LABELS),
             },
+            atlas: Atlas::new(render::ATLAS_SIZE_PX),
+            rejected: BTreeSet::new(),
+            requests: Vec::with_capacity(MAX_LABEL_REQUESTS),
+            placed_px: Vec::with_capacity(MAX_LABELS),
             drag: None,
             glide: None,
             dirty: true,
@@ -183,11 +199,7 @@ impl Sky {
                     ))
                 });
                 let candidates = bodies.chain(stars).filter_map(|(target, icrs, v_mag)| {
-                    let horizontal = rotate(self.horizontal_from_icrs, icrs);
-                    if horizontal[2] < 0.0 {
-                        return None;
-                    }
-                    Some((target, self.project(horizontal)?, v_mag))
+                    Some((target, self.screen_px(icrs)?, v_mag))
                 });
                 self.selection = select::pick(
                     candidates,
@@ -218,6 +230,7 @@ impl Sky {
             .tick_interval_ns()
             .and_then(|interval_ns| now_ns.checked_add(interval_ns));
         self.draw.camera = self.camera();
+        self.place_labels();
         Some(&self.draw)
     }
 
@@ -241,6 +254,33 @@ impl Sky {
             altitude_rad: horizontal[2].atan2(horizontal[0].hypot(horizontal[1])),
             azimuth_rad: azimuth_rad(horizontal).rem_euclid(TAU),
         })
+    }
+
+    pub fn label_requests(&self) -> &[u32] {
+        &self.requests
+    }
+
+    pub fn label_text(&self, id: u32) -> Option<LabelText<'_>> {
+        let index = usize::try_from(id).ok()?;
+        match index.checked_sub(BODY_COUNT) {
+            None => astro::Body::ALL.get(index).copied().map(LabelText::Body),
+            Some(star) => self.core.star(star)?.name.map(LabelText::Name),
+        }
+    }
+
+    pub fn add_label(&mut self, id: u32, width_px: u32, height_px: u32) -> Option<AtlasRect> {
+        self.label_text(id)?;
+        let Some(rect) = self.atlas.insert(id, width_px, height_px) else {
+            self.rejected.insert(id);
+            return None;
+        };
+        self.dirty = true;
+        Some(rect)
+    }
+
+    pub fn clear_labels(&mut self) {
+        self.atlas.clear();
+        self.dirty = true;
     }
 
     pub fn core(&self) -> &Core {
@@ -293,6 +333,100 @@ impl Sky {
         let [velocity_x, velocity_y] = glide.velocity_px_per_s;
         self.glide = (velocity_x.hypot(velocity_y) >= GLIDE_STOP_DP_PER_S * self.pixels_per_dp)
             .then_some(glide);
+    }
+
+    fn place_labels(&mut self) {
+        self.draw.labels.clear();
+        self.requests.clear();
+        self.placed_px.clear();
+        let body_v_mag =
+            |index: usize| self.places[index].map_or(f64::INFINITY, |place| place.v_mag);
+        let mut order: [usize; BODY_COUNT] = std::array::from_fn(|index| index);
+        order.sort_unstable_by(|&a, &b| body_v_mag(a).total_cmp(&body_v_mag(b)));
+        let mut bodies = order
+            .into_iter()
+            .filter_map(|index| {
+                let place = self.places[index]?;
+                Some((
+                    u32::try_from(index).ok()?,
+                    place.direction,
+                    place.v_mag,
+                    BODY_LABEL_LINEAR,
+                ))
+            })
+            .peekable();
+        let limit_mag = labels::label_limit_mag(self.fov_rad);
+        let mut stars = self
+            .core
+            .names
+            .iter()
+            .map_while(|&(index, _)| {
+                let v_mag = self
+                    .core
+                    .star_v_mag(index)
+                    .filter(|&v_mag| v_mag <= limit_mag)?;
+                Some((
+                    u32::try_from(BODY_COUNT + index).ok()?,
+                    self.core.star_direction(index)?,
+                    v_mag,
+                    STAR_LABEL_LINEAR,
+                ))
+            })
+            .peekable();
+        let candidates = std::iter::from_fn(|| match (bodies.peek(), stars.peek()) {
+            (Some(body), Some(star)) if star.2 < body.2 => stars.next(),
+            (Some(_), _) => bodies.next(),
+            (None, _) => stars.next(),
+        });
+        let screen = [f64::from(self.width_px), f64::from(self.height_px)];
+        for (id, icrs, v_mag, color_linear) in candidates {
+            if self.draw.labels.len() == MAX_LABELS {
+                break;
+            }
+            let Some(anchor_px) = self.screen_px(icrs) else {
+                continue;
+            };
+            if (0..2).any(|axis| !(0.0..=screen[axis]).contains(&anchor_px[axis])) {
+                continue;
+            }
+            let Some(rect) = self.atlas.get(id) else {
+                if self.requests.len() < MAX_LABEL_REQUESTS && !self.rejected.contains(&id) {
+                    self.requests.push(id);
+                }
+                continue;
+            };
+            let size_px = [f64::from(rect.width_px), f64::from(rect.height_px)];
+            let offset_px = [
+                (f64::from(crate::appearance(v_mag).0) / 2.0 + LABEL_GAP_DP) * self.pixels_per_dp,
+                -size_px[1] / 2.0,
+            ];
+            let left_px = anchor_px[0] + offset_px[0];
+            let top_px = anchor_px[1] + offset_px[1];
+            let label_px = [left_px, top_px, left_px + size_px[0], top_px + size_px[1]];
+            if self
+                .placed_px
+                .iter()
+                .any(|&placed_px| labels::overlaps(placed_px, label_px))
+            {
+                continue;
+            }
+            self.placed_px.push(label_px);
+            self.draw.labels.push(LabelInstance {
+                direction: icrs.map(to_f32),
+                offset_px: offset_px.map(to_f32),
+                size_px: size_px.map(to_f32),
+                atlas_px: [rect.x_px, rect.y_px].map(|corner_px| to_f32(f64::from(corner_px))),
+                color_linear,
+            });
+        }
+    }
+
+    fn screen_px(&self, icrs: [f64; 3]) -> Option<[f64; 2]> {
+        let horizontal = rotate(self.horizontal_from_icrs, icrs);
+        if horizontal[2] < 0.0 {
+            return None;
+        }
+        self.project(horizontal)
     }
 
     fn solve(&mut self, anchor: [f64; 3], finger_px: [f64; 2]) {
@@ -1291,5 +1425,262 @@ mod tests {
             y_px: 1200.0,
         });
         assert!(draw_at(&mut sky, TAP_NS + 2 * FRAME_NS));
+    }
+
+    const MORNING_NS: u64 = 889_200_000_000_000;
+
+    fn answer_requests(sky: &mut Sky, mut now_ns: u64) -> u64 {
+        for _ in 0..3 {
+            let requests = sky.label_requests().to_vec();
+            if requests.is_empty() {
+                break;
+            }
+            for id in requests {
+                assert!(sky.add_label(id, 60, 20).is_some(), "{id} was refused");
+            }
+            now_ns += FRAME_NS;
+            assert!(draw_at(sky, now_ns));
+        }
+        now_ns
+    }
+
+    fn labelled_sky() -> (Sky, u64) {
+        let mut sky = phone();
+        let Some(draw) = sky.frame(TAP_NS, utc_at(TAP_NS)) else {
+            panic!("the first frame did not draw");
+        };
+        assert!(draw.labels.is_empty(), "{:?}", draw.labels);
+        let count = sky.label_requests().len();
+        assert!((1..=8).contains(&count), "{count} requests");
+        let now_ns = answer_requests(&mut sky, TAP_NS);
+        (sky, now_ns)
+    }
+
+    fn sirius_label(sky: &Sky) -> render::LabelInstance {
+        let direction = sirius(sky);
+        let Some(label) = sky.draw.labels.iter().find(|label| {
+            (0..3).all(|axis| (f64::from(label.direction[axis]) - direction[axis]).abs() <= 1e-7)
+        }) else {
+            panic!("Sirius has no label in {:?}", sky.draw.labels);
+        };
+        *label
+    }
+
+    #[test]
+    fn labels_name_the_brightest_objects() {
+        let (mut sky, _) = labelled_sky();
+        assert_eq!(sky.label_text(9), Some(LabelText::Name("Sirius")));
+        assert_eq!(sky.label_text(0), Some(LabelText::Body(astro::Body::Sun)));
+        assert_eq!(sky.label_text(12), None);
+        assert_eq!(sky.add_label(12, 60, 20), None);
+        let label = sirius_label(&sky);
+        let expected_px = [(5.5719 / 2.0 + 4.0) * 2.625, -10.0];
+        assert_near(label.offset_px.map(f64::from), expected_px, 1e-3);
+        assert_near(label.size_px.map(f64::from), [60.0, 20.0], 1e-9);
+        assert!(
+            sky.label_requests().is_empty(),
+            "{:?}",
+            sky.label_requests()
+        );
+    }
+
+    #[test]
+    fn labels_move_with_their_objects() {
+        let (mut sky, now_ns) = labelled_sky();
+        let before = sirius_label(&sky);
+        let sirius_px = |sky: &Sky| {
+            let Some(px) = sky.screen_px(sirius(sky)) else {
+                panic!("Sirius is not on screen");
+            };
+            px
+        };
+        let before_px = sirius_px(&sky);
+        let dragged_px = [before_px[0] + 150.0, before_px[1]];
+        drag(&mut sky, before_px, dragged_px);
+        assert!(draw_at(&mut sky, now_ns + FRAME_NS));
+        assert_near(sirius_px(&sky), dragged_px, 0.05);
+        assert_near(
+            sirius_label(&sky).offset_px.map(f64::from),
+            before.offset_px.map(f64::from),
+            1e-9,
+        );
+    }
+
+    #[test]
+    fn below_horizon_and_off_screen_objects_get_no_label() {
+        let (mut sky, now_ns) = labelled_sky();
+        assert!(!sky.draw.labels.is_empty());
+        sky.altitude_rad = -FRAC_PI_2;
+        sky.dirty = true;
+        assert!(draw_at(&mut sky, now_ns + FRAME_NS));
+        assert!(sky.draw.labels.is_empty(), "{:?}", sky.draw.labels);
+        assert!(
+            sky.label_requests().is_empty(),
+            "{:?}",
+            sky.label_requests()
+        );
+        let Some(sun) = sky.places[0] else {
+            panic!("the Sun has no place");
+        };
+        assert!(sky.add_label(0, 60, 20).is_some());
+        sky.azimuth_rad = azimuth_rad(rotate(sky.horizontal_from_icrs, sun.direction));
+        sky.altitude_rad = 0.0;
+        sky.dirty = true;
+        assert!(draw_at(&mut sky, now_ns + 2 * FRAME_NS));
+        let horizontal = rotate(sky.horizontal_from_icrs, sun.direction);
+        let Some(sun_px) = sky.project(horizontal) else {
+            panic!("the Sun did not project");
+        };
+        assert!(
+            horizontal[2] < 0.0
+                && (0.0..=1080.0).contains(&sun_px[0])
+                && (0.0..=2400.0).contains(&sun_px[1]),
+            "the Sun is at {horizontal:?}, {sun_px:?}"
+        );
+        let sun_direction = sun.direction.map(to_f32);
+        assert!(
+            sky.draw.labels.iter().all(|label| (0..3)
+                .any(|axis| (label.direction[axis] - sun_direction[axis]).abs() > 1e-6)),
+            "{:?}",
+            sky.draw.labels
+        );
+        assert!(
+            !sky.label_requests().contains(&0),
+            "{:?}",
+            sky.label_requests()
+        );
+    }
+
+    #[test]
+    fn rejected_labels_are_not_requested_again() {
+        let mut sky = sky_at_the_tap();
+        assert!(
+            sky.label_requests().contains(&9),
+            "{:?}",
+            sky.label_requests()
+        );
+        assert_eq!(sky.add_label(9, render::ATLAS_SIZE_PX + 1, 20), None);
+        let Some(deadline_ns) = sky.next_frame_ns() else {
+            panic!("no deadline");
+        };
+        assert!(draw_at(&mut sky, deadline_ns));
+        assert!(
+            !sky.label_requests().contains(&9) && !sky.label_requests().is_empty(),
+            "{:?}",
+            sky.label_requests()
+        );
+        sky.clear_labels();
+        assert!(draw_at(&mut sky, deadline_ns + FRAME_NS));
+        assert!(
+            !sky.label_requests().contains(&9) && !sky.label_requests().is_empty(),
+            "{:?}",
+            sky.label_requests()
+        );
+    }
+
+    #[test]
+    fn a_full_label_list_requests_no_more() {
+        let mut sky = sky_at_the_tap();
+        sky.core.names.clear();
+        for row in 0_u8..12 {
+            for column in 0_u8..7 {
+                let pixel = [
+                    40.0 + 140.0 * f64::from(column),
+                    200.0 + 80.0 * f64::from(row),
+                ];
+                let Some(horizontal) = sky.unproject(pixel) else {
+                    panic!("{pixel:?} did not unproject");
+                };
+                let index = sky.core.directions.len();
+                sky.core
+                    .directions
+                    .push(view_to_world(&sky.horizontal_from_icrs, horizontal));
+                sky.core.v_mags.push(0.01 * f32::from(row * 7 + column));
+                sky.core
+                    .designations
+                    .push(crate::Designation::GaiaDr3(index as u64));
+                sky.core.names.push((index, "Star".into()));
+            }
+        }
+        let mut now_ns = TAP_NS;
+        for _ in 0..20 {
+            now_ns += FRAME_NS;
+            sky.dirty = true;
+            assert!(draw_at(&mut sky, now_ns));
+            let requests = sky.label_requests().to_vec();
+            if sky.draw.labels.len() == MAX_LABELS {
+                break;
+            }
+            for id in requests {
+                assert!(sky.add_label(id, 60, 20).is_some(), "{id} was refused");
+            }
+        }
+        assert_eq!(sky.draw.labels.len(), MAX_LABELS);
+        assert!(
+            sky.label_requests().is_empty(),
+            "{:?}",
+            sky.label_requests()
+        );
+    }
+
+    #[test]
+    fn requests_are_capped_per_frame() {
+        let mut sky = Sky::new(
+            golden_core(),
+            1080,
+            2400,
+            2.625,
+            utc_at(MORNING_NS),
+            observer_at(0.0, 0.0),
+        );
+        sky.altitude_rad = FRAC_PI_2;
+        sky.fov_rad = PI;
+        assert!(draw_at(&mut sky, MORNING_NS));
+        let up = |icrs| rotate(sky.horizontal_from_icrs, icrs)[2] > 0.0;
+        let bodies_up = sky
+            .places
+            .iter()
+            .flatten()
+            .filter(|place| up(place.direction));
+        assert_eq!(bodies_up.count(), 8, "{:?}", sky.places);
+        assert!(up(sirius(&sky)));
+        assert_eq!(sky.label_requests().len(), 8, "{:?}", sky.label_requests());
+    }
+
+    #[test]
+    fn labels_reuse_their_buffers() {
+        let mut sky = sky_at_the_tap();
+        let pointers = |sky: &Sky| {
+            [
+                sky.draw.labels.as_ptr() as usize,
+                sky.label_requests().as_ptr() as usize,
+            ]
+        };
+        let before = pointers(&sky);
+        let now_ns = answer_requests(&mut sky, TAP_NS);
+        assert!(!sky.draw.labels.is_empty());
+        for step in 1..=3 {
+            drag(
+                &mut sky,
+                [540.0, 1200.0],
+                [540.0 + 10.0 * step as f64, 1200.0],
+            );
+            assert!(draw_at(&mut sky, now_ns + step * FRAME_NS));
+            assert_eq!(pointers(&sky), before);
+        }
+    }
+
+    #[test]
+    fn clear_labels_requests_them_again() {
+        let (mut sky, now_ns) = labelled_sky();
+        assert!(!sky.draw.labels.is_empty());
+        sky.clear_labels();
+        assert!(draw_at(&mut sky, now_ns + FRAME_NS));
+        assert!(sky.draw.labels.is_empty(), "{:?}", sky.draw.labels);
+        assert!(
+            sky.label_requests().contains(&9),
+            "{:?}",
+            sky.label_requests()
+        );
     }
 }

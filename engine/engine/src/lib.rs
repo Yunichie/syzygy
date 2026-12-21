@@ -1,10 +1,12 @@
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 mod bodies;
+mod labels;
 mod select;
 mod sky;
 
 use bodies::{BODY_COUNT, Bodies};
+pub use labels::LabelText;
 pub use select::{Selected, Target};
 pub use sky::{Command, Sky};
 pub use skydata::{Designation, PackError};
