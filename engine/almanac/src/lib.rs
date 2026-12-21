@@ -1,13 +1,117 @@
 #![forbid(unsafe_code)]
 
+use astro::{
+    Body, Ephemeris, Observer, StarVectors, Utc, horizontal_from_icrs, julian_years_since,
+    moved_direction,
+};
+
 pub const WINDOW_MS: i64 = 95_040_000;
 pub const STEP_MS: i64 = 600_000;
 pub const PRECISION_MS: i64 = 500;
+pub const SUN_MOON_RISE_RAD: f64 = (-50.0_f64 / 60.0).to_radians();
+pub const RISE_RAD: f64 = (-34.0_f64 / 60.0).to_radians();
+pub const CIVIL_RAD: f64 = (-6.0_f64).to_radians();
+pub const NAUTICAL_RAD: f64 = (-12.0_f64).to_radians();
+pub const ASTRONOMICAL_RAD: f64 = (-18.0_f64).to_radians();
+
+const SAMPLES: usize = 160;
+const ALTITUDE: usize = 0;
+const WEST: usize = 1;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Crossing {
     Rising,
     Setting,
+}
+
+impl Crossing {
+    fn sign(self) -> f64 {
+        match self {
+            Crossing::Rising => 1.0,
+            Crossing::Setting => -1.0,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Sight {
+    Body(Body),
+    Star { star: StarVectors, epoch_jd: f64 },
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Events {
+    pub rise_ms: Option<i64>,
+    pub transit_ms: Option<i64>,
+    pub set_ms: Option<i64>,
+}
+
+pub fn events(ephemeris: &Ephemeris, sight: Sight, observer: Observer, from_ms: i64) -> Events {
+    let sample = |unix_ms| altitude_and_west(ephemeris, sight, observer, unix_ms);
+    let times: [i64; SAMPLES] = std::array::from_fn(|index| {
+        from_ms.saturating_add((index as i64 * STEP_MS).min(WINDOW_MS))
+    });
+    let samples = times.map(sample);
+    let first = |axis: usize, level: f64, crossing: Crossing| {
+        let sign = crossing.sign();
+        times
+            .windows(2)
+            .zip(samples.windows(2))
+            .find_map(|(times, samples)| {
+                let (&[from_ms, until_ms], &[Some(a), Some(b)]) = (times, samples) else {
+                    return None;
+                };
+                if sign * (a[axis] - level) < 0.0 && sign * (b[axis] - level) >= 0.0 {
+                    let value = |unix_ms| Some(sample(unix_ms)?[axis]);
+                    next_crossing(value, level, crossing, from_ms, until_ms)
+                } else {
+                    None
+                }
+            })
+    };
+    let rise_rad = match sight {
+        Sight::Body(Body::Sun | Body::Moon) => SUN_MOON_RISE_RAD,
+        _ => RISE_RAD,
+    };
+    Events {
+        rise_ms: first(ALTITUDE, rise_rad, Crossing::Rising),
+        transit_ms: first(WEST, 0.0, Crossing::Rising),
+        set_ms: first(ALTITUDE, rise_rad, Crossing::Setting),
+    }
+}
+
+pub fn sun_crossing(
+    ephemeris: &Ephemeris,
+    observer: Observer,
+    level_rad: f64,
+    crossing: Crossing,
+    from_ms: i64,
+) -> Option<i64> {
+    let altitude_rad = |unix_ms| {
+        Some(altitude_and_west(ephemeris, Sight::Body(Body::Sun), observer, unix_ms)?[ALTITUDE])
+    };
+    let until_ms = from_ms.saturating_add(WINDOW_MS);
+    next_crossing(altitude_rad, level_rad, crossing, from_ms, until_ms)
+}
+
+fn altitude_and_west(
+    ephemeris: &Ephemeris,
+    sight: Sight,
+    observer: Observer,
+    unix_ms: i64,
+) -> Option<[f64; 2]> {
+    let utc = Utc::from_unix_ms(unix_ms)?;
+    let direction = match sight {
+        Sight::Body(body) => ephemeris.apparent(body, utc, observer).ok()?.direction,
+        Sight::Star { star, epoch_jd } => moved_direction(
+            &star,
+            julian_years_since(epoch_jd, utc),
+            ephemeris.earth_beta(utc).ok()?,
+        ),
+    };
+    let [_, west, up] = horizontal_from_icrs(utc, observer)
+        .map(|row| row[0] * direction[0] + row[1] * direction[1] + row[2] * direction[2]);
+    Some([up.asin(), west])
 }
 
 pub fn next_crossing(
@@ -17,10 +121,7 @@ pub fn next_crossing(
     from_ms: i64,
     until_ms: i64,
 ) -> Option<i64> {
-    let sign = match crossing {
-        Crossing::Rising => 1.0,
-        Crossing::Setting => -1.0,
-    };
+    let sign = crossing.sign();
     let signed = |t: i64| value(t).map(|v| sign * (v - level));
     let mut t0 = from_ms;
     let mut d0 = signed(t0);
@@ -55,6 +156,7 @@ fn bisect(signed: &impl Fn(i64) -> Option<f64>, mut lo: i64, mut hi: i64) -> Opt
 #[cfg(test)]
 mod tests {
     use super::*;
+    use astro::{CatalogueStar, ChebyshevSeries};
 
     const DAY: i64 = 86_400_000;
 
@@ -148,6 +250,171 @@ mod tests {
             assert!(near(Some(first), want, 500), "{crossing:?} {first}");
             let again = next_crossing(wave, 0.0, crossing, first, first + WINDOW_MS);
             assert!(near(again, want + DAY, 1_000), "{crossing:?} {again:?}");
+        }
+    }
+
+    fn case_ephemeris(case: &str) -> Ephemeris {
+        let mut ratio = 0.0;
+        let mut series = Vec::new();
+        for line in include_str!("../tests/data/events-series.csv")
+            .lines()
+            .skip(1)
+        {
+            let cells: Vec<&str> = line.split(',').collect();
+            if cells[0] != case {
+                continue;
+            }
+            ratio = cells[1].parse().unwrap();
+            series.push(ChebyshevSeries {
+                naif_id: cells[2].parse().unwrap(),
+                start_jd: cells[3].parse().unwrap(),
+                interval_days: cells[4].parse().unwrap(),
+                degree: cells[5].parse().unwrap(),
+                coefficients: cells[6]
+                    .split(' ')
+                    .map(|value| value.parse().unwrap())
+                    .collect(),
+            });
+        }
+        Ephemeris::new(ratio, series).unwrap()
+    }
+
+    fn sirius() -> Sight {
+        let line = include_str!("../../astro/tests/data/stars.csv")
+            .lines()
+            .find(|line| line.split(',').nth(1) == Some("Sirius"))
+            .unwrap();
+        let cells: Vec<&str> = line.split(',').collect();
+        let [
+            ra_deg,
+            dec_deg,
+            pm_ra_cosdec_mas_per_year,
+            pm_dec_mas_per_year,
+        ]: [f64; 4] = std::array::from_fn(|index| cells[index + 2].parse().unwrap());
+        let star = CatalogueStar {
+            ra_rad: ra_deg.to_radians(),
+            dec_rad: dec_deg.to_radians(),
+            pm_ra_cosdec_rad_per_year: (pm_ra_cosdec_mas_per_year / 3_600_000.0).to_radians(),
+            pm_dec_rad_per_year: (pm_dec_mas_per_year / 3_600_000.0).to_radians(),
+        };
+        Sight::Star {
+            star: star.vectors(),
+            epoch_jd: 2_457_389.0,
+        }
+    }
+
+    struct EventRow {
+        case: &'static str,
+        observer: Observer,
+        from_ms: i64,
+        target: &'static str,
+        event: &'static str,
+        expected_ms: Option<i64>,
+    }
+
+    fn event_rows() -> Vec<EventRow> {
+        include_str!("../tests/data/events.csv")
+            .lines()
+            .skip(1)
+            .map(|line| {
+                let cells: Vec<&str> = line.split(',').collect();
+                EventRow {
+                    case: cells[0],
+                    observer: Observer {
+                        latitude_rad: cells[1].parse::<f64>().unwrap().to_radians(),
+                        longitude_east_rad: cells[2].parse::<f64>().unwrap().to_radians(),
+                    },
+                    from_ms: cells[3].parse().unwrap(),
+                    target: cells[4],
+                    event: cells[5],
+                    expected_ms: (!cells[6].is_empty()).then(|| cells[6].parse().unwrap()),
+                }
+            })
+            .collect()
+    }
+
+    #[test]
+    fn events_match_astropy() {
+        let rows = event_rows();
+        assert_eq!(rows.len(), 75);
+        let mut failures = Vec::new();
+        let mut largest_ms = std::collections::BTreeMap::new();
+        for row in &rows {
+            let ephemeris = case_ephemeris(row.case);
+            let sight = match row.target {
+                "sun" => Sight::Body(Body::Sun),
+                "moon" => Sight::Body(Body::Moon),
+                "jupiter" => Sight::Body(Body::Jupiter),
+                _ => sirius(),
+            };
+            let found = events(&ephemeris, sight, row.observer, row.from_ms);
+            let dusk = |level_rad| {
+                sun_crossing(
+                    &ephemeris,
+                    row.observer,
+                    level_rad,
+                    Crossing::Setting,
+                    row.from_ms,
+                )
+            };
+            let found_ms = match row.event {
+                "rise" => found.rise_ms,
+                "transit" => found.transit_ms,
+                "set" => found.set_ms,
+                "civil_dusk" => dusk(CIVIL_RAD),
+                "nautical_dusk" => dusk(NAUTICAL_RAD),
+                _ => dusk(ASTRONOMICAL_RAD),
+            };
+            let matches = match (found_ms, row.expected_ms) {
+                (Some(found_ms), Some(expected_ms)) => {
+                    let difference_ms = found_ms - expected_ms;
+                    let largest = largest_ms.entry((row.target, row.event)).or_insert(0);
+                    if difference_ms.abs() > i64::abs(*largest) {
+                        *largest = difference_ms;
+                    }
+                    difference_ms.abs() <= 10_000
+                }
+                (None, None) => true,
+                _ => false,
+            };
+            if !matches {
+                failures.push(format!(
+                    "case {} {} {}: {found_ms:?}, expected {:?}",
+                    row.case, row.target, row.event, row.expected_ms
+                ));
+            }
+        }
+        println!("{largest_ms:?}");
+        assert!(failures.is_empty(), "{failures:#?}");
+    }
+
+    #[test]
+    fn transit_is_upper_culmination() {
+        let mut transits = 0;
+        for row in event_rows() {
+            if (row.target, row.event) != ("sirius", "transit") {
+                continue;
+            }
+            let ephemeris = case_ephemeris(row.case);
+            let altitude_rad = |unix_ms| {
+                altitude_and_west(&ephemeris, sirius(), row.observer, unix_ms).unwrap()[0]
+            };
+            let transit_ms = events(&ephemeris, sirius(), row.observer, row.from_ms)
+                .transit_ms
+                .unwrap();
+            assert!(altitude_rad(transit_ms) > altitude_rad(transit_ms + 43_082_045));
+            transits += 1;
+        }
+        assert_eq!(transits, 5);
+    }
+
+    #[test]
+    fn times_outside_the_range_have_no_events() {
+        let ephemeris = case_ephemeris("0");
+        let observer = event_rows()[0].observer;
+        for from_ms in [i64::MIN, Utc::RANGE_UNIX_MS.end - 1, i64::MAX] {
+            let found = events(&ephemeris, Sight::Body(Body::Sun), observer, from_ms);
+            assert_eq!(found, Events::default());
         }
     }
 }
