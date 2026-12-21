@@ -1,5 +1,7 @@
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
+use crate::bodies::BodyPlace;
+use crate::select::{self, Selected, Target};
 use crate::{BODY_COUNT, Core};
 
 const MIN_FOV_RAD: f64 = PI / 180.0;
@@ -8,6 +10,7 @@ const GLIDE_DECAY_S: f64 = 0.35;
 const GLIDE_STOP_DP_PER_S: f64 = 20.0;
 const EARTH_ROTATION_RAD_PER_S: f64 = 7.292_115_146_706_979e-5;
 const TICK_PX: f64 = 0.5;
+const SELECT_RADIUS_DP: f64 = 24.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Command {
@@ -34,6 +37,10 @@ pub enum Command {
     SetObserver {
         observer: astro::Observer,
     },
+    Select {
+        x_px: f64,
+        y_px: f64,
+    },
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -57,6 +64,8 @@ pub struct Sky {
     altitude_rad: f64,
     fov_rad: f64,
     horizontal_from_icrs: [[f64; 3]; 3],
+    places: [Option<BodyPlace>; BODY_COUNT],
+    selection: Option<Target>,
     observer: astro::Observer,
     core: Core,
     draw: render::DrawList,
@@ -83,6 +92,8 @@ impl Sky {
             altitude_rad: PI / 6.0,
             fov_rad: FRAC_PI_2,
             horizontal_from_icrs: astro::horizontal_from_icrs(utc, observer),
+            places: [None; BODY_COUNT],
+            selection: None,
             observer,
             core,
             draw: render::DrawList {
@@ -155,6 +166,35 @@ impl Sky {
                 self.observer = observer;
                 self.dirty = true;
             }
+            Command::Select { x_px, y_px } => {
+                let bodies =
+                    astro::Body::ALL
+                        .into_iter()
+                        .zip(self.places)
+                        .filter_map(|(body, place)| {
+                            place.map(|place| (Target::Body(body), place.direction, place.v_mag))
+                        });
+                let stars = (0..self.core.star_count()).filter_map(|index| {
+                    Some((
+                        Target::Star(index),
+                        self.core.star_direction(index)?,
+                        self.core.star_v_mag(index)?,
+                    ))
+                });
+                let candidates = bodies.chain(stars).filter_map(|(target, icrs, v_mag)| {
+                    let horizontal = rotate(self.horizontal_from_icrs, icrs);
+                    if horizontal[2] < 0.0 {
+                        return None;
+                    }
+                    Some((target, self.project(horizontal)?, v_mag))
+                });
+                self.selection = select::pick(
+                    candidates,
+                    [x_px, y_px],
+                    SELECT_RADIUS_DP * self.pixels_per_dp,
+                );
+                self.dirty = true;
+            }
         }
     }
 
@@ -169,14 +209,41 @@ impl Sky {
         self.dirty = false;
         self.horizontal_from_icrs = astro::horizontal_from_icrs(utc, self.observer);
         self.draw.bodies.clear();
+        self.places = self.core.bodies.places(utc, self.observer);
         self.draw
             .bodies
-            .extend(self.core.bodies.points(utc, self.observer));
+            .extend(self.core.bodies.points(&self.places));
         self.deadline_ns = self
             .tick_interval_ns()
             .and_then(|interval_ns| now_ns.checked_add(interval_ns));
         self.draw.camera = self.camera();
         Some(&self.draw)
+    }
+
+    pub fn selected(&self) -> Option<Selected> {
+        let target = self.selection?;
+        let (icrs, v_mag) = match target {
+            Target::Body(body) => {
+                let index = astro::Body::ALL.iter().position(|&each| each == body)?;
+                let place = self.places[index]?;
+                (place.direction, place.v_mag)
+            }
+            Target::Star(index) => (
+                self.core.star_direction(index)?,
+                self.core.star_v_mag(index)?,
+            ),
+        };
+        let horizontal = rotate(self.horizontal_from_icrs, icrs);
+        Some(Selected {
+            target,
+            v_mag,
+            altitude_rad: horizontal[2].atan2(horizontal[0].hypot(horizontal[1])),
+            azimuth_rad: azimuth_rad(horizontal).rem_euclid(TAU),
+        })
+    }
+
+    pub fn core(&self) -> &Core {
+        &self.core
     }
 
     pub fn star_points(&self) -> &[render::PointInstance] {
@@ -279,11 +346,9 @@ impl Sky {
         (shorter_px > 0).then(|| f64::from(shorter_px) / 2.0 / (self.fov_rad / 4.0).tan())
     }
 
-    #[cfg(test)]
     fn project(&self, world: [f64; 3]) -> Option<[f64; 2]> {
         let pixels_per_unit = self.pixels_per_unit()?;
-        let [x, y, z] = world_to_view(self.azimuth_rad, self.altitude_rad)
-            .map(|row| row[0] * world[0] + row[1] * world[1] + row[2] * world[2]);
+        let [x, y, z] = rotate(world_to_view(self.azimuth_rad, self.altitude_rad), world);
         if z > 0.99 {
             return None;
         }
@@ -336,6 +401,10 @@ fn multiply(left: [[f64; 3]; 3], right: [[f64; 3]; 3]) -> [[f64; 3]; 3] {
 fn view_to_world(world_to_view: &[[f64; 3]; 3], view: [f64; 3]) -> [f64; 3] {
     let [right, up, back] = world_to_view;
     [0, 1, 2].map(|axis| right[axis] * view[0] + up[axis] * view[1] + back[axis] * view[2])
+}
+
+fn rotate(matrix: [[f64; 3]; 3], vector: [f64; 3]) -> [f64; 3] {
+    matrix.map(|row| row[0] * vector[0] + row[1] * vector[1] + row[2] * vector[2])
 }
 
 fn azimuth_rad(world: [f64; 3]) -> f64 {
@@ -1093,5 +1162,133 @@ mod tests {
                 "({latitude_deg}, {longitude_east_deg}) gave {draw:?}"
             );
         }
+    }
+
+    const TAP_NS: u64 = 961_200_000_000_000;
+
+    fn sky_at_the_tap() -> Sky {
+        let mut sky = phone();
+        assert!(draw_at(&mut sky, TAP_NS));
+        sky
+    }
+
+    fn sirius(sky: &Sky) -> [f64; 3] {
+        let Some(direction) = sky.core().star_direction(0) else {
+            panic!("core index 0 has no direction");
+        };
+        direction
+    }
+
+    fn tap_beside_sirius(sky: &mut Sky, offset_dp: f64) {
+        tap_beside(sky, sirius(sky), offset_dp);
+    }
+
+    fn tap_beside(sky: &mut Sky, icrs: [f64; 3], offset_dp: f64) {
+        let Some([x_px, y_px]) = sky.project(rotate(sky.horizontal_from_icrs, icrs)) else {
+            panic!("{icrs:?} did not project");
+        };
+        sky.handle(Command::Select {
+            x_px: x_px + offset_dp * sky.pixels_per_dp,
+            y_px,
+        });
+    }
+
+    fn selected_star(sky: &Sky) -> Selected {
+        let Some(selected) = sky.selected() else {
+            panic!("nothing is selected");
+        };
+        assert_eq!(selected.target, Target::Star(0));
+        selected
+    }
+
+    #[test]
+    fn tap_selects_the_star_under_the_finger() {
+        let mut sky = sky_at_the_tap();
+        tap_beside_sirius(&mut sky, 10.0);
+        let selected = selected_star(&sky);
+        assert!((selected.v_mag + 1.46).abs() <= 1e-3, "{selected:?}");
+        let direction = sirius(&sky);
+        let h = sky
+            .horizontal_from_icrs
+            .map(|row| (0..3).map(|axis| row[axis] * direction[axis]).sum::<f64>());
+        assert!(
+            h[2] > 0.0
+                && (selected.altitude_rad - h[2].asin()).abs() <= 1e-9
+                && (selected.azimuth_rad - (-h[1]).atan2(h[0]).rem_euclid(TAU)).abs() <= 1e-9,
+            "{selected:?}"
+        );
+    }
+
+    #[test]
+    fn tap_selects_the_body_under_the_finger() {
+        let mut sky = sky_at_the_tap();
+        let Some(jupiter) = sky.places[4] else {
+            panic!("Jupiter has no place");
+        };
+        tap_beside(&mut sky, jupiter.direction, 0.0);
+        let Some(selected) = sky.selected() else {
+            panic!("nothing is selected");
+        };
+        assert_eq!(selected.target, Target::Body(astro::Body::Jupiter));
+        assert!(
+            (selected.v_mag - jupiter.v_mag).abs() <= 1e-12 && selected.altitude_rad > 0.0,
+            "{selected:?}"
+        );
+    }
+
+    #[test]
+    fn selection_follows_the_clock() {
+        let mut sky = sky_at_the_tap();
+        tap_beside_sirius(&mut sky, 10.0);
+        let before_rad = selected_star(&sky).altitude_rad;
+        assert!(draw_at(&mut sky, TAP_NS + 60_000_000_000));
+        let moved_deg = (selected_star(&sky).altitude_rad - before_rad)
+            .to_degrees()
+            .abs();
+        assert!((0.05..=0.3).contains(&moved_deg), "moved {moved_deg}°");
+        assert!(draw_at(&mut sky, TAP_NS + 8 * 3_600_000_000_000));
+        let set = selected_star(&sky);
+        assert!(set.altitude_rad < 0.0, "{set:?}");
+    }
+
+    #[test]
+    fn tap_on_empty_sky_clears_the_selection() {
+        let mut sky = sky_at_the_tap();
+        tap_beside_sirius(&mut sky, 10.0);
+        selected_star(&sky);
+        tap_beside_sirius(&mut sky, 200.0);
+        assert_eq!(sky.selected(), None);
+    }
+
+    #[test]
+    fn ground_and_off_screen_taps_select_nothing() {
+        let mut sky = sky_at_the_tap();
+        tap_beside_sirius(&mut sky, 10.0);
+        selected_star(&sky);
+        sky.handle(Command::Select {
+            x_px: -100.0,
+            y_px: -100.0,
+        });
+        assert_eq!(sky.selected(), None);
+        tap_beside_sirius(&mut sky, 10.0);
+        selected_star(&sky);
+        sky.azimuth_rad = PI;
+        sky.altitude_rad = (-51.5_f64).to_radians();
+        sky.handle(Command::Select {
+            x_px: 540.0,
+            y_px: 1200.0,
+        });
+        assert_eq!(sky.selected(), None);
+    }
+
+    #[test]
+    fn select_redraws() {
+        let mut sky = sky_at_the_tap();
+        assert!(!draw_at(&mut sky, TAP_NS + FRAME_NS));
+        sky.handle(Command::Select {
+            x_px: 540.0,
+            y_px: 1200.0,
+        });
+        assert!(draw_at(&mut sky, TAP_NS + 2 * FRAME_NS));
     }
 }

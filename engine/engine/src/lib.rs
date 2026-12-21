@@ -1,9 +1,11 @@
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 mod bodies;
+mod select;
 mod sky;
 
 use bodies::{BODY_COUNT, Bodies};
+pub use select::{Selected, Target};
 pub use sky::{Command, Sky};
 pub use skydata::{Designation, PackError};
 
@@ -22,7 +24,6 @@ const RAD_PER_MAS: f64 = std::f64::consts::PI / 648_000_000.0;
 pub struct Core {
     star_points: Vec<PointInstance>,
     directions: Vec<[f64; 3]>,
-    #[cfg_attr(not(test), expect(dead_code, reason = "star selection reads it"))]
     v_mags: Vec<f32>,
     bodies: Bodies,
     designations: Vec<Designation>,
@@ -50,12 +51,10 @@ impl Core {
         self.directions.len()
     }
 
-    #[cfg_attr(not(test), expect(dead_code, reason = "star selection reads it"))]
     pub(crate) fn star_direction(&self, index: usize) -> Option<[f64; 3]> {
         self.directions.get(index).copied()
     }
 
-    #[cfg_attr(not(test), expect(dead_code, reason = "star selection reads it"))]
     pub(crate) fn star_v_mag(&self, index: usize) -> Option<f64> {
         self.v_mags.get(index).copied().map(f64::from)
     }

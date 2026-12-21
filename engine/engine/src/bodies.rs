@@ -8,6 +8,12 @@ const FIT_FIRST_JD: f64 = 2_415_018.5;
 const FIT_END_JD: f64 = 2_488_436.5;
 const MOON_MEAN_DISTANCE_AU: f64 = 0.002_569_55;
 
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct BodyPlace {
+    pub direction: [f64; 3],
+    pub v_mag: f64,
+}
+
 #[derive(Debug)]
 pub struct Bodies {
     ephemeris: Ephemeris,
@@ -58,23 +64,35 @@ impl Bodies {
         self.ephemeris.earth_beta(utc).unwrap_or([0.0; 3])
     }
 
-    pub(crate) fn points(
+    pub(crate) fn places(
         &self,
         utc: astro::Utc,
         observer: astro::Observer,
+    ) -> [Option<BodyPlace>; BODY_COUNT] {
+        Body::ALL.map(|body| {
+            let apparent = self.ephemeris.apparent(body, utc, observer).ok()?;
+            Some(BodyPlace {
+                direction: apparent.direction,
+                v_mag: magnitude(body, &apparent),
+            })
+        })
+    }
+
+    pub(crate) fn points(
+        &self,
+        places: &[Option<BodyPlace>; BODY_COUNT],
     ) -> [PointInstance; BODY_COUNT] {
         std::array::from_fn(|index| {
-            let body = Body::ALL[index];
-            let Ok(apparent) = self.ephemeris.apparent(body, utc, observer) else {
+            let Some(place) = places[index] else {
                 return PointInstance {
                     direction: [0.0; 3],
                     size_dp: 0.0,
                     color_linear: [0.0; 3],
                 };
             };
-            let (size_dp, brightness) = crate::appearance(magnitude(body, &apparent));
+            let (size_dp, brightness) = crate::appearance(place.v_mag);
             PointInstance {
-                direction: apparent.direction.map(crate::sky::to_f32),
+                direction: place.direction.map(crate::sky::to_f32),
                 size_dp,
                 color_linear: self.colours_linear[index]
                     .map(|channel| crate::sky::to_f32(channel * brightness)),
@@ -157,7 +175,8 @@ mod tests {
 
     #[test]
     fn bodies_read_the_golden_pack() {
-        let points = golden().points(utc(1_797_105_600_000), crate::DEFAULT_OBSERVER);
+        let bodies = golden();
+        let points = bodies.points(&bodies.places(utc(1_797_105_600_000), crate::DEFAULT_OBSERVER));
         let [x, y, z] = points[0].direction.map(f64::from);
         assert!(
             (x + 1.0).abs() <= 1e-4 && y.abs() <= 1e-4 && z.abs() <= 1e-4,
@@ -178,7 +197,7 @@ mod tests {
     fn bodies_place_at_the_edges_of_the_supported_years() {
         let bodies = golden();
         for unix_ms in [-2_208_988_800_000, 4_133_980_799_999] {
-            for point in bodies.points(utc(unix_ms), crate::DEFAULT_OBSERVER) {
+            for point in bodies.points(&bodies.places(utc(unix_ms), crate::DEFAULT_OBSERVER)) {
                 assert!(point.size_dp > 0.0, "{point:?} at {unix_ms} ms");
             }
         }
@@ -210,7 +229,7 @@ mod tests {
                 continue;
             };
             for unix_ms in [-2_208_988_800_000, 4_133_980_799_999] {
-                bodies.points(utc(unix_ms), crate::DEFAULT_OBSERVER);
+                bodies.places(utc(unix_ms), crate::DEFAULT_OBSERVER);
             }
         }
     }
