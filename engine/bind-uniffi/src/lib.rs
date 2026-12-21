@@ -185,11 +185,12 @@ pub enum Command {
     },
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Record)]
+#[derive(Clone, Debug, PartialEq, uniffi::Record)]
 pub struct FrameOutcome {
     pub drew: bool,
     pub animating: bool,
     pub next_frame_ns: Option<u64>,
+    pub label_requests: Vec<LabelRequest>,
 }
 
 fn to_engine(command: Command) -> Result<engine::Command, SkyError> {
@@ -273,6 +274,29 @@ impl From<astro::Body> for BodyKind {
             astro::Body::Neptune => Self::Neptune,
         }
     }
+}
+
+#[derive(Clone, Debug, PartialEq, uniffi::Enum)]
+pub enum LabelText {
+    Body { body: BodyKind },
+    Name { text: String },
+}
+
+impl From<engine::LabelText<'_>> for LabelText {
+    fn from(text: engine::LabelText<'_>) -> Self {
+        match text {
+            engine::LabelText::Body(body) => Self::Body { body: body.into() },
+            engine::LabelText::Name(text) => Self::Name {
+                text: text.to_owned(),
+            },
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, uniffi::Record)]
+pub struct LabelRequest {
+    pub id: u32,
+    pub text: LabelText,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
@@ -420,6 +444,7 @@ impl SkyEngine {
                 drew: false,
                 animating: sky.is_animating(),
                 next_frame_ns: None,
+                label_requests: Vec::new(),
             });
         };
         let drew = match sky.frame(now_ns, utc) {
@@ -429,11 +454,55 @@ impl SkyEngine {
             }
             None => false,
         };
+        let label_requests = if drew {
+            sky.label_requests()
+                .iter()
+                .filter_map(|&id| {
+                    Some(LabelRequest {
+                        id,
+                        text: sky.label_text(id)?.into(),
+                    })
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
         Ok(FrameOutcome {
             drew,
             animating: sky.is_animating(),
             next_frame_ns: sky.next_frame_ns(),
+            label_requests,
         })
+    }
+
+    pub fn add_label(
+        &self,
+        id: u32,
+        width_px: u32,
+        height_px: u32,
+        alpha: Vec<u8>,
+    ) -> Result<(), SkyError> {
+        let expected = width_px
+            .checked_mul(height_px)
+            .and_then(|count| usize::try_from(count).ok());
+        if expected != Some(alpha.len()) {
+            return Err(SkyError::InvalidArgument {
+                reason: format!(
+                    "{} alpha bytes for a {width_px}×{height_px} label",
+                    alpha.len()
+                ),
+            });
+        }
+        if self.surface()?.is_none() {
+            return Ok(());
+        }
+        let Some(rect) = self.sky()?.add_label(id, width_px, height_px) else {
+            return Ok(());
+        };
+        if let Some(attached) = self.surface()?.as_mut() {
+            attached.renderer.upload_label(rect, &alpha)?;
+        }
+        Ok(())
     }
 }
 
@@ -790,6 +859,54 @@ mod tests {
         engine.frame(0, OPEN_MS).expect("frame");
         let utc = sky_time(OPEN_MS).expect("supported time");
         assert!(engine.sky.lock().expect("sky").frame(0, utc).is_some());
+    }
+
+    #[test]
+    fn add_label_checks_its_input() {
+        let engine = golden_engine();
+        assert!(matches!(
+            engine.add_label(9, 8, 4, vec![0; 31]),
+            Err(SkyError::InvalidArgument { .. })
+        ));
+        assert!(matches!(
+            engine.add_label(9, u32::MAX, 2, Vec::new()),
+            Err(SkyError::InvalidArgument { .. })
+        ));
+        assert_eq!(engine.add_label(u32::MAX, 8, 4, vec![0; 32]), Ok(()));
+    }
+
+    #[test]
+    fn add_label_without_a_surface_is_ignored() {
+        let engine = golden_engine();
+        assert_eq!(engine.add_label(9, 8, 4, vec![0; 32]), Ok(()));
+        let outcome = engine.frame(0, OPEN_MS).expect("frame");
+        assert!(!outcome.drew);
+        assert!(outcome.label_requests.is_empty());
+    }
+
+    #[test]
+    fn label_texts_convert() {
+        let engine = golden_engine();
+        let sky = engine.sky.lock().expect("sky");
+        let convert = |id| sky.label_text(id).map(LabelText::from);
+        assert_eq!(
+            convert(4),
+            Some(LabelText::Body {
+                body: BodyKind::Jupiter
+            })
+        );
+        assert_eq!(
+            convert(8),
+            Some(LabelText::Body {
+                body: BodyKind::Moon
+            })
+        );
+        assert_eq!(
+            convert(9),
+            Some(LabelText::Name {
+                text: "Sirius".to_owned()
+            })
+        );
     }
 
     #[test]

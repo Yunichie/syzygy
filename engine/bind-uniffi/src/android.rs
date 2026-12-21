@@ -82,6 +82,7 @@ impl SkyEngine {
             )
         }?;
         sky.handle(self.resize_command(width_px, height_px));
+        sky.clear_labels();
         let info = renderer.gpu_info().into();
         *surface = Some(Attached {
             renderer,

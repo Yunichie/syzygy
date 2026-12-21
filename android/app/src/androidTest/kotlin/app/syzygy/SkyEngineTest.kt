@@ -96,7 +96,7 @@ class SkyEngineTest {
             assertTrue(tickNs in 100_000_000_000uL..160_000_000_000uL)
             for (frame in 1uL..100uL) {
                 assertEquals(
-                    FrameOutcome(drew = false, animating = false, nextFrameNs = tickNs),
+                    FrameOutcome(drew = false, animating = false, nextFrameNs = tickNs, labelRequests = emptyList()),
                     engine.frameAt(frame * FRAME_NS),
                 )
             }
