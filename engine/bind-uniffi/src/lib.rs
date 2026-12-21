@@ -379,6 +379,9 @@ pub struct Selected {
     pub v_mag: f64,
     pub altitude_deg: f64,
     pub azimuth_deg: f64,
+    pub rise_unix_ms: Option<i64>,
+    pub transit_unix_ms: Option<i64>,
+    pub set_unix_ms: Option<i64>,
 }
 
 fn to_selected(core: &engine::Core, selected: engine::Selected) -> Option<Selected> {
@@ -397,6 +400,9 @@ fn to_selected(core: &engine::Core, selected: engine::Selected) -> Option<Select
         v_mag: selected.v_mag,
         altitude_deg: selected.altitude_rad.to_degrees(),
         azimuth_deg: selected.azimuth_rad.to_degrees(),
+        rise_unix_ms: selected.events.rise_ms,
+        transit_unix_ms: selected.events.transit_ms,
+        set_unix_ms: selected.events.set_ms,
     })
 }
 
@@ -738,7 +744,11 @@ mod tests {
                     v_mag: 1.0,
                     altitude_rad: PI / 6.0,
                     azimuth_rad: 2.0 * PI - 0.1,
-                    events: engine::Events::default(),
+                    events: engine::Events {
+                        rise_ms: Some(1),
+                        transit_ms: None,
+                        set_ms: Some(3),
+                    },
                 },
             )
         };
@@ -753,6 +763,9 @@ mod tests {
         assert!((sirius.altitude_deg - 30.0).abs() <= 1e-9);
         assert!((sirius.azimuth_deg - 354.27).abs() <= 1e-2);
         assert!((sirius.v_mag - 1.0).abs() <= 1e-12);
+        assert_eq!(sirius.rise_unix_ms, Some(1));
+        assert_eq!(sirius.transit_unix_ms, None);
+        assert_eq!(sirius.set_unix_ms, Some(3));
         assert_eq!(
             convert(engine::Target::Star(3)).map(|selected| selected.object),
             Some(SkyObject::Star {

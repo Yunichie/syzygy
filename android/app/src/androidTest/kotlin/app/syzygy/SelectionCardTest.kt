@@ -37,7 +37,7 @@ class SelectionCardTest {
 
     @Test
     fun belowTheHorizonText() {
-        val selected = Selected(SkyObject.Star(null, Designation.GaiaDr3(3uL)), 8.0, -5.0, 225.0)
+        val selected = Selected(SkyObject.Star(null, Designation.GaiaDr3(3uL)), 8.0, -5.0, 225.0, null, null, null)
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             scenario.onActivity { it.setContent { MaterialTheme { SelectionCard(selected) } } }
             val automation = InstrumentationRegistry.getInstrumentation().uiAutomation

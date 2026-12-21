@@ -130,9 +130,9 @@ private fun CardPreview(selected: Selected) {
     }
 }
 
-private val namedStar = Selected(SkyObject.Star("Sirius", Designation.Hipparcos(32349u)), -1.46, 29.6, 180.4)
-private val planet = Selected(SkyObject.Body(BodyKind.JUPITER), -2.6, 41.2, 95.0)
-private val unnamedStarBelow = Selected(SkyObject.Star(null, Designation.Tycho2(4628u, 237u, 1u)), 9.8, -12.3, 310.0)
+private val namedStar = Selected(SkyObject.Star("Sirius", Designation.Hipparcos(32349u)), -1.46, 29.6, 180.4, null, null, null)
+private val planet = Selected(SkyObject.Body(BodyKind.JUPITER), -2.6, 41.2, 95.0, null, null, null)
+private val unnamedStarBelow = Selected(SkyObject.Star(null, Designation.Tycho2(4628u, 237u, 1u)), 9.8, -12.3, 310.0, null, null, null)
 
 @Preview
 @Composable
