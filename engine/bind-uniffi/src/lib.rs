@@ -179,6 +179,10 @@ pub enum Command {
     SetPlace {
         place: Place,
     },
+    Select {
+        x_px: f32,
+        y_px: f32,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Record)]
@@ -224,6 +228,13 @@ fn to_engine(command: Command) -> Result<engine::Command, SkyError> {
                 scale: f64::from(scale),
             },
         ),
+        Command::Select { x_px, y_px } => (
+            &[x_px, y_px][..],
+            engine::Command::Select {
+                x_px: f64::from(x_px),
+                y_px: f64::from(y_px),
+            },
+        ),
     };
     let positive = !matches!(command, engine::Command::Zoom { scale } if scale <= 0.0);
     if positive && fields.iter().all(|field| field.is_finite()) {
@@ -233,6 +244,106 @@ fn to_engine(command: Command) -> Result<engine::Command, SkyError> {
             reason: format!("{command:?} has a non-finite field or a non-positive scale"),
         })
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum BodyKind {
+    Sun,
+    Moon,
+    Mercury,
+    Venus,
+    Mars,
+    Jupiter,
+    Saturn,
+    Uranus,
+    Neptune,
+}
+
+impl From<astro::Body> for BodyKind {
+    fn from(body: astro::Body) -> Self {
+        match body {
+            astro::Body::Sun => Self::Sun,
+            astro::Body::Moon => Self::Moon,
+            astro::Body::Mercury => Self::Mercury,
+            astro::Body::Venus => Self::Venus,
+            astro::Body::Mars => Self::Mars,
+            astro::Body::Jupiter => Self::Jupiter,
+            astro::Body::Saturn => Self::Saturn,
+            astro::Body::Uranus => Self::Uranus,
+            astro::Body::Neptune => Self::Neptune,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum Designation {
+    Hipparcos {
+        number: u32,
+    },
+    Tycho2 {
+        region: u16,
+        number: u16,
+        component: u8,
+    },
+    GaiaDr3 {
+        source_id: u64,
+    },
+}
+
+impl From<engine::Designation> for Designation {
+    fn from(designation: engine::Designation) -> Self {
+        match designation {
+            engine::Designation::Hipparcos(number) => Self::Hipparcos { number },
+            engine::Designation::Tycho2 {
+                region,
+                number,
+                component,
+            } => Self::Tycho2 {
+                region,
+                number,
+                component,
+            },
+            engine::Designation::GaiaDr3(source_id) => Self::GaiaDr3 { source_id },
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, uniffi::Enum)]
+pub enum SkyObject {
+    Body {
+        body: BodyKind,
+    },
+    Star {
+        name: Option<String>,
+        designation: Designation,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, uniffi::Record)]
+pub struct Selected {
+    pub object: SkyObject,
+    pub v_mag: f64,
+    pub altitude_deg: f64,
+    pub azimuth_deg: f64,
+}
+
+fn to_selected(core: &engine::Core, selected: engine::Selected) -> Option<Selected> {
+    let object = match selected.target {
+        engine::Target::Body(body) => SkyObject::Body { body: body.into() },
+        engine::Target::Star(index) => {
+            let star = core.star(index)?;
+            SkyObject::Star {
+                name: star.name.map(str::to_owned),
+                designation: star.designation.into(),
+            }
+        }
+    };
+    Some(Selected {
+        object,
+        v_mag: selected.v_mag,
+        altitude_deg: selected.altitude_rad.to_degrees(),
+        azimuth_deg: selected.azimuth_rad.to_degrees(),
+    })
 }
 
 struct Attached {
@@ -291,6 +402,13 @@ impl SkyEngine {
     pub fn send(&self, command: Command) -> Result<(), SkyError> {
         self.sky()?.handle(to_engine(command)?);
         Ok(())
+    }
+
+    pub fn selected(&self) -> Result<Option<Selected>, SkyError> {
+        let sky = self.sky()?;
+        Ok(sky
+            .selected()
+            .and_then(|selected| to_selected(sky.core(), selected)))
     }
 
     pub fn frame(&self, now_ns: u64, utc_unix_ms: i64) -> Result<FrameOutcome, SkyError> {
@@ -442,6 +560,82 @@ mod tests {
             Ok(engine::Command::SetObserver { observer })
                 if near(observer, degrees(-33.867, 151.217), 1e-15)
         ));
+        assert_eq!(
+            to_engine(Command::Select {
+                x_px: 5.5,
+                y_px: 6.0
+            }),
+            Ok(engine::Command::Select {
+                x_px: 5.5,
+                y_px: 6.0
+            })
+        );
+    }
+
+    #[test]
+    fn selected_converts_to_foreign_records() {
+        let engine = golden_engine();
+        let sky = engine.sky.lock().expect("sky");
+        let convert = |target| {
+            to_selected(
+                sky.core(),
+                engine::Selected {
+                    target,
+                    v_mag: 1.0,
+                    altitude_rad: PI / 6.0,
+                    azimuth_rad: 2.0 * PI - 0.1,
+                },
+            )
+        };
+        let sirius = convert(engine::Target::Star(0)).expect("star 0 has an identity");
+        assert_eq!(
+            sirius.object,
+            SkyObject::Star {
+                name: Some("Sirius".to_owned()),
+                designation: Designation::Hipparcos { number: 32349 }
+            }
+        );
+        assert!((sirius.altitude_deg - 30.0).abs() <= 1e-9);
+        assert!((sirius.azimuth_deg - 354.27).abs() <= 1e-2);
+        assert!((sirius.v_mag - 1.0).abs() <= 1e-12);
+        assert_eq!(
+            convert(engine::Target::Star(3)).map(|selected| selected.object),
+            Some(SkyObject::Star {
+                name: None,
+                designation: Designation::GaiaDr3 { source_id: 3 }
+            })
+        );
+        assert_eq!(
+            convert(engine::Target::Body(astro::Body::Jupiter)).map(|selected| selected.object),
+            Some(SkyObject::Body {
+                body: BodyKind::Jupiter
+            })
+        );
+        assert_eq!(convert(engine::Target::Star(99)), None);
+    }
+
+    #[test]
+    fn rejects_non_finite_select() {
+        assert!(matches!(
+            to_engine(Command::Select {
+                x_px: f32::NAN,
+                y_px: 0.0
+            }),
+            Err(SkyError::InvalidArgument { .. })
+        ));
+    }
+
+    #[test]
+    fn selection_needs_no_surface() {
+        let engine = golden_engine();
+        assert_eq!(
+            engine.send(Command::Select {
+                x_px: 10.0,
+                y_px: 10.0
+            }),
+            Ok(())
+        );
+        assert_eq!(engine.selected(), Ok(None));
     }
 
     fn degrees(latitude_deg: f64, longitude_east_deg: f64) -> astro::Observer {
