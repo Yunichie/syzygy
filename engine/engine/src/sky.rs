@@ -3,6 +3,7 @@ use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
 use render::{AtlasRect, LabelInstance, MAX_LABELS};
 
+use crate::atmosphere;
 use crate::bodies::BodyPlace;
 use crate::clock::{Clock, TimeState};
 use crate::labels::{self, Atlas, LabelText};
@@ -86,6 +87,7 @@ pub struct Sky {
     clock: Clock,
     epoch: StarEpoch,
     places: [Option<BodyPlace>; BODY_COUNT],
+    limit_mag: f64,
     selection: Option<Target>,
     observer: astro::Observer,
     core: Core,
@@ -127,6 +129,7 @@ impl Sky {
                 earth_beta: [0.0; 3],
             },
             places: [None; BODY_COUNT],
+            limit_mag: 8.0,
             selection: None,
             observer,
             core,
@@ -143,7 +146,7 @@ impl Sky {
                 bodies: Vec::with_capacity(BODY_COUNT),
                 labels: Vec::with_capacity(MAX_LABELS),
                 sky_linear: [0.0; 3],
-                ground_linear: [0.012, 0.010, 0.008],
+                ground_linear: atmosphere::GROUND_NIGHT_LINEAR.map(to_f32),
                 limit_mag: 8.0,
             },
             atlas: Atlas::new(render::ATLAS_SIZE_PX),
@@ -221,15 +224,22 @@ impl Sky {
                             place.map(|place| (Target::Body(body), place.direction, place.v_mag))
                         });
                 let stars = (0..self.core.star_count()).filter_map(|index| {
+                    let v_mag = self
+                        .core
+                        .star_v_mag(index)
+                        .filter(|&v_mag| v_mag < self.limit_mag)?;
                     Some((
                         Target::Star(index),
                         self.core.star_direction(index, &self.epoch)?,
-                        self.core.star_v_mag(index)?,
+                        v_mag,
                     ))
                 });
-                let candidates = bodies.chain(stars).filter_map(|(target, icrs, v_mag)| {
-                    Some((target, self.screen_px(icrs)?, v_mag))
-                });
+                let candidates = bodies
+                    .chain(stars)
+                    .filter(|&(_, icrs, v_mag)| self.visible(icrs, v_mag))
+                    .filter_map(|(target, icrs, v_mag)| {
+                        Some((target, self.screen_px(icrs)?, v_mag))
+                    });
                 self.selection = select::pick(
                     candidates,
                     [x_px, y_px],
@@ -272,6 +282,15 @@ impl Sky {
         self.draw
             .bodies
             .extend(self.core.bodies.points(&self.places));
+        let sun_altitude_rad = self.places[0].map_or(-FRAC_PI_2, |sun| {
+            rotate(self.horizontal_from_icrs, sun.direction)[2]
+                .clamp(-1.0, 1.0)
+                .asin()
+        });
+        self.limit_mag = atmosphere::display_limit(sun_altitude_rad);
+        self.draw.limit_mag = to_f32(self.limit_mag);
+        self.draw.sky_linear = atmosphere::sky_linear(sun_altitude_rad).map(to_f32);
+        self.draw.ground_linear = atmosphere::ground_linear(sun_altitude_rad).map(to_f32);
         self.deadline_ns = self
             .tick_interval_ns()
             .and_then(|interval_ns| now_ns.checked_add(interval_ns));
@@ -433,6 +452,9 @@ impl Sky {
             if self.draw.labels.len() == MAX_LABELS {
                 break;
             }
+            if !self.visible(icrs, v_mag) {
+                continue;
+            }
             let Some(anchor_px) = self.screen_px(icrs) else {
                 continue;
             };
@@ -469,6 +491,11 @@ impl Sky {
                 color_linear,
             });
         }
+    }
+
+    fn visible(&self, icrs: [f64; 3], v_mag: f64) -> bool {
+        let apparent = apparent_horizontal(rotate(self.horizontal_from_icrs, icrs));
+        v_mag + atmosphere::extinction_mag(apparent[2].clamp(-1.0, 1.0).asin()) < self.limit_mag
     }
 
     fn screen_px(&self, icrs: [f64; 3]) -> Option<[f64; 2]> {
@@ -1500,7 +1527,7 @@ mod tests {
         assert!(draw_at(&mut sky, TAP_NS + 2 * FRAME_NS));
     }
 
-    const MORNING_NS: u64 = 889_200_000_000_000;
+    const EQUATOR_NIGHT_NS: u64 = 957_600_000_000_000;
 
     fn answer_requests(sky: &mut Sky, mut now_ns: u64) -> u64 {
         for _ in 0..3 {
@@ -1704,12 +1731,12 @@ mod tests {
             1080,
             2400,
             2.625,
-            wall_at(MORNING_NS),
+            wall_at(EQUATOR_NIGHT_NS),
             observer_at(0.0, 0.0),
         );
         sky.altitude_rad = FRAC_PI_2;
         sky.fov_rad = PI;
-        assert!(draw_at(&mut sky, MORNING_NS));
+        assert!(draw_at(&mut sky, EQUATOR_NIGHT_NS));
         let up = |icrs| rotate(sky.horizontal_from_icrs, icrs)[2] > 0.0;
         let bodies_up = sky
             .places
@@ -1887,6 +1914,85 @@ mod tests {
             "{} deg",
             lifted_rad.to_degrees()
         );
+    }
+
+    fn sky_when(wanted: impl Fn(f64, f64) -> bool) -> (Sky, u64) {
+        let mut sky = phone();
+        for hour in 0..48 {
+            let now_ns = hour * 3_600_000_000_000;
+            assert!(draw_at(&mut sky, now_ns));
+            let Some(sun) = sky.places[0] else {
+                panic!("the Sun has no place");
+            };
+            let sun_z = rotate(sky.horizontal_from_icrs, sun.direction)[2];
+            let sirius_z = rotate(sky.horizontal_from_icrs, sirius(&sky))[2];
+            if wanted(sun_z, sirius_z) {
+                sky.altitude_rad = FRAC_PI_2;
+                sky.fov_rad = PI;
+                sky.dirty = true;
+                assert!(draw_at(&mut sky, now_ns + FRAME_NS));
+                return (sky, now_ns + FRAME_NS);
+            }
+        }
+        panic!("no hour had the wanted Sun and Sirius");
+    }
+
+    fn noon() -> Sky {
+        sky_when(|sun_z, sirius_z| sun_z > 10.0_f64.to_radians().sin() && sirius_z > 0.1).0
+    }
+
+    #[test]
+    fn noon_hides_the_stars() {
+        let sky = noon();
+        let draw = &sky.draw;
+        assert!(draw.limit_mag < -8.0, "limit {}", draw.limit_mag);
+        assert!(
+            draw.sky_linear
+                .iter()
+                .zip([0.16, 0.32, 0.75])
+                .all(|(actual, expected)| (f64::from(*actual) - expected).abs() <= 1e-6),
+            "{:?}",
+            draw.sky_linear
+        );
+        let requests = sky.label_requests();
+        assert!(
+            !requests.is_empty()
+                && requests
+                    .iter()
+                    .all(|&id| usize::try_from(id).is_ok_and(|index| index < BODY_COUNT)),
+            "{requests:?}"
+        );
+    }
+
+    #[test]
+    fn daylight_taps_skip_hidden_stars() {
+        let mut sky = noon();
+        tap_beside_sirius(&mut sky, 10.0);
+        assert_eq!(sky.selected(), None);
+    }
+
+    #[test]
+    fn night_taps_still_select() {
+        let (mut sky, _) =
+            sky_when(|sun_z, sirius_z| sun_z < (-18.0_f64).to_radians().sin() && sirius_z > 0.1);
+        tap_beside_sirius(&mut sky, 10.0);
+        selected_star(&sky);
+    }
+
+    #[test]
+    fn extinction_hides_stars_near_the_horizon() {
+        let mut sky = phone();
+        assert!(draw_at(&mut sky, 0));
+        let at_apparent = |degrees: f64| {
+            let mut true_deg = degrees;
+            for _ in 0..50 {
+                true_deg = degrees - astro::refraction_rad(true_deg.to_radians()).to_degrees();
+            }
+            let (sin_h, cos_h) = true_deg.to_radians().sin_cos();
+            view_to_world(&sky.horizontal_from_icrs, [cos_h, 0.0, sin_h])
+        };
+        assert!(!sky.visible(at_apparent(1.0), 6.0));
+        assert!(sky.visible(at_apparent(45.0), 6.0));
     }
 
     #[test]

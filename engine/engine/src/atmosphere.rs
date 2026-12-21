@@ -1,0 +1,177 @@
+pub(crate) const EXTINCTION_MAG_PER_AIRMASS: f64 = 0.25;
+pub(crate) const GROUND_NIGHT_LINEAR: [f64; 3] = [0.012, 0.010, 0.008];
+const GROUND_DAY_LINEAR: [f64; 3] = [0.10, 0.09, 0.07];
+const SKY_DAY_LINEAR: [f64; 3] = [0.16, 0.32, 0.75];
+const NIGHT_SKY_MAG: f64 = 21.6;
+const DAY_SKY_MAG: f64 = 4.0;
+const NIGHT_LIMIT_MAG: f64 = 8.0;
+const TWILIGHT: [(f64, f64); 5] = [
+    (-18.0, NIGHT_SKY_MAG),
+    (-12.0, 19.7),
+    (-6.0, 13.3),
+    (0.0, 7.5),
+    (10.0, DAY_SKY_MAG),
+];
+
+pub(crate) fn sky_brightness(sun_altitude_rad: f64) -> f64 {
+    let degrees = sun_altitude_rad.to_degrees();
+    TWILIGHT
+        .windows(2)
+        .find_map(|pair| match *pair {
+            [(from_deg, from_mag), (to_deg, to_mag)] if degrees <= to_deg => {
+                let share = ((degrees - from_deg) / (to_deg - from_deg)).max(0.0);
+                Some(from_mag + (to_mag - from_mag) * share)
+            }
+            _ => None,
+        })
+        .unwrap_or(DAY_SKY_MAG)
+}
+
+pub(crate) fn naked_eye_limit(sky_mag_arcsec2: f64) -> f64 {
+    7.93 - 5.0 * (10.0_f64.powf(4.316 - sky_mag_arcsec2 / 5.0) + 1.0).log10()
+}
+
+pub(crate) fn display_limit(sun_altitude_rad: f64) -> f64 {
+    NIGHT_LIMIT_MAG + naked_eye_limit(sky_brightness(sun_altitude_rad))
+        - naked_eye_limit(NIGHT_SKY_MAG)
+}
+
+pub(crate) fn daylight(sun_altitude_rad: f64) -> f64 {
+    ((NIGHT_SKY_MAG - sky_brightness(sun_altitude_rad)) / (NIGHT_SKY_MAG - DAY_SKY_MAG))
+        .clamp(0.0, 1.0)
+        .powf(2.2)
+}
+
+pub(crate) fn sky_linear(sun_altitude_rad: f64) -> [f64; 3] {
+    let t = daylight(sun_altitude_rad);
+    SKY_DAY_LINEAR.map(|channel| channel * t)
+}
+
+pub(crate) fn ground_linear(sun_altitude_rad: f64) -> [f64; 3] {
+    let t = daylight(sun_altitude_rad);
+    [0, 1, 2].map(|axis| {
+        GROUND_NIGHT_LINEAR[axis] + (GROUND_DAY_LINEAR[axis] - GROUND_NIGHT_LINEAR[axis]) * t
+    })
+}
+
+pub(crate) fn extinction_mag(apparent_altitude_rad: f64) -> f64 {
+    EXTINCTION_MAG_PER_AIRMASS * (astro::airmass(apparent_altitude_rad) - 1.0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sun(degrees: f64) -> f64 {
+        degrees.to_radians()
+    }
+
+    #[test]
+    fn extinction_matches_the_points_shader() {
+        assert!(
+            (EXTINCTION_MAG_PER_AIRMASS - 0.25).abs() <= 1e-12,
+            "render/src/points.wgsl repeats k = 0.25 mag per airmass"
+        );
+        assert!(extinction_mag(std::f64::consts::FRAC_PI_2).abs() <= 1e-3);
+    }
+
+    #[test]
+    fn sky_brightness_follows_the_table() {
+        for (degrees, expected) in [
+            (-30.0, 21.6),
+            (-18.0, 21.6),
+            (-9.0, 16.5),
+            (5.0, 5.75),
+            (30.0, 4.0),
+        ] {
+            let actual = sky_brightness(sun(degrees));
+            assert!(
+                (actual - expected).abs() <= 1e-9,
+                "Sun at {degrees}° gave {actual}"
+            );
+        }
+    }
+
+    #[test]
+    fn limits_match_hand_values() {
+        for (sky_mag, expected) in [(21.6, 6.434_827), (15.0, 1.247_560), (4.0, -9.650_662)] {
+            let actual = naked_eye_limit(sky_mag);
+            assert!(
+                (actual - expected).abs() <= 1e-5,
+                "sky {sky_mag} gave {actual}"
+            );
+        }
+        for (degrees, expected) in [
+            (-20.0, 8.0),
+            (-6.0, 1.167_748),
+            (0.0, -4.588_142),
+            (30.0, -8.085_489),
+        ] {
+            let actual = display_limit(sun(degrees));
+            assert!(
+                (actual - expected).abs() <= 1e-5,
+                "Sun at {degrees}° gave {actual}"
+            );
+        }
+    }
+
+    #[test]
+    fn brightness_is_continuous() {
+        let steps = (-250..=150).map(|tenth| sun(f64::from(tenth) / 10.0));
+        let pairs = steps.clone().zip(steps.skip(1));
+        for (before, after) in pairs {
+            let step = (sky_brightness(after) - sky_brightness(before)).abs();
+            assert!(step <= 0.13, "{step} mag at {}°", before.to_degrees());
+            assert!(
+                display_limit(after) <= display_limit(before),
+                "the limit rose at {}°",
+                before.to_degrees()
+            );
+        }
+    }
+
+    #[test]
+    fn atmosphere_is_finite_everywhere() {
+        for half in -180..=180 {
+            let altitude = sun(f64::from(half) / 2.0);
+            let sky = sky_linear(altitude);
+            let ground = ground_linear(altitude);
+            assert!(
+                [
+                    sky_brightness(altitude),
+                    naked_eye_limit(sky_brightness(altitude)),
+                    display_limit(altitude),
+                    daylight(altitude),
+                    extinction_mag(altitude),
+                ]
+                .iter()
+                .all(|value| value.is_finite())
+                    && sky
+                        .iter()
+                        .chain(&ground)
+                        .all(|channel| (0.0..=1.0).contains(channel)),
+                "{}° gave sky {sky:?}, ground {ground:?}",
+                altitude.to_degrees()
+            );
+        }
+    }
+
+    #[test]
+    fn night_is_unchanged() {
+        let night = sun(-20.0);
+        assert!(
+            sky_linear(night)
+                .iter()
+                .all(|channel| channel.abs() <= 1e-12)
+                && ground_linear(night)
+                    .iter()
+                    .zip(GROUND_NIGHT_LINEAR)
+                    .all(|(actual, expected)| (actual - expected).abs() <= 1e-12)
+                && (display_limit(night) - 8.0).abs() <= 1e-12,
+            "{:?} {:?} {}",
+            sky_linear(night),
+            ground_linear(night),
+            display_limit(night)
+        );
+    }
+}
