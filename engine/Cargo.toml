@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["astro", "skydata", "render", "engine", "bind-uniffi", "uniffi-bindgen"]
+members = ["astro", "almanac", "skydata", "render", "engine", "bind-uniffi", "uniffi-bindgen"]
 
 [workspace.package]
 version = "0.1.0"
@@ -11,6 +11,7 @@ publish = false
 
 [workspace.dependencies]
 astro = { path = "astro" }
+almanac = { path = "almanac" }
 skydata = { path = "skydata" }
 render = { path = "render" }
 engine = { path = "engine" }
