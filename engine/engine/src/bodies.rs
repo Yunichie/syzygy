@@ -7,6 +7,7 @@ const EPHEMERIS_KIND: u32 = 4;
 const FIT_FIRST_JD: f64 = 2_415_018.5;
 const FIT_END_JD: f64 = 2_488_436.5;
 const MOON_MEAN_DISTANCE_AU: f64 = 0.002_569_55;
+const SATURN_POLE: [f64; 3] = [0.085_478_83, 0.073_235_76, 0.993_644_75];
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct BodyPlace {
@@ -128,7 +129,23 @@ fn magnitude(body: Body, apparent: &Apparent) -> f64 {
         }
         Body::Mars => -0.367 - 0.02573 * phase_deg + 3.445e-4 * phase_deg.powi(2),
         Body::Jupiter => -9.395 - 3.7e-4 * phase_deg + 6.16e-4 * phase_deg.powi(2),
-        Body::Saturn => -8.914,
+        Body::Saturn => {
+            let latitude_deg = |v: [f64; 3]| {
+                v.iter()
+                    .zip(SATURN_POLE)
+                    .map(|(a, b)| a * b)
+                    .sum::<f64>()
+                    .asin()
+                    .to_degrees()
+            };
+            let ring_sin = (latitude_deg(apparent.from_sun) * latitude_deg(apparent.direction))
+                .max(0.0)
+                .sqrt()
+                .to_radians()
+                .sin();
+            -8.914 - 1.825 * ring_sin + 0.026 * phase_deg
+                - 0.378 * ring_sin * (-2.25 * phase_deg).exp()
+        }
         Body::Uranus => -7.110,
         Body::Neptune => -7.00,
     };
@@ -232,6 +249,56 @@ mod tests {
                 let actual = magnitude(body, &apparent);
                 assert!(actual.is_finite(), "{body:?} at {phase}° gave {actual}");
             }
+        }
+    }
+
+    fn from_saturn_pole(polar_deg: f64, azimuth_rad: f64) -> [f64; 3] {
+        let [x, y, z] = SATURN_POLE;
+        let across = (x * x + z * z).sqrt();
+        let first = [z / across, 0.0, -x / across];
+        let second = [y * first[2], z * first[0] - x * first[2], -y * first[0]];
+        let (sin_polar, cos_polar) = polar_deg.to_radians().sin_cos();
+        let (sin_azimuth, cos_azimuth) = azimuth_rad.sin_cos();
+        std::array::from_fn(|index| {
+            cos_polar * SATURN_POLE[index]
+                + sin_polar * (cos_azimuth * first[index] + sin_azimuth * second[index])
+        })
+    }
+
+    #[test]
+    fn saturn_is_dimmest_with_the_rings_edge_on() {
+        let (sin_open, cos_open) = 64f64.to_radians().sin_cos();
+        let six_deg_apart =
+            ((6f64.to_radians().cos() - cos_open * cos_open) / (sin_open * sin_open)).acos();
+        let cases = [
+            (
+                from_saturn_pole(64.0, 0.0),
+                from_saturn_pole(64.0, six_deg_apart),
+                -9.558,
+            ),
+            (
+                from_saturn_pole(90.0, 0.0),
+                from_saturn_pole(90.0, 0.0),
+                -8.914,
+            ),
+            (
+                from_saturn_pole(91.5, 0.0),
+                from_saturn_pole(88.5, 0.0),
+                -8.836,
+            ),
+        ];
+        for (from_sun, direction, expected) in cases {
+            let apparent = Apparent {
+                direction,
+                distance_au: 1.0,
+                sun_distance_au: 1.0,
+                from_sun,
+            };
+            let actual = magnitude(Body::Saturn, &apparent);
+            assert!(
+                (actual - expected).abs() <= 0.01,
+                "Saturn gave {actual}, expected {expected}"
+            );
         }
     }
 
