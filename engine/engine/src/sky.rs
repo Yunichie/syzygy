@@ -290,7 +290,7 @@ impl Sky {
                 self.core.star_v_mag(index)?,
             ),
         };
-        let horizontal = rotate(self.horizontal_from_icrs, icrs);
+        let horizontal = apparent_horizontal(rotate(self.horizontal_from_icrs, icrs));
         Some(Selected {
             target,
             v_mag,
@@ -469,7 +469,7 @@ impl Sky {
     }
 
     fn screen_px(&self, icrs: [f64; 3]) -> Option<[f64; 2]> {
-        let horizontal = rotate(self.horizontal_from_icrs, icrs);
+        let horizontal = apparent_horizontal(rotate(self.horizontal_from_icrs, icrs));
         if horizontal[2] < 0.0 {
             return None;
         }
@@ -588,6 +588,19 @@ fn view_to_world(world_to_view: &[[f64; 3]; 3], view: [f64; 3]) -> [f64; 3] {
 
 fn rotate(matrix: [[f64; 3]; 3], vector: [f64; 3]) -> [f64; 3] {
     matrix.map(|row| row[0] * vector[0] + row[1] * vector[1] + row[2] * vector[2])
+}
+
+pub(crate) fn apparent_horizontal(horizontal: [f64; 3]) -> [f64; 3] {
+    let zenith = [0.0, 0.0, 1.0];
+    let sin_alt = horizontal[2];
+    if 1.0 - sin_alt.abs() < 1e-6 {
+        return horizontal;
+    }
+    let cos_alt = (1.0 - sin_alt * sin_alt).sqrt();
+    let (sin_r, cos_r) = astro::refraction_rad(sin_alt.asin()).sin_cos();
+    [0, 1, 2].map(|axis| {
+        horizontal[axis] * cos_r + (zenith[axis] - sin_alt * horizontal[axis]) / cos_alt * sin_r
+    })
 }
 
 fn azimuth_rad(world: [f64; 3]) -> f64 {
@@ -1401,9 +1414,11 @@ mod tests {
         let h = sky
             .horizontal_from_icrs
             .map(|row| (0..3).map(|axis| row[axis] * direction[axis]).sum::<f64>());
+        let true_rad = h[2].asin();
         assert!(
             h[2] > 0.0
-                && (selected.altitude_rad - h[2].asin()).abs() <= 1e-9
+                && (selected.altitude_rad - (true_rad + astro::refraction_rad(true_rad))).abs()
+                    <= 1e-9
                 && (selected.azimuth_rad - (-h[1]).atan2(h[0]).rem_euclid(TAU)).abs() <= 1e-9,
             "{selected:?}"
         );
@@ -1817,9 +1832,57 @@ mod tests {
             astro::horizontal_from_icrs(utc(wall_at(now_ns) + 21_600_000), crate::DEFAULT_OBSERVER);
         let z = rotate(horizontal_from_icrs, sirius(&sky))[2];
         let selected = selected_star(&sky);
+        let true_rad = z.asin();
         assert!(
-            (selected.altitude_rad - z.asin()).abs() <= 1e-9,
+            (selected.altitude_rad - (true_rad + astro::refraction_rad(true_rad))).abs() <= 1e-9,
             "{selected:?} against z {z}"
+        );
+    }
+
+    fn altitude_rad(horizontal: [f64; 3]) -> f64 {
+        horizontal[2].atan2(horizontal[0].hypot(horizontal[1]))
+    }
+
+    #[test]
+    fn apparent_horizontal_lifts_by_refraction() {
+        let (sin_alt, cos_alt) = 10.0_f64.to_radians().sin_cos();
+        let horizontal = [cos_alt, 0.0, sin_alt];
+        let apparent = apparent_horizontal(horizontal);
+        let expected_rad = 10.0_f64.to_radians() + (5.409_609_f64 / 60.0).to_radians();
+        assert!(
+            (altitude_rad(apparent) - expected_rad).abs() <= 1e-9
+                && (azimuth_rad(apparent) - azimuth_rad(horizontal)).abs() <= 1e-12
+                && (apparent.iter().map(|c| c * c).sum::<f64>().sqrt() - 1.0).abs() <= 1e-12,
+            "{apparent:?}"
+        );
+    }
+
+    #[test]
+    fn apparent_horizontal_is_finite_at_the_poles_of_the_sky() {
+        for pole in [[0.0, 0.0, 1.0], [0.0, 0.0, -1.0]] {
+            let apparent = apparent_horizontal(pole);
+            assert!(
+                apparent
+                    .iter()
+                    .zip(pole)
+                    .all(|(got, want)| (got - want).abs() <= 1e-12),
+                "{pole:?} became {apparent:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn refraction_lifts_objects_near_the_horizon() {
+        let sky = sky_at_the_tap();
+        let (sin_h, cos_h) = (-0.3_f64).to_radians().sin_cos();
+        let icrs = view_to_world(&sky.horizontal_from_icrs, [-cos_h, 0.0, sin_h]);
+        assert!(sky.screen_px(icrs).is_some());
+        let lifted_rad = altitude_rad(apparent_horizontal(rotate(sky.horizontal_from_icrs, icrs)));
+        let expected_rad = (-0.3_f64).to_radians() + astro::refraction_rad((-0.3_f64).to_radians());
+        assert!(
+            lifted_rad > 0.0 && (lifted_rad - expected_rad).abs() <= 1e-9,
+            "{} deg",
+            lifted_rad.to_degrees()
         );
     }
 

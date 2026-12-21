@@ -483,7 +483,7 @@ mod tests {
             let got = refraction_rad(f64::to_radians(altitude_deg)) / arcmin_rad;
             assert!(
                 (got - expected_arcmin).abs() < tolerance,
-                "{altitude_deg}: {got} vs {expected_arcmin}"
+                "{altitude_deg}: {got} vs {expected_arcmin}, mirrored in render/src/view.wgsl"
             );
         }
     }

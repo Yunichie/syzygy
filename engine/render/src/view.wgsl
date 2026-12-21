@@ -16,8 +16,20 @@ fn linear_to_srgb(linear: vec3<f32>) -> vec3<f32> {
     return select(high, low, linear <= vec3<f32>(0.0031308));
 }
 
+fn refract_view(direction: vec3<f32>) -> vec3<f32> {
+    let sin_alt = dot(direction, view.zenith_view);
+    if 1.0 - abs(sin_alt) < 1e-6 {
+        return direction;
+    }
+    let cos_alt = sqrt(1.0 - sin_alt * sin_alt);
+    let h = max(degrees(asin(sin_alt)), -1.0);
+    let arcmin = 1.02 / tan(radians(h + 10.3 / (h + 5.11))) + 0.0019279;
+    let r = radians(arcmin / 60.0);
+    return direction * cos(r) + (view.zenith_view - sin_alt * direction) / cos_alt * sin(r);
+}
+
 fn project(world_direction: vec3<f32>) -> vec4<f32> {
-    let direction = view.world_to_view * world_direction;
+    let direction = refract_view(view.world_to_view * world_direction);
     if direction.z > 0.99 {
         return vec4<f32>(2.0, 2.0, 2.0, 1.0);
     }
