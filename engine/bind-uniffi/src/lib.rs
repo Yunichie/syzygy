@@ -182,7 +182,27 @@ pub enum Command {
         x_px: f32,
         y_px: f32,
     },
+    SetTime {
+        unix_ms: i64,
+    },
+    ShiftTime {
+        by_ms: i64,
+    },
+    SetRate {
+        rate: f64,
+    },
+    Now,
 }
+
+#[derive(Clone, Copy, Debug, PartialEq, uniffi::Record)]
+pub struct TimeState {
+    pub unix_ms: i64,
+    pub rate: f64,
+    pub live: bool,
+    pub at_limit: bool,
+}
+
+const MAX_RATE: f64 = 31_557_600.0;
 
 #[derive(Clone, Debug, PartialEq, uniffi::Record)]
 pub struct FrameOutcome {
@@ -222,6 +242,17 @@ fn to_engine(command: Command) -> Result<engine::Command, SkyError> {
                 velocity_y_px_per_s: f64::from(velocity_y_px_per_s),
             },
         ),
+        Command::SetTime { unix_ms } => return Ok(engine::Command::SetTime { unix_ms }),
+        Command::ShiftTime { by_ms } => return Ok(engine::Command::ShiftTime { by_ms }),
+        Command::Now => return Ok(engine::Command::Now),
+        Command::SetRate { rate } if rate.is_finite() && rate.abs() <= MAX_RATE => {
+            return Ok(engine::Command::SetRate { rate });
+        }
+        Command::SetRate { rate } => {
+            return Err(SkyError::InvalidArgument {
+                reason: format!("rate {rate} is not a finite value within {MAX_RATE}"),
+            });
+        }
         Command::Zoom { scale } => (
             &[scale][..],
             engine::Command::Zoom {
@@ -425,6 +456,16 @@ impl SkyEngine {
     pub fn send(&self, command: Command) -> Result<(), SkyError> {
         self.sky()?.handle(to_engine(command)?);
         Ok(())
+    }
+
+    pub fn time(&self) -> Result<TimeState, SkyError> {
+        let time = self.sky()?.time();
+        Ok(TimeState {
+            unix_ms: time.unix_ms,
+            rate: time.rate,
+            live: time.live,
+            at_limit: time.at_limit,
+        })
     }
 
     pub fn selected(&self) -> Result<Option<Selected>, SkyError> {
@@ -638,6 +679,51 @@ mod tests {
                 y_px: 6.0
             })
         );
+        assert_eq!(
+            to_engine(Command::SetTime { unix_ms: -5 }),
+            Ok(engine::Command::SetTime { unix_ms: -5 })
+        );
+        assert_eq!(
+            to_engine(Command::ShiftTime { by_ms: i64::MAX }),
+            Ok(engine::Command::ShiftTime { by_ms: i64::MAX })
+        );
+        assert_eq!(
+            to_engine(Command::SetRate { rate: 60.0 }),
+            Ok(engine::Command::SetRate { rate: 60.0 })
+        );
+        assert_eq!(to_engine(Command::Now), Ok(engine::Command::Now));
+    }
+
+    #[test]
+    fn rejects_bad_rates() {
+        for rate in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, 4e7, -4e7] {
+            assert!(matches!(
+                to_engine(Command::SetRate { rate }),
+                Err(SkyError::InvalidArgument { .. })
+            ));
+        }
+        assert_eq!(
+            to_engine(Command::SetRate { rate: -3600.0 }),
+            Ok(engine::Command::SetRate { rate: -3600.0 })
+        );
+    }
+
+    #[test]
+    fn time_needs_no_surface() {
+        let engine = golden_engine();
+        assert_eq!(
+            engine.time(),
+            Ok(TimeState {
+                unix_ms: OPEN_MS,
+                rate: 1.0,
+                live: true,
+                at_limit: false
+            })
+        );
+        engine
+            .send(Command::ShiftTime { by_ms: 3_600_000 })
+            .expect("send");
+        assert_eq!(engine.time().expect("time").unix_ms, OPEN_MS + 3_600_000);
     }
 
     #[test]
