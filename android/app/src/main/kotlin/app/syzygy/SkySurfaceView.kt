@@ -1,7 +1,9 @@
 package app.syzygy
 
 import android.content.Context
+import android.content.res.Resources
 import android.util.Log
+import android.util.TypedValue
 import android.view.Choreographer
 import android.view.MotionEvent
 import android.view.Surface
@@ -10,6 +12,7 @@ import android.view.SurfaceView
 import android.view.ViewConfiguration
 import app.syzygy.engine.Command
 import app.syzygy.engine.GraphicsBackend
+import app.syzygy.engine.LabelText
 import app.syzygy.engine.Place
 import app.syzygy.engine.Selected
 import app.syzygy.engine.SkyEngine
@@ -29,6 +32,15 @@ object NativeWindows {
     external fun fromSurface(surface: Surface): Long
 }
 
+fun labelString(
+    resources: Resources,
+    text: LabelText,
+): String =
+    when (text) {
+        is LabelText.Body -> resources.getString(bodyName(text.body))
+        is LabelText.Name -> text.text
+    }
+
 class SkySurfaceView(
     context: Context,
     private val backend: GraphicsBackend,
@@ -46,6 +58,8 @@ class SkySurfaceView(
     private val framePending = AtomicBoolean(false)
     private val commands = ConcurrentLinkedQueue<Command>()
     private val tick = Runnable { requestFrame() }
+    private val labels =
+        LabelRasterizer(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, LABEL_TEXT_SP, resources.displayMetrics))
 
     @Volatile private var place: Place? = initialPlace
 
@@ -119,8 +133,12 @@ class SkySurfaceView(
             post(onFirstFrame)
         }
         if (outcome.drew) engine.selected().let { if (it != selected) publish(it) }
+        for (request in outcome.labelRequests) {
+            val label = labels.rasterize(labelString(resources, request.text))
+            engine.addLabel(request.id, label.widthPx.toUInt(), label.heightPx.toUInt(), label.alpha)
+        }
         val nextFrameNs = outcome.nextFrameNs
-        if (outcome.animating) {
+        if (outcome.animating || outcome.labelRequests.isNotEmpty()) {
             post(::requestFrame)
         } else if (nextFrameNs != null) {
             val delayMs = ((nextFrameNs.toLong() - System.nanoTime() + 999_999) / 1_000_000).coerceAtLeast(0)
@@ -185,5 +203,6 @@ class SkySurfaceView(
     private companion object {
         const val TAG = "Syzygy"
         const val CORE_PACK = "core.syzp"
+        const val LABEL_TEXT_SP = 14f
     }
 }

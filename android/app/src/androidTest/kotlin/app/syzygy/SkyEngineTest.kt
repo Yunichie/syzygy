@@ -8,12 +8,14 @@ import app.syzygy.engine.Command
 import app.syzygy.engine.Designation
 import app.syzygy.engine.FrameOutcome
 import app.syzygy.engine.GraphicsBackend
+import app.syzygy.engine.LabelText
 import app.syzygy.engine.Place
 import app.syzygy.engine.SkyEngine
 import app.syzygy.engine.SkyException
 import app.syzygy.engine.SkyObject
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
@@ -285,6 +287,54 @@ class SkyEngineTest {
         }
     }
 
+    private fun SkyEngine.answer(outcome: FrameOutcome) {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val rasterizer = LabelRasterizer(LABEL_TEXT_PX)
+        for (request in outcome.labelRequests) {
+            val label = rasterizer.rasterize(labelString(context.resources, request.text))
+            addLabel(request.id, label.widthPx.toUInt(), label.heightPx.toUInt(), label.alpha)
+        }
+    }
+
+    private fun SkyEngine.drawAllLabels(fromNs: ULong): ULong {
+        var nowNs = fromNs
+        var outcome = frameAt(nowNs)
+        assertTrue(outcome.drew)
+        assertTrue(outcome.labelRequests.toString(), outcome.labelRequests.any { it.text == SIRIUS_LABEL })
+        repeat(LABEL_ROUNDS) {
+            if (outcome.labelRequests.isEmpty()) return nowNs
+            answer(outcome)
+            nowNs += FRAME_NS
+            outcome = frameAt(nowNs)
+            assertTrue(outcome.drew)
+        }
+        assertTrue(outcome.labelRequests.toString(), outcome.labelRequests.isEmpty())
+        return nowNs
+    }
+
+    @Test
+    fun labelsAreRequestedThenDrawn() {
+        SkyEngine(corePack(), OPEN_MS, SIRIUS_DUE_SOUTH_AT_30_DEG, "Etc/UTC", 1f).use { engine ->
+            engine.attach(window(), SIZE_PX, SIZE_PX, GraphicsBackend.AUTO)
+            val nowNs = engine.drawAllLabels(0uL)
+            assertFalse(engine.frameAt(nowNs + FRAME_NS).drew)
+        }
+    }
+
+    @Test
+    fun labelsReturnAfterReattach() {
+        SkyEngine(corePack(), OPEN_MS, SIRIUS_DUE_SOUTH_AT_30_DEG, "Etc/UTC", 1f).use { engine ->
+            engine.attach(window(), SIZE_PX, SIZE_PX, GraphicsBackend.AUTO)
+            val nowNs = engine.drawAllLabels(0uL)
+            engine.detach()
+            withNewWindow { window ->
+                engine.attach(window, SIZE_PX, SIZE_PX, GraphicsBackend.AUTO)
+                engine.drawAllLabels(nowNs + FRAME_NS)
+                engine.detach()
+            }
+        }
+    }
+
     @Test
     fun survivesManyAttachCycles() {
         SkyEngine(corePack(), OPEN_MS, null, "Etc/UTC", 1f).use { engine ->
@@ -326,6 +376,9 @@ class SkyEngineTest {
         const val EPHEMERIS_KIND_OFFSET = 104
         const val TIME_ZONES_KIND_OFFSET = 128
         const val DESIGNATIONS_KIND_OFFSET = 152
+        const val LABEL_TEXT_PX = 14f
+        const val LABEL_ROUNDS = 10
         val SIRIUS_DUE_SOUTH_AT_30_DEG = Place(43.3, 84.0)
+        val SIRIUS_LABEL = LabelText.Name("Sirius")
     }
 }
