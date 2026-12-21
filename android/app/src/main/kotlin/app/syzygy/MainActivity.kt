@@ -121,6 +121,7 @@ fun SkyScreen(
     modifier: Modifier = Modifier,
 ) {
     var showTimePanel by rememberSaveable { mutableStateOf(false) }
+    val shownTime = time?.takeUnless { failed }
     val sky = remember { AtomicReference<SkySurfaceView>() }
     MaterialTheme(colorScheme = darkColorScheme()) {
         Surface(modifier = modifier.fillMaxSize()) {
@@ -139,16 +140,10 @@ fun SkyScreen(
                 modifier = Modifier.fillMaxSize().systemBarsPadding().padding(16.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                if (time != null && !failed) {
-                    TimeChip(time, onClick = { showTimePanel = !showTimePanel })
-                }
+                shownTime?.let { TimeChip(it, onClick = { showTimePanel = !showTimePanel }) }
                 Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.BottomCenter) {
                     Column(
-                        modifier =
-                            Modifier
-                                .fillMaxWidth()
-                                .verticalScroll(rememberScrollState(), reverseScrolling = true)
-                                .padding(top = 8.dp),
+                        modifier = Modifier.padding(top = 8.dp).verticalScroll(rememberScrollState(), reverseScrolling = true),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
@@ -158,8 +153,8 @@ fun SkyScreen(
                                 label = { Text(stringResource(R.string.use_my_location)) },
                             )
                         }
-                        if (showTimePanel && time != null) {
-                            TimePanel(time, { command -> sky.get()?.send(command) }, Modifier.fillMaxWidth())
+                        if (showTimePanel && shownTime != null) {
+                            TimePanel(shownTime, { command -> sky.get()?.send(command) }, Modifier.fillMaxWidth())
                         }
                         selected?.let { SelectionCard(it, Modifier.fillMaxWidth()) }
                     }
