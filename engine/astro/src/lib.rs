@@ -6,7 +6,8 @@ mod nutation;
 mod time;
 
 pub use ephemeris::{
-    Apparent, Body, CatalogueStar, ChebyshevSeries, Ephemeris, EphemerisError, star_direction,
+    Apparent, Body, CatalogueStar, ChebyshevSeries, Ephemeris, EphemerisError, StarVectors,
+    julian_years_since, moved_direction,
 };
 pub use frames::{Observer, horizontal_from_icrs};
 pub use time::Utc;
@@ -419,7 +420,11 @@ mod tests {
             let earth_beta = ephemerides[case].earth_beta(utc(unix_ms)).unwrap();
             let computed = rotate(
                 horizontal_from_icrs(utc(unix_ms), observer),
-                star_direction(&star, 2_457_389.0, utc(unix_ms), earth_beta),
+                moved_direction(
+                    &star.vectors(),
+                    julian_years_since(2_457_389.0, utc(unix_ms)),
+                    earth_beta,
+                ),
             );
             let expected = unit_vector(-az_deg.to_radians(), alt_deg.to_radians());
             let difference_arcsec = angle_between_rad(computed, expected) / ARCSEC_RAD;
@@ -440,13 +445,24 @@ mod tests {
             pm_ra_cosdec_rad_per_year: ARCSEC_RAD,
             pm_dec_rad_per_year: 0.0,
         };
-        let [x, y, z] = star_direction(
-            &star,
-            2_451_545.0 - 36_525.0,
-            utc(946_727_935_816),
-            [0.0; 3],
-        );
+        let years = julian_years_since(2_451_545.0 - 36_525.0, utc(946_727_935_816));
+        let [x, y, z] = moved_direction(&star.vectors(), years, [0.0; 3]);
         assert!((y.atan2(x) / ARCSEC_RAD - 100.0).abs() < 1e-3);
         assert!((z.asin() / ARCSEC_RAD).abs() < 1e-6);
+    }
+
+    #[test]
+    fn julian_years_match_hand_calculation() {
+        let years = julian_years_since(2_457_389.0, utc(1_767_225_600_000));
+        assert!((years - 10.000_002_19).abs() < 1e-8, "{years}");
+    }
+
+    #[test]
+    fn range_bounds_from_unix_ms() {
+        let range = Utc::RANGE_UNIX_MS;
+        assert!(Utc::from_unix_ms(range.start).is_some());
+        assert!(Utc::from_unix_ms(range.end - 1).is_some());
+        assert!(Utc::from_unix_ms(range.end).is_none());
+        assert!(Utc::from_unix_ms(range.start - 1).is_none());
     }
 }

@@ -143,23 +143,37 @@ pub struct CatalogueStar {
     pub pm_dec_rad_per_year: f64,
 }
 
-pub fn star_direction(
-    star: &CatalogueStar,
-    epoch_jd: f64,
-    utc: Utc,
-    earth_beta: [f64; 3],
-) -> [f64; 3] {
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct StarVectors {
+    pub position: [f64; 3],
+    pub motion_rad_per_year: [f64; 3],
+}
+
+impl CatalogueStar {
+    pub fn vectors(&self) -> StarVectors {
+        let (sin_ra, cos_ra) = self.ra_rad.sin_cos();
+        let (sin_dec, cos_dec) = self.dec_rad.sin_cos();
+        StarVectors {
+            position: [cos_dec * cos_ra, cos_dec * sin_ra, sin_dec],
+            motion_rad_per_year: [
+                -self.pm_ra_cosdec_rad_per_year * sin_ra
+                    - self.pm_dec_rad_per_year * sin_dec * cos_ra,
+                self.pm_ra_cosdec_rad_per_year * cos_ra
+                    - self.pm_dec_rad_per_year * sin_dec * sin_ra,
+                self.pm_dec_rad_per_year * cos_dec,
+            ],
+        }
+    }
+}
+
+pub fn julian_years_since(epoch_jd: f64, utc: Utc) -> f64 {
     let tt = tt_from_utc(utc);
-    let years = ((tt.jd_whole - epoch_jd) + tt.jd_fraction) / DAYS_PER_JULIAN_YEAR;
-    let (sin_ra, cos_ra) = star.ra_rad.sin_cos();
-    let (sin_dec, cos_dec) = star.dec_rad.sin_cos();
-    let ra_motion = years * star.pm_ra_cosdec_rad_per_year;
-    let dec_motion = years * star.pm_dec_rad_per_year;
-    let moved = [
-        cos_dec * cos_ra - ra_motion * sin_ra - dec_motion * sin_dec * cos_ra,
-        cos_dec * sin_ra + ra_motion * cos_ra - dec_motion * sin_dec * sin_ra,
-        sin_dec + dec_motion * cos_dec,
-    ];
+    ((tt.jd_whole - epoch_jd) + tt.jd_fraction) / DAYS_PER_JULIAN_YEAR
+}
+
+pub fn moved_direction(star: &StarVectors, years: f64, earth_beta: [f64; 3]) -> [f64; 3] {
+    let moved =
+        std::array::from_fn(|axis| star.position[axis] + years * star.motion_rad_per_year[axis]);
     let moved_length = length(moved);
     aberrate(moved.map(|value| value / moved_length), earth_beta)
 }

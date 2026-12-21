@@ -75,15 +75,16 @@ pub fn open_core(
     let mut directions = Vec::with_capacity(stars.len());
     let mut v_mags = Vec::with_capacity(stars.len());
     for star in stars {
-        let direction = astro::star_direction(
-            &astro::CatalogueStar {
-                ra_rad: star.ra_rad,
-                dec_rad: star.dec_rad,
-                pm_ra_cosdec_rad_per_year: star.pm_ra_cosdec_mas_per_yr * RAD_PER_MAS,
-                pm_dec_rad_per_year: star.pm_dec_mas_per_yr * RAD_PER_MAS,
-            },
-            STAR_EPOCH_JD,
-            utc,
+        let vectors = astro::CatalogueStar {
+            ra_rad: star.ra_rad,
+            dec_rad: star.dec_rad,
+            pm_ra_cosdec_rad_per_year: star.pm_ra_cosdec_mas_per_yr * RAD_PER_MAS,
+            pm_dec_rad_per_year: star.pm_dec_mas_per_yr * RAD_PER_MAS,
+        }
+        .vectors();
+        let direction = astro::moved_direction(
+            &vectors,
+            astro::julian_years_since(STAR_EPOCH_JD, utc),
             earth_beta,
         );
         let (size_dp, brightness) = appearance(star.v_mag);

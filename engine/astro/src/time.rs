@@ -1,7 +1,5 @@
 const MS_PER_DAY: i64 = 86_400_000;
 const UNIX_EPOCH_JD: f64 = 2_440_587.5;
-const FIRST_UNIX_MS: i64 = -2_208_988_800_000;
-const END_UNIX_MS: i64 = 4_133_980_800_000;
 const TT_MINUS_TAI_S: f64 = 32.184;
 const LEAP_SECOND_UNIX_DAYS: [f64; 28] = [
     730.0, 912.0, 1096.0, 1461.0, 1826.0, 2191.0, 2557.0, 2922.0, 3287.0, 3652.0, 4199.0, 4564.0,
@@ -16,8 +14,10 @@ pub struct Utc {
 }
 
 impl Utc {
+    pub const RANGE_UNIX_MS: std::ops::Range<i64> = -2_208_988_800_000..4_133_980_800_000;
+
     pub fn from_unix_ms(unix_ms: i64) -> Option<Utc> {
-        if !(FIRST_UNIX_MS..END_UNIX_MS).contains(&unix_ms) {
+        if !Self::RANGE_UNIX_MS.contains(&unix_ms) {
             return None;
         }
         Some(Utc {
