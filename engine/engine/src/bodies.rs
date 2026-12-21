@@ -164,6 +164,7 @@ mod tests {
                 direction: [1.0, 0.0, 0.0],
                 distance_au,
                 sun_distance_au,
+                from_sun: [1.0, 0.0, 0.0],
             };
             let actual = magnitude(body, &apparent);
             assert!(

@@ -7,7 +7,14 @@ from pathlib import Path
 import astropy.units as u
 import erfa
 import numpy as np
-from astropy.coordinates import TETE, EarthLocation, get_body, solar_system_ephemeris
+from astropy.constants import c
+from astropy.coordinates import (
+    TETE,
+    EarthLocation,
+    get_body,
+    get_body_barycentric,
+    solar_system_ephemeris,
+)
 from astropy.time import Time
 from astropy.utils import iers
 from astropy.utils.exceptions import AstropyWarning
@@ -112,9 +119,17 @@ def apparent_rows(kernel_path: Path) -> list[list[str]]:
             unix_ms = round(float(time.unix) * 1000)
             for lat_deg, lon_east_deg in OBSERVERS:
                 location = EarthLocation.from_geodetic(lon_east_deg * u.deg, lat_deg * u.deg, 0)
+                observer = get_body_barycentric("earth", time) + location.get_gcrs_posvel(time)[0]
                 for body in BODIES:
                     place = get_body(body, time, location).transform_to(
                         TETE(obstime=time, location=location)
+                    )
+                    emitted = time - place.distance / c
+                    target = get_body_barycentric(body, emitted)
+                    to_sun = get_body_barycentric("sun", emitted) - target
+                    to_observer = observer - target
+                    phase_angle = np.arctan2(
+                        to_sun.cross(to_observer).norm(), to_sun.dot(to_observer)
                     )
                     output.append(
                         [
@@ -126,6 +141,7 @@ def apparent_rows(kernel_path: Path) -> list[list[str]]:
                             repr(float(place.ra.deg)),
                             repr(float(place.dec.deg)),
                             repr(float(place.distance.to_value(u.au))),
+                            repr(0.0 if body == "sun" else float(phase_angle.to_value(u.deg))),
                         ]
                     )
     return output
@@ -162,7 +178,17 @@ def main(argv: Sequence[str] | None = None) -> None:
     )
     write(
         arguments.out_dir / "apparent.csv",
-        ["case", "unix_ms", "lat_deg", "lon_east_deg", "body", "ra_deg", "dec_deg", "distance_au"],
+        [
+            "case",
+            "unix_ms",
+            "lat_deg",
+            "lon_east_deg",
+            "body",
+            "ra_deg",
+            "dec_deg",
+            "distance_au",
+            "phase_angle_deg",
+        ],
         apparent,
     )
 

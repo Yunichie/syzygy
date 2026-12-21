@@ -318,7 +318,7 @@ mod tests {
             let unix_ms: i64 = cells[1].parse().unwrap();
             let [lat_deg, lon_east_deg]: [f64; 2] =
                 std::array::from_fn(|index| cells[index + 2].parse().unwrap());
-            let [ra_deg, dec_deg, distance_au]: [f64; 3] =
+            let [ra_deg, dec_deg, distance_au, phase_angle_deg]: [f64; 4] =
                 std::array::from_fn(|index| cells[index + 5].parse().unwrap());
             let observer = Observer {
                 latitude_rad: lat_deg.to_radians(),
@@ -336,6 +336,10 @@ mod tests {
                 unit_vector(ra_deg.to_radians(), dec_deg.to_radians()),
             ) / ARCSEC_RAD;
             let distance_error = (apparent.distance_au - distance_au).abs() / distance_au;
+            if cells[4] != "sun" {
+                let phase_error = (apparent.phase_angle_rad().to_degrees() - phase_angle_deg).abs();
+                assert!(phase_error <= 0.01, "{}: {phase_error}°", cells[4]);
+            }
             match largest.iter_mut().find(|entry| entry.0 == cells[4]) {
                 Some(entry) => {
                     entry.1 = entry.1.max(separation_arcsec);

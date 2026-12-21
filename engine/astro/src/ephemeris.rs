@@ -126,6 +126,13 @@ pub struct Apparent {
     pub direction: [f64; 3],
     pub distance_au: f64,
     pub sun_distance_au: f64,
+    pub from_sun: [f64; 3],
+}
+
+impl Apparent {
+    pub fn phase_angle_rad(&self) -> f64 {
+        length(cross(self.from_sun, self.direction)).atan2(dot(self.from_sun, self.direction))
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -218,11 +225,16 @@ impl Ephemeris {
                 length(subtract(target_km, origin_km)) / SPEED_OF_LIGHT_KM_PER_S / SECONDS_PER_DAY;
             target_km = self.barycentric_km(body, tdb_jd - light_time_days)?;
         }
-        let sun_distance_au = if body == Body::Sun {
-            0.0
+        let (sun_distance_au, from_sun) = if body == Body::Sun {
+            (0.0, [0.0; 3])
         } else {
             let (sun_km, _) = self.state(SUN, tdb_jd - light_time_days)?;
-            length(subtract(target_km, sun_km)) / AU_KM
+            let from_sun_km = subtract(target_km, sun_km);
+            let sun_distance_km = length(from_sun_km);
+            (
+                sun_distance_km / AU_KM,
+                from_sun_km.map(|value| value / sun_distance_km),
+            )
         };
         let geometric_km = subtract(target_km, origin_km);
         let distance_km = length(geometric_km);
@@ -230,6 +242,7 @@ impl Ephemeris {
             direction: aberrate(geometric_km.map(|value| value / distance_km), earth_beta),
             distance_au: distance_km / AU_KM,
             sun_distance_au,
+            from_sun,
         })
     }
 
@@ -295,6 +308,14 @@ fn subtract(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
 
 fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+
+fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
 }
 
 fn length(a: [f64; 3]) -> f64 {
