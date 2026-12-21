@@ -15,6 +15,7 @@ pub const NAUTICAL_RAD: f64 = (-12.0_f64).to_radians();
 pub const ASTRONOMICAL_RAD: f64 = (-18.0_f64).to_radians();
 
 const SAMPLES: usize = 160;
+const _: () = assert!(SAMPLES as i64 == (WINDOW_MS - 1) / STEP_MS + 2);
 const ALTITUDE: usize = 0;
 const WEST: usize = 1;
 
@@ -345,7 +346,8 @@ mod tests {
                 "sun" => Sight::Body(Body::Sun),
                 "moon" => Sight::Body(Body::Moon),
                 "jupiter" => Sight::Body(Body::Jupiter),
-                _ => sirius(),
+                "sirius" => sirius(),
+                target => panic!("unknown target {target}"),
             };
             let found = events(&ephemeris, sight, row.observer, row.from_ms);
             let dusk = |level_rad| {
@@ -363,7 +365,8 @@ mod tests {
                 "set" => found.set_ms,
                 "civil_dusk" => dusk(CIVIL_RAD),
                 "nautical_dusk" => dusk(NAUTICAL_RAD),
-                _ => dusk(ASTRONOMICAL_RAD),
+                "astronomical_dusk" => dusk(ASTRONOMICAL_RAD),
+                event => panic!("unknown event {event}"),
             };
             let matches = match (found_ms, row.expected_ms) {
                 (Some(found_ms), Some(expected_ms)) => {

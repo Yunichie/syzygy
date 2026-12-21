@@ -18,7 +18,7 @@ const GLIDE_STOP_DP_PER_S: f64 = 20.0;
 const EARTH_ROTATION_RAD_PER_S: f64 = 7.292_115_146_706_979e-5;
 const TICK_PX: f64 = 0.5;
 const SELECT_RADIUS_DP: f64 = 24.0;
-const EVENTS_MAX_AGE_MS: i64 = 21_600_000;
+const EVENTS_MAX_AGE_MS: i64 = almanac::WINDOW_MS - 86_400_000;
 const REVERSE_EVENTS_INTERVAL_MS: f64 = 250.0;
 const MAX_LABEL_REQUESTS: usize = 8;
 const LABEL_GAP_DP: f64 = 4.0;
@@ -2193,13 +2193,23 @@ mod tests {
             transit_ms: Some(from_ms + 2_000),
             ..none
         };
+        let rises = Events {
+            rise_ms: Some(from_ms + 1_000),
+            ..none
+        };
+        let transits = Events {
+            transit_ms: Some(from_ms + 1_000),
+            ..none
+        };
         for (of, events, after_ms, stale) in [
             (sirius, none, 0, false),
-            (sirius, none, 21_599_999, false),
-            (sirius, none, 21_600_000, true),
+            (sirius, none, 8_639_999, false),
+            (sirius, none, 8_640_000, true),
             (sirius, none, -1, true),
             (sirius, sets, 999, false),
             (sirius, sets, 1_000, true),
+            (sirius, rises, 1_000, true),
+            (sirius, transits, 1_000, true),
             (Target::Star(1), none, 0, true),
         ] {
             let mut sky = sky_with_sirius();

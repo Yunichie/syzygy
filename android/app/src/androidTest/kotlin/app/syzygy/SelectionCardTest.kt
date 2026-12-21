@@ -10,6 +10,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import app.syzygy.engine.BodyKind
 import app.syzygy.engine.Designation
 import app.syzygy.engine.Selected
 import app.syzygy.engine.SkyObject
@@ -64,6 +65,17 @@ class SelectionCardTest {
     }
 
     @Test
+    fun eventTimeRoundsToTheNearestMinute() {
+        val times =
+            mapOf(
+                "2026-12-21T15:53:29.999Z" to "15:53",
+                "2026-12-21T15:53:30Z" to "15:54",
+                "2026-12-21T23:59:40Z" to "Tue 00:00",
+            )
+        assertEquals(times, times.mapValues { eventTime(ms(it.key), SHOWN_MS, Locale.UK, UTC, resources) })
+    }
+
+    @Test
     fun belowTheHorizonText() {
         cardShows("Below the horizon in the south-west" to star(-5.0, null, null))
     }
@@ -95,6 +107,37 @@ class SelectionCardTest {
         )
     }
 
+    @Test
+    fun theSunIsUpUntilItsUpperEdgeSets() {
+        val setting = body(BodyKind.SUN, -0.1, "2026-12-21T15:53:00Z")
+        val staying = body(BodyKind.SUN, -0.1, null)
+        val down = body(BodyKind.SUN, -0.3, null)
+        cardShows(
+            "0° above the horizon in the south-west" to setting,
+            "Sets 15:53" to setting,
+            "Doesn't set in the next day" to staying,
+            "Below the horizon in the south-west" to down,
+            "Doesn't rise in the next day" to down,
+        )
+    }
+
+    @Test
+    fun theMoonIsUpUntilItsUpperEdgeSets() {
+        cardShows(
+            "0° above the horizon in the south-west" to body(BodyKind.MOON, -0.1, null),
+            "Below the horizon in the south-west" to body(BodyKind.MOON, -0.3, null),
+        )
+    }
+
+    @Test
+    fun aPlanetIsDownBelowTheHorizon() {
+        val jupiter = body(BodyKind.JUPITER, -0.1, null)
+        cardShows(
+            "Below the horizon in the south-west" to jupiter,
+            "Doesn't rise in the next day" to jupiter,
+        )
+    }
+
     private val resources = InstrumentationRegistry.getInstrumentation().targetContext.resources
 
     private fun ms(time: String): Long = Instant.parse(time).toEpochMilli()
@@ -104,6 +147,12 @@ class SelectionCardTest {
         rise: String?,
         set: String?,
     ) = Selected(SkyObject.Star(null, Designation.GaiaDr3(3uL)), 8.0, altitudeDeg, 225.0, rise?.let(::ms), null, set?.let(::ms))
+
+    private fun body(
+        kind: BodyKind,
+        altitudeDeg: Double,
+        set: String?,
+    ) = star(altitudeDeg, null, set).copy(`object` = SkyObject.Body(kind))
 
     private fun cardShows(vararg cases: Pair<String, Selected>) {
         val zone = TimeZone.getDefault()
