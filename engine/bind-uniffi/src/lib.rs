@@ -79,7 +79,6 @@ fn sky_time(utc_unix_ms: i64) -> Result<astro::Utc, SkyError> {
 fn open_core(
     core_pack: &[u8],
     time_zone: &str,
-    utc: astro::Utc,
 ) -> Result<(engine::Core, Option<astro::Observer>), SkyError> {
     if core_pack.len() > MAX_CORE_PACK_BYTES {
         return Err(SkyError::InvalidArgument {
@@ -89,7 +88,7 @@ fn open_core(
             ),
         });
     }
-    Ok(engine::open_core(core_pack, time_zone, utc)?)
+    Ok(engine::open_core(core_pack, time_zone)?)
 }
 
 fn observer_from_place(place: Place) -> Result<astro::Observer, SkyError> {
@@ -393,8 +392,8 @@ impl SkyEngine {
         pixels_per_dp: f32,
     ) -> Result<Arc<Self>, SkyError> {
         render::check_pixels_per_dp(pixels_per_dp)?;
-        let utc = sky_time(utc_unix_ms)?;
-        let (core, zone) = open_core(&core_pack, &time_zone, utc)?;
+        sky_time(utc_unix_ms)?;
+        let (core, zone) = open_core(&core_pack, &time_zone)?;
         let observer = core_observer(zone, place)?;
         Ok(Arc::new(Self {
             sky: Mutex::new(Sky::new(
@@ -402,7 +401,7 @@ impl SkyEngine {
                 0,
                 0,
                 f64::from(pixels_per_dp),
-                utc,
+                utc_unix_ms,
                 observer,
             )),
             pixels_per_dp,
@@ -436,7 +435,7 @@ impl SkyEngine {
     }
 
     pub fn frame(&self, now_ns: u64, utc_unix_ms: i64) -> Result<FrameOutcome, SkyError> {
-        let utc = sky_time(utc_unix_ms)?;
+        sky_time(utc_unix_ms)?;
         let mut sky = self.sky()?;
         let mut surface = self.surface()?;
         let Some(attached) = surface.as_mut() else {
@@ -447,7 +446,7 @@ impl SkyEngine {
                 label_requests: Vec::new(),
             });
         };
-        let drew = match sky.frame(now_ns, utc) {
+        let drew = match sky.frame(now_ns, utc_unix_ms) {
             Some(draw) => {
                 attached.renderer.render(draw)?;
                 true
@@ -762,7 +761,7 @@ mod tests {
             longitude_east_deg: -0.1,
         };
         let core_observer = |place, time_zone: &str| {
-            let (_, zone) = open_core(GOLDEN, time_zone, sky_time(OPEN_MS)?)?;
+            let (_, zone) = open_core(GOLDEN, time_zone)?;
             core_observer(zone, place)
         };
         assert!(
@@ -794,7 +793,7 @@ mod tests {
             )));
         }
         assert!(matches!(
-            sky_time(OPEN_MS).and_then(|utc| open_core(b"nope", "Etc/UTC", utc).map(|_| ())),
+            open_core(b"nope", "Etc/UTC").map(|_| ()),
             Err(SkyError::CorruptPack { .. })
         ));
     }
@@ -857,8 +856,7 @@ mod tests {
     fn frame_without_a_surface_keeps_the_sky_dirty() {
         let engine = golden_engine();
         engine.frame(0, OPEN_MS).expect("frame");
-        let utc = sky_time(OPEN_MS).expect("supported time");
-        assert!(engine.sky.lock().expect("sky").frame(0, utc).is_some());
+        assert!(engine.sky.lock().expect("sky").frame(0, OPEN_MS).is_some());
     }
 
     #[test]

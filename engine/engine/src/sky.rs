@@ -4,9 +4,10 @@ use std::f64::consts::{FRAC_PI_2, PI, TAU};
 use render::{AtlasRect, LabelInstance, MAX_LABELS};
 
 use crate::bodies::BodyPlace;
+use crate::clock::{Clock, TimeState};
 use crate::labels::{self, Atlas, LabelText};
 use crate::select::{self, Selected, Target};
-use crate::{BODY_COUNT, Core};
+use crate::{BODY_COUNT, Core, STAR_EPOCH_JD, StarEpoch};
 
 const MIN_FOV_RAD: f64 = PI / 180.0;
 const MAX_FOV_RAD: f64 = PI;
@@ -49,6 +50,16 @@ pub enum Command {
         x_px: f64,
         y_px: f64,
     },
+    SetTime {
+        unix_ms: i64,
+    },
+    ShiftTime {
+        by_ms: i64,
+    },
+    SetRate {
+        rate: f64,
+    },
+    Now,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -72,6 +83,8 @@ pub struct Sky {
     altitude_rad: f64,
     fov_rad: f64,
     horizontal_from_icrs: [[f64; 3]; 3],
+    clock: Clock,
+    epoch: StarEpoch,
     places: [Option<BodyPlace>; BODY_COUNT],
     selection: Option<Target>,
     observer: astro::Observer,
@@ -93,9 +106,10 @@ impl Sky {
         width_px: u32,
         height_px: u32,
         pixels_per_dp: f64,
-        utc: astro::Utc,
+        wall_unix_ms: i64,
         observer: astro::Observer,
     ) -> Self {
+        let clock = Clock::new(wall_unix_ms);
         Self {
             width_px,
             height_px,
@@ -103,7 +117,15 @@ impl Sky {
             azimuth_rad: PI,
             altitude_rad: PI / 6.0,
             fov_rad: FRAC_PI_2,
-            horizontal_from_icrs: astro::horizontal_from_icrs(utc, observer),
+            horizontal_from_icrs: astro::Utc::from_unix_ms(clock.state().unix_ms)
+                .map_or([[0.0; 3]; 3], |utc| {
+                    astro::horizontal_from_icrs(utc, observer)
+                }),
+            clock,
+            epoch: StarEpoch {
+                years: 0.0,
+                earth_beta: [0.0; 3],
+            },
             places: [None; BODY_COUNT],
             selection: None,
             observer,
@@ -198,7 +220,7 @@ impl Sky {
                 let stars = (0..self.core.star_count()).filter_map(|index| {
                     Some((
                         Target::Star(index),
-                        self.core.star_direction(index)?,
+                        self.core.star_direction(index, &self.epoch)?,
                         self.core.star_v_mag(index)?,
                     ))
                 });
@@ -212,19 +234,36 @@ impl Sky {
                 );
                 self.dirty = true;
             }
+            Command::SetTime { .. }
+            | Command::ShiftTime { .. }
+            | Command::SetRate { .. }
+            | Command::Now => {
+                self.clock.handle(command);
+                self.dirty = true;
+            }
         }
     }
 
-    pub fn frame(&mut self, now_ns: u64, utc: astro::Utc) -> Option<&render::DrawList> {
+    pub fn frame(&mut self, now_ns: u64, wall_unix_ms: i64) -> Option<&render::DrawList> {
         self.step_glide(now_ns);
+        let shown_ms = self.clock.advance(wall_unix_ms);
         let due = self
             .deadline_ns
             .is_some_and(|deadline_ns| now_ns >= deadline_ns);
         if !self.dirty && !due {
             return None;
         }
+        let utc = astro::Utc::from_unix_ms(shown_ms)?;
         self.dirty = false;
         self.horizontal_from_icrs = astro::horizontal_from_icrs(utc, self.observer);
+        self.epoch = StarEpoch {
+            years: astro::julian_years_since(STAR_EPOCH_JD, utc),
+            earth_beta: self.core.bodies.earth_beta(utc),
+        };
+        self.draw.star_motion = render::StarMotion {
+            earth_beta: self.epoch.earth_beta.map(to_f32),
+            years: to_f32(self.epoch.years),
+        };
         self.draw.bodies.clear();
         self.places = self.core.bodies.places(utc, self.observer);
         self.draw
@@ -247,7 +286,7 @@ impl Sky {
                 (place.direction, place.v_mag)
             }
             Target::Star(index) => (
-                self.core.star_direction(index)?,
+                self.core.star_direction(index, &self.epoch)?,
                 self.core.star_v_mag(index)?,
             ),
         };
@@ -258,6 +297,10 @@ impl Sky {
             altitude_rad: horizontal[2].atan2(horizontal[0].hypot(horizontal[1])),
             azimuth_rad: azimuth_rad(horizontal).rem_euclid(TAU),
         })
+    }
+
+    pub fn time(&self) -> TimeState {
+        self.clock.state()
     }
 
     pub fn label_requests(&self) -> &[u32] {
@@ -371,7 +414,7 @@ impl Sky {
                     .filter(|&v_mag| v_mag <= limit_mag)?;
                 Some((
                     u32::try_from(BODY_COUNT + index).ok()?,
-                    self.core.star_direction(index)?,
+                    self.core.star_direction(index, &self.epoch)?,
                     v_mag,
                     STAR_LABEL_LINEAR,
                 ))
@@ -475,7 +518,8 @@ impl Sky {
         let corner_px = f64::from(self.width_px).hypot(f64::from(self.height_px)) / 2.0;
         let fastest_px_per_rad =
             pixels_per_unit / 2.0 * (1.0 + (corner_px / pixels_per_unit).powi(2));
-        let interval_s = TICK_PX / (EARTH_ROTATION_RAD_PER_S * fastest_px_per_rad);
+        let interval_s = TICK_PX
+            / (EARTH_ROTATION_RAD_PER_S * fastest_px_per_rad * self.clock.state().rate.abs());
         let interval = std::time::Duration::try_from_secs_f64(interval_s).ok()?;
         u64::try_from(interval.as_nanos()).ok()
     }
@@ -565,12 +609,19 @@ mod tests {
     const FRAME_NS: u64 = 16_700_000;
     const EVENING_UNIX_MS: i64 = 1_796_760_000_000;
 
-    fn utc_at(now_ns: u64) -> astro::Utc {
-        let Some(utc) = i64::try_from(now_ns / 1_000_000)
+    fn wall_at(now_ns: u64) -> i64 {
+        let Some(wall_ms) = i64::try_from(now_ns / 1_000_000)
             .ok()
-            .and_then(|ms| astro::Utc::from_unix_ms(EVENING_UNIX_MS + ms))
+            .and_then(|ms| EVENING_UNIX_MS.checked_add(ms))
         else {
             panic!("{now_ns} ns after the evening is out of range");
+        };
+        wall_ms
+    }
+
+    fn utc(unix_ms: i64) -> astro::Utc {
+        let Some(utc) = astro::Utc::from_unix_ms(unix_ms) else {
+            panic!("{unix_ms} ms is out of range");
         };
         utc
     }
@@ -579,7 +630,6 @@ mod tests {
         let Ok((core, _)) = crate::open_core(
             include_bytes!("../../skydata/tests/data/golden.syzp"),
             "Etc/UTC",
-            utc_at(0),
         ) else {
             panic!("the golden pack did not read");
         };
@@ -592,7 +642,7 @@ mod tests {
             width_px,
             height_px,
             pixels_per_dp,
-            utc_at(0),
+            wall_at(0),
             crate::DEFAULT_OBSERVER,
         )
     }
@@ -605,7 +655,7 @@ mod tests {
     }
 
     fn draw_at(sky: &mut Sky, now_ns: u64) -> bool {
-        sky.frame(now_ns, utc_at(now_ns)).is_some()
+        sky.frame(now_ns, wall_at(now_ns)).is_some()
     }
 
     fn deadline_after(sky: &Sky, now_ns: u64) -> f64 {
@@ -641,7 +691,7 @@ mod tests {
     #[test]
     fn frame_places_the_bodies() {
         let mut sky = phone();
-        let Some(draw) = sky.frame(0, utc_at(0)) else {
+        let Some(draw) = sky.frame(0, wall_at(0)) else {
             panic!("the first frame did not draw");
         };
         let [x, y, z] = draw.bodies[0].direction.map(f64::from);
@@ -655,12 +705,12 @@ mod tests {
     #[test]
     fn frame_reuses_its_draw_list() {
         let mut sky = phone();
-        let Some(draw) = sky.frame(0, utc_at(0)) else {
+        let Some(draw) = sky.frame(0, wall_at(0)) else {
             panic!("the first frame did not draw");
         };
         let [pointer, capacity] = [draw.bodies.as_ptr() as usize, draw.bodies.capacity()];
         drag(&mut sky, [540.0, 1200.0], [440.0, 1200.0]);
-        let Some(draw) = sky.frame(FRAME_NS, utc_at(FRAME_NS)) else {
+        let Some(draw) = sky.frame(FRAME_NS, wall_at(FRAME_NS)) else {
             panic!("the drag did not draw");
         };
         assert_eq!(draw.bodies.as_ptr() as usize, pointer);
@@ -707,19 +757,19 @@ mod tests {
     #[test]
     fn camera_follows_the_clock() {
         let mut sky = phone();
-        let Some(first) = sky.frame(0, utc_at(0)).map(|draw| draw.camera) else {
+        let Some(first) = sky.frame(0, wall_at(0)).map(|draw| draw.camera) else {
             panic!("the first frame did not draw");
         };
         let Some(tick_ns) = sky.next_frame_ns() else {
             panic!("no deadline");
         };
-        let Some(ticked) = sky.frame(tick_ns, utc_at(tick_ns)).map(|draw| draw.camera) else {
+        let Some(ticked) = sky.frame(tick_ns, wall_at(tick_ns)).map(|draw| draw.camera) else {
             panic!("the tick did not draw");
         };
         let expected = render::Camera {
             world_to_view: multiply(
                 world_to_view(sky.azimuth_rad, sky.altitude_rad),
-                astro::horizontal_from_icrs(utc_at(tick_ns), crate::DEFAULT_OBSERVER),
+                astro::horizontal_from_icrs(utc(wall_at(tick_ns)), crate::DEFAULT_OBSERVER),
             )
             .map(|row| row.map(to_f32)),
             fov_rad: to_f32(sky.fov_rad),
@@ -727,7 +777,7 @@ mod tests {
         };
         assert_eq!(ticked, expected);
         let hour_ns = tick_ns + 3_600_000_000_000;
-        let Some(later) = sky.frame(hour_ns, utc_at(hour_ns)).map(|draw| draw.camera) else {
+        let Some(later) = sky.frame(hour_ns, wall_at(hour_ns)).map(|draw| draw.camera) else {
             panic!("an hour later did not draw");
         };
         let image_of_x = |camera: render::Camera| camera.world_to_view.map(|row| f64::from(row[0]));
@@ -746,8 +796,9 @@ mod tests {
             let Some(interval_ns) = sky.tick_interval_ns() else {
                 panic!("no interval at {fov_deg}°");
             };
-            let before = astro::horizontal_from_icrs(utc_at(0), crate::DEFAULT_OBSERVER);
-            let after = astro::horizontal_from_icrs(utc_at(interval_ns), crate::DEFAULT_OBSERVER);
+            let before = astro::horizontal_from_icrs(utc(wall_at(0)), crate::DEFAULT_OBSERVER);
+            let after =
+                astro::horizontal_from_icrs(utc(wall_at(interval_ns)), crate::DEFAULT_OBSERVER);
             let mut largest_px = 0.0_f64;
             for row in 0..=8 {
                 for column in 0..=8 {
@@ -921,7 +972,7 @@ mod tests {
             [1000.0, 300.0],
         ] {
             let mut sky = phone();
-            assert!(sky.frame(0, utc_at(0)).is_some());
+            assert!(sky.frame(0, wall_at(0)).is_some());
             let Some(anchor) = sky.unproject(start) else {
                 panic!("the start did not unproject");
             };
@@ -930,8 +981,8 @@ mod tests {
                 panic!("the anchor went behind the camera for {end:?}");
             };
             assert_near(actual, end, 0.01);
-            assert!(sky.frame(FRAME_NS, utc_at(FRAME_NS)).is_some());
-            assert_eq!(sky.frame(2 * FRAME_NS, utc_at(2 * FRAME_NS)), None);
+            assert!(sky.frame(FRAME_NS, wall_at(FRAME_NS)).is_some());
+            assert_eq!(sky.frame(2 * FRAME_NS, wall_at(2 * FRAME_NS)), None);
         }
     }
 
@@ -1001,7 +1052,7 @@ mod tests {
     #[test]
     fn fling_glides_then_stops() {
         let mut sky = phone();
-        assert!(sky.frame(0, utc_at(0)).is_some());
+        assert!(sky.frame(0, wall_at(0)).is_some());
         drag(&mut sky, [540.0, 1200.0], [640.0, 1200.0]);
         sky.handle(Command::DragEnd {
             velocity_x_px_per_s: 3000.0,
@@ -1012,7 +1063,7 @@ mod tests {
         };
         for index in 1..=3 {
             assert!(
-                sky.frame(index * FRAME_NS, utc_at(index * FRAME_NS))
+                sky.frame(index * FRAME_NS, wall_at(index * FRAME_NS))
                     .is_some()
             );
         }
@@ -1023,7 +1074,7 @@ mod tests {
         let mut stopped_at = None;
         for index in 4..=360 {
             let drew = sky
-                .frame(index * FRAME_NS, utc_at(index * FRAME_NS))
+                .frame(index * FRAME_NS, wall_at(index * FRAME_NS))
                 .is_some();
             match stopped_at {
                 None if !sky.is_animating() => {
@@ -1045,7 +1096,7 @@ mod tests {
         let stop_s = GLIDE_DECAY_S * (3000.0 / (GLIDE_STOP_DP_PER_S * 2.625)).ln();
         for frame_ns in [16_700_000, 300_000_000] {
             let mut sky = phone();
-            assert!(sky.frame(0, utc_at(0)).is_some());
+            assert!(sky.frame(0, wall_at(0)).is_some());
             drag(&mut sky, [540.0, 1200.0], [640.0, 1200.0]);
             sky.handle(Command::DragEnd {
                 velocity_x_px_per_s: 3000.0,
@@ -1054,7 +1105,7 @@ mod tests {
             let mut now_ns = 0;
             while sky.is_animating() {
                 now_ns += frame_ns;
-                assert!(sky.frame(now_ns, utc_at(now_ns)).is_some());
+                assert!(sky.frame(now_ns, wall_at(now_ns)).is_some());
                 assert!(now_ns < 10_000_000_000, "the glide never stopped");
             }
             let stopped_s = now_ns as f64 / 1e9;
@@ -1075,9 +1126,9 @@ mod tests {
             velocity_y_px_per_s: 0.0,
         });
         let start_ns = 1_000_000_000;
-        assert!(sky.frame(start_ns, utc_at(start_ns)).is_some());
+        assert!(sky.frame(start_ns, wall_at(start_ns)).is_some());
         assert!(
-            sky.frame(start_ns + FRAME_NS, utc_at(start_ns + FRAME_NS))
+            sky.frame(start_ns + FRAME_NS, wall_at(start_ns + FRAME_NS))
                 .is_some()
         );
         let Some(glide) = sky.glide else {
@@ -1091,7 +1142,7 @@ mod tests {
         let Some(camera) = sky
             .frame(
                 start_ns + FRAME_NS + 10_000_000_000,
-                utc_at(start_ns + FRAME_NS + 10_000_000_000),
+                wall_at(start_ns + FRAME_NS + 10_000_000_000),
             )
             .map(|draw| draw.camera)
         else {
@@ -1162,7 +1213,7 @@ mod tests {
             panic!("the centre did not unproject");
         };
         let Some(camera) = sky
-            .frame(10_000_000_000, utc_at(10_000_000_000))
+            .frame(10_000_000_000, wall_at(10_000_000_000))
             .map(|draw| draw.camera)
         else {
             panic!("the glide did not draw");
@@ -1188,7 +1239,7 @@ mod tests {
     #[test]
     fn zero_viewport_ignores_drags_and_zooms() {
         let mut sky = phone();
-        let Some(before) = sky.frame(0, utc_at(0)).map(|draw| draw.camera) else {
+        let Some(before) = sky.frame(0, wall_at(0)).map(|draw| draw.camera) else {
             panic!("the first frame did not draw");
         };
         sky.handle(Command::Resize {
@@ -1207,7 +1258,7 @@ mod tests {
             pixels_per_dp: 2.625,
         });
         assert_eq!(
-            sky.frame(FRAME_NS, utc_at(0)).map(|draw| draw.camera),
+            sky.frame(FRAME_NS, wall_at(0)).map(|draw| draw.camera),
             Some(before)
         );
     }
@@ -1254,11 +1305,11 @@ mod tests {
         let sydney = observer_at(-33.867, 151.217);
         sky.handle(Command::SetObserver { observer: sydney });
         let now_ns = 2 * FRAME_NS;
-        let Some(camera) = sky.frame(now_ns, utc_at(now_ns)).map(|draw| draw.camera) else {
+        let Some(camera) = sky.frame(now_ns, wall_at(now_ns)).map(|draw| draw.camera) else {
             panic!("the new place did not draw");
         };
-        let mut fresh = Sky::new(golden_core(), 1080, 2400, 2.625, utc_at(now_ns), sydney);
-        let Some(expected) = fresh.frame(now_ns, utc_at(now_ns)).map(|draw| draw.camera) else {
+        let mut fresh = Sky::new(golden_core(), 1080, 2400, 2.625, wall_at(now_ns), sydney);
+        let Some(expected) = fresh.frame(now_ns, wall_at(now_ns)).map(|draw| draw.camera) else {
             panic!("the fresh sky did not draw");
         };
         for (actual, expected) in camera
@@ -1287,7 +1338,7 @@ mod tests {
             sky.handle(Command::SetObserver {
                 observer: observer_at(latitude_deg, longitude_east_deg),
             });
-            let Some(draw) = sky.frame(0, utc_at(0)) else {
+            let Some(draw) = sky.frame(0, wall_at(0)) else {
                 panic!("({latitude_deg}, {longitude_east_deg}) did not draw");
             };
             assert!(
@@ -1312,7 +1363,7 @@ mod tests {
     }
 
     fn sirius(sky: &Sky) -> [f64; 3] {
-        let Some(direction) = sky.core().star_direction(0) else {
+        let Some(direction) = sky.core().star_direction(0, &sky.epoch) else {
             panic!("core index 0 has no direction");
         };
         direction
@@ -1450,7 +1501,7 @@ mod tests {
 
     fn labelled_sky() -> (Sky, u64) {
         let mut sky = phone();
-        let Some(draw) = sky.frame(TAP_NS, utc_at(TAP_NS)) else {
+        let Some(draw) = sky.frame(TAP_NS, wall_at(TAP_NS)) else {
             panic!("the first frame did not draw");
         };
         assert!(draw.labels.is_empty(), "{:?}", draw.labels);
@@ -1595,10 +1646,11 @@ mod tests {
                 let Some(horizontal) = sky.unproject(pixel) else {
                     panic!("{pixel:?} did not unproject");
                 };
-                let index = sky.core.directions.len();
-                sky.core
-                    .directions
-                    .push(view_to_world(&sky.horizontal_from_icrs, horizontal));
+                let index = sky.core.stars.len();
+                sky.core.stars.push(astro::StarVectors {
+                    position: view_to_world(&sky.horizontal_from_icrs, horizontal),
+                    motion_rad_per_year: [0.0; 3],
+                });
                 sky.core.v_mags.push(0.01 * f32::from(row * 7 + column));
                 sky.core
                     .designations
@@ -1634,7 +1686,7 @@ mod tests {
             1080,
             2400,
             2.625,
-            utc_at(MORNING_NS),
+            wall_at(MORNING_NS),
             observer_at(0.0, 0.0),
         );
         sky.altitude_rad = FRAC_PI_2;
@@ -1686,5 +1738,106 @@ mod tests {
             "{:?}",
             sky.label_requests()
         );
+    }
+
+    #[test]
+    fn pause_freezes_the_sky_and_stops_ticks() {
+        let mut sky = phone();
+        sky.handle(Command::SetRate { rate: 0.0 });
+        assert!(draw_at(&mut sky, 0));
+        assert_eq!(sky.next_frame_ns(), None);
+        let draws = (1..=60_000_000_000 / FRAME_NS)
+            .filter(|index| draw_at(&mut sky, index * FRAME_NS))
+            .count();
+        assert_eq!(draws, 0);
+    }
+
+    #[test]
+    fn fast_rate_shortens_ticks() {
+        let mut sky = phone();
+        sky.handle(Command::SetRate { rate: 3600.0 });
+        assert!(draw_at(&mut sky, 0));
+        let interval_s = deadline_after(&sky, 0);
+        assert!(
+            (interval_s - 5.2104 / 3600.0).abs() <= 1e-6,
+            "{interval_s} s"
+        );
+    }
+
+    fn sirius_after(sky: &mut Sky, now_ns: u64, wall_unix_ms: i64) -> [f64; 3] {
+        assert!(sky.frame(now_ns, wall_unix_ms).is_some());
+        sirius(sky)
+    }
+
+    #[test]
+    fn stars_move_with_shown_time() {
+        let mut sky = Sky::new(
+            golden_core(),
+            1080,
+            2400,
+            2.625,
+            1_451_649_600_000,
+            crate::DEFAULT_OBSERVER,
+        );
+        let from = sirius_after(&mut sky, 0, 1_451_649_600_000);
+        sky.handle(Command::SetTime {
+            unix_ms: 3_976_257_600_000,
+        });
+        let to = sirius_after(&mut sky, FRAME_NS, 1_451_649_600_000);
+        let cross = [
+            from[1] * to[2] - from[2] * to[1],
+            from[2] * to[0] - from[0] * to[2],
+            from[0] * to[1] - from[1] * to[0],
+        ];
+        let sin = cross.iter().map(|c| c * c).sum::<f64>().sqrt();
+        let cos = from.iter().zip(to).map(|(a, b)| a * b).sum::<f64>();
+        let arcsec = sin.atan2(cos).to_degrees() * 3600.0;
+        assert!((arcsec - 107.15).abs() <= 0.5, "moved {arcsec}″");
+    }
+
+    #[test]
+    fn draw_list_carries_star_motion() {
+        let mut sky = phone();
+        let Some(draw) = sky.frame(0, 1_767_225_600_000) else {
+            panic!("the first frame did not draw");
+        };
+        let years = f64::from(draw.star_motion.years);
+        assert!((years - 10.000_002).abs() <= 1e-5, "{years} years");
+    }
+
+    #[test]
+    fn selection_follows_shown_time() {
+        let mut sky = sky_at_the_tap();
+        tap_beside_sirius(&mut sky, 10.0);
+        selected_star(&sky);
+        sky.handle(Command::ShiftTime { by_ms: 21_600_000 });
+        let now_ns = TAP_NS + FRAME_NS;
+        assert!(draw_at(&mut sky, now_ns));
+        let horizontal_from_icrs =
+            astro::horizontal_from_icrs(utc(wall_at(now_ns) + 21_600_000), crate::DEFAULT_OBSERVER);
+        let z = rotate(horizontal_from_icrs, sirius(&sky))[2];
+        let selected = selected_star(&sky);
+        assert!(
+            (selected.altitude_rad - z.asin()).abs() <= 1e-9,
+            "{selected:?} against z {z}"
+        );
+    }
+
+    #[test]
+    fn time_commands_redraw() {
+        for command in [
+            Command::SetTime {
+                unix_ms: EVENING_UNIX_MS,
+            },
+            Command::ShiftTime { by_ms: 1 },
+            Command::SetRate { rate: 60.0 },
+            Command::Now,
+        ] {
+            let mut sky = phone();
+            assert!(draw_at(&mut sky, 0));
+            assert!(!draw_at(&mut sky, FRAME_NS));
+            sky.handle(command);
+            assert!(draw_at(&mut sky, 2 * FRAME_NS), "{command:?}");
+        }
     }
 }

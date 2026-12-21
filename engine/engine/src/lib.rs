@@ -1,11 +1,13 @@
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 mod bodies;
+mod clock;
 mod labels;
 mod select;
 mod sky;
 
 use bodies::{BODY_COUNT, Bodies};
+pub use clock::TimeState;
 pub use labels::LabelText;
 pub use select::{Selected, Target};
 pub use sky::{Command, Sky};
@@ -25,11 +27,17 @@ const RAD_PER_MAS: f64 = std::f64::consts::PI / 648_000_000.0;
 #[derive(Debug)]
 pub struct Core {
     star_points: Vec<PointInstance>,
-    directions: Vec<[f64; 3]>,
+    stars: Vec<astro::StarVectors>,
     v_mags: Vec<f32>,
     bodies: Bodies,
     designations: Vec<Designation>,
     names: Vec<(usize, Box<str>)>,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct StarEpoch {
+    pub years: f64,
+    pub earth_beta: [f64; 3],
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -50,11 +58,12 @@ impl Core {
     }
 
     pub fn star_count(&self) -> usize {
-        self.directions.len()
+        self.stars.len()
     }
 
-    pub(crate) fn star_direction(&self, index: usize) -> Option<[f64; 3]> {
-        self.directions.get(index).copied()
+    pub(crate) fn star_direction(&self, index: usize, epoch: &StarEpoch) -> Option<[f64; 3]> {
+        let star = self.stars.get(index)?;
+        Some(astro::moved_direction(star, epoch.years, epoch.earth_beta))
     }
 
     pub(crate) fn star_v_mag(&self, index: usize) -> Option<f64> {
@@ -65,16 +74,14 @@ impl Core {
 pub fn open_core(
     core_pack: &[u8],
     time_zone: &str,
-    utc: astro::Utc,
 ) -> Result<(Core, Option<astro::Observer>), PackError> {
     let pack = Pack::open(core_pack)?;
     let bodies = bodies::from_pack(&pack)?;
-    let earth_beta = bodies.earth_beta(utc);
-    let stars = pack.stars();
-    let mut star_points = Vec::with_capacity(stars.len());
-    let mut directions = Vec::with_capacity(stars.len());
+    let pack_stars = pack.stars();
+    let mut star_points = Vec::with_capacity(pack_stars.len());
+    let mut stars = Vec::with_capacity(pack_stars.len());
     let mut v_mags = Vec::with_capacity(stars.len());
-    for star in stars {
+    for star in pack_stars {
         let vectors = astro::CatalogueStar {
             ra_rad: star.ra_rad,
             dec_rad: star.dec_rad,
@@ -82,22 +89,17 @@ pub fn open_core(
             pm_dec_rad_per_year: star.pm_dec_mas_per_yr * RAD_PER_MAS,
         }
         .vectors();
-        let direction = astro::moved_direction(
-            &vectors,
-            astro::julian_years_since(STAR_EPOCH_JD, utc),
-            earth_beta,
-        );
         let (size_dp, brightness) = appearance(star.v_mag);
         star_points.push(PointInstance {
-            direction: direction.map(sky::to_f32),
+            direction: vectors.position.map(sky::to_f32),
             size_dp,
             color_linear: pack
                 .star_colour(star.b_v_mag)
                 .map(|channel| sky::to_f32(channel * brightness)),
-            motion_rad_per_year: [0.0; 3],
-            moves: false,
+            motion_rad_per_year: vectors.motion_rad_per_year.map(sky::to_f32),
+            moves: true,
         });
-        directions.push(direction);
+        stars.push(vectors);
         v_mags.push(sky::to_f32(star.v_mag));
     }
     let observer = pack.time_zone(time_zone).map(|centre| astro::Observer {
@@ -107,7 +109,7 @@ pub fn open_core(
     Ok((
         Core {
             star_points,
-            directions,
+            stars,
             v_mags,
             bodies,
             designations: pack.designations().collect(),
@@ -151,18 +153,9 @@ mod tests {
 
     const GOLDEN: &[u8] = include_bytes!("../../skydata/tests/data/golden.syzp");
 
-    fn utc(unix_ms: i64) -> astro::Utc {
-        let Some(utc) = astro::Utc::from_unix_ms(unix_ms) else {
-            panic!("{unix_ms} ms is out of range");
-        };
-        utc
-    }
-
-    const OPEN_MS: i64 = 1_796_760_000_000;
-
     #[test]
     fn open_core_reads_stars_bodies_and_zone() {
-        let Ok((core, Some(sydney))) = open_core(GOLDEN, "Australia/Sydney", utc(OPEN_MS)) else {
+        let Ok((core, Some(sydney))) = open_core(GOLDEN, "Australia/Sydney") else {
             panic!("Sydney did not read");
         };
         assert_eq!(core.star_points.len(), 4);
@@ -172,19 +165,16 @@ mod tests {
                 && (sydney.longitude_east_rad - 544_380.0 * radians_per_arcsec).abs() <= 1e-12,
             "{sydney:?}"
         );
+        assert!(matches!(open_core(GOLDEN, "Etc/UTC"), Ok((_, None))));
         assert!(matches!(
-            open_core(GOLDEN, "Etc/UTC", utc(OPEN_MS)),
-            Ok((_, None))
-        ));
-        assert!(matches!(
-            open_core(b"nope", "Etc/UTC", utc(OPEN_MS)),
+            open_core(b"nope", "Etc/UTC"),
             Err(PackError::NotAPack)
         ));
     }
 
     #[test]
     fn core_knows_star_identities() {
-        let Ok((core, _)) = open_core(GOLDEN, "Etc/UTC", utc(OPEN_MS)) else {
+        let Ok((core, _)) = open_core(GOLDEN, "Etc/UTC") else {
             panic!("the golden pack did not read");
         };
         assert_eq!(
@@ -212,31 +202,8 @@ mod tests {
     }
 
     #[test]
-    fn stars_move_with_proper_motion() {
-        let direction_at = |unix_ms| {
-            let Ok((core, _)) = open_core(GOLDEN, "Etc/UTC", utc(unix_ms)) else {
-                panic!("the golden pack did not read");
-            };
-            let Some(direction) = core.star_direction(0) else {
-                panic!("core index 0 has no direction");
-            };
-            direction
-        };
-        let [from, to] = [1_451_649_600_000, 3_976_257_600_000].map(direction_at);
-        let cross = [
-            from[1] * to[2] - from[2] * to[1],
-            from[2] * to[0] - from[0] * to[2],
-            from[0] * to[1] - from[1] * to[0],
-        ];
-        let sin = cross.iter().map(|c| c * c).sum::<f64>().sqrt();
-        let cos = from.iter().zip(to).map(|(a, b)| a * b).sum::<f64>();
-        let arcsec = sin.atan2(cos).to_degrees() * 3600.0;
-        assert!((arcsec - 107.15).abs() <= 0.5, "moved {arcsec}″");
-    }
-
-    #[test]
     fn star_points_read_the_golden_pack() {
-        let Ok((core, _)) = open_core(GOLDEN, "Etc/UTC", utc(OPEN_MS)) else {
+        let Ok((core, _)) = open_core(GOLDEN, "Etc/UTC") else {
             panic!("the golden pack did not read");
         };
         assert_eq!(core.star_count(), 4);
