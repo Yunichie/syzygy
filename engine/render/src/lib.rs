@@ -40,6 +40,9 @@ pub struct DrawList {
     pub star_motion: StarMotion,
     pub bodies: Vec<PointInstance>,
     pub labels: Vec<LabelInstance>,
+    pub sky_linear: [f32; 3],
+    pub ground_linear: [f32; 3],
+    pub limit_mag: f32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -49,6 +52,7 @@ pub struct PointInstance {
     pub color_linear: [f32; 3],
     pub motion_rad_per_year: [f32; 3],
     pub moves: bool,
+    pub v_mag: f32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -357,14 +361,7 @@ fn draw_frame(
         labels,
     } = pipelines;
     let size = target.texture().size();
-    view.write(
-        &gpu.queue,
-        size.width,
-        size.height,
-        pixels_per_dp,
-        &draw.camera,
-        draw.star_motion,
-    );
+    view.write(&gpu.queue, size.width, size.height, pixels_per_dp, draw);
     let mut encoder = gpu
         .device
         .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
@@ -375,7 +372,7 @@ fn draw_frame(
                 depth_slice: None,
                 resolve_target: None,
                 ops: wgpu::Operations {
-                    load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                    load: wgpu::LoadOp::Clear(view.clear_color(draw.sky_linear)),
                     store: wgpu::StoreOp::Store,
                 },
             })],
@@ -403,7 +400,7 @@ mod tests {
     const IDENTITY: Camera = Camera {
         world_to_view: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
         fov_rad: std::f32::consts::PI,
-        zenith_view: [0.0, 0.0, 0.0],
+        zenith_view: [0.0, 0.0, -1.0],
     };
 
     fn point(direction: [f32; 3], size_dp: f32) -> PointInstance {
@@ -413,6 +410,7 @@ mod tests {
             color_linear: WHITE,
             motion_rad_per_year: [0.0; 3],
             moves: false,
+            v_mag: 0.0,
         }
     }
 
@@ -422,6 +420,9 @@ mod tests {
             star_motion: STILL,
             bodies: bodies.to_vec(),
             labels: Vec::new(),
+            sky_linear: [0.0; 3],
+            ground_linear: [0.0; 3],
+            limit_mag: 8.0,
         }
     }
 
@@ -558,6 +559,7 @@ mod tests {
             color_linear: [0.5, 0.5, 0.5],
             motion_rad_per_year: [0.0; 3],
             moves: false,
+            v_mag: 0.0,
         };
         for backend in BOTH_BACKENDS {
             for format in [
@@ -666,6 +668,7 @@ mod tests {
     fn point_beyond_ninety_degrees_is_drawn() {
         let camera = Camera {
             fov_rad: std::f32::consts::PI,
+            zenith_view: [0.0, 1.0, 0.0],
             ..IDENTITY
         };
         for backend in BOTH_BACKENDS {
@@ -802,8 +805,12 @@ mod tests {
             zenith_view: [0.0, 1.0, 0.0],
             ..IDENTITY
         };
+        let draw = DrawList {
+            ground_linear: [0.012, 0.010, 0.008],
+            ..list(camera, &[])
+        };
         for backend in BOTH_BACKENDS {
-            let image = render_offscreen(backend, 64, 64, 1.0, &[], &list(camera, &[])).unwrap();
+            let image = render_offscreen(backend, 64, 64, 1.0, &[], &draw).unwrap();
             let [red, green, ..] = pixel(&image, 64, 32, 60);
             assert!((27..=30).contains(&red), "{backend:?}: {red}");
             assert!((23..=27).contains(&green), "{backend:?}: {green}");
@@ -833,6 +840,19 @@ mod tests {
     }
 
     #[test]
+    fn point_fainter_than_the_limit_is_hidden() {
+        let faint = PointInstance {
+            v_mag: 8.5,
+            ..point([0.0, 0.0, -1.0], 8.0)
+        };
+        for backend in BOTH_BACKENDS {
+            let image =
+                render_offscreen(backend, 64, 64, 1.0, &[faint], &list(IDENTITY, &[])).unwrap();
+            assert_eq!(pixel(&image, 64, 32, 32), [0, 0, 0, 255], "{backend:?}");
+        }
+    }
+
+    #[test]
     fn too_many_bodies_are_rejected() {
         let draw = list(IDENTITY, &[point([0.0, 0.0, -1.0], 8.0); MAX_BODIES + 1]);
         assert!(matches!(
@@ -858,7 +878,7 @@ mod tests {
             ..point([0.0, 0.0, -1.0], 8.0)
         };
         let bytes = points::instance_bytes(&moving);
-        assert_eq!(bytes.len(), 44);
+        assert_eq!(bytes.len(), 48);
         let values = floats(&bytes);
         for (value, expected) in values[7..10].iter().zip([1e-6, 2e-6, 3e-6]) {
             assert!((value - expected).abs() < 1e-12, "{values:?}");
@@ -874,23 +894,89 @@ mod tests {
     #[test]
     fn body_bytes_fit_every_body() {
         let bytes = points::body_bytes(&[point([0.0, 0.0, -1.0], 8.0); MAX_BODIES]).unwrap();
-        assert_eq!(bytes.len(), MAX_BODIES * 44);
+        assert_eq!(bytes.len(), MAX_BODIES * 48);
         let values = floats(&bytes);
-        assert!((values[(MAX_BODIES - 1) * 11 + 3] - 8.0).abs() < f32::EPSILON);
+        assert!((values[(MAX_BODIES - 1) * 12 + 3] - 8.0).abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn instances_carry_magnitude() {
+        let star = PointInstance {
+            motion_rad_per_year: [1e-6, 2e-6, 3e-6],
+            moves: true,
+            v_mag: 4.25,
+            ..point([0.0, 0.0, -1.0], 8.0)
+        };
+        let bytes = points::instance_bytes(&star);
+        assert_eq!(bytes.len(), 48);
+        let values = floats(&bytes);
+        assert!((values[11] - 4.25).abs() < f32::EPSILON, "{values:?}");
+        assert!((values[10] - 1.0).abs() < f32::EPSILON, "{values:?}");
+    }
+
+    #[test]
+    fn clear_color_encodes_for_linear_surfaces() {
+        for (encode_srgb, expected) in [(true, 0.735_36), (false, 0.5)] {
+            let color = view::clear_color([0.5; 3], encode_srgb);
+            for channel in [color.r, color.g, color.b] {
+                assert!(
+                    (channel - expected).abs() < 1e-4,
+                    "{encode_srgb}: {color:?}"
+                );
+            }
+            assert!((color.a - 1.0).abs() < f64::EPSILON, "{color:?}");
+        }
+    }
+
+    const SKEWED: Camera = Camera {
+        world_to_view: [[1.0, 2.0, 3.0], [4.0, 5.0, 6.0], [7.0, 8.0, 9.0]],
+        fov_rad: std::f32::consts::FRAC_PI_2,
+        zenith_view: [0.1, 0.2, 0.3],
+    };
+
+    const DRIFTING: StarMotion = StarMotion {
+        earth_beta: [1e-4, -2e-4, 3e-5],
+        years: 10.5,
+    };
+
+    fn drifting() -> DrawList {
+        DrawList {
+            star_motion: DRIFTING,
+            ..list(SKEWED, &[])
+        }
+    }
+
+    #[test]
+    fn uniforms_carry_daylight() {
+        let night = view::uniform_values(200, 100, 2.0, true, &drifting());
+        let day = view::uniform_values(
+            200,
+            100,
+            2.0,
+            true,
+            &DrawList {
+                sky_linear: [0.16, 0.32, 0.75],
+                ground_linear: [0.1, 0.09, 0.07],
+                limit_mag: -4.5,
+                ..drifting()
+            },
+        );
+        for index in 0..28 {
+            assert!(
+                (night[index] - day[index]).abs() < f32::EPSILON,
+                "{index}: {} vs {}",
+                night[index],
+                day[index]
+            );
+        }
+        for (value, expected) in day[28..].iter().zip([0.1, 0.09, 0.07, -4.5]) {
+            assert!((value - expected).abs() < 1e-6, "{day:?}");
+        }
     }
 
     #[test]
     fn uniforms_carry_star_motion() {
-        let camera = Camera {
-            world_to_view: [[1.0, 2.0, 3.0], [4.0, 5.0, 6.0], [7.0, 8.0, 9.0]],
-            fov_rad: std::f32::consts::FRAC_PI_2,
-            zenith_view: [0.1, 0.2, 0.3],
-        };
-        let motion = StarMotion {
-            earth_beta: [1e-4, -2e-4, 3e-5],
-            years: 10.5,
-        };
-        let values = view::uniform_values(200, 100, 2.0, true, &camera, motion);
+        let values = view::uniform_values(200, 100, 2.0, true, &drifting());
         let scale = 1.0 / (std::f32::consts::FRAC_PI_2 / 4.0).tan();
         let slice_10 = [
             200.0,
@@ -989,6 +1075,7 @@ mod tests {
             color_linear: [1.0, 0.0, 0.0],
             motion_rad_per_year: [0.0; 3],
             moves: false,
+            v_mag: 0.0,
         };
         let draw = labelled(label([0.0, 0.0, -1.0], [0.0, 0.0, 1.0]));
         for backend in BOTH_BACKENDS {

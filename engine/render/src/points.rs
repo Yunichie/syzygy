@@ -2,7 +2,7 @@ use wgpu::util::DeviceExt;
 
 use crate::{MAX_BODIES, PointInstance, RenderError, write_f32s};
 
-const INSTANCE_BYTES: usize = 44;
+const INSTANCE_BYTES: usize = 48;
 
 pub(crate) fn instance_bytes(point: &PointInstance) -> [u8; INSTANCE_BYTES] {
     let mut bytes = [0; INSTANCE_BYTES];
@@ -20,6 +20,7 @@ pub(crate) fn instance_bytes(point: &PointInstance) -> [u8; INSTANCE_BYTES] {
             point.motion_rad_per_year[1],
             point.motion_rad_per_year[2],
             if point.moves { 1.0 } else { 0.0 },
+            point.v_mag,
         ],
     );
     bytes
@@ -103,6 +104,7 @@ impl PointsPipeline {
                         2 => Float32x3,
                         3 => Float32x3,
                         4 => Float32,
+                        5 => Float32,
                     ],
                 })],
             },

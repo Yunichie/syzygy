@@ -509,7 +509,7 @@ mod tests {
             let got = airmass(f64::to_radians(altitude_deg));
             assert!(
                 (got - expected).abs() < 1e-5,
-                "{altitude_deg}: {got} vs {expected}"
+                "{altitude_deg}: {got} vs {expected}, mirrored in render/src/points.wgsl"
             );
         }
     }

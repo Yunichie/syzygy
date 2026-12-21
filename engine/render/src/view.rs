@@ -1,6 +1,6 @@
-use crate::{Camera, StarMotion, write_f32s};
+use crate::{DrawList, write_f32s};
 
-const UNIFORM_BYTES: usize = 112;
+const UNIFORM_BYTES: usize = 128;
 
 pub(crate) struct ViewUniforms {
     buffer: wgpu::Buffer,
@@ -52,22 +52,18 @@ impl ViewUniforms {
         width_px: u32,
         height_px: u32,
         pixels_per_dp: f32,
-        camera: &Camera,
-        star_motion: StarMotion,
+        draw: &DrawList,
     ) {
         let mut bytes = [0u8; UNIFORM_BYTES];
         write_f32s(
             &mut bytes,
-            uniform_values(
-                width_px,
-                height_px,
-                pixels_per_dp,
-                self.encode_srgb,
-                camera,
-                star_motion,
-            ),
+            uniform_values(width_px, height_px, pixels_per_dp, self.encode_srgb, draw),
         );
         queue.write_buffer(&self.buffer, 0, &bytes);
+    }
+
+    pub(crate) fn clear_color(&self, sky_linear: [f32; 3]) -> wgpu::Color {
+        clear_color(sky_linear, self.encode_srgb)
     }
 
     pub(crate) fn layout(&self) -> &wgpu::BindGroupLayout {
@@ -84,11 +80,11 @@ pub(crate) fn uniform_values(
     height_px: u32,
     pixels_per_dp: f32,
     encode_srgb: bool,
-    camera: &Camera,
-    star_motion: StarMotion,
-) -> [f32; 28] {
+    draw: &DrawList,
+) -> [f32; 32] {
     let encode_srgb = if encode_srgb { 1.0 } else { 0.0 };
     let (width, height) = (width_px as f32, height_px as f32);
+    let camera = &draw.camera;
     let scale = 1.0 / (camera.fov_rad / 4.0).tan();
     let projection_scale = [
         scale * height.min(width) / width,
@@ -96,7 +92,8 @@ pub(crate) fn uniform_values(
     ];
     let m = &camera.world_to_view;
     let z = &camera.zenith_view;
-    let beta = &star_motion.earth_beta;
+    let beta = &draw.star_motion.earth_beta;
+    let ground = &draw.ground_linear;
     [
         width,
         height,
@@ -125,6 +122,24 @@ pub(crate) fn uniform_values(
         beta[0],
         beta[1],
         beta[2],
-        star_motion.years,
+        draw.star_motion.years,
+        ground[0],
+        ground[1],
+        ground[2],
+        draw.limit_mag,
     ]
+}
+
+pub(crate) fn clear_color(sky_linear: [f32; 3], encode_srgb: bool) -> wgpu::Color {
+    let [r, g, b] = sky_linear.map(|linear| {
+        let linear = f64::from(linear);
+        if !encode_srgb {
+            linear
+        } else if linear <= 0.003_130_8 {
+            linear * 12.92
+        } else {
+            1.055 * linear.powf(1.0 / 2.4) - 0.055
+        }
+    });
+    wgpu::Color { r, g, b, a: 1.0 }
 }

@@ -4,6 +4,7 @@ struct Instance {
     @location(2) color_linear: vec3<f32>,
     @location(3) motion: vec3<f32>,
     @location(4) moves: f32,
+    @location(5) v_mag: f32,
 }
 
 struct Varyings {
@@ -19,12 +20,16 @@ fn aberrate(direction: vec3<f32>, beta: vec3<f32>) -> vec3<f32> {
     return (inverse_gamma * direction + beta_scale * beta) / (1.0 + p_dot_beta);
 }
 
+fn airmass(apparent_altitude: f32) -> f32 {
+    let z = 90.0 - max(degrees(apparent_altitude), 0.0);
+    return 1.0 / (cos(radians(z)) + 0.50572 * pow(96.07995 - z, -1.6364));
+}
+
 @vertex
 fn vertex_main(@builtin(vertex_index) vertex_index: u32, instance: Instance) -> Varyings {
     var out: Varyings;
     let corner = vec2<f32>(f32(vertex_index & 1u), f32(vertex_index >> 1u)) * 2.0 - 1.0;
     out.corner = corner;
-    out.color_linear = instance.color_linear;
     let offset = corner * instance.size_dp * view.pixels_per_dp / view.viewport_px;
     var direction = instance.direction;
     if instance.moves > 0.5 {
@@ -33,6 +38,10 @@ fn vertex_main(@builtin(vertex_index) vertex_index: u32, instance: Instance) -> 
             view.star_motion.xyz,
         );
     }
+    let sin_altitude = dot(refract_view(view.world_to_view * direction), view.zenith_view);
+    let extinction = 0.25 * (airmass(asin(clamp(sin_altitude, -1.0, 1.0))) - 1.0);
+    let visible = clamp(view.daylight.w - (instance.v_mag + extinction), 0.0, 1.0);
+    out.color_linear = instance.color_linear * visible * pow(10.0, -0.4 * extinction);
     out.position = project(direction) + vec4<f32>(offset, 0.0, 0.0);
     return out;
 }

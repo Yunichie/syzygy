@@ -98,6 +98,7 @@ pub fn open_core(
                 .map(|channel| sky::to_f32(channel * brightness)),
             motion_rad_per_year: vectors.motion_rad_per_year.map(sky::to_f32),
             moves: true,
+            v_mag: sky::to_f32(star.v_mag),
         });
         stars.push(vectors);
         v_mags.push(sky::to_f32(star.v_mag));

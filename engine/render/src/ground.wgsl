@@ -19,7 +19,7 @@ fn fragment_main(in: Varyings) -> @location(0) vec4<f32> {
     if dot(ray, view.zenith_view) >= 0.0 {
         discard;
     }
-    var color = vec3<f32>(0.012, 0.010, 0.008);
+    var color = view.daylight.xyz;
     if view.encode_srgb > 0.5 {
         color = linear_to_srgb(color);
     }
