@@ -62,6 +62,8 @@ pub enum PackError {
 pub struct Star {
     pub ra_rad: f64,
     pub dec_rad: f64,
+    pub pm_ra_cosdec_mas_per_yr: f64,
+    pub pm_dec_mas_per_yr: f64,
     pub v_mag: f64,
     pub b_v_mag: Option<f64>,
 }
@@ -294,11 +296,15 @@ fn bad_section(kind: u32, reason: &str) -> PackError {
 fn read_star(record: &[u8; STAR_LEN]) -> Star {
     let ra = u32::from_le_bytes([record[0], record[1], record[2], record[3]]);
     let dec = i32::from_le_bytes([record[4], record[5], record[6], record[7]]);
+    let pm_ra = i32::from_le_bytes([record[8], record[9], record[10], record[11]]);
+    let pm_dec = i32::from_le_bytes([record[12], record[13], record[14], record[15]]);
     let v = i16::from_le_bytes([record[20], record[21]]);
     let b_v = i16::from_le_bytes([record[22], record[23]]);
     Star {
         ra_rad: f64::from(ra) * RAD_PER_UNIT,
         dec_rad: f64::from(dec) * RAD_PER_UNIT,
+        pm_ra_cosdec_mas_per_yr: f64::from(pm_ra) / 1000.0,
+        pm_dec_mas_per_yr: f64::from(pm_dec) / 1000.0,
         v_mag: f64::from(v) / 1000.0,
         b_v_mag: (b_v != UNKNOWN_B_V).then(|| f64::from(b_v) / 1000.0),
     }
@@ -603,6 +609,8 @@ mod tests {
         assert_near(stars[0].ra_rad, 101.2875_f64.to_radians(), 1e-9);
         assert_near(stars[0].dec_rad, (-16.7161_f64).to_radians(), 1e-9);
         assert_near(stars[0].b_v_mag.unwrap(), -0.03, 1e-3);
+        assert_near(stars[0].pm_ra_cosdec_mas_per_yr, -546.01, 1e-3);
+        assert_near(stars[0].pm_dec_mas_per_yr, -1223.07, 1e-3);
 
         assert_near(stars[2].ra_rad, 0.0, 1e-9);
         assert_near(stars[2].dec_rad, FRAC_PI_2, 1e-9);

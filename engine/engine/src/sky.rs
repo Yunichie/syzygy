@@ -371,6 +371,7 @@ mod tests {
         let Ok((core, _)) = crate::open_core(
             include_bytes!("../../skydata/tests/data/golden.syzp"),
             "Etc/UTC",
+            utc_at(0),
         ) else {
             panic!("the golden pack did not read");
         };

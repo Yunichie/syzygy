@@ -54,6 +54,10 @@ fn ephemeris_from(
 }
 
 impl Bodies {
+    pub(crate) fn earth_beta(&self, utc: astro::Utc) -> [f64; 3] {
+        self.ephemeris.earth_beta(utc).unwrap_or([0.0; 3])
+    }
+
     pub(crate) fn points(
         &self,
         utc: astro::Utc,

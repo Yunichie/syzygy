@@ -79,6 +79,7 @@ fn sky_time(utc_unix_ms: i64) -> Result<astro::Utc, SkyError> {
 fn open_core(
     core_pack: &[u8],
     time_zone: &str,
+    utc: astro::Utc,
 ) -> Result<(engine::Core, Option<astro::Observer>), SkyError> {
     if core_pack.len() > MAX_CORE_PACK_BYTES {
         return Err(SkyError::InvalidArgument {
@@ -88,7 +89,7 @@ fn open_core(
             ),
         });
     }
-    Ok(engine::open_core(core_pack, time_zone)?)
+    Ok(engine::open_core(core_pack, time_zone, utc)?)
 }
 
 fn observer_from_place(place: Place) -> Result<astro::Observer, SkyError> {
@@ -258,7 +259,7 @@ impl SkyEngine {
     ) -> Result<Arc<Self>, SkyError> {
         render::check_pixels_per_dp(pixels_per_dp)?;
         let utc = sky_time(utc_unix_ms)?;
-        let (core, zone) = open_core(&core_pack, &time_zone)?;
+        let (core, zone) = open_core(&core_pack, &time_zone, utc)?;
         let observer = core_observer(zone, place)?;
         Ok(Arc::new(Self {
             sky: Mutex::new(Sky::new(
@@ -498,7 +499,7 @@ mod tests {
             longitude_east_deg: -0.1,
         };
         let core_observer = |place, time_zone: &str| {
-            let (_, zone) = open_core(GOLDEN, time_zone)?;
+            let (_, zone) = open_core(GOLDEN, time_zone, sky_time(OPEN_MS)?)?;
             core_observer(zone, place)
         };
         assert!(
@@ -530,7 +531,7 @@ mod tests {
             )));
         }
         assert!(matches!(
-            open_core(b"nope", "Etc/UTC").map(|_| ()),
+            sky_time(OPEN_MS).and_then(|utc| open_core(b"nope", "Etc/UTC", utc).map(|_| ())),
             Err(SkyError::CorruptPack { .. })
         ));
     }
