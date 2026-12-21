@@ -103,13 +103,31 @@ impl Bodies {
 
 fn magnitude(body: Body, apparent: &Apparent) -> f64 {
     let distance_au = apparent.distance_au;
+    let phase_deg = apparent.phase_angle_rad().to_degrees();
     let absolute_mag = match body {
         Body::Sun => return -26.74 + 5.0 * distance_au.log10(),
-        Body::Moon => return -12.73 + 5.0 * (distance_au / MOON_MEAN_DISTANCE_AU).log10(),
-        Body::Mercury => -0.613,
-        Body::Venus => -4.384,
-        Body::Mars => -1.601,
-        Body::Jupiter => -9.395,
+        Body::Moon => {
+            -12.73 + 0.026 * phase_deg + 4e-9 * phase_deg.powi(4)
+                - 5.0 * MOON_MEAN_DISTANCE_AU.log10()
+        }
+        Body::Mercury => {
+            -0.613 + 6.3280e-2 * phase_deg - 1.6336e-3 * phase_deg.powi(2)
+                + 3.3644e-5 * phase_deg.powi(3)
+                - 3.4265e-7 * phase_deg.powi(4)
+                + 1.6893e-9 * phase_deg.powi(5)
+                - 3.0334e-12 * phase_deg.powi(6)
+        }
+        Body::Venus if phase_deg < 163.7 => {
+            -4.384 - 1.044e-3 * phase_deg + 3.687e-4 * phase_deg.powi(2)
+                - 2.814e-6 * phase_deg.powi(3)
+                + 8.938e-9 * phase_deg.powi(4)
+        }
+        Body::Venus => 236.05828 - 2.81914 * phase_deg + 8.39034e-3 * phase_deg.powi(2),
+        Body::Mars if phase_deg <= 50.0 => {
+            -1.601 + 2.267e-2 * phase_deg - 1.302e-4 * phase_deg.powi(2)
+        }
+        Body::Mars => -0.367 - 0.02573 * phase_deg + 3.445e-4 * phase_deg.powi(2),
+        Body::Jupiter => -9.395 - 3.7e-4 * phase_deg + 6.16e-4 * phase_deg.powi(2),
         Body::Saturn => -8.914,
         Body::Uranus => -7.110,
         Body::Neptune => -7.00,
@@ -151,26 +169,69 @@ mod tests {
         utc
     }
 
+    fn seen_at(phase_deg: f64, sun_distance_au: f64, distance_au: f64) -> Apparent {
+        let phase_rad = phase_deg.to_radians();
+        Apparent {
+            direction: [1.0, 0.0, 0.0],
+            distance_au,
+            sun_distance_au,
+            from_sun: [phase_rad.cos(), phase_rad.sin(), 0.0],
+        }
+    }
+
     #[test]
     fn magnitudes_match_hand_values() {
         let cases = [
-            (Body::Jupiter, 5.2, 4.2, -2.69),
-            (Body::Neptune, 30.07, 29.07, 7.71),
-            (Body::Sun, 0.0, 1.0, -26.74),
-            (Body::Moon, 1.0, 0.002_569_55, -12.73),
+            (Body::Jupiter, 0.0, 5.2, 4.2, -2.69, 0.01),
+            (Body::Neptune, 0.0, 30.07, 29.07, 7.71, 0.01),
+            (Body::Sun, 0.0, 0.0, 1.0, -26.74, 0.01),
+            (Body::Moon, 0.0, 1.0, 0.002_569_55, -12.73, 0.01),
+            (Body::Moon, 90.0, 1.0, 0.002_569_55, -10.128, 0.01),
+            (Body::Moon, 40.0, 1.0, 0.002_569_55, -11.680, 0.01),
+            (Body::Mercury, 60.0, 1.0, 1.0, 1.301, 0.01),
+            (Body::Mercury, 100.0, 1.0, 1.0, 2.618, 0.01),
+            (Body::Venus, 100.0, 1.0, 1.0, -2.722, 0.01),
+            (Body::Venus, 170.0, 1.0, 1.0, -0.715, 0.01),
+            (Body::Venus, 117.0, 0.723, 0.40, -4.99, 0.02),
+            (Body::Mars, 40.0, 1.5, 1.0, -0.022, 0.01),
+            (Body::Mars, 60.0, 1.0, 1.0, -0.671, 0.01),
+            (Body::Jupiter, 10.0, 1.0, 1.0, -9.337, 0.01),
         ];
-        for (body, sun_distance_au, distance_au, expected) in cases {
-            let apparent = Apparent {
-                direction: [1.0, 0.0, 0.0],
-                distance_au,
-                sun_distance_au,
-                from_sun: [1.0, 0.0, 0.0],
-            };
-            let actual = magnitude(body, &apparent);
+        for (body, phase_deg, sun_distance_au, distance_au, expected, tolerance) in cases {
+            let actual = magnitude(body, &seen_at(phase_deg, sun_distance_au, distance_au));
             assert!(
-                (actual - expected).abs() <= 0.01,
-                "{body:?} gave {actual}, expected {expected}"
+                (actual - expected).abs() <= tolerance,
+                "{body:?} at {phase_deg}° gave {actual}, expected {expected}"
             );
+        }
+    }
+
+    #[test]
+    fn phase_laws_join_at_their_branch_points() {
+        for (body, below_deg, above_deg) in
+            [(Body::Venus, 163.6, 163.8), (Body::Mars, 49.99, 50.01)]
+        {
+            let below = magnitude(body, &seen_at(below_deg, 1.0, 1.0));
+            let above = magnitude(body, &seen_at(above_deg, 1.0, 1.0));
+            assert!(
+                (above - below).abs() <= 0.01,
+                "{body:?} jumped from {below} to {above}"
+            );
+        }
+    }
+
+    #[test]
+    fn magnitudes_are_finite_over_every_phase() {
+        for body in Body::ALL {
+            for phase in 0..=180 {
+                let mut apparent = seen_at(f64::from(phase), 1.0, 1.0);
+                if body == Body::Sun {
+                    apparent.sun_distance_au = 0.0;
+                    apparent.from_sun = [0.0; 3];
+                }
+                let actual = magnitude(body, &apparent);
+                assert!(actual.is_finite(), "{body:?} at {phase}° gave {actual}");
+            }
         }
     }
 
