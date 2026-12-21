@@ -16,14 +16,8 @@ fn vertex_main(@builtin(vertex_index) vertex_index: u32, instance: Instance) -> 
     let corner = vec2<f32>(f32(vertex_index & 1u), f32(vertex_index >> 1u)) * 2.0 - 1.0;
     out.corner = corner;
     out.color_linear = instance.color_linear;
-    let direction = view.world_to_view * instance.direction;
-    if direction.z > 0.99 {
-        out.position = vec4<f32>(2.0, 2.0, 2.0, 1.0);
-        return out;
-    }
-    let centre = direction.xy / (1.0 - direction.z) * view.projection_scale;
     let offset = corner * instance.size_dp * view.pixels_per_dp / view.viewport_px;
-    out.position = vec4<f32>(centre + offset, 0.0, 1.0);
+    out.position = project(instance.direction) + vec4<f32>(offset, 0.0, 0.0);
     return out;
 }
 

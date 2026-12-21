@@ -1,6 +1,6 @@
 use wgpu::util::DeviceExt;
 
-use crate::{MAX_BODIES, PointInstance, RenderError};
+use crate::{MAX_BODIES, PointInstance, RenderError, write_f32s};
 
 const INSTANCE_BYTES: usize = 28;
 
@@ -25,10 +25,7 @@ pub(crate) fn body_bytes(
         });
     }
     let mut bytes = [0; MAX_BODIES * INSTANCE_BYTES];
-    let values = bodies.iter().flat_map(instance_values);
-    for (chunk, value) in bytes.as_chunks_mut::<4>().0.iter_mut().zip(values) {
-        chunk.copy_from_slice(&value.to_ne_bytes());
-    }
+    write_f32s(&mut bytes, bodies.iter().flat_map(instance_values));
     Ok(bytes)
 }
 

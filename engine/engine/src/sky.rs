@@ -103,6 +103,7 @@ impl Sky {
                     zenith_view: [0.0; 3],
                 },
                 bodies: Vec::with_capacity(BODY_COUNT),
+                labels: Vec::new(),
             },
             drag: None,
             glide: None,

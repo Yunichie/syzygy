@@ -1,4 +1,4 @@
-use crate::Camera;
+use crate::{Camera, write_f32s};
 
 const UNIFORM_BYTES: usize = 96;
 
@@ -90,9 +90,7 @@ impl ViewUniforms {
             z[2],
             0.0,
         ];
-        for (chunk, value) in bytes.as_chunks_mut::<4>().0.iter_mut().zip(values) {
-            chunk.copy_from_slice(&value.to_ne_bytes());
-        }
+        write_f32s(&mut bytes, values);
         queue.write_buffer(&self.buffer, 0, &bytes);
     }
 

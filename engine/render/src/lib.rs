@@ -1,13 +1,17 @@
 mod ground;
+mod labels;
 mod points;
 mod view;
 
 use ground::GroundPipeline;
+use labels::LabelsPipeline;
 use points::PointsPipeline;
 use raw_window_handle::{RawDisplayHandle, RawWindowHandle};
 use view::ViewUniforms;
 
 pub const MAX_BODIES: usize = 16;
+pub const ATLAS_SIZE_PX: u32 = 2048;
+pub const MAX_LABELS: usize = 48;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Backend {
@@ -34,12 +38,30 @@ pub struct Camera {
 pub struct DrawList {
     pub camera: Camera,
     pub bodies: Vec<PointInstance>,
+    pub labels: Vec<LabelInstance>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PointInstance {
     pub direction: [f32; 3],
     pub size_dp: f32,
+    pub color_linear: [f32; 3],
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AtlasRect {
+    pub x_px: u32,
+    pub y_px: u32,
+    pub width_px: u32,
+    pub height_px: u32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LabelInstance {
+    pub direction: [f32; 3],
+    pub offset_px: [f32; 2],
+    pub size_px: [f32; 2],
+    pub atlas_px: [f32; 2],
     pub color_linear: [f32; 3],
 }
 
@@ -58,9 +80,7 @@ pub struct SurfaceRenderer {
     config: wgpu::SurfaceConfiguration,
     configured: bool,
     pixels_per_dp: f32,
-    view: ViewUniforms,
-    points: PointsPipeline,
-    ground: GroundPipeline,
+    pipelines: Pipelines,
     gpu: Gpu,
 }
 
@@ -121,17 +141,13 @@ impl SurfaceRenderer {
                 .unwrap_or(wgpu::CompositeAlphaMode::Auto),
             view_formats: Vec::new(),
         };
-        let view = ViewUniforms::new(&gpu.device, format);
-        let points = PointsPipeline::new(&gpu.device, format, view.layout(), points)?;
-        let ground = GroundPipeline::new(&gpu.device, format, view.layout());
+        let pipelines = Pipelines::new(&gpu.device, format, points)?;
         let mut renderer = Self {
             surface,
             config,
             configured: false,
             pixels_per_dp,
-            view,
-            points,
-            ground,
+            pipelines,
             gpu,
         };
         renderer.resize(width_px, height_px);
@@ -152,7 +168,7 @@ impl SurfaceRenderer {
         if !self.configured {
             return Ok(());
         }
-        self.points.write_bodies(&self.gpu.queue, &draw.bodies)?;
+        self.pipelines.write(&self.gpu.queue, draw)?;
         for _ in 0..2 {
             let frame = match self.surface.get_current_texture() {
                 wgpu::CurrentSurfaceTexture::Success(frame) => frame,
@@ -182,6 +198,10 @@ impl SurfaceRenderer {
         })
     }
 
+    pub fn upload_label(&mut self, rect: AtlasRect, alpha: &[u8]) -> Result<(), RenderError> {
+        self.pipelines.labels.upload(&self.gpu.queue, rect, alpha)
+    }
+
     pub fn gpu_info(&self) -> GpuInfo {
         let info = self.gpu.adapter.get_info();
         GpuInfo {
@@ -202,14 +222,40 @@ impl SurfaceRenderer {
             .create_view(&wgpu::TextureViewDescriptor::default());
         draw_frame(
             &self.gpu,
-            &self.view,
-            &self.points,
-            &self.ground,
+            &self.pipelines,
             &target,
             self.pixels_per_dp,
             draw,
         );
         self.gpu.queue.present(frame);
+    }
+}
+
+struct Pipelines {
+    view: ViewUniforms,
+    points: PointsPipeline,
+    ground: GroundPipeline,
+    labels: LabelsPipeline,
+}
+
+impl Pipelines {
+    fn new(
+        device: &wgpu::Device,
+        format: wgpu::TextureFormat,
+        points: &[PointInstance],
+    ) -> Result<Self, RenderError> {
+        let view = ViewUniforms::new(device, format);
+        Ok(Self {
+            points: PointsPipeline::new(device, format, view.layout(), points)?,
+            ground: GroundPipeline::new(device, format, view.layout()),
+            labels: LabelsPipeline::new(device, format, view.layout()),
+            view,
+        })
+    }
+
+    fn write(&mut self, queue: &wgpu::Queue, draw: &DrawList) -> Result<(), RenderError> {
+        self.points.write_bodies(queue, &draw.bodies)?;
+        self.labels.write_labels(queue, &draw.labels)
     }
 }
 
@@ -282,15 +328,25 @@ fn open_gpu(
     Err(RenderError::NoGpu { backend })
 }
 
+fn write_f32s(bytes: &mut [u8], values: impl IntoIterator<Item = f32>) {
+    for (chunk, value) in bytes.as_chunks_mut::<4>().0.iter_mut().zip(values) {
+        chunk.copy_from_slice(&value.to_ne_bytes());
+    }
+}
+
 fn draw_frame(
     gpu: &Gpu,
-    view: &ViewUniforms,
-    points: &PointsPipeline,
-    ground: &GroundPipeline,
+    pipelines: &Pipelines,
     target: &wgpu::TextureView,
     pixels_per_dp: f32,
     draw: &DrawList,
 ) {
+    let Pipelines {
+        view,
+        points,
+        ground,
+        labels,
+    } = pipelines;
     let size = target.texture().size();
     view.write(
         &gpu.queue,
@@ -317,6 +373,7 @@ fn draw_frame(
         });
         points.draw(&mut pass, view.bind_group());
         ground.draw(&mut pass, view.bind_group());
+        labels.draw(&mut pass, view.bind_group());
     }
     gpu.queue.submit([encoder.finish()]);
 }
@@ -346,6 +403,31 @@ mod tests {
         DrawList {
             camera,
             bodies: bodies.to_vec(),
+            labels: Vec::new(),
+        }
+    }
+
+    const LABEL_RECT: AtlasRect = AtlasRect {
+        x_px: 0,
+        y_px: 0,
+        width_px: 8,
+        height_px: 4,
+    };
+
+    fn label(direction: [f32; 3], color_linear: [f32; 3]) -> LabelInstance {
+        LabelInstance {
+            direction,
+            offset_px: [0.0, 0.0],
+            size_px: [8.0, 4.0],
+            atlas_px: [0.0, 0.0],
+            color_linear,
+        }
+    }
+
+    fn labelled(label: LabelInstance) -> DrawList {
+        DrawList {
+            labels: vec![label],
+            ..list(IDENTITY, &[])
         }
     }
 
@@ -363,6 +445,7 @@ mod tests {
             [width_px, height_px],
             pixels_per_dp,
             points,
+            &[],
             draw,
         )
     }
@@ -373,6 +456,7 @@ mod tests {
         [width_px, height_px]: [u32; 2],
         pixels_per_dp: f32,
         points: &[PointInstance],
+        uploads: &[(AtlasRect, &[u8])],
         draw: &DrawList,
     ) -> Result<Vec<u8>, RenderError> {
         check_pixels_per_dp(pixels_per_dp)?;
@@ -392,22 +476,15 @@ mod tests {
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
             view_formats: &[],
         });
-        let view = ViewUniforms::new(&gpu.device, format);
-        let mut pipeline = PointsPipeline::new(&gpu.device, format, view.layout(), points)?;
-        let ground = GroundPipeline::new(&gpu.device, format, view.layout());
+        let mut pipelines = Pipelines::new(&gpu.device, format, points)?;
+        for &(rect, alpha) in uploads {
+            pipelines.labels.upload(&gpu.queue, rect, alpha)?;
+        }
         let target = texture.create_view(&wgpu::TextureViewDescriptor::default());
-        pipeline.write_bodies(&gpu.queue, &draw.bodies)?;
-        draw_frame(
-            &gpu,
-            &view,
-            &pipeline,
-            &ground,
-            &target,
-            pixels_per_dp,
-            draw,
-        );
+        pipelines.write(&gpu.queue, draw)?;
+        draw_frame(&gpu, &pipelines, &target, pixels_per_dp, draw);
 
-        let bytes_per_row = width_px * 4;
+        let bytes_per_row = (width_px * 4).next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
         let readback = gpu.device.create_buffer(&wgpu::BufferDescriptor {
             label: None,
             size: u64::from(bytes_per_row * height_px),
@@ -434,7 +511,14 @@ mod tests {
         gpu.device
             .poll(wgpu::PollType::wait_indefinitely())
             .unwrap();
-        let image = readback.slice(..).get_mapped_range().unwrap().to_vec();
+        let image = readback
+            .slice(..)
+            .get_mapped_range()
+            .unwrap()
+            .chunks(bytes_per_row as usize)
+            .flat_map(|row| &row[..(width_px * 4) as usize])
+            .copied()
+            .collect();
         Ok(image)
     }
 
@@ -466,6 +550,7 @@ mod tests {
                     [64, 64],
                     1.0,
                     &[grey],
+                    &[],
                     &list(IDENTITY, &[]),
                 )
                 .unwrap();
@@ -734,5 +819,155 @@ mod tests {
             points::body_bytes(&draw.bodies),
             Err(RenderError::InvalidArgument { .. })
         ));
+    }
+
+    #[test]
+    fn label_draws_its_atlas_rect() {
+        let draw = labelled(label([0.0, 0.0, -1.0], WHITE));
+        for backend in BOTH_BACKENDS {
+            let image = render_offscreen_as(
+                backend,
+                wgpu::TextureFormat::Rgba8UnormSrgb,
+                [64, 64],
+                1.0,
+                &[],
+                &[(LABEL_RECT, &[255; 32])],
+                &draw,
+            )
+            .unwrap();
+            let inside = pixel(&image, 64, 35, 33);
+            assert!(inside.iter().all(|&c| c >= 250), "{backend:?}: {inside:?}");
+            assert_eq!(pixel(&image, 64, 31, 31), [0, 0, 0, 255], "{backend:?}");
+            assert_eq!(pixel(&image, 64, 41, 33), [0, 0, 0, 255], "{backend:?}");
+        }
+    }
+
+    #[test]
+    fn label_alpha_blends_over_stars() {
+        let red = PointInstance {
+            direction: [0.0, 0.0, -1.0],
+            size_dp: 8.0,
+            color_linear: [1.0, 0.0, 0.0],
+        };
+        let draw = labelled(label([0.0, 0.0, -1.0], [0.0, 0.0, 1.0]));
+        for backend in BOTH_BACKENDS {
+            let image = render_offscreen_as(
+                backend,
+                wgpu::TextureFormat::Rgba8UnormSrgb,
+                [64, 64],
+                1.0,
+                &[red],
+                &[(LABEL_RECT, &[128; 32])],
+                &draw,
+            )
+            .unwrap();
+            let [red, _, blue, _] = pixel(&image, 64, 32, 32);
+            assert!((180..=196).contains(&red), "{backend:?}: {red}");
+            assert!((180..=196).contains(&blue), "{backend:?}: {blue}");
+        }
+    }
+
+    #[test]
+    fn label_behind_the_camera_is_hidden() {
+        let draw = labelled(label([0.0, 0.0, 1.0], WHITE));
+        for backend in BOTH_BACKENDS {
+            let image = render_offscreen_as(
+                backend,
+                wgpu::TextureFormat::Rgba8UnormSrgb,
+                [64, 64],
+                1.0,
+                &[],
+                &[(LABEL_RECT, &[255; 32])],
+                &draw,
+            )
+            .unwrap();
+            assert!(
+                image
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .all(|rgba| rgba[..3] == [0, 0, 0]),
+                "{backend:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn upload_rejects_bad_input() {
+        let past_the_edge = AtlasRect {
+            x_px: ATLAS_SIZE_PX - 4,
+            ..LABEL_RECT
+        };
+        let empty = AtlasRect {
+            width_px: 0,
+            ..LABEL_RECT
+        };
+        for (rect, alpha) in [
+            (LABEL_RECT, &[255; 31][..]),
+            (past_the_edge, &[255; 32][..]),
+            (empty, &[][..]),
+        ] {
+            assert!(
+                matches!(
+                    labels::check_upload(rect, alpha),
+                    Err(RenderError::InvalidArgument { .. })
+                ),
+                "{rect:?}"
+            );
+        }
+        assert!(labels::check_upload(LABEL_RECT, &[255; 32]).is_ok());
+    }
+
+    #[test]
+    fn too_many_labels_are_rejected() {
+        let labels = [label([0.0, 0.0, -1.0], WHITE); MAX_LABELS + 1];
+        assert!(matches!(
+            labels::label_bytes(&labels),
+            Err(RenderError::InvalidArgument { .. })
+        ));
+    }
+
+    #[test]
+    fn label_snaps_to_whole_pixels() {
+        let (qx, qy) = (0.25_f32, -0.125_f32);
+        let r2 = qx * qx + qy * qy;
+        let direction = [
+            2.0 * qx / (1.0 + r2),
+            2.0 * qy / (1.0 + r2),
+            (r2 - 1.0) / (1.0 + r2),
+        ];
+        let rect = AtlasRect {
+            x_px: 0,
+            y_px: 0,
+            width_px: 7,
+            height_px: 4,
+        };
+        let alpha: Vec<u8> = (0..28)
+            .map(|i| if i % 7 % 2 == 0 { 255 } else { 0 })
+            .collect();
+        let draw = labelled(LabelInstance {
+            size_px: [7.0, 4.0],
+            ..label(direction, WHITE)
+        });
+        for backend in BOTH_BACKENDS {
+            let image = render_offscreen_as(
+                backend,
+                wgpu::TextureFormat::Rgba8UnormSrgb,
+                [63, 63],
+                1.0,
+                &[],
+                &[(rect, &alpha)],
+                &draw,
+            )
+            .unwrap();
+            for y in 34..=39 {
+                for x in 38..=46 {
+                    let lit = (35..=38).contains(&y) && (39..=45).contains(&x) && (x - 39) % 2 == 0;
+                    let red = pixel(&image, 63, x, y)[0];
+                    let expected = if lit { 250..=255 } else { 0..=5 };
+                    assert!(expected.contains(&red), "{backend:?} ({x}, {y}): {red}");
+                }
+            }
+        }
     }
 }

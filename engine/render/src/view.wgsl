@@ -14,3 +14,11 @@ fn linear_to_srgb(linear: vec3<f32>) -> vec3<f32> {
     let high = 1.055 * pow(linear, vec3<f32>(1.0 / 2.4)) - 0.055;
     return select(high, low, linear <= vec3<f32>(0.0031308));
 }
+
+fn project(world_direction: vec3<f32>) -> vec4<f32> {
+    let direction = view.world_to_view * world_direction;
+    if direction.z > 0.99 {
+        return vec4<f32>(2.0, 2.0, 2.0, 1.0);
+    }
+    return vec4<f32>(direction.xy / (1.0 - direction.z) * view.projection_scale, 0.0, 1.0);
+}
