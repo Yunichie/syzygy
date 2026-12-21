@@ -10,6 +10,7 @@ pub struct Selected {
     pub v_mag: f64,
     pub altitude_rad: f64,
     pub azimuth_rad: f64,
+    pub events: almanac::Events,
 }
 
 pub(crate) fn pick(

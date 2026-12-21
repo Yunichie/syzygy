@@ -738,6 +738,7 @@ mod tests {
                     v_mag: 1.0,
                     altitude_rad: PI / 6.0,
                     azimuth_rad: 2.0 * PI - 0.1,
+                    events: engine::Events::default(),
                 },
             )
         };

@@ -1,6 +1,7 @@
 use std::collections::BTreeSet;
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
+use almanac::{Events, Sight};
 use render::{AtlasRect, LabelInstance, MAX_LABELS};
 
 use crate::atmosphere;
@@ -17,6 +18,8 @@ const GLIDE_STOP_DP_PER_S: f64 = 20.0;
 const EARTH_ROTATION_RAD_PER_S: f64 = 7.292_115_146_706_979e-5;
 const TICK_PX: f64 = 0.5;
 const SELECT_RADIUS_DP: f64 = 24.0;
+const EVENTS_MAX_AGE_MS: i64 = 21_600_000;
+const REVERSE_EVENTS_INTERVAL_MS: f64 = 250.0;
 const MAX_LABEL_REQUESTS: usize = 8;
 const LABEL_GAP_DP: f64 = 4.0;
 pub(crate) const BODY_LABEL_LINEAR: [f64; 3] = [0.60, 0.48, 0.30];
@@ -89,6 +92,7 @@ pub struct Sky {
     places: [Option<BodyPlace>; BODY_COUNT],
     limit_mag: f64,
     selection: Option<Target>,
+    events: Option<(Target, i64, Events)>,
     observer: astro::Observer,
     core: Core,
     draw: render::DrawList,
@@ -131,6 +135,7 @@ impl Sky {
             places: [None; BODY_COUNT],
             limit_mag: atmosphere::NIGHT_LIMIT_MAG,
             selection: None,
+            events: None,
             observer,
             core,
             draw: render::DrawList {
@@ -213,6 +218,7 @@ impl Sky {
             }
             Command::SetObserver { observer } => {
                 self.observer = observer;
+                self.events = None;
                 self.dirty = true;
             }
             Command::Select { x_px, y_px } => {
@@ -245,6 +251,7 @@ impl Sky {
                     [x_px, y_px],
                     SELECT_RADIUS_DP * self.pixels_per_dp,
                 );
+                self.events = None;
                 self.dirty = true;
             }
             Command::SetTime { .. }
@@ -279,6 +286,7 @@ impl Sky {
         };
         self.draw.bodies.clear();
         self.places = self.core.bodies.places(utc, self.observer);
+        self.refresh_events(shown_ms);
         self.draw
             .bodies
             .extend(self.core.bodies.points(&self.places));
@@ -318,6 +326,10 @@ impl Sky {
             v_mag,
             altitude_rad: horizontal[2].atan2(horizontal[0].hypot(horizontal[1])),
             azimuth_rad: azimuth_rad(horizontal).rem_euclid(TAU),
+            events: self
+                .events
+                .filter(|&(of, ..)| of == target)
+                .map_or_else(Events::default, |(.., events)| events),
         })
     }
 
@@ -366,6 +378,37 @@ impl Sky {
 
     pub fn is_animating(&self) -> bool {
         self.glide.is_some()
+    }
+
+    fn refresh_events(&mut self, shown_ms: i64) {
+        let Some(target) = self.selection else {
+            return;
+        };
+        let reverse_slack_ms = -self.clock.state().rate * REVERSE_EVENTS_INTERVAL_MS;
+        let fresh = self.events.is_some_and(|(of, from_ms, events)| {
+            let stale_ms = [events.rise_ms, events.transit_ms, events.set_ms]
+                .into_iter()
+                .flatten()
+                .fold(from_ms + EVENTS_MAX_AGE_MS, i64::min);
+            of == target
+                && shown_ms < stale_ms
+                && (shown_ms >= from_ms || ((from_ms - shown_ms) as f64) < reverse_slack_ms)
+        });
+        if fresh {
+            return;
+        }
+        let sight = match target {
+            Target::Body(body) => Some(Sight::Body(body)),
+            Target::Star(index) => self.core.star_vectors(index).map(|star| Sight::Star {
+                star,
+                epoch_jd: STAR_EPOCH_JD,
+            }),
+        };
+        self.events = sight.map(|sight| {
+            let ephemeris = self.core.bodies.ephemeris();
+            let events = almanac::events(ephemeris, sight, self.observer, shown_ms);
+            (target, shown_ms, events)
+        });
     }
 
     fn step_glide(&mut self, now_ns: u64) {
@@ -2013,6 +2056,212 @@ mod tests {
         };
         assert!(!sky.visible(at_apparent(1.0), 6.0));
         assert!(sky.visible(at_apparent(45.0), 6.0));
+    }
+
+    fn sky_with_sirius() -> Sky {
+        let mut sky = sky_at_the_tap();
+        tap_beside_sirius(&mut sky, 10.0);
+        assert!(draw_at(&mut sky, TAP_NS));
+        sky
+    }
+
+    fn show(sky: &mut Sky, unix_ms: i64) {
+        sky.handle(Command::SetTime { unix_ms });
+        assert!(draw_at(sky, TAP_NS));
+    }
+
+    fn events_from_ms(sky: &Sky) -> Option<i64> {
+        sky.events.map(|(_, from_ms, _)| from_ms)
+    }
+
+    #[test]
+    fn selected_star_reports_its_events() {
+        let mut sky = sky_with_sirius();
+        let events = selected_star(&sky).events;
+        let mut sirius_at = |unix_ms| {
+            show(&mut sky, unix_ms);
+            rotate(sky.horizontal_from_icrs, sirius(&sky))
+        };
+        let Some(transit_ms) = events.transit_ms else {
+            panic!("no transit in {events:?}");
+        };
+        let west = sirius_at(transit_ms)[1];
+        assert!((0.0..=4e-5).contains(&west), "west {west} at the transit");
+        let [Some(rise_ms), Some(set_ms)] = [events.rise_ms, events.set_ms] else {
+            panic!("no rise or set in {events:?}");
+        };
+        for unix_ms in [rise_ms, set_ms] {
+            let altitude_deg = sirius_at(unix_ms)[2].asin().to_degrees();
+            assert!(
+                (altitude_deg + 34.0 / 60.0).abs() <= 0.01,
+                "{altitude_deg} deg at {unix_ms}"
+            );
+        }
+    }
+
+    #[test]
+    fn selected_body_reports_its_events() {
+        let mut sky = sky_at_the_tap();
+        sky.selection = Some(Target::Body(astro::Body::Sun));
+        show(&mut sky, wall_at(TAP_NS));
+        let Some(set_ms) = sky.selected().and_then(|selected| selected.events.set_ms) else {
+            panic!("the Sun does not set");
+        };
+        show(&mut sky, set_ms);
+        let Some(sun) = sky.places[0] else {
+            panic!("the Sun has no place");
+        };
+        let altitude_deg = rotate(sky.horizontal_from_icrs, sun.direction)[2]
+            .asin()
+            .to_degrees();
+        assert!(
+            (altitude_deg + 50.0 / 60.0).abs() <= 0.01,
+            "{altitude_deg} deg at sunset"
+        );
+    }
+
+    #[test]
+    fn events_refresh_after_they_pass() {
+        let mut sky = sky_with_sirius();
+        let Some(set_ms) = selected_star(&sky).events.set_ms else {
+            panic!("Sirius does not set");
+        };
+        show(&mut sky, set_ms + 60_000);
+        let next_ms = selected_star(&sky).events.set_ms;
+        assert!(
+            next_ms.is_some_and(|next_ms| (84_600_000..=88_200_000).contains(&(next_ms - set_ms))),
+            "{next_ms:?} after {set_ms}"
+        );
+    }
+
+    #[test]
+    fn new_place_recomputes_events() {
+        let mut sky = sky_with_sirius();
+        let greenwich = selected_star(&sky).events;
+        sky.handle(Command::SetObserver {
+            observer: observer_at(-33.8568, 151.2153),
+        });
+        assert_eq!(selected_star(&sky).events, Events::default());
+        assert!(draw_at(&mut sky, TAP_NS));
+        let sydney = selected_star(&sky).events;
+        assert!(
+            sydney.set_ms.is_some() && sydney != greenwich,
+            "{sydney:?} against {greenwich:?}"
+        );
+    }
+
+    #[test]
+    fn never_rising_star_has_no_rise_or_set() {
+        let mut sky = sky_at_the_tap();
+        sky.selection = Some(Target::Star(3));
+        show(&mut sky, wall_at(TAP_NS));
+        assert!(sky.events.is_some());
+        let events = sky.selected().map(|selected| selected.events);
+        assert!(
+            events.is_some_and(|events| events.rise_ms.is_none() && events.set_ms.is_none()),
+            "{events:?}"
+        );
+    }
+
+    #[test]
+    fn unselected_sky_computes_no_events() {
+        let mut sky = sky_at_the_tap();
+        show(&mut sky, wall_at(TAP_NS) + 86_400_000);
+        assert_eq!(sky.events, None);
+        tap_beside_sirius(&mut sky, 200.0);
+        show(&mut sky, wall_at(TAP_NS));
+        assert_eq!(sky.events, None);
+    }
+
+    #[test]
+    fn fresh_events_are_kept_between_frames() {
+        let mut sky = sky_with_sirius();
+        assert_eq!(events_from_ms(&sky), Some(wall_at(TAP_NS)));
+        for seconds in 1..=10 {
+            assert!(draw_at(&mut sky, TAP_NS + seconds * 6_000_000_000));
+            assert_eq!(events_from_ms(&sky), Some(wall_at(TAP_NS)));
+        }
+    }
+
+    #[test]
+    fn events_go_stale() {
+        let from_ms = wall_at(TAP_NS);
+        let sirius = Target::Star(0);
+        let none = Events::default();
+        let sets = Events {
+            set_ms: Some(from_ms + 1_000),
+            transit_ms: Some(from_ms + 2_000),
+            ..none
+        };
+        for (of, events, after_ms, stale) in [
+            (sirius, none, 0, false),
+            (sirius, none, 21_599_999, false),
+            (sirius, none, 21_600_000, true),
+            (sirius, none, -1, true),
+            (sirius, sets, 999, false),
+            (sirius, sets, 1_000, true),
+            (Target::Star(1), none, 0, true),
+        ] {
+            let mut sky = sky_with_sirius();
+            sky.events = Some((of, from_ms, events));
+            show(&mut sky, from_ms + after_ms);
+            assert_eq!(
+                sky.events != Some((of, from_ms, events)),
+                stale,
+                "{of:?} {events:?} after {after_ms} ms"
+            );
+        }
+    }
+
+    #[test]
+    fn reverse_time_recomputes_events_four_times_a_second() {
+        let mut sky = sky_with_sirius();
+        sky.handle(Command::SetRate { rate: -3600.0 });
+        assert!(draw_at(&mut sky, TAP_NS));
+        let mut from_ms = events_from_ms(&sky);
+        let mut recomputes = 0;
+        for index in 1..=62 {
+            assert!(draw_at(&mut sky, TAP_NS + index * 16_000_000));
+            if events_from_ms(&sky) != from_ms {
+                from_ms = events_from_ms(&sky);
+                recomputes += 1;
+            }
+        }
+        assert!((3..=5).contains(&recomputes), "{recomputes} in 1 s");
+    }
+
+    #[test]
+    fn stopping_reversed_time_reports_exact_events() {
+        let mut sky = sky_with_sirius();
+        let Some(set_ms) = selected_star(&sky).events.set_ms else {
+            panic!("Sirius does not set");
+        };
+        show(&mut sky, set_ms + 10_000);
+        let later = selected_star(&sky).events;
+        sky.handle(Command::SetRate { rate: -3600.0 });
+        assert!(draw_at(&mut sky, TAP_NS));
+        let now_ns = TAP_NS + 16_000_000;
+        assert!(draw_at(&mut sky, now_ns));
+        assert!(sky.time().unix_ms < set_ms);
+        assert_eq!(selected_star(&sky).events, later);
+        sky.handle(Command::SetRate { rate: 0.0 });
+        assert!(draw_at(&mut sky, now_ns));
+        let next_ms = selected_star(&sky).events.set_ms;
+        assert!(
+            next_ms.is_some_and(|next_ms| (next_ms - set_ms).abs() <= 500),
+            "{next_ms:?} against {set_ms}"
+        );
+    }
+
+    #[test]
+    fn events_of_another_target_are_not_reported() {
+        let mut sky = sky_with_sirius();
+        assert_ne!(selected_star(&sky).events, Events::default());
+        sky.selection = Some(Target::Star(1));
+        assert_eq!(
+            sky.selected().map(|selected| selected.events),
+            Some(Events::default())
+        );
     }
 
     #[test]

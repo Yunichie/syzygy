@@ -7,6 +7,7 @@ mod labels;
 mod select;
 mod sky;
 
+pub use almanac::Events;
 use bodies::{BODY_COUNT, Bodies};
 pub use clock::TimeState;
 pub use labels::LabelText;
@@ -66,6 +67,10 @@ impl Core {
     pub(crate) fn star_direction(&self, index: usize, epoch: &StarEpoch) -> Option<[f64; 3]> {
         let star = self.stars.get(index)?;
         Some(astro::moved_direction(star, epoch.years, epoch.earth_beta))
+    }
+
+    pub(crate) fn star_vectors(&self, index: usize) -> Option<astro::StarVectors> {
+        self.stars.get(index).copied()
     }
 
     pub(crate) fn star_v_mag(&self, index: usize) -> Option<f64> {
