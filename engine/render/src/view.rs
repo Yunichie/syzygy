@@ -101,7 +101,7 @@ pub(crate) fn uniform_values(
         encode_srgb,
         projection_scale[0],
         projection_scale[1],
-        0.0,
+        if draw.atmosphere { 1.0 } else { 0.0 },
         0.0,
         m[0][0],
         m[1][0],

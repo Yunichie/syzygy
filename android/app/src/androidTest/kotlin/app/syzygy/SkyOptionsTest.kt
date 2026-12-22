@@ -1,0 +1,93 @@
+package app.syzygy
+
+import android.content.Context.MODE_PRIVATE
+import android.content.SharedPreferences
+import android.graphics.Color
+import android.os.Build
+import android.view.accessibility.AccessibilityNodeInfo
+import androidx.core.content.edit
+import androidx.test.core.app.ActivityScenario
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+
+@RunWith(AndroidJUnit4::class)
+class SkyOptionsTest {
+    private val instrumentation = InstrumentationRegistry.getInstrumentation()
+    private val preferences: SharedPreferences = instrumentation.targetContext.getSharedPreferences("options", MODE_PRIVATE)
+
+    @Before
+    @After
+    fun clear() {
+        preferences.edit(commit = true) { clear() }
+    }
+
+    @Test
+    fun bothAreOnUntilChanged() {
+        assertEquals(SkyOptions(atmosphere = true, ground = true), preferences.skyOptions())
+    }
+
+    @Test
+    fun savedOptionsRoundTrip() {
+        for (options in listOf(SkyOptions(false, true), SkyOptions(true, false), SkyOptions(false, false), SkyOptions())) {
+            preferences.save(options)
+            assertEquals(options, preferences.skyOptions())
+        }
+    }
+
+    @Test
+    fun theSwitchesChangeTheSkyAndAreRemembered() {
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            clickTimeChip()
+            click("Atmosphere")
+            assertTrue(eventually { preferences.skyOptions() == SkyOptions(atmosphere = false, ground = true) })
+            clickTimeChip()
+            assertTrue("no night ground: ${lowPixel()}", eventually { lowPixel() in 15..45 })
+            clickTimeChip()
+            click("Ground")
+            assertTrue(eventually { preferences.skyOptions() == SkyOptions(atmosphere = false, ground = false) })
+            clickTimeChip()
+            assertTrue("the ground is still drawn: ${lowPixel()}", eventually { lowPixel() < 5 })
+            scenario.recreate()
+            assertTrue("the options were lost: ${lowPixel()}", eventually { timeChip() != null && lowPixel() < 5 })
+        }
+    }
+
+    private fun lowPixel(): Int {
+        val image = checkNotNull(instrumentation.uiAutomation.takeScreenshot())
+        val reds =
+            (0 until 40).map { step ->
+                Color.red(image.getPixel(image.width * (2 + step) / 400, image.height * 84 / 100))
+            }
+        return reds.sorted()[reds.size / 2]
+    }
+
+    private fun timeChip(): AccessibilityNodeInfo? = root()?.first { it.contentDescription?.startsWith("Time: ") == true }
+
+    private fun clickTimeChip() = assertTrue(eventually { timeChip()?.let(::press) == true })
+
+    private fun click(text: String) = assertTrue(text, eventually { root()?.first { it.text?.toString() == text }?.let(::press) == true })
+
+    private fun press(node: AccessibilityNodeInfo): Boolean =
+        (generateSequence(node) { it.parent }.firstOrNull { it.isClickable } ?: node)
+            .performAction(AccessibilityNodeInfo.ACTION_CLICK)
+
+    private fun eventually(check: () -> Boolean): Boolean =
+        (1..50).any { attempt ->
+            if (attempt > 1) Thread.sleep(100)
+            check()
+        }
+
+    private fun root(): AccessibilityNodeInfo? {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) instrumentation.uiAutomation.clearCache()
+        return instrumentation.uiAutomation.rootInActiveWindow
+    }
+
+    private fun AccessibilityNodeInfo.first(matches: (AccessibilityNodeInfo) -> Boolean): AccessibilityNodeInfo? =
+        takeIf(matches) ?: (0 until childCount).firstNotNullOfOrNull { getChild(it)?.first(matches) }
+}

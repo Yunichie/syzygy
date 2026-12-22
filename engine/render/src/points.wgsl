@@ -39,7 +39,8 @@ fn vertex_main(@builtin(vertex_index) vertex_index: u32, instance: Instance) -> 
         );
     }
     let sin_altitude = dot(refract_view(view.world_to_view * direction), view.zenith_view);
-    let extinction = 0.25 * (airmass(asin(clamp(sin_altitude, -1.0, 1.0))) - 1.0);
+    let altitude = abs(asin(clamp(sin_altitude, -1.0, 1.0)));
+    let extinction = view.atmosphere * 0.25 * (airmass(altitude) - 1.0);
     let visible = clamp(view.daylight.w - (instance.v_mag + extinction), 0.0, 1.0);
     let dimming = max(instance.v_mag + extinction - max(instance.v_mag, 6.0), 0.0);
     out.color_linear = instance.color_linear * visible * pow(10.0, -0.4 * dimming);

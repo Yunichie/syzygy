@@ -64,6 +64,12 @@ pub enum Command {
         rate: f64,
     },
     Now,
+    SetAtmosphere {
+        on: bool,
+    },
+    SetGround {
+        on: bool,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -99,6 +105,8 @@ pub struct Sky {
     epoch: StarEpoch,
     places: [Option<BodyPlace>; BODY_COUNT],
     limit_mag: f64,
+    atmosphere: bool,
+    ground: bool,
     selection: Option<Target>,
     events: Option<(Target, i64, Events)>,
     observer: astro::Observer,
@@ -142,6 +150,8 @@ impl Sky {
             },
             places: [None; BODY_COUNT],
             limit_mag: atmosphere::NIGHT_LIMIT_MAG,
+            atmosphere: true,
+            ground: true,
             selection: None,
             events: None,
             observer,
@@ -161,6 +171,8 @@ impl Sky {
                 sky_linear: [0.0; 3],
                 ground_linear: atmosphere::GROUND_NIGHT_LINEAR.map(to_f32),
                 limit_mag: to_f32(atmosphere::NIGHT_LIMIT_MAG),
+                atmosphere: true,
+                ground: true,
             },
             atlas: Atlas::new(render::ATLAS_SIZE_PX),
             rejected: BTreeSet::new(),
@@ -269,6 +281,14 @@ impl Sky {
                 self.clock.handle(command);
                 self.dirty = true;
             }
+            Command::SetAtmosphere { on } => {
+                self.atmosphere = on;
+                self.dirty = true;
+            }
+            Command::SetGround { on } => {
+                self.ground = on;
+                self.dirty = true;
+            }
         }
     }
 
@@ -298,15 +318,20 @@ impl Sky {
         self.draw
             .bodies
             .extend(self.core.bodies.points(&self.places));
-        let sun_altitude_rad = self.places[0].map_or(-FRAC_PI_2, |sun| {
-            rotate(self.horizontal_from_icrs, sun.direction)[2]
-                .clamp(-1.0, 1.0)
-                .asin()
-        });
+        let sun_altitude_rad =
+            self.places[0]
+                .filter(|_| self.atmosphere)
+                .map_or(-FRAC_PI_2, |sun| {
+                    rotate(self.horizontal_from_icrs, sun.direction)[2]
+                        .clamp(-1.0, 1.0)
+                        .asin()
+                });
         self.limit_mag = atmosphere::display_limit(sun_altitude_rad);
         self.draw.limit_mag = to_f32(self.limit_mag);
         self.draw.sky_linear = atmosphere::sky_linear(sun_altitude_rad).map(to_f32);
         self.draw.ground_linear = atmosphere::ground_linear(sun_altitude_rad).map(to_f32);
+        self.draw.atmosphere = self.atmosphere;
+        self.draw.ground = self.ground;
         self.deadline_ns = self
             .tick_interval_ns()
             .and_then(|interval_ns| now_ns.checked_add(interval_ns));
@@ -578,13 +603,27 @@ impl Sky {
     }
 
     fn visible(&self, icrs: [f64; 3], v_mag: f64) -> bool {
-        let apparent = apparent_horizontal(rotate(self.horizontal_from_icrs, icrs));
-        v_mag + atmosphere::extinction_mag(apparent[2].clamp(-1.0, 1.0).asin()) < self.limit_mag
+        let extinction_mag = if self.atmosphere {
+            let altitude_rad = self.drawn_horizontal(icrs)[2].clamp(-1.0, 1.0).asin();
+            atmosphere::extinction_mag(altitude_rad.abs())
+        } else {
+            0.0
+        };
+        v_mag + extinction_mag < self.limit_mag
+    }
+
+    fn drawn_horizontal(&self, icrs: [f64; 3]) -> [f64; 3] {
+        let horizontal = rotate(self.horizontal_from_icrs, icrs);
+        if self.atmosphere {
+            apparent_horizontal(horizontal)
+        } else {
+            horizontal
+        }
     }
 
     fn screen_px(&self, icrs: [f64; 3]) -> Option<[f64; 2]> {
-        let horizontal = apparent_horizontal(rotate(self.horizontal_from_icrs, icrs));
-        if horizontal[2] < 0.0 {
+        let horizontal = self.drawn_horizontal(icrs);
+        if self.ground && horizontal[2] < 0.0 {
             return None;
         }
         self.project(horizontal)
@@ -2069,6 +2108,64 @@ mod tests {
         let mut sky = noon();
         tap_beside_sirius(&mut sky, 10.0);
         assert_eq!(sky.selected(), None);
+    }
+
+    fn switch(sky: &mut Sky, command: Command) {
+        sky.handle(command);
+        let now_ns = 200 * 3_600_000_000_000;
+        assert!(sky.frame(now_ns, sky.clock.state().unix_ms).is_some());
+    }
+
+    #[test]
+    fn noon_without_an_atmosphere_shows_the_stars() {
+        let mut sky = noon();
+        let with = sky.screen_px(sirius(&sky));
+        switch(&mut sky, Command::SetAtmosphere { on: false });
+        assert!((f64::from(sky.draw.limit_mag) - 8.0).abs() <= 1e-6);
+        assert!(sky.draw.sky_linear.iter().all(|c| c.abs() <= 1e-9));
+        assert!(!sky.draw.atmosphere && sky.draw.ground);
+        let (Some(with), Some(without)) = (with, sky.screen_px(sirius(&sky))) else {
+            panic!("Sirius is off the screen");
+        };
+        assert!((with[1] - without[1]).hypot(with[0] - without[0]) > 0.01);
+        assert_near(
+            without,
+            sky.project(rotate(sky.horizontal_from_icrs, sirius(&sky)))
+                .unwrap_or_default(),
+            1e-9,
+        );
+        tap_beside_sirius(&mut sky, 10.0);
+        selected_star(&sky);
+        switch(&mut sky, Command::SetAtmosphere { on: true });
+        assert!(sky.draw.limit_mag < -8.0 && sky.draw.atmosphere);
+    }
+
+    #[test]
+    fn the_card_describes_the_real_sky_without_an_atmosphere() {
+        let mut sky = sky_at_the_tap();
+        tap_beside_sirius(&mut sky, 10.0);
+        assert!(draw_at(&mut sky, TAP_NS + FRAME_NS));
+        let with = selected_star(&sky);
+        sky.handle(Command::SetAtmosphere { on: false });
+        assert!(draw_at(&mut sky, TAP_NS + FRAME_NS));
+        let without = selected_star(&sky);
+        assert!((with.altitude_rad - without.altitude_rad).abs() <= 1e-12);
+        assert_eq!(with.events, without.events);
+    }
+
+    #[test]
+    fn without_a_ground_objects_below_the_horizon_are_shown() {
+        let (mut sky, _) =
+            sky_when(|sun_z, sirius_z| sun_z < (-18.0_f64).to_radians().sin() && sirius_z < -0.5);
+        sky.altitude_rad = -FRAC_PI_2;
+        assert!(sky.screen_px(sirius(&sky)).is_none());
+        switch(&mut sky, Command::SetGround { on: false });
+        assert!(!sky.draw.ground && sky.draw.atmosphere);
+        assert!(sky.label_requests().contains(&9), "{:?}", sky.requests);
+        tap_beside_sirius(&mut sky, 10.0);
+        assert!(selected_star(&sky).altitude_rad < 0.0);
+        switch(&mut sky, Command::SetGround { on: true });
+        assert!(!sky.label_requests().contains(&9));
     }
 
     #[test]

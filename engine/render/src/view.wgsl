@@ -3,6 +3,7 @@ struct View {
     pixels_per_dp: f32,
     encode_srgb: f32,
     projection_scale: vec2<f32>,
+    atmosphere: f32,
     world_to_view: mat3x3<f32>,
     zenith_view: vec3<f32>,
     star_motion: vec4<f32>,
@@ -19,7 +20,7 @@ fn linear_to_srgb(linear: vec3<f32>) -> vec3<f32> {
 
 fn refract_view(direction: vec3<f32>) -> vec3<f32> {
     let sin_alt = dot(direction, view.zenith_view);
-    if 1.0 - abs(sin_alt) < 1e-6 {
+    if view.atmosphere < 0.5 || 1.0 - abs(sin_alt) < 1e-6 {
         return direction;
     }
     let cos_alt = sqrt(1.0 - sin_alt * sin_alt);

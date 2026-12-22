@@ -59,6 +59,7 @@ class SkySurfaceView(
     private var awaitingFirstFrame = false
     private var selected: Selected? = null
     private var shownMinute: TimeState? = null
+    private var options = SkyOptions()
     private val framePending = AtomicBoolean(false)
     private val commands = ConcurrentLinkedQueue<Command>()
     private val tick = Runnable { requestFrame() }
@@ -115,6 +116,12 @@ class SkySurfaceView(
         if (place == this.place) return
         this.place = place
         send(Command.SetPlace(place))
+    }
+
+    fun setOptions(options: SkyOptions) {
+        if (options.atmosphere != this.options.atmosphere) send(Command.SetAtmosphere(options.atmosphere))
+        if (options.ground != this.options.ground) send(Command.SetGround(options.ground))
+        this.options = options
     }
 
     fun send(command: Command) {

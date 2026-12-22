@@ -52,6 +52,7 @@ class MainActivity : ComponentActivity() {
     private var askForLocation by mutableStateOf(false)
     private var selected by mutableStateOf<Selected?>(null)
     private var time by mutableStateOf<TimeState?>(null)
+    private var options by mutableStateOf(SkyOptions())
 
     private val locationPermission =
         registerForActivityResult(RequestPermission()) { granted ->
@@ -73,6 +74,8 @@ class MainActivity : ComponentActivity() {
             }
         places = Places(getSharedPreferences("places", MODE_PRIVATE))
         place = places.saved()
+        val optionsStore = getSharedPreferences("options", MODE_PRIVATE)
+        options = optionsStore.skyOptions()
         val located = hasCoarseLocation(this)
         askForLocation = !located && !places.declined
         if (located) locate()
@@ -96,6 +99,11 @@ class MainActivity : ComponentActivity() {
                 },
                 onSelected = { selected = it },
                 onTime = { time = it },
+                options = options,
+                onOptions = {
+                    options = it
+                    optionsStore.save(it)
+                },
             )
         }
     }
@@ -122,6 +130,8 @@ fun SkyScreen(
     onSelected: (Selected?) -> Unit,
     onTime: (TimeState) -> Unit,
     modifier: Modifier = Modifier,
+    options: SkyOptions = SkyOptions(),
+    onOptions: (SkyOptions) -> Unit = {},
 ) {
     var showTimePanel by rememberSaveable { mutableStateOf(false) }
     val shownTime = time?.takeUnless { failed }
@@ -150,7 +160,10 @@ fun SkyScreen(
                         SkySurfaceView(context, backend, place, onFirstFrame, onError, onSelected, onTime).also(sky::set)
                     },
                     modifier = Modifier.fillMaxSize(),
-                    update = { view -> place?.let(view::setPlace) },
+                    update = { view ->
+                        place?.let(view::setPlace)
+                        view.setOptions(options)
+                    },
                 )
             }
             Column(
@@ -176,6 +189,7 @@ fun SkyScreen(
                             )
                         }
                         if (showTimePanel && shownTime != null) {
+                            SkyOptionsPanel(options, onOptions, Modifier.fillMaxWidth())
                             TimePanel(
                                 time = shownTime,
                                 canJumpToHighest = selected != null,

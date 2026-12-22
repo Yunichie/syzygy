@@ -43,6 +43,8 @@ pub struct DrawList {
     pub sky_linear: [f32; 3],
     pub ground_linear: [f32; 3],
     pub limit_mag: f32,
+    pub atmosphere: bool,
+    pub ground: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -379,7 +381,9 @@ fn draw_frame(
             ..wgpu::RenderPassDescriptor::default()
         });
         points.draw(&mut pass, view.bind_group());
-        ground.draw(&mut pass, view.bind_group());
+        if draw.ground {
+            ground.draw(&mut pass, view.bind_group());
+        }
         labels.draw(&mut pass, view.bind_group());
     }
     gpu.queue.submit([encoder.finish()]);
@@ -423,6 +427,8 @@ mod tests {
             sky_linear: [0.0; 3],
             ground_linear: [0.0; 3],
             limit_mag: 8.0,
+            atmosphere: true,
+            ground: true,
         }
     }
 
@@ -877,6 +883,10 @@ mod tests {
     }
 
     fn red_at(backend: Backend, true_altitude_deg: f32, v_mag: f32) -> u8 {
+        red_in(backend, true_altitude_deg, v_mag, true)
+    }
+
+    fn red_in(backend: Backend, true_altitude_deg: f32, v_mag: f32, atmosphere: bool) -> u8 {
         let (sin_altitude, cos_altitude) = true_altitude_deg.to_radians().sin_cos();
         let camera = Camera {
             fov_rad: 20.0_f32.to_radians(),
@@ -887,8 +897,73 @@ mod tests {
             v_mag,
             ..point([0.0, 0.0, -1.0], 8.0)
         };
-        let image = render_offscreen(backend, 64, 64, 1.0, &[star], &list(camera, &[])).unwrap();
+        let draw = DrawList {
+            atmosphere,
+            ground: true_altitude_deg >= 0.0,
+            ..list(camera, &[])
+        };
+        let image = render_offscreen(backend, 64, 64, 1.0, &[star], &draw).unwrap();
         pixel(&image, 64, 32, 31)[0]
+    }
+
+    #[test]
+    fn without_an_atmosphere_the_horizon_dims_nothing() {
+        for backend in BOTH_BACKENDS {
+            let with = red_in(backend, 2.0, 6.0, true);
+            let without = red_in(backend, 2.0, 6.0, false);
+            assert!(with < 100, "{backend:?}: {with}");
+            assert!(without > 250, "{backend:?}: {without}");
+        }
+    }
+
+    #[test]
+    fn dimming_is_mirrored_below_the_horizon() {
+        for backend in BOTH_BACKENDS {
+            let low = red_in(backend, -2.0, 6.0, true);
+            let deep = red_in(backend, -60.0, 6.0, true);
+            assert!(low < 100, "{backend:?}: {low}");
+            assert!(deep > 230, "{backend:?}: {deep}");
+        }
+    }
+
+    #[test]
+    fn without_an_atmosphere_nothing_is_refracted() {
+        let camera = Camera {
+            fov_rad: 2.0_f32.to_radians(),
+            zenith_view: [0.0, 1.0, 0.0],
+            ..IDENTITY
+        };
+        let star = point([0.0, 0.0, -1.0], 4.0);
+        for backend in BOTH_BACKENDS {
+            let [with, without] = [true, false].map(|atmosphere| {
+                let draw = DrawList {
+                    atmosphere,
+                    ground: false,
+                    ..list(camera, &[])
+                };
+                let image = render_offscreen(backend, 64, 64, 1.0, &[star], &draw).unwrap();
+                pixel(&image, 64, 32, 32)[0]
+            });
+            assert!(with < 50, "{backend:?}: {with}");
+            assert!(without > 200, "{backend:?}: {without}");
+        }
+    }
+
+    #[test]
+    fn without_a_ground_the_sky_continues_below_the_horizon() {
+        let camera = Camera {
+            zenith_view: [0.0, 1.0, 0.0],
+            ..IDENTITY
+        };
+        let draw = DrawList {
+            ground_linear: [0.012, 0.010, 0.008],
+            ground: false,
+            ..list(camera, &[])
+        };
+        for backend in BOTH_BACKENDS {
+            let image = render_offscreen(backend, 64, 64, 1.0, &[], &draw).unwrap();
+            assert_eq!(pixel(&image, 64, 32, 60), [0, 0, 0, 255], "{backend:?}");
+        }
     }
 
     #[test]
@@ -1042,7 +1117,7 @@ mod tests {
             1.0,
             scale / 2.0,
             scale,
-            0.0,
+            1.0,
             0.0,
             1.0,
             4.0,

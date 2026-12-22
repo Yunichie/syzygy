@@ -192,6 +192,12 @@ pub enum Command {
         rate: f64,
     },
     Now,
+    SetAtmosphere {
+        on: bool,
+    },
+    SetGround {
+        on: bool,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, uniffi::Record)]
@@ -264,6 +270,8 @@ fn to_engine(command: Command) -> Result<engine::Command, SkyError> {
         Command::SetTime { unix_ms } => return Ok(engine::Command::SetTime { unix_ms }),
         Command::ShiftTime { by_ms } => return Ok(engine::Command::ShiftTime { by_ms }),
         Command::Now => return Ok(engine::Command::Now),
+        Command::SetAtmosphere { on } => return Ok(engine::Command::SetAtmosphere { on }),
+        Command::SetGround { on } => return Ok(engine::Command::SetGround { on }),
         Command::SetRate { rate } if rate.is_finite() && rate.abs() <= MAX_RATE => {
             return Ok(engine::Command::SetRate { rate });
         }
@@ -721,6 +729,16 @@ mod tests {
             Ok(engine::Command::SetRate { rate: 60.0 })
         );
         assert_eq!(to_engine(Command::Now), Ok(engine::Command::Now));
+        for on in [true, false] {
+            assert_eq!(
+                to_engine(Command::SetAtmosphere { on }),
+                Ok(engine::Command::SetAtmosphere { on })
+            );
+            assert_eq!(
+                to_engine(Command::SetGround { on }),
+                Ok(engine::Command::SetGround { on })
+            );
+        }
     }
 
     #[test]
