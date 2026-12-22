@@ -1,0 +1,87 @@
+use std::f64::consts::FRAC_PI_2;
+
+use crate::atmosphere;
+use crate::bodies::{BODY_COUNT, Bodies, BodyPlace};
+use crate::camera::{Camera, rotate};
+use crate::{STAR_EPOCH_JD, StarEpoch};
+
+#[derive(Debug)]
+pub(crate) struct Scene {
+    pub horizontal_from_icrs: [[f64; 3]; 3],
+    pub epoch: StarEpoch,
+    pub places: [Option<BodyPlace>; BODY_COUNT],
+    pub sun_altitude_rad: f64,
+    pub limit_mag: f64,
+    pub atmosphere: bool,
+    pub ground: bool,
+}
+
+impl Scene {
+    pub(crate) fn new(
+        bodies: &Bodies,
+        utc: astro::Utc,
+        observer: astro::Observer,
+        atmosphere: bool,
+        ground: bool,
+    ) -> Self {
+        let horizontal_from_icrs = astro::horizontal_from_icrs(utc, observer);
+        let places = bodies.places(utc, observer);
+        let sun_altitude_rad = places[0].filter(|_| atmosphere).map_or(-FRAC_PI_2, |sun| {
+            rotate(horizontal_from_icrs, sun.direction)[2]
+                .clamp(-1.0, 1.0)
+                .asin()
+        });
+        Self {
+            horizontal_from_icrs,
+            epoch: StarEpoch {
+                years: astro::julian_years_since(STAR_EPOCH_JD, utc),
+                earth_beta: bodies.earth_beta(utc),
+            },
+            places,
+            sun_altitude_rad,
+            limit_mag: atmosphere::display_limit(sun_altitude_rad),
+            atmosphere,
+            ground,
+        }
+    }
+
+    pub(crate) fn visible(&self, icrs: [f64; 3], v_mag: f64) -> bool {
+        let extinction_mag = if self.atmosphere {
+            let altitude_rad = self.drawn_horizontal(icrs)[2].clamp(-1.0, 1.0).asin();
+            atmosphere::extinction_mag(altitude_rad.abs())
+        } else {
+            0.0
+        };
+        v_mag + extinction_mag < self.limit_mag
+    }
+
+    fn drawn_horizontal(&self, icrs: [f64; 3]) -> [f64; 3] {
+        let horizontal = rotate(self.horizontal_from_icrs, icrs);
+        if self.atmosphere {
+            apparent_horizontal(horizontal)
+        } else {
+            horizontal
+        }
+    }
+
+    pub(crate) fn screen_px(&self, camera: &Camera, icrs: [f64; 3]) -> Option<[f64; 2]> {
+        let horizontal = self.drawn_horizontal(icrs);
+        if self.ground && horizontal[2] < 0.0 {
+            return None;
+        }
+        camera.project(horizontal)
+    }
+}
+
+pub(crate) fn apparent_horizontal(horizontal: [f64; 3]) -> [f64; 3] {
+    let zenith = [0.0, 0.0, 1.0];
+    let sin_alt = horizontal[2];
+    if 1.0 - sin_alt.abs() < 1e-6 {
+        return horizontal;
+    }
+    let cos_alt = (1.0 - sin_alt * sin_alt).sqrt();
+    let (sin_r, cos_r) = astro::refraction_rad(sin_alt.asin()).sin_cos();
+    [0, 1, 2].map(|axis| {
+        horizontal[axis] * cos_r + (zenith[axis] - sin_alt * horizontal[axis]) / cos_alt * sin_r
+    })
+}

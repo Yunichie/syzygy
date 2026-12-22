@@ -17,13 +17,17 @@ impl Utc {
     pub const RANGE_UNIX_MS: std::ops::Range<i64> = -2_208_988_800_000..4_133_980_800_000;
 
     pub fn from_unix_ms(unix_ms: i64) -> Option<Utc> {
-        if !Self::RANGE_UNIX_MS.contains(&unix_ms) {
-            return None;
-        }
-        Some(Utc {
+        Self::RANGE_UNIX_MS
+            .contains(&unix_ms)
+            .then(|| Self::clamped(unix_ms))
+    }
+
+    pub fn clamped(unix_ms: i64) -> Utc {
+        let unix_ms = unix_ms.clamp(Self::RANGE_UNIX_MS.start, Self::RANGE_UNIX_MS.end - 1);
+        Utc {
             jd_whole: UNIX_EPOCH_JD + unix_ms.div_euclid(MS_PER_DAY) as f64,
             jd_fraction: unix_ms.rem_euclid(MS_PER_DAY) as f64 / MS_PER_DAY as f64,
-        })
+        }
     }
 }
 

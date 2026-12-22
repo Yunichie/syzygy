@@ -75,7 +75,7 @@ pub(crate) fn extinction_mag(apparent_altitude_rad: f64) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::sky::{BODY_LABEL_LINEAR, STAR_LABEL_LINEAR};
+    use crate::labels::{BODY_LABEL_LINEAR, STAR_LABEL_LINEAR};
 
     fn sun(degrees: f64) -> f64 {
         degrees.to_radians()

@@ -2,8 +2,10 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 mod atmosphere;
 mod bodies;
+mod camera;
 mod clock;
 mod labels;
+mod scene;
 mod select;
 mod sky;
 
@@ -98,17 +100,17 @@ pub fn open_core(
         .vectors();
         let (size_dp, brightness) = appearance(star.v_mag);
         star_points.push(PointInstance {
-            direction: vectors.position.map(sky::to_f32),
+            direction: vectors.position.map(to_f32),
             size_dp,
             color_linear: pack
                 .star_colour(star.b_v_mag)
-                .map(|channel| sky::to_f32(channel * brightness)),
-            motion_rad_per_year: vectors.motion_rad_per_year.map(sky::to_f32),
+                .map(|channel| to_f32(channel * brightness)),
+            motion_rad_per_year: vectors.motion_rad_per_year.map(to_f32),
             moves: true,
-            v_mag: sky::to_f32(star.v_mag),
+            v_mag: to_f32(star.v_mag),
         });
         stars.push(vectors);
-        v_mags.push(sky::to_f32(star.v_mag));
+        v_mags.push(to_f32(star.v_mag));
     }
     let observer = pack.time_zone(time_zone).map(|centre| astro::Observer {
         latitude_rad: centre.latitude_rad,
@@ -133,7 +135,15 @@ pub fn open_core(
 
 fn appearance(v_mag: f64) -> (f32, f64) {
     let flux = 10.0_f64.powf(-0.4 * (v_mag - FULL_BRIGHTNESS_MAG));
-    (sky::to_f32(flux.powf(0.25).clamp(1.0, 6.0)), flux.min(1.0))
+    (to_f32(flux.powf(0.25).clamp(1.0, 6.0)), flux.min(1.0))
+}
+
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "the renderer takes f32 unit vectors, angles, sizes and colours"
+)]
+pub(crate) fn to_f32(value: f64) -> f32 {
+    value as f32
 }
 
 #[cfg(test)]

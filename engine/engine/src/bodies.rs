@@ -100,13 +100,13 @@ impl Bodies {
             };
             let (size_dp, brightness) = crate::appearance(place.v_mag);
             PointInstance {
-                direction: place.direction.map(crate::sky::to_f32),
+                direction: place.direction.map(crate::to_f32),
                 size_dp,
                 color_linear: self.colours_linear[index]
-                    .map(|channel| crate::sky::to_f32(channel * brightness)),
+                    .map(|channel| crate::to_f32(channel * brightness)),
                 motion_rad_per_year: [0.0; 3],
                 moves: false,
-                v_mag: crate::sky::to_f32(place.v_mag),
+                v_mag: crate::to_f32(place.v_mag),
             }
         })
     }

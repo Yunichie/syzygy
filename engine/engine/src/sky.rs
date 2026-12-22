@@ -1,29 +1,20 @@
-use std::collections::BTreeSet;
-use std::f64::consts::{FRAC_PI_2, PI, TAU};
+use std::f64::consts::TAU;
 
 use almanac::{Crossing, Events, Sight};
-use render::{AtlasRect, LabelInstance, MAX_LABELS};
+use render::{AtlasRect, MAX_LABELS};
 
-use crate::atmosphere;
-use crate::bodies::BodyPlace;
+use crate::camera::{Camera, azimuth_rad, rotate};
 use crate::clock::{Clock, TimeState};
-use crate::labels::{self, Atlas, LabelText};
+use crate::labels::{self, LabelText, Labels};
+use crate::scene::{Scene, apparent_horizontal};
 use crate::select::{self, Selected, Target};
-use crate::{BODY_COUNT, Core, STAR_EPOCH_JD, StarEpoch};
+use crate::{BODY_COUNT, Core, STAR_EPOCH_JD, atmosphere, to_f32};
 
-const MIN_FOV_RAD: f64 = PI / 180.0;
-const MAX_FOV_RAD: f64 = PI;
-const GLIDE_DECAY_S: f64 = 0.35;
-const GLIDE_STOP_DP_PER_S: f64 = 20.0;
 const EARTH_ROTATION_RAD_PER_S: f64 = 7.292_115_146_706_979e-5;
 const TICK_PX: f64 = 0.5;
 const SELECT_RADIUS_DP: f64 = 24.0;
 const EVENTS_MAX_AGE_MS: i64 = almanac::WINDOW_MS - 86_400_000;
 const REVERSE_EVENTS_INTERVAL_MS: f64 = 250.0;
-const MAX_LABEL_REQUESTS: usize = 8;
-const LABEL_GAP_DP: f64 = 4.0;
-pub(crate) const BODY_LABEL_LINEAR: [f64; 3] = [0.60, 0.48, 0.30];
-pub(crate) const STAR_LABEL_LINEAR: [f64; 3] = [0.30, 0.36, 0.48];
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Command {
@@ -80,44 +71,17 @@ pub enum TimeJump {
     Highest,
 }
 
-#[derive(Clone, Copy, Debug)]
-struct Drag {
-    anchor: [f64; 3],
-    finger_px: [f64; 2],
-}
-
-#[derive(Clone, Copy, Debug)]
-struct Glide {
-    velocity_px_per_s: [f64; 2],
-    last_ns: Option<u64>,
-}
-
 #[derive(Debug)]
 pub struct Sky {
-    width_px: u32,
-    height_px: u32,
-    pixels_per_dp: f64,
-    azimuth_rad: f64,
-    altitude_rad: f64,
-    fov_rad: f64,
-    horizontal_from_icrs: [[f64; 3]; 3],
+    camera: Camera,
     clock: Clock,
-    epoch: StarEpoch,
-    places: [Option<BodyPlace>; BODY_COUNT],
-    limit_mag: f64,
-    atmosphere: bool,
-    ground: bool,
+    observer: astro::Observer,
+    scene: Scene,
     selection: Option<Target>,
     events: Option<(Target, i64, Events)>,
-    observer: astro::Observer,
     core: Core,
     draw: render::DrawList,
-    atlas: Atlas,
-    rejected: BTreeSet<u32>,
-    requests: Vec<u32>,
-    placed_px: Vec<[f64; 4]>,
-    drag: Option<Drag>,
-    glide: Option<Glide>,
+    labels: Labels,
     dirty: bool,
     deadline_ns: Option<u64>,
 }
@@ -132,29 +96,20 @@ impl Sky {
         observer: astro::Observer,
     ) -> Self {
         let clock = Clock::new(wall_unix_ms);
+        let scene = Scene::new(
+            &core.bodies,
+            astro::Utc::clamped(clock.state().unix_ms),
+            observer,
+            true,
+            true,
+        );
         Self {
-            width_px,
-            height_px,
-            pixels_per_dp,
-            azimuth_rad: PI,
-            altitude_rad: PI / 6.0,
-            fov_rad: FRAC_PI_2,
-            horizontal_from_icrs: astro::Utc::from_unix_ms(clock.state().unix_ms)
-                .map_or([[0.0; 3]; 3], |utc| {
-                    astro::horizontal_from_icrs(utc, observer)
-                }),
+            camera: Camera::new(width_px, height_px, pixels_per_dp),
             clock,
-            epoch: StarEpoch {
-                years: 0.0,
-                earth_beta: [0.0; 3],
-            },
-            places: [None; BODY_COUNT],
-            limit_mag: atmosphere::NIGHT_LIMIT_MAG,
-            atmosphere: true,
-            ground: true,
+            observer,
+            scene,
             selection: None,
             events: None,
-            observer,
             core,
             draw: render::DrawList {
                 camera: render::Camera {
@@ -174,12 +129,7 @@ impl Sky {
                 atmosphere: true,
                 ground: true,
             },
-            atlas: Atlas::new(render::ATLAS_SIZE_PX),
-            rejected: BTreeSet::new(),
-            requests: Vec::with_capacity(MAX_LABEL_REQUESTS),
-            placed_px: Vec::with_capacity(MAX_LABELS),
-            drag: None,
-            glide: None,
+            labels: Labels::new(),
             dirty: true,
             deadline_ns: None,
         }
@@ -192,84 +142,53 @@ impl Sky {
                 height_px,
                 pixels_per_dp,
             } => {
-                self.width_px = width_px;
-                self.height_px = height_px;
-                self.pixels_per_dp = pixels_per_dp;
+                self.camera.width_px = width_px;
+                self.camera.height_px = height_px;
+                self.camera.pixels_per_dp = pixels_per_dp;
                 self.dirty = true;
             }
-            Command::DragStart { x_px, y_px } => {
-                if let Some(anchor) = self.unproject([x_px, y_px]) {
-                    self.glide = None;
-                    self.drag = Some(Drag {
-                        anchor,
-                        finger_px: [x_px, y_px],
-                    });
-                }
-            }
-            Command::DragTo { x_px, y_px } => {
-                if let Some(drag) = &mut self.drag {
-                    drag.finger_px = [x_px, y_px];
-                    let Drag { anchor, finger_px } = *drag;
-                    self.solve(anchor, finger_px);
-                }
-            }
+            Command::DragStart { x_px, y_px } => self.camera.drag_start([x_px, y_px]),
+            Command::DragTo { x_px, y_px } => self.dirty |= self.camera.drag_to([x_px, y_px]),
             Command::DragEnd {
                 velocity_x_px_per_s,
                 velocity_y_px_per_s,
-            } => {
-                if self.drag.take().is_some()
-                    && velocity_x_px_per_s.hypot(velocity_y_px_per_s) > 0.0
-                {
-                    self.glide = Some(Glide {
-                        velocity_px_per_s: [velocity_x_px_per_s, velocity_y_px_per_s],
-                        last_ns: None,
-                    });
-                }
-            }
-            Command::Zoom { scale } => {
-                if self.pixels_per_unit().is_none() {
-                    return;
-                }
-                self.fov_rad = (self.fov_rad / scale).clamp(MIN_FOV_RAD, MAX_FOV_RAD);
-                self.dirty = true;
-                if let Some(Drag { anchor, finger_px }) = self.drag {
-                    self.solve(anchor, finger_px);
-                }
-            }
+            } => self
+                .camera
+                .drag_end([velocity_x_px_per_s, velocity_y_px_per_s]),
+            Command::Zoom { scale } => self.dirty |= self.camera.zoom(scale),
             Command::SetObserver { observer } => {
                 self.observer = observer;
                 self.events = None;
                 self.dirty = true;
             }
             Command::Select { x_px, y_px } => {
-                let bodies =
-                    astro::Body::ALL
-                        .into_iter()
-                        .zip(self.places)
-                        .filter_map(|(body, place)| {
-                            place.map(|place| (Target::Body(body), place.direction, place.v_mag))
-                        });
+                let bodies = astro::Body::ALL
+                    .into_iter()
+                    .zip(self.scene.places)
+                    .filter_map(|(body, place)| {
+                        place.map(|place| (Target::Body(body), place.direction, place.v_mag))
+                    });
                 let stars = (0..self.core.star_count()).filter_map(|index| {
                     let v_mag = self
                         .core
                         .star_v_mag(index)
-                        .filter(|&v_mag| v_mag < self.limit_mag)?;
+                        .filter(|&v_mag| v_mag < self.scene.limit_mag)?;
                     Some((
                         Target::Star(index),
-                        self.core.star_direction(index, &self.epoch)?,
+                        self.core.star_direction(index, &self.scene.epoch)?,
                         v_mag,
                     ))
                 });
                 let candidates = bodies
                     .chain(stars)
-                    .filter(|&(_, icrs, v_mag)| self.visible(icrs, v_mag))
+                    .filter(|&(_, icrs, v_mag)| self.scene.visible(icrs, v_mag))
                     .filter_map(|(target, icrs, v_mag)| {
-                        Some((target, self.screen_px(icrs)?, v_mag))
+                        Some((target, self.scene.screen_px(&self.camera, icrs)?, v_mag))
                     });
                 self.selection = select::pick(
                     candidates,
                     [x_px, y_px],
-                    SELECT_RADIUS_DP * self.pixels_per_dp,
+                    SELECT_RADIUS_DP * self.camera.pixels_per_dp,
                 );
                 self.events = None;
                 self.dirty = true;
@@ -282,18 +201,18 @@ impl Sky {
                 self.dirty = true;
             }
             Command::SetAtmosphere { on } => {
-                self.atmosphere = on;
+                self.scene.atmosphere = on;
                 self.dirty = true;
             }
             Command::SetGround { on } => {
-                self.ground = on;
+                self.scene.ground = on;
                 self.dirty = true;
             }
         }
     }
 
     pub fn frame(&mut self, now_ns: u64, wall_unix_ms: i64) -> Option<&render::DrawList> {
-        self.step_glide(now_ns);
+        self.dirty |= self.camera.step_glide(now_ns);
         let shown_ms = self.clock.advance(wall_unix_ms);
         let due = self
             .deadline_ns
@@ -301,42 +220,35 @@ impl Sky {
         if !self.dirty && !due {
             return None;
         }
-        let utc = astro::Utc::from_unix_ms(shown_ms)?;
         self.dirty = false;
-        self.horizontal_from_icrs = astro::horizontal_from_icrs(utc, self.observer);
-        self.epoch = StarEpoch {
-            years: astro::julian_years_since(STAR_EPOCH_JD, utc),
-            earth_beta: self.core.bodies.earth_beta(utc),
-        };
-        self.draw.star_motion = render::StarMotion {
-            earth_beta: self.epoch.earth_beta.map(to_f32),
-            years: to_f32(self.epoch.years),
-        };
-        self.draw.bodies.clear();
-        self.places = self.core.bodies.places(utc, self.observer);
+        self.scene = Scene::new(
+            &self.core.bodies,
+            astro::Utc::clamped(shown_ms),
+            self.observer,
+            self.scene.atmosphere,
+            self.scene.ground,
+        );
         self.refresh_events(shown_ms);
-        self.draw
-            .bodies
-            .extend(self.core.bodies.points(&self.places));
-        let sun_altitude_rad =
-            self.places[0]
-                .filter(|_| self.atmosphere)
-                .map_or(-FRAC_PI_2, |sun| {
-                    rotate(self.horizontal_from_icrs, sun.direction)[2]
-                        .clamp(-1.0, 1.0)
-                        .asin()
-                });
-        self.limit_mag = atmosphere::display_limit(sun_altitude_rad);
-        self.draw.limit_mag = to_f32(self.limit_mag);
-        self.draw.sky_linear = atmosphere::sky_linear(sun_altitude_rad).map(to_f32);
-        self.draw.ground_linear = atmosphere::ground_linear(sun_altitude_rad).map(to_f32);
-        self.draw.atmosphere = self.atmosphere;
-        self.draw.ground = self.ground;
         self.deadline_ns = self
             .tick_interval_ns()
             .and_then(|interval_ns| now_ns.checked_add(interval_ns));
-        self.draw.camera = self.camera();
-        self.place_labels(sun_altitude_rad);
+        let scene = &self.scene;
+        self.draw.camera = self.camera.to_render(scene.horizontal_from_icrs);
+        self.draw.star_motion = render::StarMotion {
+            earth_beta: scene.epoch.earth_beta.map(to_f32),
+            years: to_f32(scene.epoch.years),
+        };
+        self.draw.bodies.clear();
+        self.draw
+            .bodies
+            .extend(self.core.bodies.points(&scene.places));
+        self.draw.limit_mag = to_f32(scene.limit_mag);
+        self.draw.sky_linear = atmosphere::sky_linear(scene.sun_altitude_rad).map(to_f32);
+        self.draw.ground_linear = atmosphere::ground_linear(scene.sun_altitude_rad).map(to_f32);
+        self.draw.atmosphere = scene.atmosphere;
+        self.draw.ground = scene.ground;
+        self.labels
+            .place(&self.core, scene, &self.camera, &mut self.draw.labels);
         Some(&self.draw)
     }
 
@@ -345,15 +257,15 @@ impl Sky {
         let (icrs, v_mag) = match target {
             Target::Body(body) => {
                 let index = astro::Body::ALL.iter().position(|&each| each == body)?;
-                let place = self.places[index]?;
+                let place = self.scene.places[index]?;
                 (place.direction, place.v_mag)
             }
             Target::Star(index) => (
-                self.core.star_direction(index, &self.epoch)?,
+                self.core.star_direction(index, &self.scene.epoch)?,
                 self.core.star_v_mag(index)?,
             ),
         };
-        let horizontal = apparent_horizontal(rotate(self.horizontal_from_icrs, icrs));
+        let horizontal = apparent_horizontal(rotate(self.scene.horizontal_from_icrs, icrs));
         Some(Selected {
             target,
             v_mag,
@@ -397,29 +309,22 @@ impl Sky {
     }
 
     pub fn label_requests(&self) -> &[u32] {
-        &self.requests
+        self.labels.requests()
     }
 
     pub fn label_text(&self, id: u32) -> Option<LabelText<'_>> {
-        let index = usize::try_from(id).ok()?;
-        match index.checked_sub(BODY_COUNT) {
-            None => astro::Body::ALL.get(index).copied().map(LabelText::Body),
-            Some(star) => self.core.star(star)?.name.map(LabelText::Name),
-        }
+        labels::text(&self.core, id)
     }
 
     pub fn add_label(&mut self, id: u32, width_px: u32, height_px: u32) -> Option<AtlasRect> {
         self.label_text(id)?;
-        let Some(rect) = self.atlas.insert(id, width_px, height_px) else {
-            self.rejected.insert(id);
-            return None;
-        };
+        let rect = self.labels.insert(id, width_px, height_px)?;
         self.dirty = true;
         Some(rect)
     }
 
     pub fn clear_labels(&mut self) {
-        self.atlas.clear();
+        self.labels.clear();
         self.dirty = true;
     }
 
@@ -440,7 +345,7 @@ impl Sky {
     }
 
     pub fn is_animating(&self) -> bool {
-        self.glide.is_some()
+        self.camera.is_gliding()
     }
 
     fn refresh_events(&mut self, shown_ms: i64) {
@@ -477,304 +382,23 @@ impl Sky {
         }
     }
 
-    fn step_glide(&mut self, now_ns: u64) {
-        let Some(mut glide) = self.glide else {
-            return;
-        };
-        self.dirty = true;
-        if let Some(last_ns) = glide.last_ns {
-            let dt_s = now_ns.saturating_sub(last_ns) as f64 / 1e9;
-            let decay = (-dt_s / GLIDE_DECAY_S).exp();
-            let travel_s = GLIDE_DECAY_S * (1.0 - decay);
-            let [velocity_x, velocity_y] = glide.velocity_px_per_s;
-            let centre_px = [
-                f64::from(self.width_px) / 2.0,
-                f64::from(self.height_px) / 2.0,
-            ];
-            if let (Some(anchor), Some(pixels_per_unit)) =
-                (self.unproject(centre_px), self.pixels_per_unit())
-            {
-                let speed_px_per_s = velocity_x.hypot(velocity_y);
-                let turn_rad = (2.0 * speed_px_per_s * travel_s / pixels_per_unit).min(FRAC_PI_2);
-                let step_s = pixels_per_unit * (turn_rad / 2.0).tan() / speed_px_per_s;
-                self.solve(
-                    anchor,
-                    [
-                        centre_px[0] + velocity_x * step_s,
-                        centre_px[1] + velocity_y * step_s,
-                    ],
-                );
-            }
-            glide.velocity_px_per_s = [velocity_x * decay, velocity_y * decay];
-        }
-        glide.last_ns = Some(now_ns);
-        let [velocity_x, velocity_y] = glide.velocity_px_per_s;
-        self.glide = (velocity_x.hypot(velocity_y) >= GLIDE_STOP_DP_PER_S * self.pixels_per_dp)
-            .then_some(glide);
-    }
-
-    fn place_labels(&mut self, sun_altitude_rad: f64) {
-        self.draw.labels.clear();
-        self.requests.clear();
-        self.placed_px.clear();
-        let [body_label_linear, star_label_linear] =
-            [BODY_LABEL_LINEAR, STAR_LABEL_LINEAR].map(|night_linear| {
-                atmosphere::label_linear(night_linear, sun_altitude_rad).map(to_f32)
-            });
-        let body_v_mag =
-            |index: usize| self.places[index].map_or(f64::INFINITY, |place| place.v_mag);
-        let mut order: [usize; BODY_COUNT] = std::array::from_fn(|index| index);
-        order.sort_unstable_by(|&a, &b| body_v_mag(a).total_cmp(&body_v_mag(b)));
-        let mut bodies = order
-            .into_iter()
-            .filter_map(|index| {
-                let place = self.places[index]?;
-                Some((
-                    u32::try_from(index).ok()?,
-                    place.direction,
-                    place.v_mag,
-                    body_label_linear,
-                ))
-            })
-            .peekable();
-        let limit_mag = labels::label_limit_mag(self.fov_rad).min(self.limit_mag);
-        let mut stars = self
-            .core
-            .names
-            .iter()
-            .map_while(|&(index, _)| {
-                let v_mag = self
-                    .core
-                    .star_v_mag(index)
-                    .filter(|&v_mag| v_mag <= limit_mag)?;
-                Some((
-                    u32::try_from(BODY_COUNT + index).ok()?,
-                    self.core.star_direction(index, &self.epoch)?,
-                    v_mag,
-                    star_label_linear,
-                ))
-            })
-            .peekable();
-        let candidates = std::iter::from_fn(|| match (bodies.peek(), stars.peek()) {
-            (Some(body), Some(star)) if star.2 < body.2 => stars.next(),
-            (Some(_), _) => bodies.next(),
-            (None, _) => stars.next(),
-        });
-        let screen = [f64::from(self.width_px), f64::from(self.height_px)];
-        for (id, icrs, v_mag, color_linear) in candidates {
-            if self.draw.labels.len() == MAX_LABELS {
-                break;
-            }
-            if !self.visible(icrs, v_mag) {
-                continue;
-            }
-            let Some(anchor_px) = self.screen_px(icrs) else {
-                continue;
-            };
-            if (0..2).any(|axis| !(0.0..=screen[axis]).contains(&anchor_px[axis])) {
-                continue;
-            }
-            let Some(rect) = self.atlas.get(id) else {
-                if self.requests.len() < MAX_LABEL_REQUESTS && !self.rejected.contains(&id) {
-                    self.requests.push(id);
-                }
-                continue;
-            };
-            let size_px = [f64::from(rect.width_px), f64::from(rect.height_px)];
-            let offset_px = [
-                (f64::from(crate::appearance(v_mag).0) / 2.0 + LABEL_GAP_DP) * self.pixels_per_dp,
-                -size_px[1] / 2.0,
-            ];
-            let left_px = anchor_px[0] + offset_px[0];
-            let top_px = anchor_px[1] + offset_px[1];
-            let label_px = [left_px, top_px, left_px + size_px[0], top_px + size_px[1]];
-            if self
-                .placed_px
-                .iter()
-                .any(|&placed_px| labels::overlaps(placed_px, label_px))
-            {
-                continue;
-            }
-            self.placed_px.push(label_px);
-            self.draw.labels.push(LabelInstance {
-                direction: icrs.map(to_f32),
-                offset_px: offset_px.map(to_f32),
-                size_px: size_px.map(to_f32),
-                atlas_px: [rect.x_px, rect.y_px].map(|corner_px| to_f32(f64::from(corner_px))),
-                color_linear,
-            });
-        }
-    }
-
-    fn visible(&self, icrs: [f64; 3], v_mag: f64) -> bool {
-        let extinction_mag = if self.atmosphere {
-            let altitude_rad = self.drawn_horizontal(icrs)[2].clamp(-1.0, 1.0).asin();
-            atmosphere::extinction_mag(altitude_rad.abs())
-        } else {
-            0.0
-        };
-        v_mag + extinction_mag < self.limit_mag
-    }
-
-    fn drawn_horizontal(&self, icrs: [f64; 3]) -> [f64; 3] {
-        let horizontal = rotate(self.horizontal_from_icrs, icrs);
-        if self.atmosphere {
-            apparent_horizontal(horizontal)
-        } else {
-            horizontal
-        }
-    }
-
-    fn screen_px(&self, icrs: [f64; 3]) -> Option<[f64; 2]> {
-        let horizontal = self.drawn_horizontal(icrs);
-        if self.ground && horizontal[2] < 0.0 {
-            return None;
-        }
-        self.project(horizontal)
-    }
-
-    fn solve(&mut self, anchor: [f64; 3], finger_px: [f64; 2]) {
-        let Some(view) = self.view_direction(finger_px) else {
-            return;
-        };
-        let radius = view[1].hypot(view[2]);
-        let phase_rad = view[2].atan2(view[1]);
-        if radius > 0.0 && anchor[2].abs() <= radius {
-            let half_rad = (anchor[2] / radius).acos();
-            let current_rad = self.altitude_rad;
-            let offset_from_current =
-                |root_rad: f64| (root_rad - current_rad + PI).rem_euclid(TAU) - PI;
-            let mut offset_rad = offset_from_current(half_rad - phase_rad);
-            let other_rad = offset_from_current(-half_rad - phase_rad);
-            if other_rad.abs() < offset_rad.abs() {
-                offset_rad = other_rad;
-            }
-            self.altitude_rad = current_rad + offset_rad;
-        }
-        self.altitude_rad = self.altitude_rad.clamp(-FRAC_PI_2, FRAC_PI_2);
-        let world = view_to_world(&world_to_view(0.0, self.altitude_rad), view);
-        self.azimuth_rad = (azimuth_rad(anchor) - azimuth_rad(world)).rem_euclid(TAU);
-        self.dirty = true;
-    }
-
-    fn camera(&self) -> render::Camera {
-        render::Camera {
-            world_to_view: multiply(
-                world_to_view(self.azimuth_rad, self.altitude_rad),
-                self.horizontal_from_icrs,
-            )
-            .map(|row| row.map(to_f32)),
-            fov_rad: to_f32(self.fov_rad),
-            zenith_view: world_to_view(self.azimuth_rad, self.altitude_rad)
-                .map(|row| to_f32(row[2])),
-        }
-    }
-
     fn tick_interval_ns(&self) -> Option<u64> {
-        let pixels_per_unit = self.pixels_per_unit()?;
-        let corner_px = f64::from(self.width_px).hypot(f64::from(self.height_px)) / 2.0;
-        let fastest_px_per_rad =
-            pixels_per_unit / 2.0 * (1.0 + (corner_px / pixels_per_unit).powi(2));
+        let fastest_px_per_rad = self.camera.fastest_px_per_rad()?;
         let interval_s = TICK_PX
             / (EARTH_ROTATION_RAD_PER_S * fastest_px_per_rad * self.clock.state().rate.abs());
         let interval = std::time::Duration::try_from_secs_f64(interval_s).ok()?;
         u64::try_from(interval.as_nanos()).ok()
     }
-
-    fn pixels_per_unit(&self) -> Option<f64> {
-        let shorter_px = self.width_px.min(self.height_px);
-        (shorter_px > 0).then(|| f64::from(shorter_px) / 2.0 / (self.fov_rad / 4.0).tan())
-    }
-
-    fn project(&self, world: [f64; 3]) -> Option<[f64; 2]> {
-        let pixels_per_unit = self.pixels_per_unit()?;
-        let [x, y, z] = rotate(world_to_view(self.azimuth_rad, self.altitude_rad), world);
-        if z > 0.99 {
-            return None;
-        }
-        Some([
-            f64::from(self.width_px) / 2.0 + pixels_per_unit * x / (1.0 - z),
-            f64::from(self.height_px) / 2.0 - pixels_per_unit * y / (1.0 - z),
-        ])
-    }
-
-    fn unproject(&self, screen_px: [f64; 2]) -> Option<[f64; 3]> {
-        let view = self.view_direction(screen_px)?;
-        Some(view_to_world(
-            &world_to_view(self.azimuth_rad, self.altitude_rad),
-            view,
-        ))
-    }
-
-    fn view_direction(&self, screen_px: [f64; 2]) -> Option<[f64; 3]> {
-        let pixels_per_unit = self.pixels_per_unit()?;
-        let x = (screen_px[0] - f64::from(self.width_px) / 2.0) / pixels_per_unit;
-        let y = (f64::from(self.height_px) / 2.0 - screen_px[1]) / pixels_per_unit;
-        let radius_squared = x * x + y * y;
-        let denominator = 1.0 + radius_squared;
-        Some([
-            2.0 * x / denominator,
-            2.0 * y / denominator,
-            (radius_squared - 1.0) / denominator,
-        ])
-    }
-}
-
-fn world_to_view(azimuth_rad: f64, altitude_rad: f64) -> [[f64; 3]; 3] {
-    let (sin_az, cos_az) = azimuth_rad.sin_cos();
-    let (sin_alt, cos_alt) = altitude_rad.sin_cos();
-    [
-        [-sin_az, -cos_az, 0.0],
-        [-sin_alt * cos_az, sin_alt * sin_az, cos_alt],
-        [-cos_alt * cos_az, cos_alt * sin_az, -sin_alt],
-    ]
-}
-
-fn multiply(left: [[f64; 3]; 3], right: [[f64; 3]; 3]) -> [[f64; 3]; 3] {
-    left.map(|row| {
-        [0, 1, 2].map(|column| {
-            row[0] * right[0][column] + row[1] * right[1][column] + row[2] * right[2][column]
-        })
-    })
-}
-
-fn view_to_world(world_to_view: &[[f64; 3]; 3], view: [f64; 3]) -> [f64; 3] {
-    let [right, up, back] = world_to_view;
-    [0, 1, 2].map(|axis| right[axis] * view[0] + up[axis] * view[1] + back[axis] * view[2])
-}
-
-fn rotate(matrix: [[f64; 3]; 3], vector: [f64; 3]) -> [f64; 3] {
-    matrix.map(|row| row[0] * vector[0] + row[1] * vector[1] + row[2] * vector[2])
-}
-
-pub(crate) fn apparent_horizontal(horizontal: [f64; 3]) -> [f64; 3] {
-    let zenith = [0.0, 0.0, 1.0];
-    let sin_alt = horizontal[2];
-    if 1.0 - sin_alt.abs() < 1e-6 {
-        return horizontal;
-    }
-    let cos_alt = (1.0 - sin_alt * sin_alt).sqrt();
-    let (sin_r, cos_r) = astro::refraction_rad(sin_alt.asin()).sin_cos();
-    [0, 1, 2].map(|axis| {
-        horizontal[axis] * cos_r + (zenith[axis] - sin_alt * horizontal[axis]) / cos_alt * sin_r
-    })
-}
-
-fn azimuth_rad(world: [f64; 3]) -> f64 {
-    (-world[1]).atan2(world[0])
-}
-
-#[expect(
-    clippy::cast_possible_truncation,
-    reason = "the renderer takes f32 unit vectors, angles, sizes and colours"
-)]
-pub(crate) fn to_f32(value: f64) -> f32 {
-    value as f32
 }
 
 #[cfg(test)]
 mod tests {
+    use std::f64::consts::{FRAC_PI_2, PI};
+
     use super::*;
+    use crate::camera::{
+        GLIDE_DECAY_S, GLIDE_STOP_DP_PER_S, multiply, view_to_world, world_to_view,
+    };
 
     const FRAME_NS: u64 = 16_700_000;
     const EVENING_UNIX_MS: i64 = 1_796_760_000_000;
@@ -918,7 +542,7 @@ mod tests {
     fn tick_interval_matches_hand_values() {
         for (fov_deg, expected_s) in [(90.0_f64, 5.2104), (1.0, 0.1108), (180.0, 3.6602)] {
             let mut sky = phone();
-            sky.fov_rad = fov_deg.to_radians();
+            sky.camera.fov_rad = fov_deg.to_radians();
             let Some(interval_ns) = sky.tick_interval_ns() else {
                 panic!("no interval at {fov_deg}°");
             };
@@ -951,12 +575,13 @@ mod tests {
         };
         let expected = render::Camera {
             world_to_view: multiply(
-                world_to_view(sky.azimuth_rad, sky.altitude_rad),
+                world_to_view(sky.camera.azimuth_rad, sky.camera.altitude_rad),
                 astro::horizontal_from_icrs(utc(wall_at(tick_ns)), crate::DEFAULT_OBSERVER),
             )
             .map(|row| row.map(to_f32)),
-            fov_rad: to_f32(sky.fov_rad),
-            zenith_view: world_to_view(sky.azimuth_rad, sky.altitude_rad).map(|row| to_f32(row[2])),
+            fov_rad: to_f32(sky.camera.fov_rad),
+            zenith_view: world_to_view(sky.camera.azimuth_rad, sky.camera.altitude_rad)
+                .map(|row| to_f32(row[2])),
         };
         assert_eq!(ticked, expected);
         let hour_ns = tick_ns + 3_600_000_000_000;
@@ -975,7 +600,7 @@ mod tests {
     fn ticks_move_no_point_more_than_half_a_pixel() {
         for fov_deg in [90.0_f64, 1.0, 180.0] {
             let mut sky = phone();
-            sky.fov_rad = fov_deg.to_radians();
+            sky.camera.fov_rad = fov_deg.to_radians();
             let Some(interval_ns) = sky.tick_interval_ns() else {
                 panic!("no interval at {fov_deg}°");
             };
@@ -989,13 +614,13 @@ mod tests {
                         f64::from(column) * 1080.0 / 8.0,
                         f64::from(row) * 2400.0 / 8.0,
                     ];
-                    let Some(world) = sky.unproject(pixel) else {
+                    let Some(world) = sky.camera.unproject(pixel) else {
                         panic!("{pixel:?} did not unproject");
                     };
                     let icrs = view_to_world(&before, world);
                     let moved =
                         after.map(|row| row[0] * icrs[0] + row[1] * icrs[1] + row[2] * icrs[2]);
-                    let Some(moved_px) = sky.project(moved) else {
+                    let Some(moved_px) = sky.camera.project(moved) else {
                         panic!("{pixel:?} did not project after the tick at {fov_deg}°");
                     };
                     largest_px =
@@ -1058,9 +683,9 @@ mod tests {
     #[test]
     fn projection_matches_renderer_convention() {
         let mut sky = sky(64, 64, 1.0);
-        sky.azimuth_rad = 0.0;
-        sky.altitude_rad = 0.0;
-        sky.fov_rad = FRAC_PI_2;
+        sky.camera.azimuth_rad = 0.0;
+        sky.camera.altitude_rad = 0.0;
+        sky.camera.fov_rad = FRAC_PI_2;
         let angle_rad = 20.0_f64.to_radians();
         let cases = [
             ([1.0, 0.0, 0.0], [32.0, 32.0]),
@@ -1069,14 +694,14 @@ mod tests {
             ([angle_rad.cos(), 0.0, angle_rad.sin()], [32.0, 18.378]),
         ];
         for (world, expected_px) in cases {
-            let Some(actual_px) = sky.project(world) else {
+            let Some(actual_px) = sky.camera.project(world) else {
                 panic!("{world:?} did not project");
             };
             assert_near(actual_px, expected_px, 1e-3);
         }
         let scale = 32.0 / (PI / 8.0).tan();
         let offset_px = (angle_rad / 2.0).tan() * scale;
-        let Some(east_px) = sky.project(cases[1].0) else {
+        let Some(east_px) = sky.camera.project(cases[1].0) else {
             panic!("east did not project");
         };
         assert_near(east_px, [32.0 + offset_px, 32.0], 1e-6);
@@ -1085,20 +710,20 @@ mod tests {
     #[test]
     fn landscape_projection_uses_the_shorter_side() {
         let mut sky = sky(128, 64, 1.0);
-        sky.azimuth_rad = 0.0;
-        sky.altitude_rad = 0.0;
-        sky.fov_rad = FRAC_PI_2;
+        sky.camera.azimuth_rad = 0.0;
+        sky.camera.altitude_rad = 0.0;
+        sky.camera.fov_rad = FRAC_PI_2;
         let angle_rad = 20.0_f64.to_radians();
         let east = [angle_rad.cos(), -angle_rad.sin(), 0.0];
         let expected_px = [
             64.0 + 32.0 * (angle_rad / 2.0).tan() / (PI / 8.0).tan(),
             32.0,
         ];
-        let Some(actual_px) = sky.project(east) else {
+        let Some(actual_px) = sky.camera.project(east) else {
             panic!("east did not project");
         };
         assert_near(actual_px, expected_px, 1e-6);
-        let Some(world) = sky.unproject(expected_px) else {
+        let Some(world) = sky.camera.unproject(expected_px) else {
             panic!("east did not unproject");
         };
         for axis in 0..3 {
@@ -1134,10 +759,10 @@ mod tests {
                     (f64::from(column) + 0.5) * 1080.0 / 9.0,
                     (f64::from(row) + 0.5) * 2400.0 / 9.0,
                 ];
-                let Some(world) = sky.unproject(pixel) else {
+                let Some(world) = sky.camera.unproject(pixel) else {
                     panic!("{pixel:?} did not unproject");
                 };
-                let Some(back) = sky.project(world) else {
+                let Some(back) = sky.camera.project(world) else {
                     panic!("{pixel:?} did not project back");
                 };
                 assert_near(back, pixel, 1e-6);
@@ -1156,11 +781,11 @@ mod tests {
         ] {
             let mut sky = phone();
             assert!(sky.frame(0, wall_at(0)).is_some());
-            let Some(anchor) = sky.unproject(start) else {
+            let Some(anchor) = sky.camera.unproject(start) else {
                 panic!("the start did not unproject");
             };
             drag(&mut sky, start, end);
-            let Some(actual) = sky.project(anchor) else {
+            let Some(actual) = sky.camera.project(anchor) else {
                 panic!("the anchor went behind the camera for {end:?}");
             };
             assert_near(actual, end, 0.01);
@@ -1172,7 +797,7 @@ mod tests {
     #[test]
     fn dragging_past_the_zenith_keeps_altitude_in_range() {
         let mut sky = phone();
-        sky.altitude_rad = 80.0_f64.to_radians();
+        sky.camera.altitude_rad = 80.0_f64.to_radians();
         sky.handle(Command::DragStart {
             x_px: 540.0,
             y_px: 1200.0,
@@ -1182,8 +807,12 @@ mod tests {
                 x_px: 540.0,
                 y_px: 1200.0 + 100.0 * f64::from(step),
             });
-            assert!(sky.altitude_rad.abs() <= FRAC_PI_2, "{}", sky.altitude_rad);
-            let camera = sky.camera();
+            assert!(
+                sky.camera.altitude_rad.abs() <= FRAC_PI_2,
+                "{}",
+                sky.camera.altitude_rad
+            );
+            let camera = sky.camera.to_render(sky.scene.horizontal_from_icrs);
             assert!(camera.fov_rad.is_finite());
             assert!(
                 camera
@@ -1194,9 +823,9 @@ mod tests {
             );
         }
         assert!(
-            (sky.altitude_rad - FRAC_PI_2).abs() < 1e-9,
+            (sky.camera.altitude_rad - FRAC_PI_2).abs() < 1e-9,
             "{}",
-            sky.altitude_rad
+            sky.camera.altitude_rad
         );
     }
 
@@ -1204,16 +833,16 @@ mod tests {
     fn zoom_clamps_field_of_view() {
         let mut sky = phone();
         sky.handle(Command::Zoom { scale: 1e6 });
-        assert!((sky.fov_rad - 1.0_f64.to_radians()).abs() < 1e-12);
+        assert!((sky.camera.fov_rad - 1.0_f64.to_radians()).abs() < 1e-12);
         sky.handle(Command::Zoom { scale: 1e-6 });
-        assert!((sky.fov_rad - PI).abs() < 1e-12);
+        assert!((sky.camera.fov_rad - PI).abs() < 1e-12);
     }
 
     #[test]
     fn pinch_keeps_focus_point_fixed() {
         let mut sky = phone();
         let focus = [300.0, 500.0];
-        let Some(anchor) = sky.unproject(focus) else {
+        let Some(anchor) = sky.camera.unproject(focus) else {
             panic!("the focus did not unproject");
         };
         sky.handle(Command::DragStart {
@@ -1225,11 +854,11 @@ mod tests {
             x_px: focus[0],
             y_px: focus[1],
         });
-        let Some(actual) = sky.project(anchor) else {
+        let Some(actual) = sky.camera.project(anchor) else {
             panic!("the anchor went behind the camera");
         };
         assert_near(actual, focus, 0.01);
-        assert!((sky.fov_rad - 45.0_f64.to_radians()).abs() < 1e-12);
+        assert!((sky.camera.fov_rad - 45.0_f64.to_radians()).abs() < 1e-12);
     }
 
     #[test]
@@ -1241,7 +870,7 @@ mod tests {
             velocity_x_px_per_s: 3000.0,
             velocity_y_px_per_s: 0.0,
         });
-        let Some(world) = sky.unproject([740.0, 1200.0]) else {
+        let Some(world) = sky.camera.unproject([740.0, 1200.0]) else {
             panic!("the probe did not unproject");
         };
         for index in 1..=3 {
@@ -1250,7 +879,7 @@ mod tests {
                     .is_some()
             );
         }
-        let Some(moved) = sky.project(world) else {
+        let Some(moved) = sky.camera.project(world) else {
             panic!("the probe went behind the camera");
         };
         assert!(moved[0] > 740.0 + 1.0, "{moved:?}");
@@ -1314,12 +943,10 @@ mod tests {
             sky.frame(start_ns + FRAME_NS, wall_at(start_ns + FRAME_NS))
                 .is_some()
         );
-        let Some(glide) = sky.glide else {
-            panic!("the glide stopped early");
-        };
-        let velocity_px_per_s = glide.velocity_px_per_s[0];
+        assert!(sky.is_animating());
+        let velocity_px_per_s = 1000.0 * (-(FRAME_NS as f64) / 1e9 / GLIDE_DECAY_S).exp();
         let centre = [540.0, 1200.0];
-        let Some(anchor) = sky.unproject(centre) else {
+        let Some(anchor) = sky.camera.unproject(centre) else {
             panic!("the centre did not unproject");
         };
         let Some(camera) = sky
@@ -1338,10 +965,10 @@ mod tests {
                 .flatten()
                 .all(|value| value.is_finite())
         );
-        let Some(moved) = sky.project(anchor) else {
+        let Some(moved) = sky.camera.project(anchor) else {
             panic!("the anchor went behind the camera");
         };
-        let Some(pixels_per_unit) = sky.pixels_per_unit() else {
+        let Some(pixels_per_unit) = sky.camera.pixels_per_unit() else {
             panic!("the phone has no viewport");
         };
         let travel_px = velocity_px_per_s * GLIDE_DECAY_S * (1.0 - (-10.0 / GLIDE_DECAY_S).exp());
@@ -1360,14 +987,14 @@ mod tests {
         });
         assert!(draw_at(&mut sky, 0));
         let centre = [540.0, 1200.0];
-        let Some(anchor) = sky.unproject(centre) else {
+        let Some(anchor) = sky.camera.unproject(centre) else {
             panic!("the centre did not unproject");
         };
         assert!(draw_at(&mut sky, 300_000_000));
-        let Some(pixels_per_unit) = sky.pixels_per_unit() else {
+        let Some(pixels_per_unit) = sky.camera.pixels_per_unit() else {
             panic!("the phone has no viewport");
         };
-        let Some(moved) = sky.project(anchor) else {
+        let Some(moved) = sky.camera.project(anchor) else {
             panic!("the anchor went behind the camera");
         };
         let turned_rad =
@@ -1392,7 +1019,7 @@ mod tests {
         });
         assert!(draw_at(&mut sky, 0));
         let centre = [540.0, 1200.0];
-        let Some(before) = sky.unproject(centre) else {
+        let Some(before) = sky.camera.unproject(centre) else {
             panic!("the centre did not unproject");
         };
         let Some(camera) = sky
@@ -1408,7 +1035,7 @@ mod tests {
                 .flatten()
                 .all(|value| value.is_finite())
         );
-        let Some(after) = sky.unproject(centre) else {
+        let Some(after) = sky.camera.unproject(centre) else {
             panic!("the centre did not unproject");
         };
         let turned_deg = (before[0] * after[0] + before[1] * after[1] + before[2] * after[2])
@@ -1430,11 +1057,11 @@ mod tests {
             height_px: 0,
             pixels_per_dp: 2.625,
         });
-        assert_eq!(sky.project([1.0, 0.0, 0.0]), None);
-        assert_eq!(sky.unproject([0.0, 0.0]), None);
+        assert_eq!(sky.camera.project([1.0, 0.0, 0.0]), None);
+        assert_eq!(sky.camera.unproject([0.0, 0.0]), None);
         drag(&mut sky, [540.0, 1200.0], [900.0, 300.0]);
         sky.handle(Command::Zoom { scale: 3.0 });
-        assert_eq!(sky.camera(), before);
+        assert_eq!(sky.camera.to_render(sky.scene.horizontal_from_icrs), before);
         sky.handle(Command::Resize {
             width_px: 1080,
             height_px: 2400,
@@ -1449,13 +1076,17 @@ mod tests {
     #[test]
     fn celestial_pole_sits_at_centre_when_facing_north() {
         let mut sky = phone();
-        sky.azimuth_rad = 0.0;
-        sky.altitude_rad = 51.4769_f64.to_radians();
-        sky.fov_rad = FRAC_PI_2;
-        let Some(pixels_per_unit) = sky.pixels_per_unit() else {
+        sky.camera.azimuth_rad = 0.0;
+        sky.camera.altitude_rad = 51.4769_f64.to_radians();
+        sky.camera.fov_rad = FRAC_PI_2;
+        let Some(pixels_per_unit) = sky.camera.pixels_per_unit() else {
             panic!("the phone has no viewport");
         };
-        let [x, y, z] = sky.camera().world_to_view.map(|row| f64::from(row[2]));
+        let [x, y, z] = sky
+            .camera
+            .to_render(sky.scene.horizontal_from_icrs)
+            .world_to_view
+            .map(|row| f64::from(row[2]));
         assert!(z < 0.0, "the pole is behind the camera");
         let offset_px = pixels_per_unit * x.hypot(y) / (1.0 - z);
         let offset_rad = 2.0 * (offset_px / pixels_per_unit).atan();
@@ -1471,7 +1102,7 @@ mod tests {
 
     #[test]
     fn camera_zenith_points_up_the_screen() {
-        let zenith_view = phone().camera().zenith_view;
+        let zenith_view = phone().camera.to_render([[0.0; 3]; 3]).zenith_view;
         for (actual, expected) in zenith_view.into_iter().zip([0.0, 0.866_025, -0.5]) {
             assert!(
                 (f64::from(actual) - expected).abs() <= 1e-6,
@@ -1546,7 +1177,7 @@ mod tests {
     }
 
     fn sirius(sky: &Sky) -> [f64; 3] {
-        let Some(direction) = sky.core().star_direction(0, &sky.epoch) else {
+        let Some(direction) = sky.core().star_direction(0, &sky.scene.epoch) else {
             panic!("core index 0 has no direction");
         };
         direction
@@ -1557,11 +1188,14 @@ mod tests {
     }
 
     fn tap_beside(sky: &mut Sky, icrs: [f64; 3], offset_dp: f64) {
-        let Some([x_px, y_px]) = sky.project(rotate(sky.horizontal_from_icrs, icrs)) else {
+        let Some([x_px, y_px]) = sky
+            .camera
+            .project(rotate(sky.scene.horizontal_from_icrs, icrs))
+        else {
             panic!("{icrs:?} did not project");
         };
         sky.handle(Command::Select {
-            x_px: x_px + offset_dp * sky.pixels_per_dp,
+            x_px: x_px + offset_dp * sky.camera.pixels_per_dp,
             y_px,
         });
     }
@@ -1582,6 +1216,7 @@ mod tests {
         assert!((selected.v_mag + 1.46).abs() <= 1e-3, "{selected:?}");
         let direction = sirius(&sky);
         let h = sky
+            .scene
             .horizontal_from_icrs
             .map(|row| (0..3).map(|axis| row[axis] * direction[axis]).sum::<f64>());
         let true_rad = h[2].asin();
@@ -1597,7 +1232,7 @@ mod tests {
     #[test]
     fn tap_selects_the_body_under_the_finger() {
         let mut sky = sky_at_the_tap();
-        let Some(jupiter) = sky.places[4] else {
+        let Some(jupiter) = sky.scene.places[4] else {
             panic!("Jupiter has no place");
         };
         tap_beside(&mut sky, jupiter.direction, 0.0);
@@ -1647,8 +1282,8 @@ mod tests {
         assert_eq!(sky.selected(), None);
         tap_beside_sirius(&mut sky, 10.0);
         selected_star(&sky);
-        sky.azimuth_rad = PI;
-        sky.altitude_rad = (-51.5_f64).to_radians();
+        sky.camera.azimuth_rad = PI;
+        sky.camera.altitude_rad = (-51.5_f64).to_radians();
         sky.handle(Command::Select {
             x_px: 540.0,
             y_px: 1200.0,
@@ -1729,7 +1364,7 @@ mod tests {
         let (mut sky, now_ns) = labelled_sky();
         let before = sirius_label(&sky);
         let sirius_px = |sky: &Sky| {
-            let Some(px) = sky.screen_px(sirius(sky)) else {
+            let Some(px) = sky.scene.screen_px(&sky.camera, sirius(sky)) else {
                 panic!("Sirius is not on screen");
             };
             px
@@ -1750,7 +1385,7 @@ mod tests {
     fn below_horizon_and_off_screen_objects_get_no_label() {
         let (mut sky, now_ns) = labelled_sky();
         assert!(!sky.draw.labels.is_empty());
-        sky.altitude_rad = -FRAC_PI_2;
+        sky.camera.altitude_rad = -FRAC_PI_2;
         sky.dirty = true;
         assert!(draw_at(&mut sky, now_ns + FRAME_NS));
         assert!(sky.draw.labels.is_empty(), "{:?}", sky.draw.labels);
@@ -1759,16 +1394,16 @@ mod tests {
             "{:?}",
             sky.label_requests()
         );
-        let Some(sun) = sky.places[0] else {
+        let Some(sun) = sky.scene.places[0] else {
             panic!("the Sun has no place");
         };
         assert!(sky.add_label(0, 60, 20).is_some());
-        sky.azimuth_rad = azimuth_rad(rotate(sky.horizontal_from_icrs, sun.direction));
-        sky.altitude_rad = 0.0;
+        sky.camera.azimuth_rad = azimuth_rad(rotate(sky.scene.horizontal_from_icrs, sun.direction));
+        sky.camera.altitude_rad = 0.0;
         sky.dirty = true;
         assert!(draw_at(&mut sky, now_ns + 2 * FRAME_NS));
-        let horizontal = rotate(sky.horizontal_from_icrs, sun.direction);
-        let Some(sun_px) = sky.project(horizontal) else {
+        let horizontal = rotate(sky.scene.horizontal_from_icrs, sun.direction);
+        let Some(sun_px) = sky.camera.project(horizontal) else {
             panic!("the Sun did not project");
         };
         assert!(
@@ -1828,12 +1463,12 @@ mod tests {
                     40.0 + 140.0 * f64::from(column),
                     200.0 + 80.0 * f64::from(row),
                 ];
-                let Some(horizontal) = sky.unproject(pixel) else {
+                let Some(horizontal) = sky.camera.unproject(pixel) else {
                     panic!("{pixel:?} did not unproject");
                 };
                 let index = sky.core.stars.len();
                 sky.core.stars.push(astro::StarVectors {
-                    position: view_to_world(&sky.horizontal_from_icrs, horizontal),
+                    position: view_to_world(&sky.scene.horizontal_from_icrs, horizontal),
                     motion_rad_per_year: [0.0; 3],
                 });
                 sky.core.v_mags.push(0.01 * f32::from(row * 7 + column));
@@ -1874,16 +1509,17 @@ mod tests {
             wall_at(EQUATOR_NIGHT_NS),
             observer_at(0.0, 0.0),
         );
-        sky.altitude_rad = FRAC_PI_2;
-        sky.fov_rad = PI;
+        sky.camera.altitude_rad = FRAC_PI_2;
+        sky.camera.fov_rad = PI;
         assert!(draw_at(&mut sky, EQUATOR_NIGHT_NS));
-        let up = |icrs| rotate(sky.horizontal_from_icrs, icrs)[2] > 0.0;
+        let up = |icrs| rotate(sky.scene.horizontal_from_icrs, icrs)[2] > 0.0;
         let bodies_up = sky
+            .scene
             .places
             .iter()
             .flatten()
             .filter(|place| up(place.direction));
-        assert_eq!(bodies_up.count(), 8, "{:?}", sky.places);
+        assert_eq!(bodies_up.count(), 8, "{:?}", sky.scene.places);
         assert!(up(sirius(&sky)));
         assert_eq!(sky.label_requests().len(), 8, "{:?}", sky.label_requests());
     }
@@ -2045,9 +1681,12 @@ mod tests {
     fn refraction_lifts_objects_near_the_horizon() {
         let sky = sky_at_the_tap();
         let (sin_h, cos_h) = (-0.3_f64).to_radians().sin_cos();
-        let icrs = view_to_world(&sky.horizontal_from_icrs, [-cos_h, 0.0, sin_h]);
-        assert!(sky.screen_px(icrs).is_some());
-        let lifted_rad = altitude_rad(apparent_horizontal(rotate(sky.horizontal_from_icrs, icrs)));
+        let icrs = view_to_world(&sky.scene.horizontal_from_icrs, [-cos_h, 0.0, sin_h]);
+        assert!(sky.scene.screen_px(&sky.camera, icrs).is_some());
+        let lifted_rad = altitude_rad(apparent_horizontal(rotate(
+            sky.scene.horizontal_from_icrs,
+            icrs,
+        )));
         let expected_rad = (-0.3_f64).to_radians() + astro::refraction_rad((-0.3_f64).to_radians());
         assert!(
             lifted_rad > 0.0 && (lifted_rad - expected_rad).abs() <= 1e-9,
@@ -2061,14 +1700,14 @@ mod tests {
         for hour in 0..48 {
             let now_ns = hour * 3_600_000_000_000;
             assert!(draw_at(&mut sky, now_ns));
-            let Some(sun) = sky.places[0] else {
+            let Some(sun) = sky.scene.places[0] else {
                 panic!("the Sun has no place");
             };
-            let sun_z = rotate(sky.horizontal_from_icrs, sun.direction)[2];
-            let sirius_z = rotate(sky.horizontal_from_icrs, sirius(&sky))[2];
+            let sun_z = rotate(sky.scene.horizontal_from_icrs, sun.direction)[2];
+            let sirius_z = rotate(sky.scene.horizontal_from_icrs, sirius(&sky))[2];
             if wanted(sun_z, sirius_z) {
-                sky.altitude_rad = FRAC_PI_2;
-                sky.fov_rad = PI;
+                sky.camera.altitude_rad = FRAC_PI_2;
+                sky.camera.fov_rad = PI;
                 sky.dirty = true;
                 assert!(draw_at(&mut sky, now_ns + FRAME_NS));
                 return (sky, now_ns + FRAME_NS);
@@ -2136,18 +1775,20 @@ mod tests {
     #[test]
     fn noon_without_an_atmosphere_shows_the_stars() {
         let mut sky = noon();
-        let with = sky.screen_px(sirius(&sky));
+        let with = sky.scene.screen_px(&sky.camera, sirius(&sky));
         switch(&mut sky, Command::SetAtmosphere { on: false });
         assert!((f64::from(sky.draw.limit_mag) - 8.0).abs() <= 1e-6);
         assert!(sky.draw.sky_linear.iter().all(|c| c.abs() <= 1e-9));
         assert!(!sky.draw.atmosphere && sky.draw.ground);
-        let (Some(with), Some(without)) = (with, sky.screen_px(sirius(&sky))) else {
+        let (Some(with), Some(without)) = (with, sky.scene.screen_px(&sky.camera, sirius(&sky)))
+        else {
             panic!("Sirius is off the screen");
         };
         assert!((with[1] - without[1]).hypot(with[0] - without[0]) > 0.01);
         assert_near(
             without,
-            sky.project(rotate(sky.horizontal_from_icrs, sirius(&sky)))
+            sky.camera
+                .project(rotate(sky.scene.horizontal_from_icrs, sirius(&sky)))
                 .unwrap_or_default(),
             1e-9,
         );
@@ -2174,11 +1815,15 @@ mod tests {
     fn without_a_ground_objects_below_the_horizon_are_shown() {
         let (mut sky, _) =
             sky_when(|sun_z, sirius_z| sun_z < (-18.0_f64).to_radians().sin() && sirius_z < -0.5);
-        sky.altitude_rad = -FRAC_PI_2;
-        assert!(sky.screen_px(sirius(&sky)).is_none());
+        sky.camera.altitude_rad = -FRAC_PI_2;
+        assert!(sky.scene.screen_px(&sky.camera, sirius(&sky)).is_none());
         switch(&mut sky, Command::SetGround { on: false });
         assert!(!sky.draw.ground && sky.draw.atmosphere);
-        assert!(sky.label_requests().contains(&9), "{:?}", sky.requests);
+        assert!(
+            sky.label_requests().contains(&9),
+            "{:?}",
+            sky.labels.requests()
+        );
         tap_beside_sirius(&mut sky, 10.0);
         assert!(selected_star(&sky).altitude_rad < 0.0);
         switch(&mut sky, Command::SetGround { on: true });
@@ -2203,10 +1848,10 @@ mod tests {
                 true_deg = degrees - astro::refraction_rad(true_deg.to_radians()).to_degrees();
             }
             let (sin_h, cos_h) = true_deg.to_radians().sin_cos();
-            view_to_world(&sky.horizontal_from_icrs, [cos_h, 0.0, sin_h])
+            view_to_world(&sky.scene.horizontal_from_icrs, [cos_h, 0.0, sin_h])
         };
-        assert!(!sky.visible(at_apparent(1.0), 6.0));
-        assert!(sky.visible(at_apparent(45.0), 6.0));
+        assert!(!sky.scene.visible(at_apparent(1.0), 6.0));
+        assert!(sky.scene.visible(at_apparent(45.0), 6.0));
     }
 
     fn sky_with_sirius() -> Sky {
@@ -2226,11 +1871,11 @@ mod tests {
         let Some(place) = astro::Body::ALL
             .iter()
             .position(|&each| each == body)
-            .and_then(|index| sky.places[index])
+            .and_then(|index| sky.scene.places[index])
         else {
             panic!("{body:?} has no place");
         };
-        rotate(sky.horizontal_from_icrs, place.direction)[2]
+        rotate(sky.scene.horizontal_from_icrs, place.direction)[2]
             .asin()
             .to_degrees()
     }
@@ -2252,7 +1897,7 @@ mod tests {
         let events = selected_star(&sky).events;
         let mut sirius_at = |unix_ms| {
             show(&mut sky, unix_ms);
-            rotate(sky.horizontal_from_icrs, sirius(&sky))
+            rotate(sky.scene.horizontal_from_icrs, sirius(&sky))
         };
         let Some(transit_ms) = events.transit_ms else {
             panic!("no transit in {events:?}");
@@ -2500,7 +2145,7 @@ mod tests {
         let mut sky = sky_with_sirius();
         let unix_ms = found(&sky, TimeJump::Highest);
         show(&mut sky, unix_ms);
-        let [_, west, up] = rotate(sky.horizontal_from_icrs, sirius(&sky));
+        let [_, west, up] = rotate(sky.scene.horizontal_from_icrs, sirius(&sky));
         assert!(
             (0.0..=4e-5).contains(&west) && up > 0.0,
             "west {west}, up {up}"
