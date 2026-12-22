@@ -97,7 +97,7 @@ impl Scene {
         }
     }
 
-    fn drawn_horizontal(&self, icrs: [f64; 3]) -> [f64; 3] {
+    pub(crate) fn drawn_horizontal(&self, icrs: [f64; 3]) -> [f64; 3] {
         let horizontal = rotate(self.horizontal_from_icrs, icrs);
         if self.switches.atmosphere {
             apparent_horizontal(horizontal)

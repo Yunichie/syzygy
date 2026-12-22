@@ -8,6 +8,7 @@ const MIN_FOV_RAD: f64 = PI / 180.0;
 const MAX_FOV_RAD: f64 = PI;
 pub(crate) const GLIDE_DECAY_S: f64 = 0.35;
 pub(crate) const GLIDE_STOP_DP_PER_S: f64 = 20.0;
+const TURN_S: f64 = 0.8;
 
 #[derive(Clone, Copy, Debug)]
 enum Motion {
@@ -19,6 +20,11 @@ enum Motion {
     Glide {
         velocity_px_per_s: [f64; 2],
         last_ns: Option<u64>,
+    },
+    Turn {
+        start_ns: Option<u64>,
+        eased: f64,
+        animated: bool,
     },
 }
 
@@ -130,6 +136,51 @@ impl Camera {
             Motion::Still
         };
         true
+    }
+
+    pub(crate) fn start_turn(&mut self, animated: bool) {
+        self.motion = Motion::Turn {
+            start_ns: None,
+            eased: 0.0,
+            animated,
+        };
+    }
+
+    pub(crate) fn is_turning(&self) -> bool {
+        matches!(self.motion, Motion::Turn { .. })
+    }
+
+    pub(crate) fn step_turn(&mut self, now_ns: u64, target_rad: Option<[f64; 2]>) {
+        let Motion::Turn {
+            start_ns,
+            eased: eased_before,
+            animated,
+        } = self.motion
+        else {
+            return;
+        };
+        let Some([azimuth_rad, altitude_rad]) = target_rad else {
+            self.motion = Motion::Still;
+            return;
+        };
+        let start_ns = start_ns.unwrap_or(now_ns);
+        let s = (now_ns.saturating_sub(start_ns) as f64 / 1e9 / TURN_S).min(1.0);
+        let eased = s * s * (3.0 - 2.0 * s);
+        if eased >= 1.0 || !animated {
+            self.azimuth_rad = azimuth_rad;
+            self.altitude_rad = altitude_rad;
+            self.motion = Motion::Still;
+            return;
+        }
+        let share = (eased - eased_before) / (1.0 - eased_before);
+        let sweep_rad = (azimuth_rad - self.azimuth_rad + PI).rem_euclid(TAU) - PI;
+        self.azimuth_rad = (self.azimuth_rad + share * sweep_rad).rem_euclid(TAU);
+        self.altitude_rad += share * (altitude_rad - self.altitude_rad);
+        self.motion = Motion::Turn {
+            start_ns: Some(start_ns),
+            eased,
+            animated,
+        };
     }
 
     fn solve(&mut self, anchor: [f64; 3], finger_px: [f64; 2]) -> bool {

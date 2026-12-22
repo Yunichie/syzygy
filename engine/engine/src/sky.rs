@@ -65,6 +65,9 @@ pub enum Command {
     SetConstellations {
         on: bool,
     },
+    Centre {
+        animated: bool,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -234,11 +237,17 @@ impl Sky {
                 self.scene.switches.constellations = on;
                 self.dirty = true;
             }
+            Command::Centre { animated } => {
+                if self.selection.is_some() {
+                    self.camera.start_turn(animated);
+                    self.dirty = true;
+                }
+            }
         }
     }
 
     pub fn frame(&mut self, now_ns: u64, wall_unix_ms: i64) -> Option<&render::DrawList> {
-        self.dirty |= self.camera.step_glide(now_ns);
+        self.dirty |= self.camera.step_glide(now_ns) || self.camera.is_turning();
         let shown_ms = self.clock.advance(wall_unix_ms);
         let due = self
             .deadline_ns
@@ -249,6 +258,12 @@ impl Sky {
         self.dirty = false;
         self.refresh_scene();
         self.refresh_events(shown_ms);
+        if self.camera.is_turning() {
+            let target_rad = self
+                .selected_place()
+                .map(|(_, icrs, _)| azimuth_altitude_rad(self.scene.drawn_horizontal(icrs)));
+            self.camera.step_turn(now_ns, target_rad);
+        }
         self.deadline_ns = self
             .tick_interval_ns()
             .and_then(|interval_ns| now_ns.checked_add(interval_ns));
@@ -274,26 +289,16 @@ impl Sky {
     }
 
     pub fn selected(&self) -> Option<Selected> {
-        let target = self.selection?;
-        let (icrs, v_mag) = match target {
-            Target::Body(body) => {
-                let index = astro::Body::ALL.iter().position(|&each| each == body)?;
-                let place = self.scene.places[index]?;
-                (place.direction, place.v_mag)
-            }
-            Target::Star(index) => (
-                self.core.star_direction(index, &self.scene.epoch)?,
-                self.core.star_v_mag(index)?,
-            ),
-        };
+        let (target, icrs, v_mag) = self.selected_place()?;
         let true_horizontal = rotate(self.scene.horizontal_from_icrs, icrs);
         let true_altitude_rad = true_horizontal[2].clamp(-1.0, 1.0).asin();
-        let horizontal = apparent_horizontal(true_horizontal);
+        let [azimuth_rad, altitude_rad] =
+            azimuth_altitude_rad(apparent_horizontal(true_horizontal));
         Some(Selected {
             target,
             v_mag,
-            altitude_rad: horizontal[2].atan2(horizontal[0].hypot(horizontal[1])),
-            azimuth_rad: azimuth_rad(horizontal).rem_euclid(TAU),
+            altitude_rad,
+            azimuth_rad,
             events: self
                 .events
                 .filter(|&(of, ..)| of == target)
@@ -380,7 +385,23 @@ impl Sky {
     }
 
     pub fn is_animating(&self) -> bool {
-        self.camera.is_gliding()
+        self.camera.is_gliding() || self.camera.is_turning()
+    }
+
+    fn selected_place(&self) -> Option<(Target, [f64; 3], f64)> {
+        let target = self.selection?;
+        let (icrs, v_mag) = match target {
+            Target::Body(body) => {
+                let index = astro::Body::ALL.iter().position(|&each| each == body)?;
+                let place = self.scene.places[index]?;
+                (place.direction, place.v_mag)
+            }
+            Target::Star(index) => (
+                self.core.star_direction(index, &self.scene.epoch)?,
+                self.core.star_v_mag(index)?,
+            ),
+        };
+        Some((target, icrs, v_mag))
     }
 
     fn refresh_scene(&mut self) {
@@ -433,6 +454,13 @@ impl Sky {
         let interval = std::time::Duration::try_from_secs_f64(interval_s).ok()?;
         u64::try_from(interval.as_nanos()).ok()
     }
+}
+
+fn azimuth_altitude_rad(horizontal: [f64; 3]) -> [f64; 2] {
+    [
+        azimuth_rad(horizontal).rem_euclid(TAU),
+        horizontal[2].atan2(horizontal[0].hypot(horizontal[1])),
+    ]
 }
 
 #[cfg(test)]
@@ -1021,6 +1049,212 @@ mod tests {
         let expected_x = centre[0] + pixels_per_unit * (travel_px / pixels_per_unit).tan();
         assert_near(moved, [expected_x, centre[1]], 0.01);
         assert!(!sky.is_animating());
+    }
+
+    const TURN_STEP_NS: u64 = 16_000_000;
+
+    fn sirius_px(sky: &Sky) -> [f64; 2] {
+        let Some(px) = sky.scene.screen_px(&sky.camera, sirius(sky)) else {
+            panic!("Sirius is not on the screen plane");
+        };
+        px
+    }
+
+    fn sky_with_sirius_selected() -> Sky {
+        let mut sky = sky_at_the_tap();
+        tap_beside_sirius(&mut sky, 10.0);
+        assert!(draw_at(&mut sky, TAP_NS + 1));
+        sky
+    }
+
+    fn turn_until_settled(sky: &mut Sky, animated: bool) -> u64 {
+        sky.handle(Command::Centre { animated });
+        for step in 1..=200 {
+            let now_ns = TAP_NS + step * TURN_STEP_NS;
+            assert!(draw_at(sky, now_ns), "step {step} did not draw");
+            if !sky.is_animating() {
+                return now_ns;
+            }
+        }
+        panic!("the turn never ended");
+    }
+
+    #[test]
+    fn centre_turns_the_view_to_the_selection() {
+        let mut sky = sky_with_sirius_selected();
+        let fov_rad = sky.camera.fov_rad;
+        let before = sirius_px(&sky);
+        assert!((before[0] - 540.0).hypot(before[1] - 1200.0) > 50.0);
+        let ended_ns = turn_until_settled(&mut sky, true);
+        assert_eq!(ended_ns - TAP_NS, 51 * TURN_STEP_NS);
+        assert_near(sirius_px(&sky), [540.0, 1200.0], 1.0);
+        assert!((sky.camera.fov_rad - fov_rad).abs() <= f64::EPSILON);
+    }
+
+    #[test]
+    fn centre_follows_the_true_place_without_an_atmosphere() {
+        let mut sky = sky_with_sirius_selected();
+        sky.handle(Command::SetAtmosphere { on: false });
+        turn_until_settled(&mut sky, true);
+        assert_near(sirius_px(&sky), [540.0, 1200.0], 1e-3);
+    }
+
+    #[test]
+    fn turn_lands_on_a_moving_object() {
+        let mut sky = sky_with_sirius_selected();
+        sky.handle(Command::SetRate { rate: 3600.0 });
+        turn_until_settled(&mut sky, true);
+        assert_near(sirius_px(&sky), [540.0, 1200.0], 1.0);
+    }
+
+    #[test]
+    fn centre_without_animation_jumps() {
+        let mut sky = sky_with_sirius_selected();
+        assert_eq!(turn_until_settled(&mut sky, false), TAP_NS + TURN_STEP_NS);
+        assert_near(sirius_px(&sky), [540.0, 1200.0], 1.0);
+    }
+
+    #[test]
+    fn centre_without_a_selection_does_nothing() {
+        let mut sky = sky_at_the_tap();
+        sky.handle(Command::Centre { animated: true });
+        assert!(!sky.is_animating());
+        assert!(!draw_at(&mut sky, TAP_NS + TURN_STEP_NS));
+    }
+
+    #[test]
+    fn stall_finishes_the_turn_in_one_step() {
+        let mut sky = sky_with_sirius_selected();
+        sky.handle(Command::Centre { animated: true });
+        assert!(draw_at(&mut sky, TAP_NS + TURN_STEP_NS));
+        assert!(sky.is_animating());
+        assert!(draw_at(&mut sky, TAP_NS + 5_000_000_000));
+        assert!(!sky.is_animating());
+        assert_near(sirius_px(&sky), [540.0, 1200.0], 1.0);
+    }
+
+    #[test]
+    fn touch_cancels_a_turn() {
+        let mut sky = sky_with_sirius_selected();
+        sky.handle(Command::Centre { animated: true });
+        for step in 1..=25 {
+            assert!(draw_at(&mut sky, TAP_NS + step * TURN_STEP_NS));
+        }
+        assert!(sky.is_animating());
+        let Some(held) = sky.camera.unproject([300.0, 900.0]) else {
+            panic!("the finger did not unproject");
+        };
+        drag(&mut sky, [300.0, 900.0], [420.0, 1000.0]);
+        assert!(!sky.is_animating());
+        assert!(draw_at(&mut sky, TAP_NS + 26 * TURN_STEP_NS));
+        let Some(px) = sky.camera.project(held) else {
+            panic!("the held point did not project");
+        };
+        assert_near(px, [420.0, 1000.0], 1e-6);
+    }
+
+    #[test]
+    fn losing_the_selection_ends_a_turn_where_it_is() {
+        let mut sky = sky_with_sirius_selected();
+        sky.handle(Command::Centre { animated: true });
+        for step in 1..=25 {
+            assert!(draw_at(&mut sky, TAP_NS + step * TURN_STEP_NS));
+        }
+        let at = [sky.camera.azimuth_rad, sky.camera.altitude_rad];
+        sky.selection = None;
+        assert!(draw_at(&mut sky, TAP_NS + 26 * TURN_STEP_NS));
+        assert!(!sky.is_animating());
+        assert_near([sky.camera.azimuth_rad, sky.camera.altitude_rad], at, 0.0);
+    }
+
+    #[test]
+    fn idle_returns_after_a_turn() {
+        let mut sky = sky_with_sirius_selected();
+        let ended_ns = turn_until_settled(&mut sky, true);
+        let draws = (1..=60_000_000_000 / FRAME_NS)
+            .filter(|index| draw_at(&mut sky, ended_ns + index * FRAME_NS))
+            .count();
+        assert!((11..=13).contains(&draws), "{draws} draws in 60 s");
+    }
+
+    fn turn_path(from_rad: [f64; 2], target_at: impl Fn(u64) -> [f64; 2]) -> Vec<[f64; 2]> {
+        let mut camera = Camera::new(1080, 2400, 2.625);
+        [camera.azimuth_rad, camera.altitude_rad] = from_rad;
+        camera.start_turn(true);
+        let mut path = Vec::new();
+        for step in 0..200 {
+            camera.step_turn(step * TURN_STEP_NS, Some(target_at(step)));
+            assert!(
+                camera
+                    .to_render([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]])
+                    .view_from_icrs
+                    .iter()
+                    .flatten()
+                    .all(|value| value.is_finite())
+            );
+            path.push([camera.azimuth_rad, camera.altitude_rad]);
+            if !camera.is_turning() {
+                return path;
+            }
+        }
+        panic!("the turn never ended");
+    }
+
+    fn largest_step(path: &[[f64; 2]]) -> f64 {
+        path.windows(2)
+            .map(|pair| {
+                let azimuth = (pair[1][0] - pair[0][0] + PI).rem_euclid(TAU) - PI;
+                azimuth.hypot(pair[1][1] - pair[0][1])
+            })
+            .fold(0.0, f64::max)
+    }
+
+    #[test]
+    fn turn_starts_and_ends_gently() {
+        let path = turn_path([0.0, 0.0], |_| [1.0, 0.5]);
+        assert_eq!(path.len(), 51);
+        assert_near(path[0], [0.0, 0.0], 0.0);
+        let gentle = largest_step(&path) / 10.0;
+        assert!(largest_step(&path[..2]) < gentle && largest_step(&path[49..]) < gentle);
+        assert_near(path[50], [1.0, 0.5], 1e-12);
+    }
+
+    #[test]
+    fn turn_takes_the_shorter_way() {
+        let [from, to] = [350.0_f64, 10.0].map(f64::to_radians);
+        for [start, end] in [[from, to], [to, from]] {
+            for [azimuth, _] in turn_path([start, 0.0], |_| [end, 0.0]) {
+                assert!(
+                    !(11.0..=349.0).contains(&azimuth.to_degrees()),
+                    "passed {}°",
+                    azimuth.to_degrees()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn turn_does_not_leap_when_the_shorter_way_changes() {
+        let path = turn_path([0.0, 0.0], |step| [PI - 0.05 + step as f64 * 0.004, 0.0]);
+        assert!(largest_step(&path) < 0.2, "{}", largest_step(&path));
+    }
+
+    #[test]
+    fn repeated_frame_at_the_end_of_a_turn_is_finite() {
+        let mut camera = Camera::new(1080, 2400, 2.625);
+        camera.start_turn(true);
+        for now_ns in [0, 799_999_999, 799_999_999, 800_000_000] {
+            camera.step_turn(now_ns, Some([1.0, 0.5]));
+            assert!(camera.azimuth_rad.is_finite(), "at {now_ns} ns");
+        }
+        assert!(!camera.is_turning());
+        assert_near([camera.azimuth_rad, camera.altitude_rad], [1.0, 0.5], 1e-12);
+    }
+
+    #[test]
+    fn turn_to_the_zenith_is_finite() {
+        let path = turn_path([1.0, 0.3], |_| [2.0, FRAC_PI_2]);
+        assert_near(path[path.len() - 1], [2.0, FRAC_PI_2], 1e-6);
     }
 
     #[test]
