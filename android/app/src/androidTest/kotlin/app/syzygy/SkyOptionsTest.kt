@@ -28,16 +28,23 @@ class SkyOptionsTest {
     }
 
     @Test
-    fun bothAreOnUntilChanged() {
-        assertEquals(SkyOptions(atmosphere = true, ground = true), preferences.skyOptions())
+    fun allAreOnUntilChanged() {
+        assertEquals(SkyOptions(atmosphere = true, ground = true, constellations = true), preferences.skyOptions())
     }
 
     @Test
     fun savedOptionsRoundTrip() {
-        for (options in listOf(SkyOptions(false, true), SkyOptions(true, false), SkyOptions(false, false), SkyOptions())) {
+        for (bits in 0 until 8) {
+            val options = SkyOptions(bits and 1 != 0, bits and 2 != 0, bits and 4 != 0)
             preferences.save(options)
             assertEquals(options, preferences.skyOptions())
         }
+    }
+
+    @Test
+    fun olderSavedOptionsKeepLinesOn() {
+        preferences.edit(commit = true) { putBoolean("ground", false) }
+        assertEquals(SkyOptions(atmosphere = true, ground = false, constellations = true), preferences.skyOptions())
     }
 
     @Test
@@ -49,8 +56,10 @@ class SkyOptionsTest {
             clickTimeChip()
             assertTrue("no night ground: ${lowPixel()}", eventually { lowPixel() in 15..45 })
             clickTimeChip()
+            click("Constellations")
+            assertTrue(eventually { preferences.skyOptions() == SkyOptions(atmosphere = false, constellations = false) })
             click("Ground")
-            assertTrue(eventually { preferences.skyOptions() == SkyOptions(atmosphere = false, ground = false) })
+            assertTrue(eventually { preferences.skyOptions() == SkyOptions(false, false, false) })
             clickTimeChip()
             assertTrue("the ground is still drawn: ${lowPixel()}", eventually { lowPixel() < 5 })
             scenario.recreate()

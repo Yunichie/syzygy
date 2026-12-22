@@ -19,18 +19,22 @@ import androidx.core.content.edit
 data class SkyOptions(
     val atmosphere: Boolean = true,
     val ground: Boolean = true,
+    val constellations: Boolean = true,
 )
 
-fun SharedPreferences.skyOptions(): SkyOptions = SkyOptions(getBoolean(ATMOSPHERE, true), getBoolean(GROUND, true))
+fun SharedPreferences.skyOptions(): SkyOptions =
+    SkyOptions(getBoolean(ATMOSPHERE, true), getBoolean(GROUND, true), getBoolean(CONSTELLATIONS, true))
 
 fun SharedPreferences.save(options: SkyOptions) =
     edit {
         putBoolean(ATMOSPHERE, options.atmosphere)
         putBoolean(GROUND, options.ground)
+        putBoolean(CONSTELLATIONS, options.constellations)
     }
 
 private const val ATMOSPHERE = "atmosphere"
 private const val GROUND = "ground"
+private const val CONSTELLATIONS = "constellations"
 
 @Composable
 fun SkyOptionsPanel(
@@ -53,6 +57,11 @@ fun SkyOptionsPanel(
                 selected = options.ground,
                 onClick = { onOptions(options.copy(ground = !options.ground)) },
                 label = { Text(stringResource(R.string.option_ground)) },
+            )
+            FilterChip(
+                selected = options.constellations,
+                onClick = { onOptions(options.copy(constellations = !options.constellations)) },
+                label = { Text(stringResource(R.string.option_constellations)) },
             )
         }
     }
