@@ -15,7 +15,7 @@ UNKNOWN_B_V = -32768
 
 HEADER = struct.Struct("<4sHH16sII")
 TOC_ENTRY = struct.Struct("<IIQQ")
-STAR = struct.Struct("<Iiiiihh")
+STAR = struct.Struct("<Iiiihh")
 COLOURS_HEADER = struct.Struct("<ffII")
 COLOUR_ROW = struct.Struct("<fff")
 EPHEMERIS_HEADER = struct.Struct("<dI4x")
@@ -38,7 +38,6 @@ class StarRecord:
     dec_deg: float
     pm_ra_cosdec_mas_per_yr: float | None
     pm_dec_mas_per_yr: float | None
-    parallax_mas: float | None
     v_mag: float
     b_v_mag: float | None
     hip: int | None = None
@@ -81,7 +80,6 @@ def _encode_star(star: StarRecord) -> bytes:
         _integer(star.dec_deg / 360 * FULL_TURN, (-(2**30), 2**30)),
         _thousandths(star.pm_ra_cosdec_mas_per_yr),
         _thousandths(star.pm_dec_mas_per_yr),
-        _thousandths(star.parallax_mas),
         _integer(star.v_mag * 1000, I16),
         b_v,
     )
@@ -201,5 +199,5 @@ def write_pack(
         body += bytes(padding)
         toc += TOC_ENTRY.pack(kind, zlib.crc32(data), offset + len(body), len(data))
         body += data
-    header = HEADER.pack(b"SYZP", 0, 3, pack_id_bytes, pack_version, len(sections))
+    header = HEADER.pack(b"SYZP", 0, 4, pack_id_bytes, pack_version, len(sections))
     path.write_bytes(header + toc + body)

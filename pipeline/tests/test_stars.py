@@ -16,7 +16,7 @@ from syzygy_pipeline.stars import (
 
 
 def star(source_id: int, v_mag: float, ra_deg: float = 0.0, dec_deg: float = 0.0) -> StarRecord:
-    return StarRecord(source_id, ra_deg, dec_deg, None, None, None, v_mag, None)
+    return StarRecord(source_id, ra_deg, dec_deg, None, None, v_mag, None)
 
 
 class VFromGTest(unittest.TestCase):
@@ -65,7 +65,6 @@ class ReadRowsTest(unittest.TestCase):
                     -20.25,
                     1.5,
                     -2.5,
-                    3.0,
                     5.0,
                     1.0,
                     0.9,
@@ -87,7 +86,7 @@ class ReadRowsTest(unittest.TestCase):
             )
         self.assertEqual(
             rows,
-            [HipparcosRow(32349, 101.28854, -16.71314, -546.01, -1223.07, 379.21, -1.44, 0.009)],
+            [HipparcosRow(32349, 101.28854, -16.71314, -546.01, -1223.07, -1.44, 0.009)],
         )
 
     def test_reads_hipparcos_falls_back_to_original_astrometry(self) -> None:
@@ -100,7 +99,7 @@ class ReadRowsTest(unittest.TestCase):
                     + "55203,3.79,0.606,3.8731,,,,,,,,,,\n",
                 )
             )
-        self.assertEqual(rows, [HipparcosRow(5, 20.5, -30.25, 10.0, -20.0, 4.0, 7.0, 0.5)])
+        self.assertEqual(rows, [HipparcosRow(5, 20.5, -30.25, 10.0, -20.0, 7.0, 0.5)])
 
     def test_reads_tycho_rows_and_counts_dropped(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -126,9 +125,9 @@ class ReadRowsTest(unittest.TestCase):
             tycho, _ = read_tycho_rows(write_csv(directory, TYCHO_HEADER + "1-2-3,1.0,2.0,,,,\n"))
         self.assertEqual(
             gaia,
-            [GaiaRow(8, 11.0, 21.0, None, None, None, 6.0, None, None, None, None)],
+            [GaiaRow(8, 11.0, 21.0, None, None, 6.0, None, None, None, None)],
         )
-        self.assertEqual(hipparcos, [HipparcosRow(9, 30.0, 40.0, None, None, None, None, None)])
+        self.assertEqual(hipparcos, [HipparcosRow(9, 30.0, 40.0, None, None, None, None)])
         self.assertEqual(tycho, [TychoRow("1-2-3", 1.0, 2.0, None, None, None, None)])
 
 

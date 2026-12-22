@@ -16,7 +16,7 @@ ENTITY = "http://www.wikidata.org/entity/"
 
 
 def star(hip: int, ra_deg: float = 0.0, dec_deg: float = 0.0, v_mag: float = 8.0) -> StarRecord:
-    return StarRecord(hip, ra_deg, dec_deg, None, None, None, v_mag, None, hip=hip)
+    return StarRecord(hip, ra_deg, dec_deg, None, None, v_mag, None, hip=hip)
 
 
 SIRIUS = star(32349, 101.287155333, -16.716115861, -1.46)

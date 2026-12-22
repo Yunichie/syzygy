@@ -13,7 +13,7 @@ GOLDEN_STARS = Path(__file__).parent / "data" / "golden-stars.csv"
 CHECKED_IN_GOLDEN = (
     Path(__file__).parent / ".." / ".." / "engine" / "skydata" / "tests" / "data" / "golden.syzp"
 )
-RECORD = struct.Struct("<Iiiiihh")
+RECORD = struct.Struct("<Iiiihh")
 
 
 def build_golden(directory: Path, name: str = "golden.syzp") -> bytes:
@@ -48,7 +48,7 @@ class GoldenPackTest(unittest.TestCase):
 
     def test_header_and_toc_layout(self) -> None:
         magic, major, minor, pack_id = struct.unpack_from("<4sHH16s", self.data, 0)
-        self.assertEqual((magic, major, minor), (b"SYZP", 0, 3))
+        self.assertEqual((magic, major, minor), (b"SYZP", 0, 4))
         self.assertEqual(pack_id, b"golden" + 10 * b"\0")
         entries = sections(self.data)
         self.assertEqual(
@@ -72,7 +72,7 @@ class GoldenPackTest(unittest.TestCase):
 
     def test_stars_sorted_by_v_then_source_id(self) -> None:
         self.assertEqual(
-            [record[5] for record in star_records(self.data)], [-1460, -1000, 3500, 8000]
+            [record[4] for record in star_records(self.data)], [-1460, -1000, 3500, 8000]
         )
 
     def test_edge_values_encode_without_overflow(self) -> None:
@@ -80,18 +80,17 @@ class GoldenPackTest(unittest.TestCase):
         self.assertEqual(pole_north[0], 0)
         self.assertEqual(pole_north[1], 2**30)
         self.assertEqual(pole_south[1], -(2**30))
-        self.assertEqual(pole_south[4], -200)
 
     def test_missing_fields_become_defaults(self) -> None:
         _, _, star_2, star_3 = star_records(self.data)
-        self.assertEqual(star_2[2:5], (0, 0, 0))
-        self.assertEqual(star_3[6], pack.UNKNOWN_B_V)
+        self.assertEqual(star_2[2:4], (0, 0))
+        self.assertEqual(star_3[5], pack.UNKNOWN_B_V)
         self.assertEqual(pack.UNKNOWN_B_V, -32768)
 
 
 class EncodeStarsTest(unittest.TestCase):
     def test_out_of_range_value_raises(self) -> None:
-        star = pack.StarRecord(1, 0.0, 0.0, None, None, None, 40.0, None)
+        star = pack.StarRecord(1, 0.0, 0.0, None, None, 40.0, None)
         with self.assertRaises(ValueError):
             pack.encode_stars([star])
 
@@ -113,19 +112,19 @@ class DesignationsSectionTest(unittest.TestCase):
         )
 
     def test_designations_reject_synthetic_keys(self) -> None:
-        star = pack.StarRecord(10**19 + 5, 0.0, 0.0, None, None, None, 5.0, None)
+        star = pack.StarRecord(10**19 + 5, 0.0, 0.0, None, None, 5.0, None)
         with self.assertRaises(ValueError):
             pack.encode_designations([star])
 
     def test_designations_reject_hip_outside_range(self) -> None:
         for hip in (0, 120_417):
-            star = pack.StarRecord(1, 0.0, 0.0, None, None, None, 5.0, None, hip=hip)
+            star = pack.StarRecord(1, 0.0, 0.0, None, None, 5.0, None, hip=hip)
             with self.subTest(hip), self.assertRaises(ValueError):
                 pack.encode_designations([star])
 
     def test_sections_share_core_order(self) -> None:
         stars = [
-            pack.StarRecord(source_id, float(source_id), 0.0, None, None, None, v_mag, None)
+            pack.StarRecord(source_id, float(source_id), 0.0, None, None, v_mag, None)
             for source_id, v_mag in [(9, 5.0001), (3, 5.0004), (6, 4.9996)]
         ]
         designations = pack.encode_designations(stars)
@@ -135,7 +134,7 @@ class DesignationsSectionTest(unittest.TestCase):
         )
         records = pack.encode_stars(stars)
         self.assertEqual(
-            [RECORD.unpack_from(records, offset)[0] for offset in range(0, 72, 24)],
+            [RECORD.unpack_from(records, offset)[0] for offset in range(0, 60, 20)],
             [35_791_394, 71_582_788, 107_374_182],
         )
         self.assertEqual([star.source_id for star in pack.core_order(stars)], [3, 6, 9])

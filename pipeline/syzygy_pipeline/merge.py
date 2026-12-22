@@ -151,7 +151,6 @@ def _star(
         dec_deg=dec_deg,
         pm_ra_cosdec_mas_per_yr=best.pm_ra_cosdec_mas_per_yr,
         pm_dec_mas_per_yr=best.pm_dec_mas_per_yr,
-        parallax_mas=0.0 if astrometry == "tycho2" else best.parallax_mas,
         v_mag=v_mag,
         b_v_mag=b_v_mag,
         hip=hipparcos.hip if hipparcos else None,

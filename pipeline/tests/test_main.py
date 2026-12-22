@@ -15,14 +15,13 @@ with BRIGHT_STARS.open(newline="") as file:
             float(row["dec_deg"]),
             None,
             None,
-            None,
             float(row["v_mag"]),
             None,
             hip=1,
         )
         for i, row in enumerate(csv.DictReader(file))
     ]
-CORE += [StarRecord(99, 0.0, 0.0, None, None, None, 8.0, None, hip=1)] * (41_000 - len(CORE))
+CORE += [StarRecord(99, 0.0, 0.0, None, None, 8.0, None, hip=1)] * (41_000 - len(CORE))
 REPORT = MergeReport(
     stars_per_combination={"gaia+hipparcos": 1, "tycho2": 1},
     joined_by_id={},

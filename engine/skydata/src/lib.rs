@@ -8,7 +8,7 @@ use std::f64::consts::{PI, TAU};
 const MAGIC: &[u8] = b"SYZP";
 const HEADER_LEN: usize = 32;
 const TOC_ENTRY_LEN: usize = 24;
-const STAR_LEN: usize = 24;
+const STAR_LEN: usize = 20;
 const COLOURS_HEADER_LEN: usize = 16;
 const COLOUR_ROW_LEN: usize = 12;
 const EPHEMERIS_HEADER_LEN: usize = 16;
@@ -298,8 +298,8 @@ fn read_star(record: &[u8; STAR_LEN]) -> Star {
     let dec = i32::from_le_bytes([record[4], record[5], record[6], record[7]]);
     let pm_ra = i32::from_le_bytes([record[8], record[9], record[10], record[11]]);
     let pm_dec = i32::from_le_bytes([record[12], record[13], record[14], record[15]]);
-    let v = i16::from_le_bytes([record[20], record[21]]);
-    let b_v = i16::from_le_bytes([record[22], record[23]]);
+    let v = i16::from_le_bytes([record[16], record[17]]);
+    let b_v = i16::from_le_bytes([record[18], record[19]]);
     Star {
         ra_rad: f64::from(ra) * RAD_PER_UNIT,
         dec_rad: f64::from(dec) * RAD_PER_UNIT,
@@ -556,15 +556,15 @@ mod tests {
     const STARS_ENTRY_LENGTH: usize = STARS_ENTRY_KIND + 16;
     const COLOURS_ENTRY_OFFSET: usize = COLOURS_ENTRY_KIND + 8;
     const STAR_RECORDS: usize = 0x100;
-    const COLOURS: usize = 0x160;
-    const UNKNOWN_SECTION: usize = 0x198;
-    const EPHEMERIS_SECTION: usize = 424;
+    const COLOURS: usize = 0x150;
+    const UNKNOWN_SECTION: usize = 0x188;
+    const EPHEMERIS_SECTION: usize = 408;
     const EPHEMERIS_ENTRY_KIND: usize = 32 + 4 * 24;
-    const TIME_ZONES_SECTION: usize = 880;
+    const TIME_ZONES_SECTION: usize = 864;
     const TIME_ZONES_ENTRY_KIND: usize = 32 + 5 * 24;
-    const DESIGNATIONS_SECTION: usize = 1040;
+    const DESIGNATIONS_SECTION: usize = 1024;
     const DESIGNATIONS_ENTRY_KIND: usize = 32 + 6 * 24;
-    const NAMES_SECTION: usize = 1088;
+    const NAMES_SECTION: usize = 1072;
     const NAMES_ENTRY_KIND: usize = 32 + 7 * 24;
     const SERIES_LEN: usize = 44;
 
@@ -715,11 +715,11 @@ mod tests {
                 bad_colours("a value is outside [0, 1]"),
             ),
             (
-                patched(COLOURS_ENTRY_OFFSET, &0x164_u64.to_le_bytes()),
+                patched(COLOURS_ENTRY_OFFSET, &0x154_u64.to_le_bytes()),
                 Some(bad_layout("section 3 is not 8-byte aligned")),
             ),
             (
-                patched(COLOURS_ENTRY_OFFSET, &0x158_u64.to_le_bytes()),
+                patched(COLOURS_ENTRY_OFFSET, &0x148_u64.to_le_bytes()),
                 Some(bad_layout("section 3 overlaps its predecessor")),
             ),
         ];

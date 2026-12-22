@@ -28,7 +28,6 @@ class GaiaRow:
     dec_deg: float
     pm_ra_cosdec_mas_per_yr: float | None
     pm_dec_mas_per_yr: float | None
-    parallax_mas: float | None
     g_mag: float
     bp_rp_mag: float | None
     ruwe: float | None
@@ -43,7 +42,6 @@ class HipparcosRow:
     dec_deg: float
     pm_ra_cosdec_mas_per_yr: float | None
     pm_dec_mas_per_yr: float | None
-    parallax_mas: float | None
     v_mag: float | None
     b_v_mag: float | None
 
@@ -72,7 +70,6 @@ def read_gaia_rows(path: Path) -> list[GaiaRow]:
             dec_deg=float(row["dec"]),
             pm_ra_cosdec_mas_per_yr=_optional(row["pmra"]),
             pm_dec_mas_per_yr=_optional(row["pmdec"]),
-            parallax_mas=_optional(row["parallax"]),
             g_mag=float(row["phot_g_mean_mag"]),
             bp_rp_mag=_optional(row["bp_rp"]),
             ruwe=_optional(row["ruwe"]),
@@ -96,7 +93,6 @@ def read_hipparcos_rows(path: Path) -> list[HipparcosRow]:
                 dec_deg=float(row[f"{prefix}de"]),
                 pm_ra_cosdec_mas_per_yr=_optional(row[f"{prefix}pmra"]),
                 pm_dec_mas_per_yr=_optional(row[f"{prefix}pmde"]),
-                parallax_mas=_optional(row[f"{prefix}plx"]),
                 v_mag=_optional(row["vmag"]),
                 b_v_mag=_optional(row["b_v"]),
             )

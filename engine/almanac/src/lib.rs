@@ -6,12 +6,10 @@ use astro::{
 };
 
 pub const WINDOW_MS: i64 = 95_040_000;
-pub const STEP_MS: i64 = 600_000;
-pub const PRECISION_MS: i64 = 500;
+const STEP_MS: i64 = 600_000;
+const PRECISION_MS: i64 = 500;
 pub const SUN_MOON_RISE_RAD: f64 = (-50.0_f64 / 60.0).to_radians();
-pub const RISE_RAD: f64 = (-34.0_f64 / 60.0).to_radians();
-pub const CIVIL_RAD: f64 = (-6.0_f64).to_radians();
-pub const NAUTICAL_RAD: f64 = (-12.0_f64).to_radians();
+const RISE_RAD: f64 = (-34.0_f64 / 60.0).to_radians();
 pub const ASTRONOMICAL_RAD: f64 = (-18.0_f64).to_radians();
 
 const SAMPLES: usize = 160;
@@ -130,7 +128,7 @@ fn altitude_and_west(
     Some([up.asin(), west])
 }
 
-pub fn next_crossing(
+fn next_crossing(
     value: impl Fn(i64) -> Option<f64>,
     level: f64,
     crossing: Crossing,
@@ -397,8 +395,8 @@ mod tests {
                 "rise" => found.rise_ms,
                 "transit" => found.transit_ms,
                 "set" => found.set_ms,
-                "civil_dusk" => dusk(CIVIL_RAD),
-                "nautical_dusk" => dusk(NAUTICAL_RAD),
+                "civil_dusk" => dusk((-6.0_f64).to_radians()),
+                "nautical_dusk" => dusk((-12.0_f64).to_radians()),
                 "astronomical_dusk" => dusk(ASTRONOMICAL_RAD),
                 event => panic!("unknown event {event}"),
             };

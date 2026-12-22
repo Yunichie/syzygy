@@ -35,7 +35,6 @@ def read_stars(path: Path) -> list[pack.StarRecord]:
                 dec_deg=float(row["dec_deg"]),
                 pm_ra_cosdec_mas_per_yr=_optional(row["pm_ra_cosdec_mas_per_yr"]),
                 pm_dec_mas_per_yr=_optional(row["pm_dec_mas_per_yr"]),
-                parallax_mas=_optional(row["parallax_mas"]),
                 v_mag=float(row["v_mag"]),
                 b_v_mag=_optional(row["b_v_mag"]),
                 hip=int(row["hip"]) if row["hip"] else None,

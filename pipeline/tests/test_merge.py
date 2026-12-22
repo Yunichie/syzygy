@@ -13,7 +13,6 @@ def gaia_row(source_id: int, **fields: object) -> GaiaRow:
         "dec_deg": 20.0,
         "pm_ra_cosdec_mas_per_yr": None,
         "pm_dec_mas_per_yr": None,
-        "parallax_mas": None,
         "g_mag": 6.0,
         "bp_rp_mag": None,
         "ruwe": 1.0,
@@ -29,7 +28,6 @@ def hipparcos_row(hip: int, **fields: object) -> HipparcosRow:
         "dec_deg": 20.0,
         "pm_ra_cosdec_mas_per_yr": None,
         "pm_dec_mas_per_yr": None,
-        "parallax_mas": None,
         "v_mag": 6.0,
         "b_v_mag": None,
     }
@@ -83,26 +81,25 @@ class FitTest(unittest.TestCase):
 class MergeTest(unittest.TestCase):
     def test_crossmatch_ids_join_rows(self) -> None:
         stars, report = merge(
-            [gaia_row(1, hip=7, bp_rp_mag=1.0, parallax_mas=5.0)],
-            [hipparcos_row(7, ra_deg=10.0001, v_mag=6.1, b_v_mag=0.9, parallax_mas=4.0)],
+            [gaia_row(1, hip=7, bp_rp_mag=1.0)],
+            [hipparcos_row(7, ra_deg=10.0001, v_mag=6.1, b_v_mag=0.9)],
             [],
             8.0,
         )
         self.assertEqual(len(stars), 1)
         star = stars[0]
-        self.assertEqual((star.source_id, star.ra_deg, star.parallax_mas), (1, 10.0, 5.0))
+        self.assertEqual((star.source_id, star.ra_deg), (1, 10.0))
         self.assertEqual((star.v_mag, star.b_v_mag), (6.1, 0.9))
         self.assertEqual(report.stars_per_combination, {"gaia+hipparcos": 1})
 
     def test_bad_gaia_astrometry_falls_back_to_hipparcos(self) -> None:
         stars, report = merge(
             [gaia_row(1, hip=7, ruwe=2.0, dec_deg=0.0)],
-            [hipparcos_row(7, dec_deg=0.0, pm_ra_cosdec_mas_per_yr=1000.0, parallax_mas=4.0)],
+            [hipparcos_row(7, dec_deg=0.0, pm_ra_cosdec_mas_per_yr=1000.0)],
             [],
             8.0,
         )
         self.assertAlmostEqual(stars[0].ra_deg, 10.0 + 24.75 * ARCSEC, delta=1e-12)
-        self.assertEqual(stars[0].parallax_mas, 4.0)
         self.assertEqual(report.sources_per_field["astrometry"], {"hipparcos": 1})
 
     def test_bright_hipparcos_only_star_keeps_its_v(self) -> None:
@@ -222,7 +219,7 @@ class MergeTest(unittest.TestCase):
         self.assertEqual((by_id[2].v_mag, by_id[2].b_v_mag), (6.5, None))
         self.assertEqual((by_id[10**19 + 6].v_mag, by_id[10**19 + 6].b_v_mag), (5.0, None))
         tycho = by_id[2 * 10**19 + 9_000_091]
-        self.assertEqual((tycho.v_mag, tycho.b_v_mag, tycho.parallax_mas), (7.5, None, 0.0))
+        self.assertEqual((tycho.v_mag, tycho.b_v_mag), (7.5, None))
         for star in stars:
             for value in vars(star).values():
                 self.assertTrue(value is None or isinstance(value, str) or math.isfinite(value))
