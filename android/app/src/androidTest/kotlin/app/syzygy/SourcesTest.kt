@@ -17,7 +17,7 @@ class SourcesTest {
 
     @Test
     fun sourcesListEverythingShipped() {
-        ActivityScenario.launch(MainActivity::class.java).use {
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             assertTrue("no time chip", eventually { nodes().firstOrNull(::isTimeChip)?.let(::press) == true })
             assertTrue("no Sources button", eventually { nodes().firstOrNull { it.text?.toString() == "Sources" }?.let(::press) == true })
             val missing =
@@ -33,6 +33,14 @@ class SourcesTest {
                 },
             )
             assertEquals("the time chip shows through the dialog", null, nodes().firstOrNull(::isTimeChip))
+            var behind = false
+            assertTrue(
+                "the dialog has no focus",
+                eventually {
+                    scenario.onActivity { behind = !it.hasWindowFocus() }
+                    behind
+                },
+            )
             automation.performGlobalAction(GLOBAL_ACTION_BACK)
             assertTrue("the sky didn't come back", eventually { nodes().any(::isTimeChip) })
         }
