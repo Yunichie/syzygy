@@ -89,17 +89,19 @@ jobs:
       run:
         working-directory: pipeline
     outputs:
-      key: ${{ steps.pack.outputs.cache-primary-key }}
+      key: ${{ steps.key.outputs.key }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - id: key
+        run: echo "key=core-pack-${{ hashFiles('pipeline/sources.toml', 'pipeline/pyproject.toml', 'pipeline/uv.lock', 'pipeline/reference/**', 'pipeline/syzygy_pipeline/**') }}" >> "$GITHUB_OUTPUT"
       - name: Find a pack built from these sources
         id: pack
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: pipeline/build/assets/core.syzp
-          key: core-pack-${{ hashFiles('pipeline/sources.toml', 'pipeline/pyproject.toml', 'pipeline/uv.lock', 'pipeline/reference/**', 'pipeline/syzygy_pipeline/**') }}
+          key: ${{ steps.key.outputs.key }}
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         if: steps.pack.outputs.cache-hit != 'true'
         with:
