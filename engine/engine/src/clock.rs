@@ -108,6 +108,7 @@ impl Clock {
         self.anchor_wall_ms = wall_unix_ms;
         self.anchor_sky_ms = clamped_ms;
         self.rate = 0.0;
+        self.live = false;
         self.at_limit = true;
         clamped_ms
     }
@@ -225,6 +226,14 @@ mod tests {
         assert_state(&clock, RANGE.start, 0.0, false, true);
         clock.set_time(WALL_MS);
         assert_state(&clock, WALL_MS, 0.0, false, false);
+    }
+
+    #[test]
+    fn live_clock_is_no_longer_live_at_the_end_of_the_range() {
+        let mut clock = Clock::new(RANGE.end - 1000);
+        assert_state(&clock, RANGE.end - 1000, 1.0, true, false);
+        assert_eq!(clock.advance(RANGE.end + 5000), RANGE.end - 1);
+        assert_state(&clock, RANGE.end - 1, 0.0, false, true);
     }
 
     #[test]
