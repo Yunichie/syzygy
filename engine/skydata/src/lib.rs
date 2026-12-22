@@ -2,7 +2,7 @@
 
 mod crc32;
 
-use crc32::crc32;
+pub use crc32::crc32;
 use std::f64::consts::{PI, TAU};
 
 const MAGIC: &[u8] = b"SYZP";

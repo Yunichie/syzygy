@@ -1,6 +1,6 @@
 use wgpu::util::DeviceExt;
 
-use crate::{MAX_BODIES, PointInstance, RenderError, write_f32s};
+use crate::{MAX_BODIES, PointInstance, RenderError, create_pipeline, write_f32s};
 
 const INSTANCE_BYTES: usize = 48;
 
@@ -72,64 +72,37 @@ impl PointsPipeline {
             usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("points"),
-            bind_group_layouts: &[Some(view_layout)],
-            immediate_size: 0,
-        });
-        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("points"),
-            source: wgpu::ShaderSource::Wgsl(
-                concat!(include_str!("view.wgsl"), include_str!("points.wgsl")).into(),
-            ),
-        });
         let additive = wgpu::BlendComponent {
             src_factor: wgpu::BlendFactor::One,
             dst_factor: wgpu::BlendFactor::One,
             operation: wgpu::BlendOperation::Add,
         };
-        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("points"),
-            layout: Some(&layout),
-            vertex: wgpu::VertexState {
-                module: &shader,
-                entry_point: Some("vertex_main"),
-                compilation_options: wgpu::PipelineCompilationOptions::default(),
-                buffers: &[Some(wgpu::VertexBufferLayout {
-                    array_stride: INSTANCE_BYTES as u64,
-                    step_mode: wgpu::VertexStepMode::Instance,
-                    attributes: &wgpu::vertex_attr_array![
-                        0 => Float32x3,
-                        1 => Float32,
-                        2 => Float32x3,
-                        3 => Float32x3,
-                        4 => Float32,
-                        5 => Float32,
-                    ],
-                })],
+        let pipeline = create_pipeline(
+            device,
+            "points",
+            &[Some(view_layout)],
+            concat!(include_str!("view.wgsl"), include_str!("points.wgsl")),
+            &[Some(wgpu::VertexBufferLayout {
+                array_stride: INSTANCE_BYTES as u64,
+                step_mode: wgpu::VertexStepMode::Instance,
+                attributes: &wgpu::vertex_attr_array![
+                    0 => Float32x3,
+                    1 => Float32,
+                    2 => Float32x3,
+                    3 => Float32x3,
+                    4 => Float32,
+                    5 => Float32,
+                ],
+            })],
+            wgpu::ColorTargetState {
+                format,
+                blend: Some(wgpu::BlendState {
+                    color: additive,
+                    alpha: additive,
+                }),
+                write_mask: wgpu::ColorWrites::ALL,
             },
-            primitive: wgpu::PrimitiveState {
-                topology: wgpu::PrimitiveTopology::TriangleStrip,
-                ..wgpu::PrimitiveState::default()
-            },
-            depth_stencil: None,
-            multisample: wgpu::MultisampleState::default(),
-            fragment: Some(wgpu::FragmentState {
-                module: &shader,
-                entry_point: Some("fragment_main"),
-                compilation_options: wgpu::PipelineCompilationOptions::default(),
-                targets: &[Some(wgpu::ColorTargetState {
-                    format,
-                    blend: Some(wgpu::BlendState {
-                        color: additive,
-                        alpha: additive,
-                    }),
-                    write_mask: wgpu::ColorWrites::ALL,
-                })],
-            }),
-            multiview_mask: None,
-            cache: None,
-        });
+        );
         Ok(Self {
             pipeline,
             instances,

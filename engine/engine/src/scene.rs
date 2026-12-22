@@ -1,8 +1,10 @@
 use std::f64::consts::{FRAC_PI_2, PI};
 
+use astro::rotate;
+
 use crate::atmosphere;
 use crate::bodies::{BODY_COUNT, Bodies, BodyPlace};
-use crate::camera::{Camera, rotate, rotate_back};
+use crate::camera::{Camera, rotate_back};
 use crate::{Core, STAR_EPOCH_JD, StarEpoch};
 
 const MAX_CATALOGUE_OFFSET_RAD: f64 = PI / 90.0;

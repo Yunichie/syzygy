@@ -342,14 +342,6 @@ mod tests {
         }
     }
 
-    fn crc32(data: &[u8]) -> u32 {
-        !data.iter().fold(!0, |crc, &byte| {
-            (0..8).fold(crc ^ u32::from(byte), |crc, _| {
-                (crc >> 1) ^ (0xEDB8_8320 & (crc & 1).wrapping_neg())
-            })
-        })
-    }
-
     #[test]
     fn flipped_ephemeris_bytes_never_panic() {
         let read = |at: usize| {
@@ -362,7 +354,7 @@ mod tests {
         for index in offset..offset + length {
             let mut pack = GOLDEN.to_vec();
             pack[index] ^= 0xFF;
-            let crc = crc32(&pack[offset..offset + length]);
+            let crc = skydata::crc32(&pack[offset..offset + length]);
             pack[entry + 4..entry + 8].copy_from_slice(&crc.to_le_bytes());
             let Ok(bodies) = Pack::open(&pack).and_then(|pack| from_pack(&pack)) else {
                 continue;

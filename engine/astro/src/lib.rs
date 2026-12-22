@@ -11,7 +11,7 @@ pub use ephemeris::{
     Apparent, Body, CatalogueStar, ChebyshevSeries, Ephemeris, EphemerisError, StarVectors,
     julian_years_since, moved_direction,
 };
-pub use frames::{Observer, horizontal_from_icrs};
+pub use frames::{Observer, horizontal_from_icrs, multiply, rotate};
 pub use time::Utc;
 
 #[cfg(test)]
@@ -26,10 +26,6 @@ mod tests {
         latitude_rad: 51.4769_f64.to_radians(),
         longitude_east_rad: (-0.0005_f64).to_radians(),
     };
-
-    fn rotate(matrix: [[f64; 3]; 3], vector: [f64; 3]) -> [f64; 3] {
-        matrix.map(|row| row[0] * vector[0] + row[1] * vector[1] + row[2] * vector[2])
-    }
 
     fn unit_vector(longitude_rad: f64, latitude_rad: f64) -> [f64; 3] {
         [

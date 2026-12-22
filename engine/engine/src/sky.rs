@@ -1,9 +1,10 @@
 use std::f64::consts::TAU;
 
 use almanac::{Crossing, Events, Sight};
+use astro::rotate;
 use render::{AtlasRect, MAX_LABELS};
 
-use crate::camera::{Camera, azimuth_rad, rotate};
+use crate::camera::{Camera, azimuth_rad};
 use crate::clock::{Clock, TimeState};
 use crate::labels::{self, LabelText, Labels};
 use crate::scene::{Scene, apparent_horizontal};
@@ -417,9 +418,7 @@ mod tests {
     use std::f64::consts::{FRAC_PI_2, PI};
 
     use super::*;
-    use crate::camera::{
-        GLIDE_DECAY_S, GLIDE_STOP_DP_PER_S, multiply, rotate_back, view_from_horizontal,
-    };
+    use crate::camera::{GLIDE_DECAY_S, GLIDE_STOP_DP_PER_S, rotate_back, view_from_horizontal};
 
     const FRAME_NS: u64 = 16_700_000;
     const EVENING_UNIX_MS: i64 = 1_796_760_000_000;
@@ -595,7 +594,7 @@ mod tests {
             panic!("the tick did not draw");
         };
         let expected = render::Camera {
-            view_from_icrs: multiply(
+            view_from_icrs: astro::multiply(
                 view_from_horizontal(sky.camera.azimuth_rad, sky.camera.altitude_rad),
                 astro::horizontal_from_icrs(utc(wall_at(tick_ns)), crate::DEFAULT_OBSERVER),
             )

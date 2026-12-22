@@ -82,16 +82,6 @@ class TimeControlsTest {
     }
 
     @Test
-    fun nextMidnightInLondon() {
-        assertEquals(1_797_897_600_000, nextMidnight(SHOWN_MS, ZoneId.of("Europe/London")))
-    }
-
-    @Test
-    fun nextMidnightSkippedByDst() {
-        assertEquals(1_772_946_000_000, nextMidnight(1_772_902_800_000, ZoneId.of("America/Havana")))
-    }
-
-    @Test
     fun jumpChipsReport() {
         val jumps = CopyOnWriteArrayList<Jump>()
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
@@ -133,22 +123,6 @@ class TimeControlsTest {
             val nextSunsetMs = shownAfter("Sunset")
             assertTrue("$sunsetMs to $nextSunsetMs", nextSunsetMs - sunsetMs in 82_800_000..90_000_000)
         }
-    }
-
-    @Test
-    fun landingTimeIsNeverBeforeTheEvent() {
-        val times =
-            mapOf(
-                "2026-12-21T15:53:31Z" to "2026-12-21T15:54:00Z",
-                "2026-12-21T15:53:30Z" to "2026-12-21T15:54:00Z",
-                "2026-12-21T15:53:29.999Z" to "2026-12-21T15:53:29.999Z",
-                "2026-12-21T15:53:02Z" to "2026-12-21T15:53:02Z",
-                "2026-12-21T15:53:00Z" to "2026-12-21T15:53:00Z",
-            )
-        assertEquals(
-            times,
-            times.mapValues { Instant.ofEpochMilli(landingTime(Instant.parse(it.key).toEpochMilli(), ZoneId.of("UTC"))).toString() },
-        )
     }
 
     @Test

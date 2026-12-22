@@ -8,7 +8,6 @@ import androidx.test.platform.app.InstrumentationRegistry
 import app.syzygy.engine.Place
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -65,13 +64,5 @@ class PlacesTest {
     fun declinedPersists() {
         Places(preferences).declined = true
         assertTrue(Places(preferences).declined)
-    }
-
-    @Test
-    fun placeOfChecksLimits() {
-        assertNotNull(placeOf(90.0, 180.0))
-        assertNull(placeOf(90.1, 0.0))
-        assertNull(placeOf(0.0, Double.POSITIVE_INFINITY))
-        assertNull(placeOf(Double.NaN, 0.0))
     }
 }

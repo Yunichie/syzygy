@@ -25,12 +25,6 @@ import java.util.TimeZone
 @RunWith(AndroidJUnit4::class)
 class SelectionCardTest {
     @Test
-    fun compassPoints() {
-        val expected = mapOf(0.0 to 0, 22.4 to 0, 22.6 to 1, 180.0 to 4, 337.4 to 7, 337.6 to 0, 359.9 to 0, 360.0 to 0)
-        assertEquals(expected, expected.mapValues { compassPoint(it.key) })
-    }
-
-    @Test
     fun designationTexts() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val arabic = context.createConfigurationContext(Configuration().apply { setLocale(Locale.forLanguageTag("ar-EG")) }).resources

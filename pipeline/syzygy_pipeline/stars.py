@@ -17,7 +17,7 @@ def v_from_g(g_mag: float, bp_rp_mag: float | None) -> float:
     return g_mag - (-0.02704 + 0.01424 * x - 0.2156 * x**2 + 0.01426 * x**3)
 
 
-def _optional(cell: str) -> float | None:
+def optional_float(cell: str) -> float | None:
     return float(cell) if cell else None
 
 
@@ -68,11 +68,11 @@ def read_gaia_rows(path: Path) -> list[GaiaRow]:
             source_id=int(row["source_id"]),
             ra_deg=float(row["ra"]),
             dec_deg=float(row["dec"]),
-            pm_ra_cosdec_mas_per_yr=_optional(row["pmra"]),
-            pm_dec_mas_per_yr=_optional(row["pmdec"]),
+            pm_ra_cosdec_mas_per_yr=optional_float(row["pmra"]),
+            pm_dec_mas_per_yr=optional_float(row["pmdec"]),
             g_mag=float(row["phot_g_mean_mag"]),
-            bp_rp_mag=_optional(row["bp_rp"]),
-            ruwe=_optional(row["ruwe"]),
+            bp_rp_mag=optional_float(row["bp_rp"]),
+            ruwe=optional_float(row["ruwe"]),
             hip=int(row["hip"]) if row["hip"] else None,
             tyc=row["tyc"] or None,
         )
@@ -91,10 +91,10 @@ def read_hipparcos_rows(path: Path) -> list[HipparcosRow]:
                 hip=int(row["hip"]),
                 ra_deg=float(row[f"{prefix}ra"]),
                 dec_deg=float(row[f"{prefix}de"]),
-                pm_ra_cosdec_mas_per_yr=_optional(row[f"{prefix}pmra"]),
-                pm_dec_mas_per_yr=_optional(row[f"{prefix}pmde"]),
-                v_mag=_optional(row["vmag"]),
-                b_v_mag=_optional(row["b_v"]),
+                pm_ra_cosdec_mas_per_yr=optional_float(row[f"{prefix}pmra"]),
+                pm_dec_mas_per_yr=optional_float(row[f"{prefix}pmde"]),
+                v_mag=optional_float(row["vmag"]),
+                b_v_mag=optional_float(row["b_v"]),
             )
         )
     return rows
@@ -107,10 +107,10 @@ def read_tycho_rows(path: Path) -> tuple[list[TychoRow], int]:
             tyc=row["id"],
             ra_deg=float(row["ra_mdeg"]),
             dec_deg=float(row["de_mdeg"]),
-            pm_ra_cosdec_mas_per_yr=_optional(row["pm_ra"]),
-            pm_dec_mas_per_yr=_optional(row["pm_de"]),
-            bt_mag=_optional(row["bt_mag"]),
-            vt_mag=_optional(row["vt_mag"]),
+            pm_ra_cosdec_mas_per_yr=optional_float(row["pm_ra"]),
+            pm_dec_mas_per_yr=optional_float(row["pm_de"]),
+            bt_mag=optional_float(row["bt_mag"]),
+            vt_mag=optional_float(row["vt_mag"]),
         )
         for row in all_rows
         if row["ra_mdeg"]
@@ -118,7 +118,9 @@ def read_tycho_rows(path: Path) -> tuple[list[TychoRow], int]:
     return rows, len(all_rows) - len(rows)
 
 
-def _separation_deg(ra1_deg: float, dec1_deg: float, ra2_deg: float, dec2_deg: float) -> float:
+def angular_separation_deg(
+    ra1_deg: float, dec1_deg: float, ra2_deg: float, dec2_deg: float
+) -> float:
     ra1, dec1, ra2, dec2 = map(math.radians, (ra1_deg, dec1_deg, ra2_deg, dec2_deg))
     haversine = (
         math.sin((dec2 - dec1) / 2) ** 2
@@ -135,7 +137,7 @@ def match_reference(core: Sequence[StarRecord], reference: Path) -> dict[str, St
                 for star in core
                 if abs(star.dec_deg - float(row["dec_deg"])) <= MATCH_RADIUS_DEG
                 and abs(star.v_mag - float(row["v_mag"])) <= MATCH_MAG
-                and _separation_deg(
+                and angular_separation_deg(
                     star.ra_deg, star.dec_deg, float(row["ra_deg"]), float(row["dec_deg"])
                 )
                 <= MATCH_RADIUS_DEG

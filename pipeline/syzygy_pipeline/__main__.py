@@ -22,10 +22,6 @@ SOURCES = {
 }
 
 
-def _optional(cell: str) -> float | None:
-    return float(cell) if cell else None
-
-
 def read_stars(path: Path) -> list[pack.StarRecord]:
     with path.open(newline="") as file:
         return [
@@ -33,10 +29,10 @@ def read_stars(path: Path) -> list[pack.StarRecord]:
                 source_id=int(row["source_id"]),
                 ra_deg=float(row["ra_deg"]),
                 dec_deg=float(row["dec_deg"]),
-                pm_ra_cosdec_mas_per_yr=_optional(row["pm_ra_cosdec_mas_per_yr"]),
-                pm_dec_mas_per_yr=_optional(row["pm_dec_mas_per_yr"]),
+                pm_ra_cosdec_mas_per_yr=stars.optional_float(row["pm_ra_cosdec_mas_per_yr"]),
+                pm_dec_mas_per_yr=stars.optional_float(row["pm_dec_mas_per_yr"]),
                 v_mag=float(row["v_mag"]),
-                b_v_mag=_optional(row["b_v_mag"]),
+                b_v_mag=stars.optional_float(row["b_v_mag"]),
                 hip=int(row["hip"]) if row["hip"] else None,
                 tyc=row["tyc"] or None,
             )

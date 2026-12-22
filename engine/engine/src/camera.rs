@@ -1,5 +1,7 @@
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
+use astro::{multiply, rotate};
+
 use crate::to_f32;
 
 const MIN_FOV_RAD: f64 = PI / 180.0;
@@ -222,21 +224,9 @@ pub(crate) fn view_from_horizontal(azimuth_rad: f64, altitude_rad: f64) -> [[f64
     ]
 }
 
-pub(crate) fn multiply(left: [[f64; 3]; 3], right: [[f64; 3]; 3]) -> [[f64; 3]; 3] {
-    left.map(|row| {
-        [0, 1, 2].map(|column| {
-            row[0] * right[0][column] + row[1] * right[1][column] + row[2] * right[2][column]
-        })
-    })
-}
-
 pub(crate) fn rotate_back(matrix: &[[f64; 3]; 3], vector: [f64; 3]) -> [f64; 3] {
     let [x, y, z] = matrix;
     [0, 1, 2].map(|axis| x[axis] * vector[0] + y[axis] * vector[1] + z[axis] * vector[2])
-}
-
-pub(crate) fn rotate(matrix: [[f64; 3]; 3], vector: [f64; 3]) -> [f64; 3] {
-    matrix.map(|row| row[0] * vector[0] + row[1] * vector[1] + row[2] * vector[2])
 }
 
 pub(crate) fn azimuth_rad(horizontal: [f64; 3]) -> f64 {

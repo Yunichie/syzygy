@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from statistics import median
 
 from syzygy_pipeline.pack import StarRecord, tycho_number
-from syzygy_pipeline.stars import GaiaRow, HipparcosRow, TychoRow, _separation_deg, v_from_g
+from syzygy_pipeline.stars import GaiaRow, HipparcosRow, TychoRow, angular_separation_deg, v_from_g
 
 GAIA_EPOCH, HIPPARCOS_EPOCH, TYCHO_EPOCH = 2016.0, 1991.25, 2000.0
 MAS_PER_DEG = 3_600_000
@@ -189,7 +189,7 @@ def _join_by_position(
     ):
         candidates = []
         for gaia in _nearby(bands, star.dec_deg):
-            separation_deg = _separation_deg(
+            separation_deg = angular_separation_deg(
                 star.ra_deg, star.dec_deg, gaia[0].ra_deg, gaia[0].dec_deg
             )
             gaia_v_mag = v_from_g(gaia[0].g_mag, gaia[0].bp_rp_mag)
@@ -216,7 +216,9 @@ def _suspected_duplicates(merged: Sequence[Merged]) -> list[tuple[float, str, in
         if gaia:
             continue
         for (other,) in _nearby(bands, star.dec_deg):
-            separation_deg = _separation_deg(star.ra_deg, star.dec_deg, other.ra_deg, other.dec_deg)
+            separation_deg = angular_separation_deg(
+                star.ra_deg, star.dec_deg, other.ra_deg, other.dec_deg
+            )
             if separation_deg <= DUPLICATE_RADIUS_DEG and (
                 separation_deg <= COINCIDENT_RADIUS_DEG
                 or abs(star.v_mag - other.v_mag) <= POSITION_MATCH_MAG
@@ -293,7 +295,7 @@ def merge(
             GAIA_EPOCH,
         )
         separations_mas.append(
-            _separation_deg(gaia_row.ra_deg, gaia_row.dec_deg, ra_deg, dec_deg) * MAS_PER_DEG
+            angular_separation_deg(gaia_row.ra_deg, gaia_row.dec_deg, ra_deg, dec_deg) * MAS_PER_DEG
         )
         if hipparcos_row.v_mag is not None:
             v_differences_mag.append(

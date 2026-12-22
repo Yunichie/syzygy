@@ -14,7 +14,7 @@ const TABLE: [u32; 256] = {
     table
 };
 
-pub(crate) fn crc32(data: &[u8]) -> u32 {
+pub fn crc32(data: &[u8]) -> u32 {
     !data.iter().fold(!0, |crc, &byte| {
         (crc >> 8) ^ TABLE[usize::from(crc.to_le_bytes()[0] ^ byte)]
     })
