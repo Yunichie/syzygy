@@ -179,9 +179,9 @@ impl SurfaceRenderer {
         }
     }
 
-    pub fn render(&mut self, draw: &DrawList) -> Result<(), RenderError> {
+    pub fn render(&mut self, draw: &DrawList) -> Result<bool, RenderError> {
         if !self.configured {
-            return Ok(());
+            return Ok(false);
         }
         self.pipelines.write(&self.gpu.queue, draw)?;
         for _ in 0..2 {
@@ -190,10 +190,10 @@ impl SurfaceRenderer {
                 wgpu::CurrentSurfaceTexture::Suboptimal(frame) => {
                     self.present(frame, draw);
                     self.surface.configure(&self.gpu.device, &self.config);
-                    return Ok(());
+                    return Ok(true);
                 }
                 wgpu::CurrentSurfaceTexture::Timeout | wgpu::CurrentSurfaceTexture::Occluded => {
-                    return Ok(());
+                    return Ok(false);
                 }
                 wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
                     self.surface.configure(&self.gpu.device, &self.config);
@@ -206,7 +206,7 @@ impl SurfaceRenderer {
                 }
             };
             self.present(frame, draw);
-            return Ok(());
+            return Ok(true);
         }
         Err(RenderError::Setup {
             reason: "the surface stayed unusable after reconfiguring".to_owned(),

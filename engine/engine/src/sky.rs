@@ -435,6 +435,10 @@ impl Sky {
         self.deadline_ns
     }
 
+    pub fn redraw_at(&mut self, now_ns: u64) {
+        self.deadline_ns = Some(now_ns);
+    }
+
     pub fn is_animating(&self) -> bool {
         self.glide.is_some()
     }
@@ -852,6 +856,19 @@ mod tests {
             x_px: to[0],
             y_px: to[1],
         });
+    }
+
+    #[test]
+    fn lost_frame_is_redrawn_while_paused() {
+        let mut sky = phone();
+        sky.handle(Command::SetRate { rate: 0.0 });
+        assert!(draw_at(&mut sky, 0));
+        assert_eq!(sky.next_frame_ns(), None);
+        sky.redraw_at(FRAME_NS);
+        assert_eq!(sky.next_frame_ns(), Some(FRAME_NS));
+        assert!(!draw_at(&mut sky, FRAME_NS - 1));
+        assert!(draw_at(&mut sky, FRAME_NS));
+        assert_eq!(sky.next_frame_ns(), None);
     }
 
     #[test]

@@ -69,6 +69,7 @@ pub enum SkyError {
 }
 
 const MAX_CORE_PACK_BYTES: usize = 64 * 1024 * 1024;
+const LOST_FRAME_RETRY_NS: u64 = 100_000_000;
 
 fn sky_time(utc_unix_ms: i64) -> Result<astro::Utc, SkyError> {
     astro::Utc::from_unix_ms(utc_unix_ms).ok_or_else(|| SkyError::InvalidArgument {
@@ -524,13 +525,13 @@ impl SkyEngine {
                 label_requests: Vec::new(),
             });
         };
-        let drew = match sky.frame(now_ns, utc_unix_ms) {
-            Some(draw) => {
-                attached.renderer.render(draw)?;
-                true
+        let mut drew = false;
+        if let Some(draw) = sky.frame(now_ns, utc_unix_ms) {
+            drew = attached.renderer.render(draw)?;
+            if !drew {
+                sky.redraw_at(now_ns.saturating_add(LOST_FRAME_RETRY_NS));
             }
-            None => false,
-        };
+        }
         let label_requests = if drew {
             sky.label_requests()
                 .iter()
