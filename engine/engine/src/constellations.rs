@@ -7,6 +7,7 @@ const DAY_S: f64 = 86_400.0;
 #[derive(Debug)]
 pub(crate) struct Constellations {
     pub(crate) names: Vec<Box<str>>,
+    pub(crate) label_directions: Vec<[f64; 3]>,
     pub(crate) rows: Vec<BoundaryRow>,
 }
 
@@ -17,6 +18,15 @@ impl Constellations {
                 .constellations()
                 .iter()
                 .map(|each| each.name.into())
+                .collect(),
+            label_directions: pack
+                .constellations()
+                .iter()
+                .map(|each| {
+                    let (sin_ra, cos_ra) = each.ra_rad.sin_cos();
+                    let (sin_dec, cos_dec) = each.dec_rad.sin_cos();
+                    [cos_dec * cos_ra, cos_dec * sin_ra, sin_dec]
+                })
                 .collect(),
             rows: pack.boundaries().to_vec(),
         }
@@ -75,7 +85,11 @@ mod tests {
             })
             .collect::<Vec<_>>();
         assert_eq!((names.len(), rows.len()), (88, 364));
-        let constellations = Constellations { names, rows };
+        let constellations = Constellations {
+            names,
+            label_directions: Vec::new(),
+            rows,
+        };
         (abbreviations, constellations)
     }
 

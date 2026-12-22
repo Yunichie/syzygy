@@ -350,6 +350,7 @@ impl From<astro::Body> for BodyKind {
 pub enum LabelText {
     Body { body: BodyKind },
     Name { text: String },
+    Constellation { name: String },
 }
 
 impl From<engine::LabelText<'_>> for LabelText {
@@ -358,6 +359,9 @@ impl From<engine::LabelText<'_>> for LabelText {
             engine::LabelText::Body(body) => Self::Body { body: body.into() },
             engine::LabelText::Name(text) => Self::Name {
                 text: text.to_owned(),
+            },
+            engine::LabelText::Constellation(name) => Self::Constellation {
+                name: name.to_owned(),
             },
         }
     }
@@ -1125,6 +1129,12 @@ mod tests {
             convert(9),
             Some(LabelText::Name {
                 text: "Sirius".to_owned()
+            })
+        );
+        assert_eq!(
+            convert(13),
+            Some(LabelText::Constellation {
+                name: "Boötes".to_owned()
             })
         );
     }

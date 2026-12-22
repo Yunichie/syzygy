@@ -42,6 +42,7 @@ fun labelString(
     when (text) {
         is LabelText.Body -> resources.getString(bodyName(text.body))
         is LabelText.Name -> text.text
+        is LabelText.Constellation -> text.name
     }
 
 class SkySurfaceView(

@@ -13,7 +13,7 @@ use view::ViewUniforms;
 
 pub const MAX_BODIES: usize = 16;
 pub const ATLAS_SIZE_PX: u32 = 2048;
-pub const MAX_LABELS: usize = 48;
+pub const MAX_LABELS: usize = 72;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Backend {

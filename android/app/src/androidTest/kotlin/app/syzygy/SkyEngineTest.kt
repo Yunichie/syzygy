@@ -1,7 +1,9 @@
 package app.syzygy
 
-import android.graphics.SurfaceTexture
-import android.view.Surface
+import android.graphics.ImageFormat
+import android.media.ImageReader
+import android.os.Handler
+import android.os.Looper
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import app.syzygy.engine.Command
@@ -25,26 +27,22 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class SkyEngineTest {
-    private val texture = SurfaceTexture(false).apply { setDefaultBufferSize(SIZE_PX.toInt(), SIZE_PX.toInt()) }
-    private val surface = Surface(texture)
+    private val reader = emptiedReader()
 
     @After
     fun releaseSurface() {
-        surface.release()
-        texture.release()
+        reader.close()
     }
 
-    private fun window(): ULong = NativeWindows.fromSurface(surface).toULong()
+    private fun window(): ULong = NativeWindows.fromSurface(reader.surface).toULong()
+
+    private fun emptiedReader(): ImageReader =
+        ImageReader.newInstance(SIZE_PX.toInt(), SIZE_PX.toInt(), ImageFormat.PRIVATE, 2).apply {
+            setOnImageAvailableListener({ it.acquireLatestImage()?.close() }, Handler(Looper.getMainLooper()))
+        }
 
     private fun withNewWindow(block: (ULong) -> Unit) {
-        val texture = SurfaceTexture(false).apply { setDefaultBufferSize(SIZE_PX.toInt(), SIZE_PX.toInt()) }
-        val surface = Surface(texture)
-        try {
-            block(NativeWindows.fromSurface(surface).toULong())
-        } finally {
-            surface.release()
-            texture.release()
-        }
+        emptiedReader().use { block(NativeWindows.fromSurface(it.surface).toULong()) }
     }
 
     private fun corePack(): ByteArray =
@@ -233,6 +231,7 @@ class SkyEngineTest {
 
     @Test
     fun surfaceWithoutWindowGivesZero() {
+        val surface = reader.surface
         surface.release()
         assertEquals(0L, NativeWindows.fromSurface(surface))
     }
@@ -368,6 +367,20 @@ class SkyEngineTest {
             engine.attach(window(), SIZE_PX, SIZE_PX, GraphicsBackend.AUTO)
             val nowNs = engine.drawAllLabels(0uL)
             assertFalse(engine.frameAt(nowNs + FRAME_NS).drew)
+        }
+    }
+
+    @Test
+    fun constellationNamesAreRequested() {
+        SkyEngine(corePack(), OPEN_MS, SIRIUS_DUE_SOUTH_AT_30_DEG, "Etc/UTC", 1f).use { engine ->
+            engine.attach(window(), SIZE_PX, SIZE_PX, GraphicsBackend.AUTO)
+            val requested = mutableListOf<LabelText>()
+            repeat(LABEL_ROUNDS) { round ->
+                val outcome = engine.frameAt(round.toULong() * FRAME_NS)
+                requested += outcome.labelRequests.map { it.text }
+                engine.answer(outcome)
+            }
+            assertTrue(requested.toString(), LabelText.Constellation("Orion") in requested)
         }
     }
 

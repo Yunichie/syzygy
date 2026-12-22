@@ -1,21 +1,26 @@
 use std::collections::{BTreeMap, BTreeSet};
-use std::f64::consts::FRAC_PI_2;
+use std::f64::consts::{FRAC_PI_2, PI};
 
 use render::{AtlasRect, LabelInstance, MAX_LABELS};
 
-use crate::camera::Camera;
+use crate::camera::{Camera, rotate_back};
 use crate::scene::Scene;
 use crate::{BODY_COUNT, Core, atmosphere, to_f32};
 
 const MAX_LABEL_REQUESTS: usize = 8;
+pub(crate) const MAX_OBJECT_LABELS: usize = 48;
+const MIN_NAME_FOV_RAD: f64 = PI / 12.0;
+const NAME_SHIFTS: [f64; 4] = [1.1, -1.1, 2.2, -2.2];
 const LABEL_GAP_DP: f64 = 4.0;
 pub(crate) const BODY_LABEL_LINEAR: [f64; 3] = [0.60, 0.48, 0.30];
 pub(crate) const STAR_LABEL_LINEAR: [f64; 3] = [0.30, 0.36, 0.48];
+const CONSTELLATION_LABEL_LINEAR: [f64; 3] = [0.20, 0.34, 0.24];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LabelText<'a> {
     Body(astro::Body),
     Name(&'a str),
+    Constellation(&'a str),
 }
 
 pub(crate) fn label_limit_mag(fov_rad: f64) -> f64 {
@@ -24,10 +29,23 @@ pub(crate) fn label_limit_mag(fov_rad: f64) -> f64 {
 
 pub(crate) fn text(core: &Core, id: u32) -> Option<LabelText<'_>> {
     let index = usize::try_from(id).ok()?;
-    match index.checked_sub(BODY_COUNT) {
-        None => astro::Body::ALL.get(index).copied().map(LabelText::Body),
-        Some(star) => core.star(star)?.name.map(LabelText::Name),
+    let Some(star) = index.checked_sub(BODY_COUNT) else {
+        return astro::Body::ALL.get(index).copied().map(LabelText::Body);
+    };
+    match star.checked_sub(core.star_count()) {
+        None => core.star(star)?.name.map(LabelText::Name),
+        Some(constellation) => core
+            .constellation_name(constellation)
+            .map(LabelText::Constellation),
     }
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Candidate {
+    id: u32,
+    icrs: [f64; 3],
+    anchor_px: [f64; 2],
+    color_linear: [f32; 3],
 }
 
 #[derive(Debug)]
@@ -36,6 +54,7 @@ pub(crate) struct Labels {
     rejected: BTreeSet<u32>,
     requests: Vec<u32>,
     placed_px: Vec<[f64; 4]>,
+    names: Vec<(f64, usize, Candidate)>,
 }
 
 impl Labels {
@@ -45,6 +64,7 @@ impl Labels {
             rejected: BTreeSet::new(),
             requests: Vec::with_capacity(MAX_LABEL_REQUESTS),
             placed_px: Vec::with_capacity(MAX_LABELS),
+            names: Vec::with_capacity(usize::from(u8::MAX)),
         }
     }
 
@@ -52,9 +72,15 @@ impl Labels {
         &self.requests
     }
 
-    pub(crate) fn insert(&mut self, id: u32, width_px: u32, height_px: u32) -> Option<AtlasRect> {
-        let rect = self.atlas.insert(id, width_px, height_px);
-        if rect.is_none() {
+    pub(crate) fn insert(
+        &mut self,
+        id: u32,
+        width_px: u32,
+        height_px: u32,
+        may_clear: bool,
+    ) -> Option<AtlasRect> {
+        let rect = self.atlas.insert(id, width_px, height_px, may_clear);
+        if rect.is_none() && !self.atlas.crowded_out.contains(&id) {
             self.rejected.insert(id);
         }
         rect
@@ -74,10 +100,14 @@ impl Labels {
         placed.clear();
         self.requests.clear();
         self.placed_px.clear();
-        let [body_label_linear, star_label_linear] =
-            [BODY_LABEL_LINEAR, STAR_LABEL_LINEAR].map(|night_linear| {
-                atmosphere::label_linear(night_linear, scene.sun_altitude_rad).map(to_f32)
-            });
+        let [body_label_linear, star_label_linear, name_linear] = [
+            BODY_LABEL_LINEAR,
+            STAR_LABEL_LINEAR,
+            CONSTELLATION_LABEL_LINEAR,
+        ]
+        .map(|night_linear| {
+            atmosphere::label_linear(night_linear, scene.sun_altitude_rad).map(to_f32)
+        });
         let body_v_mag =
             |index: usize| scene.places[index].map_or(f64::INFINITY, |place| place.v_mag);
         let mut order: [usize; BODY_COUNT] = std::array::from_fn(|index| index);
@@ -95,8 +125,7 @@ impl Labels {
             })
             .peekable();
         let limit_mag = label_limit_mag(camera.fov_rad).min(scene.limit_mag);
-        let screen = [f64::from(camera.width_px), f64::from(camera.height_px)];
-        let centre_px = screen.map(|side_px| side_px / 2.0);
+        let centre_px = [camera.width_px, camera.height_px].map(|side_px| f64::from(side_px) / 2.0);
         let near = scene.near(core, camera, centre_px, centre_px[0].hypot(centre_px[1]));
         let mut stars = core
             .names
@@ -121,49 +150,132 @@ impl Labels {
             (None, _) => stars.next(),
         });
         for (id, icrs, v_mag, color_linear) in candidates {
-            if placed.len() == MAX_LABELS {
+            if placed.len() == MAX_OBJECT_LABELS {
                 break;
             }
             if !scene.visible(icrs, v_mag) {
                 continue;
             }
-            let Some(anchor_px) = scene.screen_px(camera, icrs) else {
-                continue;
-            };
-            if (0..2).any(|axis| !(0.0..=screen[axis]).contains(&anchor_px[axis])) {
-                continue;
+            let gap_px =
+                (f64::from(crate::appearance(v_mag).0) / 2.0 + LABEL_GAP_DP) * camera.pixels_per_dp;
+            if let Some(anchor_px) = on_screen(scene, camera, icrs) {
+                let candidate = Candidate {
+                    id,
+                    icrs,
+                    anchor_px,
+                    color_linear,
+                };
+                self.add(candidate, |_| gap_px, &[], |_| false, placed);
             }
-            let Some(rect) = self.atlas.get(id) else {
-                if self.requests.len() < MAX_LABEL_REQUESTS && !self.rejected.contains(&id) {
-                    self.requests.push(id);
-                }
-                continue;
+        }
+        if camera.fov_rad < MIN_NAME_FOV_RAD || scene.line_alpha() <= 0.0 {
+            return;
+        }
+        let first_id = BODY_COUNT + core.star_count();
+        let mut names = std::mem::take(&mut self.names);
+        names.clear();
+        names.extend(
+            core.constellations
+                .label_directions
+                .iter()
+                .enumerate()
+                .filter_map(|(index, &icrs)| {
+                    let anchor_px = on_screen(scene, camera, icrs)?;
+                    let from_centre_px =
+                        (anchor_px[0] - centre_px[0]).hypot(anchor_px[1] - centre_px[1]);
+                    let candidate = Candidate {
+                        id: u32::try_from(first_id + index).ok()?,
+                        icrs,
+                        anchor_px,
+                        color_linear: name_linear,
+                    };
+                    Some((from_centre_px, index, candidate))
+                }),
+        );
+        names.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
+        let most = placed.len() + MAX_LABELS - MAX_OBJECT_LABELS;
+        for &(_, index, candidate) in &names {
+            if placed.len() == most {
+                break;
+            }
+            let inside = |px| {
+                camera.unproject(px).is_some_and(|horizontal| {
+                    if scene.switches.ground && horizontal[2] < 0.0 {
+                        return false;
+                    }
+                    let icrs = rotate_back(&scene.horizontal_from_icrs, horizontal);
+                    core.constellations.at(icrs) == Some(index)
+                })
             };
-            let size_px = [f64::from(rect.width_px), f64::from(rect.height_px)];
-            let offset_px = [
-                (f64::from(crate::appearance(v_mag).0) / 2.0 + LABEL_GAP_DP) * camera.pixels_per_dp,
-                -size_px[1] / 2.0,
-            ];
+            self.add(
+                candidate,
+                |width_px| -width_px / 2.0,
+                &NAME_SHIFTS,
+                inside,
+                placed,
+            );
+        }
+        self.names = names;
+    }
+
+    fn add(
+        &mut self,
+        candidate: Candidate,
+        left_of: impl Fn(f64) -> f64,
+        shifts: &[f64],
+        may_shift_to: impl Fn([f64; 2]) -> bool,
+        placed: &mut Vec<LabelInstance>,
+    ) {
+        let Candidate {
+            id,
+            icrs,
+            anchor_px,
+            color_linear,
+        } = candidate;
+        let Some(rect) = self.atlas.get(id) else {
+            if self.requests.len() < MAX_LABEL_REQUESTS
+                && !self.rejected.contains(&id)
+                && !self.atlas.crowded_out.contains(&id)
+            {
+                self.requests.push(id);
+            }
+            return;
+        };
+        let size_px = [f64::from(rect.width_px), f64::from(rect.height_px)];
+        let shifts = shifts
+            .iter()
+            .copied()
+            .filter(|shift| may_shift_to([anchor_px[0], anchor_px[1] + shift * size_px[1]]));
+        let free = std::iter::once(0.0).chain(shifts).find_map(|shift| {
+            let offset_px = [left_of(size_px[0]), (shift - 0.5) * size_px[1]];
             let left_px = anchor_px[0] + offset_px[0];
             let top_px = anchor_px[1] + offset_px[1];
             let label_px = [left_px, top_px, left_px + size_px[0], top_px + size_px[1]];
-            if self
+            let blocked = self
                 .placed_px
                 .iter()
-                .any(|&placed_px| overlaps(placed_px, label_px))
-            {
-                continue;
-            }
-            self.placed_px.push(label_px);
-            placed.push(LabelInstance {
-                direction: icrs.map(to_f32),
-                offset_px: offset_px.map(to_f32),
-                size_px: size_px.map(to_f32),
-                atlas_px: [rect.x_px, rect.y_px].map(|corner_px| to_f32(f64::from(corner_px))),
-                color_linear,
-            });
-        }
+                .any(|&placed_px| overlaps(placed_px, label_px));
+            (!blocked).then_some((offset_px, label_px))
+        });
+        let Some((offset_px, label_px)) = free else {
+            return;
+        };
+        self.placed_px.push(label_px);
+        placed.push(LabelInstance {
+            direction: icrs.map(to_f32),
+            offset_px: offset_px.map(to_f32),
+            size_px: size_px.map(to_f32),
+            atlas_px: [rect.x_px, rect.y_px].map(|corner_px| to_f32(f64::from(corner_px))),
+            color_linear,
+        });
     }
+}
+
+fn on_screen(scene: &Scene, camera: &Camera, icrs: [f64; 3]) -> Option<[f64; 2]> {
+    let screen = [f64::from(camera.width_px), f64::from(camera.height_px)];
+    scene
+        .screen_px(camera, icrs)
+        .filter(|px| (0..2).all(|axis| (0.0..=screen[axis]).contains(&px[axis])))
 }
 
 #[derive(Debug)]
@@ -178,6 +290,7 @@ struct Atlas {
     size_px: u32,
     shelves: Vec<Shelf>,
     rects: BTreeMap<u32, AtlasRect>,
+    crowded_out: BTreeSet<u32>,
 }
 
 impl Atlas {
@@ -186,15 +299,26 @@ impl Atlas {
             size_px,
             shelves: Vec::new(),
             rects: BTreeMap::new(),
+            crowded_out: BTreeSet::new(),
         }
     }
 
-    pub(crate) fn insert(&mut self, id: u32, width_px: u32, height_px: u32) -> Option<AtlasRect> {
+    pub(crate) fn insert(
+        &mut self,
+        id: u32,
+        width_px: u32,
+        height_px: u32,
+        may_clear: bool,
+    ) -> Option<AtlasRect> {
         if width_px == 0 || height_px == 0 || width_px > self.size_px || height_px > self.size_px {
             return None;
         }
         let [x_px, y_px] = match self.place(width_px, height_px) {
             Some(corner) => corner,
+            None if !may_clear => {
+                self.crowded_out.insert(id);
+                return None;
+            }
             None => {
                 self.clear();
                 self.place(width_px, height_px)?
@@ -217,6 +341,7 @@ impl Atlas {
     pub(crate) fn clear(&mut self) {
         self.shelves.clear();
         self.rects.clear();
+        self.crowded_out.clear();
     }
 
     fn place(&mut self, width_px: u32, height_px: u32) -> Option<[u32; 2]> {
@@ -279,11 +404,11 @@ mod tests {
                 width_px: 200,
                 height_px: 50,
             };
-            assert_eq!(atlas.insert(id, 200, 50), Some(expected));
+            assert_eq!(atlas.insert(id, 200, 50, true), Some(expected));
             assert_eq!(atlas.get(id), Some(expected));
         }
         assert_eq!(
-            atlas.insert(100, 200, 50),
+            atlas.insert(100, 200, 50, true),
             Some(AtlasRect {
                 x_px: 0,
                 y_px: 0,
@@ -298,7 +423,10 @@ mod tests {
     fn atlas_holds_every_label_at_double_font_scale() {
         let mut atlas = Atlas::new(render::ATLAS_SIZE_PX);
         for id in (0..).take(render::MAX_LABELS) {
-            assert!(atlas.insert(id, 290, 90).is_some(), "{id} was refused");
+            assert!(
+                atlas.insert(id, 290, 90, true).is_some(),
+                "{id} was refused"
+            );
         }
         assert!(atlas.get(0).is_some());
     }
@@ -306,8 +434,8 @@ mod tests {
     #[test]
     fn atlas_rejects_oversized() {
         let mut atlas = Atlas::new(1024);
-        assert_eq!(atlas.insert(1, 1025, 10), None);
-        assert_eq!(atlas.insert(1, 10, 0), None);
+        assert_eq!(atlas.insert(1, 1025, 10, true), None);
+        assert_eq!(atlas.insert(1, 10, 0, true), None);
     }
 
     #[test]

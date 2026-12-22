@@ -342,8 +342,8 @@ impl Sky {
     }
 
     pub fn add_label(&mut self, id: u32, width_px: u32, height_px: u32) -> Option<AtlasRect> {
-        self.label_text(id)?;
-        let rect = self.labels.insert(id, width_px, height_px)?;
+        let is_name = matches!(self.label_text(id)?, LabelText::Constellation(_));
+        let rect = self.labels.insert(id, width_px, height_px, !is_name)?;
         self.dirty = true;
         Some(rect)
     }
@@ -1561,6 +1561,7 @@ mod tests {
     fn a_full_label_list_requests_no_more() {
         let mut sky = sky_at_the_tap();
         sky.core.names.clear();
+        sky.core.constellations.label_directions.clear();
         for row in 0_u8..12 {
             for column in 0_u8..7 {
                 let pixel = [
@@ -1588,19 +1589,214 @@ mod tests {
             sky.dirty = true;
             assert!(draw_at(&mut sky, now_ns));
             let requests = sky.label_requests().to_vec();
-            if sky.draw.labels.len() == MAX_LABELS {
+            if sky.draw.labels.len() == labels::MAX_OBJECT_LABELS {
                 break;
             }
             for id in requests {
                 assert!(sky.add_label(id, 60, 20).is_some(), "{id} was refused");
             }
         }
-        assert_eq!(sky.draw.labels.len(), MAX_LABELS);
+        assert_eq!(sky.draw.labels.len(), labels::MAX_OBJECT_LABELS);
         assert!(
             sky.label_requests().is_empty(),
             "{:?}",
             sky.label_requests()
         );
+    }
+
+    const ORION: u32 = 14;
+
+    fn icrs_at(sky: &Sky, px: [f64; 2]) -> [f64; 3] {
+        let Some(horizontal) = sky.camera.unproject(px) else {
+            panic!("{px:?} did not unproject");
+        };
+        rotate_back(&sky.scene.horizontal_from_icrs, horizontal)
+    }
+
+    fn sky_with_orion_in_the_middle(mut sky: Sky, now_ns: u64) -> Sky {
+        sky.core.constellations.label_directions[1] = icrs_at(&sky, [540.0, 1200.0]);
+        assert!(sky.add_label(ORION, 60, 20).is_some());
+        assert!(draw_at(&mut sky, now_ns));
+        sky
+    }
+
+    fn name_labels(sky: &Sky) -> Vec<render::LabelInstance> {
+        let labels = sky.draw.labels.iter();
+        labels
+            .filter(|label| label.offset_px[0] < 0.0)
+            .copied()
+            .collect()
+    }
+
+    #[test]
+    fn constellation_names_are_centred() {
+        let sky = sky_with_orion_in_the_middle(sky_at_the_tap(), TAP_NS);
+        let [orion] = name_labels(&sky)[..] else {
+            panic!("{:?}", sky.draw.labels);
+        };
+        assert_near(orion.offset_px.map(f64::from), [-30.0, -10.0], 1e-6);
+        assert_near(orion.size_px.map(f64::from), [60.0, 20.0], 1e-6);
+        let expected = sky.core.constellations.label_directions[1].map(to_f32);
+        assert_eq!(orion.direction, expected);
+    }
+
+    #[test]
+    fn a_blocked_name_moves_aside_within_its_boundary() {
+        let (mut sky, now_ns) = labelled_sky();
+        let objects = sky.draw.labels.len() - name_labels(&sky).len();
+        sky.core.constellations.label_directions = vec![sirius(&sky); 2];
+        assert_eq!(sky.core.constellations.at(sirius(&sky)), Some(1));
+        assert!(sky.add_label(ORION - 1, 60, 20).is_some());
+        assert!(sky.add_label(ORION, 60, 20).is_some());
+        let mut tops_px = |boundary_dec_arcmin| {
+            sky.core.constellations.rows[0].dec_arcmin = boundary_dec_arcmin;
+            sky.dirty = true;
+            assert!(draw_at(&mut sky, now_ns + FRAME_NS));
+            assert!(sirius_label(&sky).offset_px[0] > 0.0);
+            assert_eq!(sky.draw.labels.len() - name_labels(&sky).len(), objects);
+            let labels = name_labels(&sky).into_iter();
+            labels.map(|label| label.offset_px[1]).collect::<Vec<_>>()
+        };
+        let [orion_px] = tops_px(0)[..] else {
+            panic!("not one name with its boundary far away");
+        };
+        assert!((orion_px - 12.0).abs() <= 1e-4, "{orion_px}");
+        let [bootes_px] = tops_px(-5_400)[..] else {
+            panic!("not one name when Boötes holds the whole sky");
+        };
+        assert!((bootes_px - 12.0).abs() <= 1e-4, "{bootes_px}");
+    }
+
+    #[test]
+    fn names_hide_when_zoomed_in_or_switched_off() {
+        let mut sky = sky_with_orion_in_the_middle(sky_at_the_tap(), TAP_NS);
+        for (fov_deg, shown) in [(14.0_f64, 0), (16.0, 1), (90.0, 1)] {
+            sky.camera.fov_rad = fov_deg.to_radians();
+            sky.dirty = true;
+            assert!(draw_at(&mut sky, TAP_NS));
+            assert_eq!(name_labels(&sky).len(), shown, "{fov_deg}");
+        }
+        switch(&mut sky, Command::SetConstellations { on: false });
+        assert_eq!(name_labels(&sky), []);
+        assert!(!sky.label_requests().contains(&13));
+        switch(&mut sky, Command::SetConstellations { on: true });
+        assert_eq!(name_labels(&sky).len(), 1);
+    }
+
+    #[test]
+    fn names_hide_by_day() {
+        let (sky, now_ns) = sky_when(|sun_z, _| sun_z > 10.0_f64.to_radians().sin());
+        let mut sky = sky_with_orion_in_the_middle(sky, now_ns);
+        assert_eq!(name_labels(&sky), []);
+        switch(&mut sky, Command::SetAtmosphere { on: false });
+        assert_eq!(name_labels(&sky).len(), 1);
+    }
+
+    #[test]
+    fn names_below_the_ground_are_hidden() {
+        let mut sky = sky_at_the_tap();
+        sky.camera.altitude_rad = -0.5;
+        let mut sky = sky_with_orion_in_the_middle(sky, TAP_NS);
+        assert_eq!(name_labels(&sky), []);
+        switch(&mut sky, Command::SetGround { on: false });
+        assert_eq!(name_labels(&sky).len(), 1);
+    }
+
+    #[test]
+    fn a_blocked_name_never_moves_onto_the_ground() {
+        let mut sky = sky_at_the_tap();
+        sky.camera.altitude_rad = 0.0;
+        sky.core.names.clear();
+        sky.core.constellations.rows[0].dec_arcmin = -5_400;
+        let above_px = [1190.0, 1191.0].map(|y_px| icrs_at(&sky, [540.0, y_px]));
+        sky.core.constellations.label_directions = above_px.to_vec();
+        for id in [ORION - 1, ORION] {
+            assert!(sky.add_label(id, 60, 20).is_some());
+        }
+        assert!(draw_at(&mut sky, TAP_NS));
+        let lowest_px = |sky: &Sky| {
+            let labels = name_labels(sky).into_iter();
+            labels
+                .map(|label| label.offset_px[1])
+                .fold(f32::NEG_INFINITY, f32::max)
+        };
+        assert_eq!(name_labels(&sky).len(), 2);
+        assert!(lowest_px(&sky) < 0.0, "{}", lowest_px(&sky));
+        switch(&mut sky, Command::SetGround { on: false });
+        assert!(lowest_px(&sky) > 0.0, "{}", lowest_px(&sky));
+    }
+
+    #[test]
+    fn label_ids_stay_apart() {
+        let sky = phone();
+        assert_eq!(sky.label_text(12), None);
+        assert_eq!(sky.label_text(13), Some(LabelText::Constellation("Boötes")));
+        assert_eq!(
+            sky.label_text(ORION),
+            Some(LabelText::Constellation("Orion"))
+        );
+        assert_eq!(sky.label_text(15), None);
+        assert_eq!(sky.label_text(u32::MAX), None);
+    }
+
+    #[test]
+    fn the_names_nearest_the_centre_are_drawn() {
+        let mut sky = sky_at_the_tap();
+        sky.core.names.clear();
+        let rows_px = (0_u8..40).map(|index| 2300.0 - 55.0 * f64::from(index));
+        let directions: Vec<_> = rows_px.map(|y_px| icrs_at(&sky, [540.0, y_px])).collect();
+        sky.handle(Command::SetGround { on: false });
+        sky.core.constellations.names = vec!["Name".into(); 40];
+        sky.core.constellations.label_directions = directions;
+        for id in 13..53 {
+            assert!(sky.add_label(id, 60, 20).is_some());
+        }
+        assert!(draw_at(&mut sky, TAP_NS));
+        let furthest_px = |sky: &Sky| {
+            name_labels(sky)
+                .iter()
+                .filter_map(|label| {
+                    sky.scene
+                        .screen_px(&sky.camera, label.direction.map(f64::from))
+                })
+                .map(|px| (px[1] - 1200.0).abs())
+                .fold(0.0, f64::max)
+        };
+        assert_eq!(name_labels(&sky).len(), 24);
+        assert!(furthest_px(&sky) < 700.0, "{}", furthest_px(&sky));
+        assert!(sky.label_requests().iter().all(|&id| id < 13));
+    }
+
+    #[test]
+    fn names_that_fill_the_atlas_never_push_labels_out_of_it() {
+        let mut sky = sky_at_the_tap();
+        sky.core.constellations.names = vec!["Name".into(); 40];
+        sky.core.constellations.label_directions = (0_u8..40)
+            .map(|index| icrs_at(&sky, [540.0, 100.0 + 25.0 * f64::from(index)]))
+            .collect();
+        let mut now_ns = TAP_NS;
+        let mut answer = |sky: &mut Sky| {
+            for _ in 0..40 {
+                now_ns += FRAME_NS;
+                sky.dirty = true;
+                assert!(draw_at(sky, now_ns));
+                let requests = sky.label_requests().to_vec();
+                if requests.is_empty() {
+                    return;
+                }
+                for id in requests {
+                    let _ = sky.add_label(id, 1100, 135);
+                }
+            }
+            panic!("still asking for {:?}", sky.label_requests());
+        };
+        answer(&mut sky);
+        assert!(sirius_label(&sky).size_px[0] > 1099.0);
+        let names = name_labels(&sky).len();
+        assert!(names > 0);
+        sky.clear_labels();
+        answer(&mut sky);
+        assert_eq!(name_labels(&sky).len(), names);
     }
 
     #[test]
