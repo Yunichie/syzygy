@@ -46,7 +46,7 @@ cd engine
 cargo fmt --all --check
 cargo clippy --all-targets -- -D warnings
 cargo test
-cargo deny check licenses               # dependency licence allowlist in deny.toml
+cargo deny check                         # advisories, yanked crates and the licence allowlist in deny.toml
 
 # Pipeline
 cd pipeline
