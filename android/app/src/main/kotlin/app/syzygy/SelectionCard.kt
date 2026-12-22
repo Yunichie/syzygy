@@ -3,13 +3,16 @@ package app.syzygy
 import android.content.res.Resources
 import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalResources
@@ -117,6 +120,7 @@ fun SelectionCard(
     selected: Selected,
     shownUnixMs: Long,
     modifier: Modifier = Modifier,
+    onCentre: () -> Unit = {},
 ) {
     val resources = LocalResources.current
     val locale = LocalConfiguration.current.locales[0]
@@ -165,6 +169,9 @@ fun SelectionCard(
             Text(text = nextEventText(selected, shownUnixMs, locale), style = MaterialTheme.typography.bodyMedium)
             if (namedDesignation != null) {
                 Text(text = namedDesignation, style = MaterialTheme.typography.bodyMedium)
+            }
+            TextButton(onClick = onCentre, modifier = Modifier.align(Alignment.End).heightIn(min = 48.dp)) {
+                Text(stringResource(R.string.card_centre))
             }
         }
     }

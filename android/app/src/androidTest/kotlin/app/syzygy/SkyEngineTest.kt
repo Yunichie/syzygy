@@ -268,6 +268,22 @@ class SkyEngineTest {
     }
 
     @Test
+    fun centreAnimatesThenSettles() {
+        SkyEngine(corePack(), OPEN_MS, SIRIUS_DUE_SOUTH_AT_30_DEG, "Etc/UTC", 1f).use { engine ->
+            engine.attach(window(), SIZE_PX, SIZE_PX, GraphicsBackend.AUTO)
+            engine.frameAt(0uL)
+            engine.send(Command.Select(SIZE_PX.toFloat() / 2, SIZE_PX.toFloat() / 2))
+            engine.send(Command.Centre(true))
+            assertTrue(engine.frameAt(FRAME_NS).animating)
+            assertFalse(engine.frameAt(FRAME_NS + 1_000_000_000uL).animating)
+            engine.send(Command.Centre(true))
+            assertTrue(engine.frameAt(FRAME_NS + 1_100_000_000uL).animating)
+            engine.send(Command.Centre(false))
+            assertFalse(engine.frameAt(FRAME_NS + 1_200_000_000uL).animating)
+        }
+    }
+
+    @Test
     fun selectionSurvivesReattach() {
         SkyEngine(corePack(), OPEN_MS, SIRIUS_DUE_SOUTH_AT_30_DEG, "Etc/UTC", 1f).use { engine ->
             engine.attach(window(), SIZE_PX, SIZE_PX, GraphicsBackend.AUTO)

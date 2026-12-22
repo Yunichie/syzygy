@@ -151,11 +151,23 @@ fun SkyScreen(
         sky.get()?.send(command)
     }
 
-    fun find(jump: TimeJump) {
+    fun find(
+        jump: TimeJump,
+        onFound: () -> Unit = {},
+    ) {
         missedJump = false
         sky.get()?.findTime(jump) { unixMs ->
-            if (unixMs == null) missedJump = true else send(Command.SetTime(landingTime(unixMs, ZoneId.systemDefault())))
+            if (unixMs == null) {
+                missedJump = true
+            } else {
+                send(Command.SetTime(landingTime(unixMs, ZoneId.systemDefault())))
+                onFound()
+            }
         }
+    }
+
+    fun centre() {
+        sky.get()?.centre()
     }
 
     MaterialTheme(colorScheme = darkColorScheme()) {
@@ -210,13 +222,13 @@ fun SkyScreen(
                                         Jump.DARKNESS -> find(TimeJump.DARKNESS)
                                         Jump.MIDNIGHT -> send(Command.SetTime(nextMidnight(shownTime.unixMs, ZoneId.systemDefault())))
                                         Jump.MOONRISE -> find(TimeJump.MOONRISE)
-                                        Jump.HIGHEST -> find(TimeJump.HIGHEST)
+                                        Jump.HIGHEST -> find(TimeJump.HIGHEST, ::centre)
                                     }
                                 },
                                 modifier = Modifier.fillMaxWidth(),
                             )
                         }
-                        selected?.let { SelectionCard(it, time?.unixMs ?: System.currentTimeMillis(), Modifier.fillMaxWidth()) }
+                        selected?.let { SelectionCard(it, time?.unixMs ?: System.currentTimeMillis(), Modifier.fillMaxWidth(), ::centre) }
                     }
                 }
             }

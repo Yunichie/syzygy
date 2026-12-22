@@ -1,5 +1,6 @@
 package app.syzygy
 
+import android.animation.ValueAnimator
 import android.content.Context
 import android.content.res.Resources
 import android.util.Log
@@ -136,6 +137,8 @@ class SkySurfaceView(
         commands.add(command)
         requestFrame()
     }
+
+    fun centre() = send(Command.Centre(ValueAnimator.areAnimatorsEnabled()))
 
     fun findTime(
         jump: TimeJump,

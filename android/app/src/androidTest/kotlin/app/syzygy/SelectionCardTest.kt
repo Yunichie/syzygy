@@ -21,6 +21,8 @@ import java.time.Instant
 import java.time.ZoneId
 import java.util.Locale
 import java.util.TimeZone
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 @RunWith(AndroidJUnit4::class)
 class SelectionCardTest {
@@ -122,6 +124,19 @@ class SelectionCardTest {
         }
     }
 
+    @Test
+    fun centreButtonReports() {
+        val pressed = CountDownLatch(1)
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            scenario.onActivity { it.setContent { BritishCard(star(20.0, null, null)) { pressed.countDown() } } }
+            assertTrue(appears("Centre"))
+            val label = shown()?.first { it.text?.toString() == "Centre" }
+            val button = generateSequence(label) { it.parent }.first { it.isClickable }
+            assertTrue(button.performAction(AccessibilityNodeInfo.ACTION_CLICK))
+            assertTrue(pressed.await(30, TimeUnit.SECONDS))
+        }
+    }
+
     private val resources = InstrumentationRegistry.getInstrumentation().targetContext.resources
 
     private fun ms(time: String): Long = Instant.parse(time).toEpochMilli()
@@ -158,10 +173,13 @@ class SelectionCardTest {
     }
 
     @Composable
-    private fun BritishCard(selected: Selected) {
+    private fun BritishCard(
+        selected: Selected,
+        onCentre: () -> Unit = {},
+    ) {
         val british = Configuration(LocalConfiguration.current).apply { setLocale(Locale.UK) }
         CompositionLocalProvider(LocalConfiguration provides british) {
-            MaterialTheme { SelectionCard(selected, SHOWN_MS) }
+            MaterialTheme { SelectionCard(selected, SHOWN_MS, onCentre = onCentre) }
         }
     }
 
@@ -171,12 +189,12 @@ class SelectionCardTest {
             text in shownTexts()
         }
 
-    private fun shownTexts(): List<String> =
-        InstrumentationRegistry
-            .getInstrumentation()
-            .uiAutomation.rootInActiveWindow
-            ?.texts()
-            .orEmpty()
+    private fun shown(): AccessibilityNodeInfo? = InstrumentationRegistry.getInstrumentation().uiAutomation.rootInActiveWindow
+
+    private fun shownTexts(): List<String> = shown()?.texts().orEmpty()
+
+    private fun AccessibilityNodeInfo.first(matches: (AccessibilityNodeInfo) -> Boolean): AccessibilityNodeInfo? =
+        takeIf(matches) ?: (0 until childCount).firstNotNullOfOrNull { getChild(it)?.first(matches) }
 
     private fun AccessibilityNodeInfo.texts(): List<String> =
         listOfNotNull(text?.toString()) + (0 until childCount).flatMap { getChild(it)?.texts().orEmpty() }

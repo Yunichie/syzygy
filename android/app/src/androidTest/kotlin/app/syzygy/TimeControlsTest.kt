@@ -1,6 +1,8 @@
 package app.syzygy
 
+import android.animation.ValueAnimator
 import android.os.Build
+import android.os.ParcelFileDescriptor
 import android.view.View
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.activity.compose.setContent
@@ -17,6 +19,7 @@ import app.syzygy.engine.Designation
 import app.syzygy.engine.GraphicsBackend
 import app.syzygy.engine.Place
 import app.syzygy.engine.Selected
+import app.syzygy.engine.SkyEngine
 import app.syzygy.engine.SkyObject
 import app.syzygy.engine.TimeJump
 import app.syzygy.engine.TimeState
@@ -218,6 +221,94 @@ class TimeControlsTest {
         }
     }
 
+    @Test
+    fun centreJumpsWithoutAnimations() {
+        withSiriusOffCentre { sky ->
+            val held = hold(sky)
+            click("Centre")
+            assertTrue(eventually { queued(sky) == listOf(Command.Centre(animated = false)) })
+            held.countDown()
+            shownAfter("+1 day")
+            assertEquals(SIRIUS.`object`, objectAt(sky, 0))
+        }
+    }
+
+    @Test
+    fun highestTurnsToTheObject() {
+        withSiriusOffCentre { sky ->
+            shownAfter("+1 hour")
+            shownAfter("Highest")
+            shownAfter("+1 day")
+            assertEquals(SIRIUS.`object`, objectAt(sky, 0))
+        }
+    }
+
+    @Test
+    fun otherJumpsLeaveTheViewAlone() {
+        withSiriusOffCentre { sky ->
+            for (jump in listOf("Sunset", "Midnight")) {
+                shownAfter(jump)
+                shownAfter("+1 hour")
+                sky.post { sky.send(Command.SetTime(SIRIUS_TRANSIT_MS)) }
+                shownAfter("+1 day")
+                assertEquals(jump, SIRIUS.`object`, objectAt(sky, OFF_CENTRE_DP))
+            }
+        }
+    }
+
+    private fun withSiriusOffCentre(test: (SkySurfaceView) -> Unit) {
+        withoutAnimations {
+            withPausedSky(SIRIUS_DUE_SOUTH_AT_30_DEG, SIRIUS_TRANSIT_MS, { selected = it }) { sky ->
+                sky.post { sky.send(Command.Select(sky.width / 2f, sky.height / 2f)) }
+                node("Sirius")
+                sky.post {
+                    sky.send(Command.DragStart(sky.width / 2f, sky.height / 2f))
+                    sky.send(Command.DragTo(sky.width / 2f, below(sky, OFF_CENTRE_DP)))
+                    sky.send(Command.DragEnd(0f, 0f))
+                }
+                test(sky)
+            }
+        }
+    }
+
+    private fun below(
+        sky: SkySurfaceView,
+        centreDp: Int,
+    ): Float = sky.height / 2f + centreDp * sky.resources.displayMetrics.density
+
+    private fun queued(sky: SkySurfaceView): List<Any?> = (field(sky, "commands") as Collection<*>).toList()
+
+    private fun objectAt(
+        sky: SkySurfaceView,
+        belowCentreDp: Int,
+    ): SkyObject? {
+        val engine = field(sky, "engine") as SkyEngine
+        val tapped =
+            engineThread(sky).submit<SkyObject?> {
+                engine.send(Command.Select(sky.width / 2f, below(sky, belowCentreDp)))
+                engine.selected()?.`object`
+            }
+        return tapped.get(30, TimeUnit.SECONDS)
+    }
+
+    private fun withoutAnimations(block: () -> Unit) {
+        val scale = "global animator_duration_scale"
+        val before = shell("settings get $scale")
+        shell("settings put $scale 0")
+        try {
+            assertTrue(eventually { !ValueAnimator.areAnimatorsEnabled() })
+            block()
+        } finally {
+            shell("settings put $scale ${if (before == "null") "1" else before}")
+            assertTrue(eventually { ValueAnimator.areAnimatorsEnabled() == (before.toFloatOrNull() != 0f) })
+        }
+    }
+
+    private fun shell(command: String): String {
+        val output = InstrumentationRegistry.getInstrumentation().uiAutomation.executeShellCommand(command)
+        return ParcelFileDescriptor.AutoCloseInputStream(output).use { it.readBytes().decodeToString().trim() }
+    }
+
     private var place by mutableStateOf(GREENWICH)
     private var selected by mutableStateOf<Selected?>(null)
     private var time by mutableStateOf<TimeState?>(null)
@@ -227,13 +318,14 @@ class TimeControlsTest {
     private fun withPausedSky(
         at: Place,
         startMs: Long,
+        onSelected: (Selected?) -> Unit = {},
         test: (SkySurfaceView) -> Unit,
     ) {
         place = at
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             scenario.onActivity {
                 it.setContent {
-                    SkyScreen(false, GraphicsBackend.AUTO, place, false, selected, time, {}, {}, {}, {}, { time = it })
+                    SkyScreen(false, GraphicsBackend.AUTO, place, false, selected, time, {}, {}, {}, onSelected, { time = it })
                     val shown = place to selected
                     SideEffect { composed = shown }
                 }
@@ -254,11 +346,26 @@ class TimeControlsTest {
     }
 
     private fun hold(sky: SkySurfaceView): CountDownLatch {
-        val engineThread = SkySurfaceView::class.java.getDeclaredField("engineThread").apply { isAccessible = true }
+        val holding = CountDownLatch(1)
         val held = CountDownLatch(1)
-        (engineThread.get(sky) as ExecutorService).execute { held.await(60, TimeUnit.SECONDS) }
+        engineThread(sky).execute {
+            holding.countDown()
+            held.await(60, TimeUnit.SECONDS)
+        }
+        assertTrue(holding.await(30, TimeUnit.SECONDS))
         return held
     }
+
+    private fun engineThread(sky: SkySurfaceView): ExecutorService = field(sky, "engineThread") as ExecutorService
+
+    private fun field(
+        sky: SkySurfaceView,
+        name: String,
+    ): Any? =
+        SkySurfaceView::class.java
+            .getDeclaredField(name)
+            .apply { isAccessible = true }
+            .get(sky)
 
     private fun timeChip(): AccessibilityNodeInfo? = root()?.first { it.contentDescription?.startsWith("Time: ") == true }
 
@@ -317,6 +424,9 @@ class TimeControlsTest {
         val GREENWICH = Place(51.4779, 0.0)
         val TROMSO = Place(69.6, 18.9)
         val SVALBARD = Place(78.2, 15.6)
+        val SIRIUS_DUE_SOUTH_AT_30_DEG = Place(43.3, 84.0)
+        const val OFF_CENTRE_DP = 100
+        const val SIRIUS_TRANSIT_MS = 1_796_760_000_000L
         val SIRIUS = Selected(SkyObject.Star("Sirius", Designation.Hipparcos(32349u)), -1.46, 29.6, 180.4, null, null, null, true, null)
         val VEGA = Selected(SkyObject.Star("Vega", Designation.Hipparcos(91262u)), 0.03, 60.0, 90.0, null, null, null, true, null)
         val LIVE = TimeState(SHOWN_MS, 1.0, true, false)

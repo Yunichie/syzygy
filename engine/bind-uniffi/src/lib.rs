@@ -208,6 +208,9 @@ pub enum Command {
     SetConstellations {
         on: bool,
     },
+    Centre {
+        animated: bool,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, uniffi::Record)]
@@ -285,6 +288,7 @@ fn to_engine(command: Command) -> Result<engine::Command, SkyError> {
         Command::SetConstellations { on } => {
             return Ok(engine::Command::SetConstellations { on });
         }
+        Command::Centre { animated } => return Ok(engine::Command::Centre { animated }),
         Command::SetRate { rate } if rate.is_finite() && rate.abs() <= MAX_RATE => {
             return Ok(engine::Command::SetRate { rate });
         }
@@ -776,6 +780,10 @@ mod tests {
             assert_eq!(
                 to_engine(Command::SetConstellations { on }),
                 Ok(engine::Command::SetConstellations { on })
+            );
+            assert_eq!(
+                to_engine(Command::Centre { animated: on }),
+                Ok(engine::Command::Centre { animated: on })
             );
         }
     }
