@@ -12,7 +12,7 @@ use bodies::{BODY_COUNT, Bodies};
 pub use clock::TimeState;
 pub use labels::LabelText;
 pub use select::{Selected, Target};
-pub use sky::{Command, Sky};
+pub use sky::{Command, Sky, TimeJump};
 pub use skydata::{Designation, PackError};
 
 use render::PointInstance;

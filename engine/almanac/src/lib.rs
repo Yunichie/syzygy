@@ -70,15 +70,23 @@ pub fn events(ephemeris: &Ephemeris, sight: Sight, observer: Observer, from_ms: 
                 }
             })
     };
-    let rise_rad = match sight {
-        Sight::Body(Body::Sun | Body::Moon) => SUN_MOON_RISE_RAD,
-        _ => RISE_RAD,
-    };
+    let rise_rad = rise_level_rad(sight);
     Events {
         rise_ms: first(ALTITUDE, rise_rad, Crossing::Rising),
         transit_ms: first(WEST, 0.0, Crossing::Rising),
         set_ms: first(ALTITUDE, rise_rad, Crossing::Setting),
     }
+}
+
+pub fn highest(
+    ephemeris: &Ephemeris,
+    sight: Sight,
+    observer: Observer,
+    from_ms: i64,
+) -> Option<i64> {
+    let transit_ms = events(ephemeris, sight, observer, from_ms).transit_ms?;
+    let altitude_rad = altitude_and_west(ephemeris, sight, observer, transit_ms)?[ALTITUDE];
+    (altitude_rad > rise_level_rad(sight)).then_some(transit_ms)
 }
 
 pub fn sun_crossing(
@@ -93,6 +101,13 @@ pub fn sun_crossing(
     };
     let until_ms = from_ms.saturating_add(WINDOW_MS);
     next_crossing(altitude_rad, level_rad, crossing, from_ms, until_ms)
+}
+
+fn rise_level_rad(sight: Sight) -> f64 {
+    match sight {
+        Sight::Body(Body::Sun | Body::Moon) => SUN_MOON_RISE_RAD,
+        Sight::Body(_) | Sight::Star { .. } => RISE_RAD,
+    }
 }
 
 fn altitude_and_west(
@@ -280,6 +295,19 @@ mod tests {
         Ephemeris::new(ratio, series).unwrap()
     }
 
+    fn southern_star() -> Sight {
+        let star = CatalogueStar {
+            ra_rad: 90.0_f64.to_radians(),
+            dec_rad: (-80.0_f64).to_radians(),
+            pm_ra_cosdec_rad_per_year: 0.0,
+            pm_dec_rad_per_year: 0.0,
+        };
+        Sight::Star {
+            star: star.vectors(),
+            epoch_jd: 2_457_389.0,
+        }
+    }
+
     fn sirius() -> Sight {
         let line = include_str!("../../astro/tests/data/stars.csv")
             .lines()
@@ -313,6 +341,18 @@ mod tests {
         expected_ms: Option<i64>,
     }
 
+    impl EventRow {
+        fn sight(&self) -> Sight {
+            match self.target {
+                "sun" => Sight::Body(Body::Sun),
+                "moon" => Sight::Body(Body::Moon),
+                "jupiter" => Sight::Body(Body::Jupiter),
+                "sirius" => sirius(),
+                target => panic!("unknown target {target}"),
+            }
+        }
+    }
+
     fn event_rows() -> Vec<EventRow> {
         include_str!("../tests/data/events.csv")
             .lines()
@@ -342,13 +382,7 @@ mod tests {
         let mut largest_ms = std::collections::BTreeMap::new();
         for row in &rows {
             let ephemeris = case_ephemeris(row.case);
-            let sight = match row.target {
-                "sun" => Sight::Body(Body::Sun),
-                "moon" => Sight::Body(Body::Moon),
-                "jupiter" => Sight::Body(Body::Jupiter),
-                "sirius" => sirius(),
-                target => panic!("unknown target {target}"),
-            };
+            let sight = row.sight();
             let found = events(&ephemeris, sight, row.observer, row.from_ms);
             let dusk = |level_rad| {
                 sun_crossing(
@@ -419,5 +453,102 @@ mod tests {
             let found = events(&ephemeris, Sight::Body(Body::Sun), observer, from_ms);
             assert_eq!(found, Events::default());
         }
+    }
+
+    #[test]
+    fn highest_matches_astropy_transits_above_the_horizon() {
+        let mut transits = 0;
+        for row in event_rows() {
+            if row.event != "transit" {
+                continue;
+            }
+            let ephemeris = case_ephemeris(row.case);
+            let found_ms = highest(&ephemeris, row.sight(), row.observer, row.from_ms);
+            if (row.case, row.target) == ("2", "sun") {
+                assert_eq!(found_ms, None, "the December Sun at Tromso");
+            } else {
+                assert!(
+                    near(found_ms, row.expected_ms.unwrap(), 10_000),
+                    "case {} {}: {found_ms:?}, expected {:?}",
+                    row.case,
+                    row.target,
+                    row.expected_ms
+                );
+            }
+            transits += 1;
+        }
+        assert_eq!(transits, 20);
+    }
+
+    #[test]
+    fn highest_is_none_for_a_star_that_never_rises() {
+        let ephemeris = case_ephemeris("0");
+        let EventRow {
+            observer, from_ms, ..
+        } = event_rows()[0];
+        let found = events(&ephemeris, southern_star(), observer, from_ms);
+        assert!(found.transit_ms.is_some(), "{found:?}");
+        assert_eq!(
+            highest(&ephemeris, southern_star(), observer, from_ms),
+            None
+        );
+    }
+
+    #[test]
+    fn highest_uses_the_rise_level_of_the_sight() {
+        let ephemeris = case_ephemeris("0");
+        let from_ms = event_rows()[0].from_ms;
+        for (sight, latitude_deg, is_up) in [
+            (Sight::Body(Body::Sun), 67.23_f64, true),
+            (southern_star(), 10.667, false),
+        ] {
+            let observer = Observer {
+                latitude_rad: latitude_deg.to_radians(),
+                longitude_east_rad: 0.0,
+            };
+            let transit_ms = events(&ephemeris, sight, observer, from_ms)
+                .transit_ms
+                .unwrap();
+            let [altitude_rad, _] =
+                altitude_and_west(&ephemeris, sight, observer, transit_ms).unwrap();
+            assert!(
+                (SUN_MOON_RISE_RAD..RISE_RAD).contains(&altitude_rad),
+                "{} deg",
+                altitude_rad.to_degrees()
+            );
+            assert_eq!(
+                highest(&ephemeris, sight, observer, from_ms),
+                is_up.then_some(transit_ms)
+            );
+        }
+    }
+
+    #[test]
+    fn a_window_past_the_end_of_the_series_keeps_the_covered_events() {
+        let ephemeris = case_ephemeris("0");
+        let sun = Sight::Body(Body::Sun);
+        let observer = event_rows()[0].observer;
+        let end_ms = 1_798_243_200_000;
+        let from_ms = end_ms - 39_600_000;
+        assert!(altitude_and_west(&ephemeris, sun, observer, from_ms).is_some());
+        for unix_ms in [end_ms, from_ms + WINDOW_MS] {
+            assert_eq!(altitude_and_west(&ephemeris, sun, observer, unix_ms), None);
+        }
+        let found = events(&ephemeris, sun, observer, from_ms);
+        let set_ms = found.set_ms.unwrap();
+        assert!((from_ms..end_ms).contains(&set_ms), "{set_ms}");
+        let [altitude_rad, _] = altitude_and_west(&ephemeris, sun, observer, set_ms).unwrap();
+        assert!(
+            (altitude_rad - SUN_MOON_RISE_RAD).to_degrees().abs() <= 0.01,
+            "{} deg at sunset",
+            altitude_rad.to_degrees()
+        );
+        assert_eq!((found.rise_ms, found.transit_ms), (None, None));
+        assert_eq!(highest(&ephemeris, sun, observer, from_ms), None);
+        let crossing =
+            |crossing| sun_crossing(&ephemeris, observer, SUN_MOON_RISE_RAD, crossing, from_ms);
+        assert!(near(crossing(Crossing::Setting), set_ms, 500));
+        assert_eq!(crossing(Crossing::Rising), None);
+        assert_eq!(events(&ephemeris, sun, observer, end_ms), Events::default());
     }
 }

@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
-use almanac::{Events, Sight};
+use almanac::{Crossing, Events, Sight};
 use render::{AtlasRect, LabelInstance, MAX_LABELS};
 
 use crate::atmosphere;
@@ -64,6 +64,14 @@ pub enum Command {
         rate: f64,
     },
     Now,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TimeJump {
+    Sunset,
+    Darkness,
+    Moonrise,
+    Highest,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -337,6 +345,32 @@ impl Sky {
         self.clock.state()
     }
 
+    pub fn find_time(&self, jump: TimeJump) -> Option<i64> {
+        let from_ms = self.time().unix_ms;
+        let ephemeris = self.core.bodies.ephemeris();
+        let sun_sets_to = |level_rad| {
+            almanac::sun_crossing(
+                ephemeris,
+                self.observer,
+                level_rad,
+                Crossing::Setting,
+                from_ms,
+            )
+        };
+        match jump {
+            TimeJump::Sunset => sun_sets_to(almanac::SUN_MOON_RISE_RAD),
+            TimeJump::Darkness => sun_sets_to(almanac::ASTRONOMICAL_RAD),
+            TimeJump::Moonrise => {
+                let moon = Sight::Body(astro::Body::Moon);
+                almanac::events(ephemeris, moon, self.observer, from_ms).rise_ms
+            }
+            TimeJump::Highest => {
+                let sight = self.sight(self.selection?)?;
+                almanac::highest(ephemeris, sight, self.observer, from_ms)
+            }
+        }
+    }
+
     pub fn label_requests(&self) -> &[u32] {
         &self.requests
     }
@@ -397,18 +431,21 @@ impl Sky {
         if fresh {
             return;
         }
-        let sight = match target {
+        self.events = self.sight(target).map(|sight| {
+            let ephemeris = self.core.bodies.ephemeris();
+            let events = almanac::events(ephemeris, sight, self.observer, shown_ms);
+            (target, shown_ms, events)
+        });
+    }
+
+    pub(crate) fn sight(&self, target: Target) -> Option<Sight> {
+        match target {
             Target::Body(body) => Some(Sight::Body(body)),
             Target::Star(index) => self.core.star_vectors(index).map(|star| Sight::Star {
                 star,
                 epoch_jd: STAR_EPOCH_JD,
             }),
-        };
-        self.events = sight.map(|sight| {
-            let ephemeris = self.core.bodies.ephemeris();
-            let events = almanac::events(ephemeris, sight, self.observer, shown_ms);
-            (target, shown_ms, events)
-        });
+        }
     }
 
     fn step_glide(&mut self, now_ns: u64) {
@@ -2070,6 +2107,27 @@ mod tests {
         assert!(draw_at(sky, TAP_NS));
     }
 
+    fn body_altitude_deg(sky: &mut Sky, body: astro::Body, unix_ms: i64) -> f64 {
+        show(sky, unix_ms);
+        let Some(place) = astro::Body::ALL
+            .iter()
+            .position(|&each| each == body)
+            .and_then(|index| sky.places[index])
+        else {
+            panic!("{body:?} has no place");
+        };
+        rotate(sky.horizontal_from_icrs, place.direction)[2]
+            .asin()
+            .to_degrees()
+    }
+
+    fn found(sky: &Sky, jump: TimeJump) -> i64 {
+        let Some(unix_ms) = sky.find_time(jump) else {
+            panic!("no {jump:?}");
+        };
+        unix_ms
+    }
+
     fn events_from_ms(sky: &Sky) -> Option<i64> {
         sky.events.map(|(_, from_ms, _)| from_ms)
     }
@@ -2107,13 +2165,7 @@ mod tests {
         let Some(set_ms) = sky.selected().and_then(|selected| selected.events.set_ms) else {
             panic!("the Sun does not set");
         };
-        show(&mut sky, set_ms);
-        let Some(sun) = sky.places[0] else {
-            panic!("the Sun has no place");
-        };
-        let altitude_deg = rotate(sky.horizontal_from_icrs, sun.direction)[2]
-            .asin()
-            .to_degrees();
+        let altitude_deg = body_altitude_deg(&mut sky, astro::Body::Sun, set_ms);
         assert!(
             (altitude_deg + 50.0 / 60.0).abs() <= 0.01,
             "{altitude_deg} deg at sunset"
@@ -2289,6 +2341,144 @@ mod tests {
             assert!(!draw_at(&mut sky, FRAME_NS));
             sky.handle(command);
             assert!(draw_at(&mut sky, 2 * FRAME_NS), "{command:?}");
+        }
+    }
+
+    #[test]
+    fn sunset_jump_lands_on_sunset() {
+        let mut sky = sky_at_the_tap();
+        let unix_ms = found(&sky, TimeJump::Sunset);
+        let altitude_deg = body_altitude_deg(&mut sky, astro::Body::Sun, unix_ms);
+        let later_deg = body_altitude_deg(&mut sky, astro::Body::Sun, unix_ms + 600_000);
+        assert!(
+            (altitude_deg + 50.0 / 60.0).abs() <= 0.01 && later_deg < altitude_deg,
+            "{altitude_deg} deg, then {later_deg} deg"
+        );
+    }
+
+    #[test]
+    fn darkness_jump_lands_at_minus_18() {
+        let mut sky = sky_at_the_tap();
+        let unix_ms = found(&sky, TimeJump::Darkness);
+        let altitude_deg = body_altitude_deg(&mut sky, astro::Body::Sun, unix_ms);
+        let later_deg = body_altitude_deg(&mut sky, astro::Body::Sun, unix_ms + 600_000);
+        assert!(
+            (altitude_deg + 18.0).abs() <= 0.01 && later_deg < altitude_deg,
+            "{altitude_deg} deg, then {later_deg} deg"
+        );
+    }
+
+    #[test]
+    fn moonrise_jump_lands_on_moonrise() {
+        let mut sky = sky_at_the_tap();
+        let unix_ms = found(&sky, TimeJump::Moonrise);
+        let altitude_deg = body_altitude_deg(&mut sky, astro::Body::Moon, unix_ms);
+        let later_deg = body_altitude_deg(&mut sky, astro::Body::Moon, unix_ms + 600_000);
+        assert!(
+            (altitude_deg + 50.0 / 60.0).abs() <= 0.01 && later_deg > altitude_deg,
+            "{altitude_deg} deg, then {later_deg} deg"
+        );
+    }
+
+    #[test]
+    fn highest_needs_a_selection() {
+        assert_eq!(sky_at_the_tap().find_time(TimeJump::Highest), None);
+        let mut sky = sky_with_sirius();
+        let unix_ms = found(&sky, TimeJump::Highest);
+        show(&mut sky, unix_ms);
+        let [_, west, up] = rotate(sky.horizontal_from_icrs, sirius(&sky));
+        assert!(
+            (0.0..=4e-5).contains(&west) && up > 0.0,
+            "west {west}, up {up}"
+        );
+    }
+
+    #[test]
+    fn highest_is_none_for_a_star_that_never_rises() {
+        let mut sky = sky_at_the_tap();
+        sky.selection = Some(Target::Star(3));
+        show(&mut sky, wall_at(TAP_NS));
+        assert!(
+            sky.selected()
+                .is_some_and(|selected| selected.events.transit_ms.is_some())
+        );
+        assert_eq!(sky.find_time(TimeJump::Highest), None);
+    }
+
+    #[test]
+    fn jumps_search_from_shown_time() {
+        let mut sky = sky_at_the_tap();
+        sky.handle(Command::ShiftTime { by_ms: 172_800_000 });
+        assert!(draw_at(&mut sky, TAP_NS));
+        let shown_ms = wall_at(TAP_NS) + 172_800_000;
+        let unix_ms = found(&sky, TimeJump::Sunset);
+        assert!(
+            (shown_ms + 1..=shown_ms + almanac::WINDOW_MS).contains(&unix_ms),
+            "{unix_ms} from {shown_ms}"
+        );
+    }
+
+    #[test]
+    fn no_darkness_near_the_pole() {
+        let mut sky = sky_at_the_tap();
+        sky.handle(Command::SetObserver {
+            observer: observer_at(89.0, 0.0),
+        });
+        assert!(draw_at(&mut sky, TAP_NS));
+        assert_eq!(sky.find_time(TimeJump::Darkness), None);
+        assert!(sky.find_time(TimeJump::Sunset).is_some());
+    }
+
+    const JUMPS: [TimeJump; 4] = [
+        TimeJump::Sunset,
+        TimeJump::Darkness,
+        TimeJump::Moonrise,
+        TimeJump::Highest,
+    ];
+
+    #[test]
+    fn jumps_never_leave_the_range() {
+        let end_ms = astro::Utc::RANGE_UNIX_MS.end;
+        let mut sky = sky_with_sirius();
+        for before_end_ms in [86_400_000, 3_600_000, 1] {
+            show(&mut sky, end_ms - before_end_ms);
+            for jump in JUMPS {
+                let unix_ms = sky.find_time(jump);
+                assert!(
+                    unix_ms.is_none_or(|unix_ms| unix_ms < end_ms),
+                    "{jump:?} gave {unix_ms:?}"
+                );
+                assert!(
+                    before_end_ms < 86_400_000 || unix_ms.is_some(),
+                    "no {jump:?} on the last day"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn jump_then_set_time_keeps_the_rate() {
+        let mut sky = sky_at_the_tap();
+        sky.handle(Command::SetRate { rate: 3600.0 });
+        let unix_ms = found(&sky, TimeJump::Sunset);
+        show(&mut sky, unix_ms);
+        let time = sky.time();
+        assert_eq!(time.unix_ms, unix_ms);
+        assert!((time.rate - 3600.0).abs() <= 1e-9 && !time.live, "{time:?}");
+    }
+
+    #[test]
+    fn repeating_a_paused_jump_moves_to_the_next_event() {
+        for jump in JUMPS {
+            let mut sky = sky_with_sirius();
+            sky.handle(Command::SetRate { rate: 0.0 });
+            let first_ms = found(&sky, jump);
+            show(&mut sky, first_ms);
+            let after_ms = found(&sky, jump) - first_ms;
+            assert!(
+                (82_800_000..=90_000_000).contains(&after_ms),
+                "{jump:?} came again after {after_ms} ms"
+            );
         }
     }
 }
