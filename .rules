@@ -135,7 +135,7 @@ Short, enforceable rules for Rust, GPU rendering, Rust-to-Kotlin bindings, Kotli
 
 ## Python tools
 
-- Python 3.11+, type hints everywhere, `ruff` clean. Standard library first; pin any extra dependency.
+- Python 3.12+, type hints everywhere, `ruff` clean. Standard library first; pin any extra dependency.
 - Scripts take input and output paths as arguments. They never write into the directory they read from.
 - Generated output is deterministic. Verify downloads against recorded SHA-256 sums.
 - Tools that generate reference data never import the code they are meant to check.
