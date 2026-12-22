@@ -1,0 +1,442 @@
+use skydata::Designation;
+
+use crate::{BODY_COUNT, Core};
+
+const MAX_HITS: usize = 20;
+const MAX_CHARS: usize = 64;
+const GREEK: [(char, &str); 24] = [
+    ('α', "alpha"),
+    ('β', "beta"),
+    ('γ', "gamma"),
+    ('δ', "delta"),
+    ('ε', "epsilon"),
+    ('ζ', "zeta"),
+    ('η', "eta"),
+    ('θ', "theta"),
+    ('ι', "iota"),
+    ('κ', "kappa"),
+    ('λ', "lambda"),
+    ('μ', "mu"),
+    ('ν', "nu"),
+    ('ξ', "xi"),
+    ('ο', "omicron"),
+    ('π', "pi"),
+    ('ρ', "rho"),
+    ('σ', "sigma"),
+    ('τ', "tau"),
+    ('υ', "upsilon"),
+    ('φ', "phi"),
+    ('χ', "chi"),
+    ('ψ', "psi"),
+    ('ω', "omega"),
+];
+
+#[derive(Debug)]
+struct Name {
+    id: u32,
+    letters: String,
+    word_starts: Vec<usize>,
+    greek: bool,
+}
+
+impl Name {
+    fn new(id: u32, text: &str) -> Self {
+        let mut letters = String::new();
+        let mut word_starts = Vec::new();
+        let folded = fold(text);
+        for word in folded.split(' ') {
+            word_starts.push(letters.len());
+            letters.push_str(word);
+        }
+        Self {
+            id,
+            letters,
+            word_starts,
+            greek: is_greek(&folded),
+        }
+    }
+
+    fn rank(&self, query: &str) -> Option<usize> {
+        if self.letters == query {
+            Some(0)
+        } else if self.letters.starts_with(query) {
+            Some(1)
+        } else if self
+            .word_starts
+            .iter()
+            .any(|&start| self.letters[start..].starts_with(query))
+        {
+            Some(2)
+        } else {
+            self.letters.contains(query).then_some(3)
+        }
+    }
+}
+
+#[derive(Debug)]
+pub(crate) struct Index {
+    names: Vec<Name>,
+}
+
+impl Index {
+    pub(crate) fn new(core: &Core) -> Self {
+        let id = |index: usize| u32::try_from(BODY_COUNT + index).ok();
+        let constellations = core
+            .constellations
+            .names
+            .iter()
+            .enumerate()
+            .filter_map(|(index, name)| Some((id(core.star_count() + index)?, &**name)));
+        let stars = core
+            .names
+            .iter()
+            .filter_map(|(index, name)| Some((id(*index)?, &**name)));
+        Self::of(constellations.chain(stars))
+    }
+
+    fn of<'a>(names: impl Iterator<Item = (u32, &'a str)>) -> Self {
+        Self {
+            names: names.map(|(id, text)| Name::new(id, text)).collect(),
+        }
+    }
+
+    pub(crate) fn find(&self, core: &Core, text: &str, body_names: &[String]) -> Vec<u32> {
+        let bodies: Vec<Name> = (0..)
+            .zip(body_names)
+            .map(|(id, text)| Name::new(id, text))
+            .collect();
+        if text.trim().is_empty() {
+            return bodies.iter().map(|body| body.id).collect();
+        }
+        let cut: String = text.chars().take(MAX_CHARS).collect();
+        let folded = fold(&cut);
+        if let Some(star) = designation(&folded).and_then(|wanted| {
+            core.designations
+                .iter()
+                .position(|&designation| designation == wanted)
+        }) {
+            return u32::try_from(BODY_COUNT + star).into_iter().collect();
+        }
+        let greek = is_greek(&folded);
+        let query = match &*folded {
+            "scorpio" => "scorpius".to_owned(),
+            _ => folded.split(' ').collect(),
+        };
+        if query.is_empty() {
+            return Vec::new();
+        }
+        let best = |rank: &dyn Fn(&Name) -> Option<usize>| {
+            let mut hits: Vec<(usize, u32)> = bodies
+                .iter()
+                .chain(&self.names)
+                .filter_map(|name| Some((rank(name)?, name.id)))
+                .collect();
+            hits.sort_by_key(|&(rank, _)| rank);
+            hits.truncate(MAX_HITS);
+            hits.into_iter().map(|(_, id)| id).collect::<Vec<u32>>()
+        };
+        let hits = best(&|name| name.rank(&query).filter(|&rank| rank < 3 || !greek));
+        let typos = match query.chars().count() {
+            0..4 => 0,
+            4..8 => 1,
+            _ => 2,
+        };
+        if !hits.is_empty() || typos == 0 || greek || query.chars().any(char::is_numeric) {
+            return hits;
+        }
+        best(&|name| distance(&query, &name.letters, typos).filter(|_| !name.greek))
+    }
+}
+
+fn designation(folded: &str) -> Option<Designation> {
+    if let Some(number) = folded.strip_prefix("hip") {
+        return Some(Designation::Hipparcos(number.trim().parse().ok()?));
+    }
+    if let Some(numbers) = folded.strip_prefix("tyc") {
+        let mut numbers = numbers.trim().split(' ');
+        let tycho = Designation::Tycho2 {
+            region: numbers.next()?.parse().ok()?,
+            number: numbers.next()?.parse().ok()?,
+            component: numbers.next()?.parse().ok()?,
+        };
+        return numbers.next().is_none().then_some(tycho);
+    }
+    let number = folded.strip_prefix("gaia")?.trim();
+    let number = number.strip_prefix("dr3").unwrap_or(number).trim();
+    Some(Designation::GaiaDr3(number.parse().ok()?))
+}
+
+fn is_greek(folded: &str) -> bool {
+    let first = folded.split(' ').next().unwrap_or_default();
+    let letter = first.trim_end_matches(char::is_numeric);
+    GREEK.iter().any(|&(_, name)| name == letter)
+}
+
+pub(crate) fn fold(text: &str) -> String {
+    let mut folded = String::with_capacity(text.len());
+    for letter in text.chars().flat_map(char::to_lowercase) {
+        match letter {
+            'á' | 'à' | 'â' | 'ã' | 'ä' | 'å' | 'ā' => folded.push('a'),
+            'é' | 'è' | 'ê' | 'ë' | 'ē' => folded.push('e'),
+            'í' | 'ì' | 'î' | 'ï' | 'ī' => folded.push('i'),
+            'ó' | 'ò' | 'ô' | 'õ' | 'ö' | 'ō' => folded.push('o'),
+            'ú' | 'ù' | 'û' | 'ü' | 'ū' => folded.push('u'),
+            'ñ' => folded.push('n'),
+            'ç' => folded.push('c'),
+            'ś' | 'š' => folded.push('s'),
+            'ž' => folded.push('z'),
+            '¹' => folded.push('1'),
+            '²' => folded.push('2'),
+            '³' => folded.push('3'),
+            '\''
+            | '`'
+            | '\u{2018}'
+            | '\u{2019}'
+            | '\u{2bb}'
+            | '\u{2bc}'
+            | '\u{300}'..='\u{36f}' => {}
+            _ if letter.is_alphanumeric() => {
+                match GREEK.iter().find(|&&(symbol, _)| symbol == letter) {
+                    Some((_, name)) => folded.push_str(name),
+                    None => folded.push(letter),
+                }
+            }
+            _ if folded.ends_with(' ') || folded.is_empty() => {}
+            _ => folded.push(' '),
+        }
+    }
+    folded.truncate(folded.trim_end().len());
+    folded
+}
+
+pub(crate) fn distance(a: &str, b: &str, limit: usize) -> Option<usize> {
+    let [a_length, b_length] = [a, b].map(|text| text.chars().count());
+    if a_length.abs_diff(b_length) > limit || b_length > MAX_CHARS {
+        return None;
+    }
+    let mut before_last = [0; MAX_CHARS + 1];
+    let mut last: [usize; MAX_CHARS + 1] = std::array::from_fn(|column| column);
+    let mut a_before = None;
+    for (row, a_letter) in a.chars().enumerate() {
+        let mut current = [row + 1; MAX_CHARS + 1];
+        let mut b_before = None;
+        for (column, b_letter) in b.chars().enumerate() {
+            let changed = last[column] + usize::from(a_letter != b_letter);
+            let mut cost = changed.min(last[column + 1] + 1).min(current[column] + 1);
+            if a_before == Some(b_letter) && b_before == Some(a_letter) {
+                cost = cost.min(before_last[column - 1] + 1);
+            }
+            current[column + 1] = cost;
+            b_before = Some(b_letter);
+        }
+        before_last = last;
+        last = current;
+        a_before = Some(a_letter);
+    }
+    Some(last[b_length]).filter(|&cost| cost <= limit)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn golden() -> Core {
+        let Ok((core, _)) = crate::open_core(
+            include_bytes!("../../skydata/tests/data/golden.syzp"),
+            "Etc/UTC",
+        ) else {
+            panic!("the golden pack did not read");
+        };
+        core
+    }
+
+    fn body_names() -> Vec<String> {
+        astro::Body::ALL
+            .iter()
+            .map(|body| format!("{body:?}"))
+            .collect()
+    }
+
+    fn find(text: &str) -> Vec<u32> {
+        let core = golden();
+        Index::new(&core).find(&core, text, &body_names())
+    }
+
+    #[test]
+    fn folding_ignores_case_accents_and_spacing() {
+        for (text, folded) in [
+            ("Boötes", "bootes"),
+            ("Boo\u{308}tes", "bootes"),
+            ("BOÖTES", "bootes"),
+            ("Barnard\u{2019}s Star", "barnards star"),
+            ("Barnard's  Star ", "barnards star"),
+            ("Pi¹  Ursae-Majoris", "pi1 ursae majoris"),
+            ("γ² Volantis", "gamma2 volantis"),
+            ("Áldu Dhanuśarāgra Yunü", "aldu dhanusaragra yunu"),
+            ("المشتري", "المشتري"),
+        ] {
+            assert_eq!(fold(text), folded);
+        }
+    }
+
+    #[test]
+    fn distance_counts_swaps_once() {
+        for (a, b, expected) in [
+            ("betelguese", "betelgeuse", Some(1)),
+            ("cassiopea", "cassiopeia", Some(1)),
+            ("mars", "mats", Some(1)),
+            ("sirius", "syrus", Some(2)),
+            ("kitten", "sitting", None),
+            ("mars", "mars", Some(0)),
+            ("", "ab", Some(2)),
+            ("زحل", "زحلة", Some(1)),
+        ] {
+            assert_eq!(distance(a, b, 2), expected, "{a} {b}");
+            assert_eq!(distance(b, a, 2), expected, "{b} {a}");
+        }
+        let long = "a".repeat(200);
+        assert_eq!(distance(&long, &long, 2), None);
+    }
+
+    #[test]
+    fn better_matches_come_first() {
+        let names = [
+            (40, "Amarsa"),
+            (30, "Tau Marsis"),
+            (20, "Marsic"),
+            (10, "Mars"),
+        ];
+        let index = Index::of(names.into_iter());
+        assert_eq!(index.find(&golden(), "mars", &[]), [10, 20, 30, 40]);
+    }
+
+    #[test]
+    fn ties_go_to_bodies_constellations_then_bright_stars() {
+        let core = golden();
+        let ties = Index::of([(100, "Marsa"), (9, "Marsb"), (12, "Marsc")].into_iter());
+        assert_eq!(ties.find(&core, "mars", &body_names()), [3, 100, 9, 12]);
+        let ids: Vec<u32> = Index::new(&core).names.iter().map(|name| name.id).collect();
+        assert_eq!(ids, [13, 14, 9, 10]);
+    }
+
+    #[test]
+    fn finds_catalogue_numbers() {
+        for text in ["hip32349", "HIP 32349", "hip  32349", "HIP-32349"] {
+            assert_eq!(find(text), [9], "{text}");
+        }
+        for text in ["TYC 4628-237-1", "tyc4628 237 1"] {
+            assert_eq!(find(text), [11], "{text}");
+        }
+        for text in ["gaia dr3 3", "Gaia 3", "GaiaDR3 3"] {
+            assert_eq!(find(text), [12], "{text}");
+        }
+    }
+
+    #[test]
+    fn numbers_are_never_guessed() {
+        for text in [
+            "HIP 3234",
+            "HIP 32348",
+            "HIP 323490",
+            "HIP 0",
+            "HIP 99999999999999999999",
+            "TYC 1-2",
+            "TYC 4628-237-1-1",
+            "TYC 4628-237-2",
+            "gaia dr3",
+            "32349",
+        ] {
+            assert_eq!(find(text), [0_u32; 0], "{text}");
+        }
+    }
+
+    #[test]
+    fn typos_only_when_nothing_matches() {
+        assert_eq!(find("siriu"), [9]);
+        assert_eq!(find("sirus"), [9]);
+        assert_eq!(find("Barnrads Star"), [10]);
+        assert_eq!(find("mats"), [3]);
+        for text in ["sir1us", "srs", "xyzzy"] {
+            assert_eq!(find(text), [0_u32; 0], "{text}");
+        }
+    }
+
+    #[test]
+    fn a_greek_letter_never_finds_another_star() {
+        let index = Index::of(
+            [
+                (10, "Eta Orionis"),
+                (20, "Theta Carinae"),
+                (30, "Alpha Arae"),
+                (40, "T Lyrae"),
+                (50, "Pi¹ Ursae Majoris"),
+            ]
+            .into_iter(),
+        );
+        for text in [
+            "beta orionis",
+            "β Orionis",
+            "betta orionis",
+            "eta carinae",
+            "alpha lyrae",
+            "xi lyrae",
+            "phi1 ursae majoris",
+        ] {
+            assert_eq!(index.find(&golden(), text, &[]), [0_u32; 0], "{text}");
+        }
+        for (text, id) in [
+            ("eta orionis", 10),
+            ("η Ori", 10),
+            ("Θ carinae", 20),
+            ("pi1 ursae", 50),
+            ("orionis", 10),
+        ] {
+            assert_eq!(index.find(&golden(), text, &[]), [id], "{text}");
+        }
+    }
+
+    #[test]
+    fn scorpio_finds_scorpius() {
+        let index = Index::of([(10, "Scorpius"), (20, "Beta Scorpii")].into_iter());
+        assert_eq!(index.find(&golden(), "Scorpio", &[]), [10]);
+    }
+
+    #[test]
+    fn closer_typos_come_first() {
+        let index = Index::of([(20, "Betelgxxse"), (10, "Betelgeuse")].into_iter());
+        assert_eq!(index.find(&golden(), "betelguese", &[]), [10, 20]);
+    }
+
+    #[test]
+    fn bodies_match_in_the_shells_language() {
+        let core = golden();
+        let index = Index::new(&core);
+        let mut names = body_names();
+        names[4] = "Júpiter".to_owned();
+        assert_eq!(index.find(&core, "jupiter", &names), [4]);
+        names[4] = "المشتري".to_owned();
+        assert_eq!(index.find(&core, "المشت", &names), [4]);
+    }
+
+    #[test]
+    fn empty_text_lists_the_bodies() {
+        for text in ["", "   "] {
+            assert_eq!(find(text), [0, 1, 2, 3, 4, 5, 6, 7, 8]);
+        }
+    }
+
+    #[test]
+    fn odd_input_is_harmless() {
+        let long = "a".repeat(10_000);
+        let wide = "γ".repeat(64);
+        for text in ["🔭", "---", "'", "\u{301}", &long, &wide, "\0", "İ"] {
+            assert!(find(text).len() <= MAX_HITS, "{text}");
+        }
+        for text in ["🔭", "---", "'", "\u{301}"] {
+            assert_eq!(find(text), [0_u32; 0], "{text}");
+        }
+        let many: Vec<String> = (0..100).map(|index| format!("Star {index}")).collect();
+        let index = Index::of((100..).zip(many.iter().map(String::as_str)));
+        assert_eq!(index.find(&golden(), "star", &[]).len(), MAX_HITS);
+    }
+}

@@ -8,7 +8,8 @@ use crate::camera::{Camera, azimuth_rad};
 use crate::clock::{Clock, TimeState};
 use crate::labels::{self, LabelText, Labels};
 use crate::scene::{Scene, Switches, apparent_horizontal};
-use crate::select::{self, Selected, Target};
+use crate::search;
+use crate::select::{self, Hit, Selected, Target};
 use crate::{BODY_COUNT, Core, STAR_EPOCH_JD, atmosphere, to_f32};
 
 const EARTH_ROTATION_RAD_PER_S: f64 = 7.292_115_146_706_979e-5;
@@ -70,6 +71,9 @@ pub enum Command {
     Centre {
         animated: bool,
     },
+    SelectObject {
+        id: u32,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -88,6 +92,7 @@ pub struct Sky {
     scene: Scene,
     selection: Option<Target>,
     events: Option<(Target, i64, Events)>,
+    index: Option<search::Index>,
     core: Core,
     draw: render::DrawList,
     labels: Labels,
@@ -122,6 +127,7 @@ impl Sky {
             scene,
             selection: None,
             events: None,
+            index: None,
             core,
             draw: render::DrawList {
                 camera: render::Camera {
@@ -240,6 +246,13 @@ impl Sky {
                 self.scene.switches.constellations = on;
                 self.dirty = true;
             }
+            Command::SelectObject { id } => {
+                if let Some(target) = self.core.target(id) {
+                    self.selection = Some(target);
+                    self.events = None;
+                    self.dirty = true;
+                }
+            }
             Command::Centre { animated } => {
                 if self.selection.is_some() {
                     self.camera.start_turn(animated);
@@ -261,7 +274,10 @@ impl Sky {
         self.dirty = false;
         self.refresh_scene();
         self.refresh_events(shown_ms);
-        let selected = self.selected_place().map(|(_, icrs, _)| icrs);
+        let selected = self
+            .selection
+            .and_then(|target| self.place(target))
+            .map(|(icrs, _)| icrs);
         let target_rad =
             selected.map(|icrs| azimuth_altitude_rad(self.scene.drawn_horizontal(icrs)));
         self.camera.step_turn(now_ns, target_rad);
@@ -300,11 +316,12 @@ impl Sky {
     }
 
     pub fn selected(&self) -> Option<Selected> {
-        let (target, icrs, v_mag) = self.selected_place()?;
-        let true_horizontal = rotate(self.scene.horizontal_from_icrs, icrs);
-        let true_altitude_rad = true_horizontal[2].clamp(-1.0, 1.0).asin();
-        let [azimuth_rad, altitude_rad] =
-            azimuth_altitude_rad(apparent_horizontal(true_horizontal));
+        let target = self.selection?;
+        let (icrs, v_mag) = self.place(target)?;
+        let [azimuth_rad, altitude_rad] = azimuth_altitude_rad(apparent_horizontal(rotate(
+            self.scene.horizontal_from_icrs,
+            icrs,
+        )));
         Some(Selected {
             target,
             v_mag,
@@ -314,9 +331,30 @@ impl Sky {
                 .events
                 .filter(|&(of, ..)| of == target)
                 .map_or_else(Events::default, |(.., events)| events),
-            up: true_altitude_rad >= almanac::rise_level_rad(self.sight(target)?),
-            constellation: self.core.constellations.at(icrs),
+            up: self.is_up(target, icrs)?,
+            constellation: match target {
+                Target::Constellation(_) => None,
+                _ => self.core.constellations.at(icrs),
+            },
         })
+    }
+
+    pub fn search(&mut self, text: &str, body_names: &[String]) -> Vec<Hit> {
+        if self.dirty {
+            self.refresh_scene();
+        }
+        let ids = self
+            .index
+            .get_or_insert_with(|| search::Index::new(&self.core))
+            .find(&self.core, text, body_names);
+        ids.into_iter()
+            .filter_map(|id| {
+                let target = self.core.target(id)?;
+                let (icrs, _) = self.place(target)?;
+                let up = self.is_up(target, icrs)?;
+                Some(Hit { id, target, up })
+            })
+            .collect()
     }
 
     pub fn time(&self) -> TimeState {
@@ -399,20 +437,29 @@ impl Sky {
         self.camera.is_gliding() || self.camera.is_turning()
     }
 
-    fn selected_place(&self) -> Option<(Target, [f64; 3], f64)> {
-        let target = self.selection?;
-        let (icrs, v_mag) = match target {
+    fn place(&self, target: Target) -> Option<([f64; 3], Option<f64>)> {
+        match target {
             Target::Body(body) => {
                 let index = astro::Body::ALL.iter().position(|&each| each == body)?;
                 let place = self.scene.places[index]?;
-                (place.direction, place.v_mag)
+                Some((place.direction, Some(place.v_mag)))
             }
-            Target::Star(index) => (
+            Target::Star(index) => Some((
                 self.core.star_direction(index, &self.scene.epoch)?,
-                self.core.star_v_mag(index)?,
-            ),
-        };
-        Some((target, icrs, v_mag))
+                Some(self.core.star_v_mag(index)?),
+            )),
+            Target::Constellation(index) => {
+                let directions = &self.core.constellations.label_directions;
+                Some((*directions.get(index)?, None))
+            }
+        }
+    }
+
+    fn is_up(&self, target: Target, icrs: [f64; 3]) -> Option<bool> {
+        let true_altitude_rad = rotate(self.scene.horizontal_from_icrs, icrs)[2]
+            .clamp(-1.0, 1.0)
+            .asin();
+        Some(true_altitude_rad >= almanac::rise_level_rad(self.sight(target)?))
     }
 
     fn refresh_scene(&mut self) {
@@ -455,6 +502,16 @@ impl Sky {
                 star,
                 epoch_jd: STAR_EPOCH_JD,
             }),
+            Target::Constellation(index) => {
+                let directions = &self.core.constellations.label_directions;
+                Some(Sight::Star {
+                    star: astro::StarVectors {
+                        position: *directions.get(index)?,
+                        motion_rad_per_year: [0.0; 3],
+                    },
+                    epoch_jd: STAR_EPOCH_JD,
+                })
+            }
         }
     }
 
@@ -1504,7 +1561,12 @@ mod tests {
         let mut sky = sky_at_the_tap();
         tap_beside_sirius(&mut sky, 10.0);
         let selected = selected_star(&sky);
-        assert!((selected.v_mag + 1.46).abs() <= 1e-3, "{selected:?}");
+        assert!(
+            selected
+                .v_mag
+                .is_some_and(|v_mag| (v_mag + 1.46).abs() <= 1e-3),
+            "{selected:?}"
+        );
         let direction = sirius(&sky);
         let h = sky
             .scene
@@ -1551,7 +1613,10 @@ mod tests {
         };
         assert_eq!(selected.target, Target::Body(astro::Body::Jupiter));
         assert!(
-            (selected.v_mag - jupiter.v_mag).abs() <= 1e-12 && selected.altitude_rad > 0.0,
+            selected
+                .v_mag
+                .is_some_and(|v_mag| (v_mag - jupiter.v_mag).abs() <= 1e-12)
+                && selected.altitude_rad > 0.0,
             "{selected:?}"
         );
     }
@@ -2359,6 +2424,109 @@ mod tests {
                 .all(|channel| channel.abs() <= 1e-6),
             "{marker:?}"
         );
+    }
+
+    fn shell_names() -> Vec<String> {
+        astro::Body::ALL
+            .iter()
+            .map(|body| format!("{body:?}"))
+            .collect()
+    }
+
+    fn hits(sky: &mut Sky, text: &str) -> Vec<(u32, Target, bool)> {
+        sky.search(text, &shell_names())
+            .iter()
+            .map(|hit| (hit.id, hit.target, hit.up))
+            .collect()
+    }
+
+    #[test]
+    fn search_says_what_is_up() {
+        let mut sky = sky_at_the_tap();
+        assert_eq!(hits(&mut sky, "sirius"), [(9, Target::Star(0), true)]);
+        assert_eq!(
+            hits(&mut sky, "jupitr"),
+            [(4, Target::Body(astro::Body::Jupiter), true)]
+        );
+        let later_ns = TAP_NS + 8 * 3_600_000_000_000;
+        assert!(draw_at(&mut sky, later_ns));
+        assert_eq!(hits(&mut sky, "sirius"), [(9, Target::Star(0), false)]);
+    }
+
+    #[test]
+    fn search_uses_the_shown_time() {
+        let mut sky = sky_at_the_tap();
+        sky.handle(Command::ShiftTime { by_ms: 28_800_000 });
+        assert_eq!(hits(&mut sky, "sirius"), [(9, Target::Star(0), false)]);
+    }
+
+    #[test]
+    fn hits_and_the_selection_agree_on_what_is_up() {
+        let mut sky = sky_at_the_tap();
+        for _ in 0..24 {
+            sky.handle(Command::ShiftTime { by_ms: 3_600_000 });
+            for (id, target, up) in hits(&mut sky, "").into_iter().chain([
+                (9, Target::Star(0), hits(&mut sky, "sirius")[0].2),
+                (
+                    ORION,
+                    Target::Constellation(1),
+                    hits(&mut sky, "orion")[0].2,
+                ),
+            ]) {
+                sky.handle(Command::SelectObject { id });
+                let Some(selected) = sky.selected() else {
+                    panic!("{target:?} was not selected");
+                };
+                assert_eq!((selected.target, selected.up), (target, up));
+            }
+        }
+    }
+
+    #[test]
+    fn hidden_objects_can_be_selected() {
+        let mut sky = noon();
+        sky.handle(Command::SelectObject { id: 9 });
+        assert_eq!(selected_star(&sky).target, Target::Star(0));
+        let mut sky = sky_at_the_tap();
+        sky.handle(Command::ShiftTime { by_ms: 28_800_000 });
+        sky.handle(Command::SelectObject { id: 9 });
+        assert!(draw_at(&mut sky, TAP_NS + FRAME_NS));
+        assert!(!selected_star(&sky).up);
+        assert!(sky.draw.marker.is_some());
+    }
+
+    #[test]
+    fn constellations_can_be_selected() {
+        let mut sky = sky_at_the_tap();
+        sky.core.constellations.label_directions[1] = icrs_at(&sky, [700.0, 1000.0]);
+        sky.handle(Command::SelectObject { id: ORION });
+        let ended_ns = turn_until_settled(&mut sky, true);
+        let Some(selected) = sky.selected() else {
+            panic!("Orion was not selected");
+        };
+        assert_eq!(selected.target, Target::Constellation(1));
+        assert_eq!((selected.v_mag, selected.constellation), (None, None));
+        assert!(selected.events.rise_ms.is_some() && selected.events.set_ms.is_some());
+        let icrs = sky.core.constellations.label_directions[1];
+        let Some(px) = sky.scene.screen_px(&sky.camera, icrs) else {
+            panic!("Orion is not on the screen plane");
+        };
+        assert_near(px, [540.0, 1200.0], 1.0);
+        assert!(sky.add_label(ORION, 60, 20).is_some());
+        assert!(draw_at(&mut sky, ended_ns + FRAME_NS));
+        let names = name_labels(&sky);
+        assert_eq!(names.len(), 1);
+        assert!(names[0].offset_px[1] >= 17.0 * 2.625, "{:?}", names[0]);
+        assert!((names[0].offset_px[0] + 30.0).abs() <= 1e-3);
+    }
+
+    #[test]
+    fn unknown_ids_change_nothing() {
+        let mut sky = sky_with_sirius_selected();
+        for id in [u32::MAX, 15] {
+            sky.handle(Command::SelectObject { id });
+            assert_eq!(selected_star(&sky).target, Target::Star(0));
+        }
     }
 
     #[test]

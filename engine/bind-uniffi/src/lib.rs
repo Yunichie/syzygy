@@ -444,10 +444,11 @@ fn to_selected(core: &engine::Core, selected: engine::Selected) -> Option<Select
                 designation: star.designation.into(),
             }
         }
+        engine::Target::Constellation(_) => return None,
     };
     Some(Selected {
         object,
-        v_mag: selected.v_mag,
+        v_mag: selected.v_mag?,
         altitude_deg: selected.altitude_rad.to_degrees(),
         azimuth_deg: selected.azimuth_rad.to_degrees(),
         rise_unix_ms: selected.events.rise_ms,
@@ -851,7 +852,7 @@ mod tests {
                 sky.core(),
                 engine::Selected {
                     target,
-                    v_mag: 1.0,
+                    v_mag: Some(1.0),
                     altitude_rad: PI / 6.0,
                     azimuth_rad: 2.0 * PI - 0.1,
                     events: engine::Events {

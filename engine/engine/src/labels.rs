@@ -30,15 +30,12 @@ pub(crate) fn label_limit_mag(fov_rad: f64) -> f64 {
 }
 
 pub(crate) fn text(core: &Core, id: u32) -> Option<LabelText<'_>> {
-    let index = usize::try_from(id).ok()?;
-    let Some(star) = index.checked_sub(BODY_COUNT) else {
-        return astro::Body::ALL.get(index).copied().map(LabelText::Body);
-    };
-    match star.checked_sub(core.star_count()) {
-        None => core.star(star)?.name.map(LabelText::Name),
-        Some(constellation) => core
-            .constellation_name(constellation)
-            .map(LabelText::Constellation),
+    match core.target(id)? {
+        Target::Body(body) => Some(LabelText::Body(body)),
+        Target::Star(index) => core.star(index)?.name.map(LabelText::Name),
+        Target::Constellation(index) => {
+            core.constellation_name(index).map(LabelText::Constellation)
+        }
     }
 }
 
@@ -47,6 +44,7 @@ struct Candidate {
     id: u32,
     icrs: [f64; 3],
     anchor_px: [f64; 2],
+    below_px: Option<f64>,
     color_linear: [f32; 3],
 }
 
@@ -152,10 +150,8 @@ impl Labels {
             (Some(_), _) => bodies.next(),
             (None, _) => stars.next(),
         });
-        let ringed = selection.and_then(|target| match target {
-            Target::Body(body) => astro::Body::ALL.iter().position(|&each| each == body),
-            Target::Star(index) => Some(BODY_COUNT + index),
-        });
+        let ringed = selection.and_then(|target| core.id(target));
+        let ring_clear_px = (f64::from(RING_RADIUS_DP) + LABEL_GAP_DP) * camera.pixels_per_dp;
         for (id, icrs, v_mag, color_linear) in candidates {
             if placed.len() == MAX_OBJECT_LABELS {
                 break;
@@ -163,17 +159,17 @@ impl Labels {
             if !scene.visible(icrs, v_mag) {
                 continue;
             }
-            let radius_dp = if ringed == usize::try_from(id).ok() {
-                RING_RADIUS_DP
+            let gap_px = if ringed == Some(id) {
+                ring_clear_px
             } else {
-                crate::appearance(v_mag).0 / 2.0
+                (f64::from(crate::appearance(v_mag).0) / 2.0 + LABEL_GAP_DP) * camera.pixels_per_dp
             };
-            let gap_px = (f64::from(radius_dp) + LABEL_GAP_DP) * camera.pixels_per_dp;
             if let Some(anchor_px) = on_screen(scene, camera, icrs) {
                 let candidate = Candidate {
                     id,
                     icrs,
                     anchor_px,
+                    below_px: None,
                     color_linear,
                 };
                 self.add(candidate, |_| gap_px, &[], |_| false, placed);
@@ -182,7 +178,6 @@ impl Labels {
         if camera.fov_rad < MIN_NAME_FOV_RAD || scene.line_alpha() <= 0.0 {
             return;
         }
-        let first_id = BODY_COUNT + core.star_count();
         let mut names = std::mem::take(&mut self.names);
         names.clear();
         names.extend(
@@ -194,10 +189,12 @@ impl Labels {
                     let anchor_px = on_screen(scene, camera, icrs)?;
                     let from_centre_px =
                         (anchor_px[0] - centre_px[0]).hypot(anchor_px[1] - centre_px[1]);
+                    let id = core.id(Target::Constellation(index))?;
                     let candidate = Candidate {
-                        id: u32::try_from(first_id + index).ok()?,
+                        id,
                         icrs,
                         anchor_px,
+                        below_px: (ringed == Some(id)).then_some(ring_clear_px),
                         color_linear: name_linear,
                     };
                     Some((from_centre_px, index, candidate))
@@ -241,6 +238,7 @@ impl Labels {
             id,
             icrs,
             anchor_px,
+            below_px,
             color_linear,
         } = candidate;
         let Some(rect) = self.atlas.get(id) else {
@@ -258,7 +256,10 @@ impl Labels {
             .copied()
             .filter(|shift| may_shift_to([anchor_px[0], anchor_px[1] + shift * size_px[1]]));
         let free = std::iter::once(0.0).chain(shifts).find_map(|shift| {
-            let offset_px = [left_of(size_px[0]), (shift - 0.5) * size_px[1]];
+            let offset_px = [
+                left_of(size_px[0]),
+                below_px.unwrap_or((shift - 0.5) * size_px[1]),
+            ];
             let left_px = anchor_px[0] + offset_px[0];
             let top_px = anchor_px[1] + offset_px[1];
             let label_px = [left_px, top_px, left_px + size_px[0], top_px + size_px[1]];

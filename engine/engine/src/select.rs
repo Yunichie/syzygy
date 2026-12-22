@@ -2,12 +2,20 @@
 pub enum Target {
     Body(astro::Body),
     Star(usize),
+    Constellation(usize),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Hit {
+    pub id: u32,
+    pub target: Target,
+    pub up: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Selected {
     pub target: Target,
-    pub v_mag: f64,
+    pub v_mag: Option<f64>,
     pub altitude_rad: f64,
     pub azimuth_rad: f64,
     pub events: almanac::Events,

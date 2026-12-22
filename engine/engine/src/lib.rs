@@ -7,6 +7,7 @@ mod clock;
 mod constellations;
 mod labels;
 mod scene;
+mod search;
 mod select;
 mod sky;
 
@@ -15,7 +16,7 @@ use bodies::{BODY_COUNT, Bodies};
 pub use clock::TimeState;
 use constellations::Constellations;
 pub use labels::LabelText;
-pub use select::{Selected, Target};
+pub use select::{Hit, Selected, Target};
 pub use sky::{Command, Sky, TimeJump};
 pub use skydata::{Designation, PackError};
 
@@ -65,6 +66,28 @@ impl Core {
             .ok()
             .map(|found| &*self.names[found].1);
         Some(StarIdentity { designation, name })
+    }
+
+    pub(crate) fn target(&self, id: u32) -> Option<Target> {
+        let index = usize::try_from(id).ok()?;
+        let Some(star) = index.checked_sub(BODY_COUNT) else {
+            return astro::Body::ALL.get(index).copied().map(Target::Body);
+        };
+        match star.checked_sub(self.star_count()) {
+            None => Some(Target::Star(star)),
+            Some(index) => {
+                (index < self.constellations.names.len()).then_some(Target::Constellation(index))
+            }
+        }
+    }
+
+    pub(crate) fn id(&self, target: Target) -> Option<u32> {
+        let index = match target {
+            Target::Body(body) => astro::Body::ALL.iter().position(|&each| each == body)?,
+            Target::Star(index) => BODY_COUNT + index,
+            Target::Constellation(index) => BODY_COUNT + self.star_count() + index,
+        };
+        u32::try_from(index).ok()
     }
 
     pub fn constellation_name(&self, index: usize) -> Option<&str> {
