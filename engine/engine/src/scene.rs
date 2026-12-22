@@ -1,9 +1,11 @@
-use std::f64::consts::FRAC_PI_2;
+use std::f64::consts::{FRAC_PI_2, PI};
 
 use crate::atmosphere;
 use crate::bodies::{BODY_COUNT, Bodies, BodyPlace};
-use crate::camera::{Camera, rotate};
-use crate::{STAR_EPOCH_JD, StarEpoch};
+use crate::camera::{Camera, rotate, view_to_world};
+use crate::{Core, STAR_EPOCH_JD, StarEpoch};
+
+const MAX_CATALOGUE_OFFSET_RAD: f64 = PI / 90.0;
 
 #[derive(Debug)]
 pub(crate) struct Scene {
@@ -42,6 +44,29 @@ impl Scene {
             limit_mag: atmosphere::display_limit(sun_altitude_rad),
             atmosphere,
             ground,
+        }
+    }
+
+    pub(crate) fn near<'a>(
+        &self,
+        core: &'a Core,
+        camera: &Camera,
+        centre_px: [f64; 2],
+        radius_px: f64,
+    ) -> impl Fn(usize) -> bool + use<'a> {
+        let cone = camera
+            .unproject(centre_px)
+            .zip(camera.pixels_per_unit())
+            .map(|(centre, pixels_per_unit)| {
+                let reach_rad = 2.0 * radius_px / pixels_per_unit + MAX_CATALOGUE_OFFSET_RAD;
+                let centre_icrs = view_to_world(&self.horizontal_from_icrs, centre);
+                (centre_icrs, reach_rad.min(PI).cos())
+            });
+        move |index| {
+            cone.zip(core.star_vectors(index))
+                .is_some_and(|(([x, y, z], cos_reach), star)| {
+                    x * star.position[0] + y * star.position[1] + z * star.position[2] >= cos_reach
+                })
         }
     }
 

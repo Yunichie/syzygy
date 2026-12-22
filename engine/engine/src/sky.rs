@@ -162,34 +162,36 @@ impl Sky {
                 self.dirty = true;
             }
             Command::Select { x_px, y_px } => {
+                let radius_px = SELECT_RADIUS_DP * self.camera.pixels_per_dp;
+                let near = self
+                    .scene
+                    .near(&self.core, &self.camera, [x_px, y_px], radius_px);
                 let bodies = astro::Body::ALL
                     .into_iter()
                     .zip(self.scene.places)
                     .filter_map(|(body, place)| {
                         place.map(|place| (Target::Body(body), place.direction, place.v_mag))
                     });
-                let stars = (0..self.core.star_count()).filter_map(|index| {
-                    let v_mag = self
-                        .core
-                        .star_v_mag(index)
-                        .filter(|&v_mag| v_mag < self.scene.limit_mag)?;
-                    Some((
-                        Target::Star(index),
-                        self.core.star_direction(index, &self.scene.epoch)?,
-                        v_mag,
-                    ))
-                });
+                let stars = (0..self.core.star_count())
+                    .filter(|&index| near(index))
+                    .filter_map(|index| {
+                        let v_mag = self
+                            .core
+                            .star_v_mag(index)
+                            .filter(|&v_mag| v_mag < self.scene.limit_mag)?;
+                        Some((
+                            Target::Star(index),
+                            self.core.star_direction(index, &self.scene.epoch)?,
+                            v_mag,
+                        ))
+                    });
                 let candidates = bodies
                     .chain(stars)
                     .filter(|&(_, icrs, v_mag)| self.scene.visible(icrs, v_mag))
                     .filter_map(|(target, icrs, v_mag)| {
                         Some((target, self.scene.screen_px(&self.camera, icrs)?, v_mag))
                     });
-                self.selection = select::pick(
-                    candidates,
-                    [x_px, y_px],
-                    SELECT_RADIUS_DP * self.camera.pixels_per_dp,
-                );
+                self.selection = select::pick(candidates, [x_px, y_px], radius_px);
                 self.events = None;
                 self.dirty = true;
             }
@@ -1236,6 +1238,25 @@ mod tests {
                 && (selected.azimuth_rad - (-h[1]).atan2(h[0]).rem_euclid(TAU)).abs() <= 1e-9,
             "{selected:?}"
         );
+    }
+
+    #[test]
+    fn tap_reaches_the_whole_finger_radius_at_every_zoom() {
+        let mut sky = sky_at_the_tap();
+        sky.handle(Command::SetAtmosphere { on: false });
+        assert!(draw_at(&mut sky, TAP_NS));
+        for fov_deg in [1.0_f64, 90.0, 180.0] {
+            sky.camera.fov_rad = fov_deg.to_radians();
+            for (offset_dp, reached) in [(-23.9, true), (23.9, true), (24.1, false)] {
+                tap_beside_sirius(&mut sky, offset_dp);
+                let found = sky.selected().map(|selected| selected.target);
+                assert_eq!(
+                    found == Some(Target::Star(0)),
+                    reached,
+                    "{offset_dp} dp at {fov_deg} deg found {found:?}"
+                );
+            }
+        }
     }
 
     #[test]
