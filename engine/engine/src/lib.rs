@@ -169,14 +169,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn full_brightness_matches_the_points_shader() {
-        assert!(
-            (FULL_BRIGHTNESS_MAG - 6.0).abs() <= 1e-12,
-            "render/src/points.wgsl repeats full brightness at V 6"
-        );
-    }
-
     const GOLDEN: &[u8] = include_bytes!("../../skydata/tests/data/golden.syzp");
 
     #[test]

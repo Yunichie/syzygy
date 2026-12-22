@@ -950,6 +950,52 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "the renderer takes f32 unit vectors"
+    )]
+    fn refraction_lifts_a_star_as_far_as_astro_says() {
+        for altitude_deg in [-0.5_f64, 0.0, 2.0, 10.0, 45.0] {
+            let lift_rad = astro::refraction_rad(altitude_deg.to_radians());
+            let (sin_alt, cos_alt) = (altitude_deg.to_radians() + lift_rad).sin_cos();
+            let (sin_lift, cos_lift) = lift_rad.sin_cos();
+            let camera = Camera {
+                fov_rad: 1.0_f32.to_radians(),
+                zenith_view: [0.0, cos_alt as f32, -sin_alt as f32],
+                ..IDENTITY
+            };
+            let star = |direction| PointInstance {
+                v_mag: -20.0,
+                ..point(direction, 8.0)
+            };
+            for backend in BOTH_BACKENDS {
+                let [refracted, expected] = [
+                    (true, [0.0, -sin_lift as f32, -cos_lift as f32]),
+                    (false, [0.0, 0.0, -1.0]),
+                ]
+                .map(|(atmosphere, direction)| {
+                    let draw = DrawList {
+                        atmosphere,
+                        ground: false,
+                        ..list(camera, &[])
+                    };
+                    render_offscreen(backend, 64, 64, 1.0, &[star(direction)], &draw).unwrap()
+                });
+                let largest = refracted
+                    .iter()
+                    .zip(&expected)
+                    .map(|(a, b)| a.abs_diff(*b))
+                    .max();
+                assert!(
+                    largest <= Some(12),
+                    "{backend:?} at {altitude_deg} deg: {largest:?}"
+                );
+                assert_eq!(pixel(&expected, 64, 32, 32)[0], 255);
+            }
+        }
+    }
+
+    #[test]
     fn without_a_ground_the_sky_continues_below_the_horizon() {
         let camera = Camera {
             zenith_view: [0.0, 1.0, 0.0],
@@ -977,9 +1023,11 @@ mod tests {
     #[test]
     fn faint_point_near_the_horizon_is_dimmed() {
         for backend in BOTH_BACKENDS {
-            let low = red_at(backend, 9.91, 6.0);
+            for (v_mag, expected) in [(5.5, 196), (6.0, 148)] {
+                let low = red_at(backend, 9.91, v_mag);
+                assert!(low.abs_diff(expected) <= 4, "{backend:?} V {v_mag}: {low}");
+            }
             let zenith = red_at(backend, 90.0, 6.0);
-            assert!((144..=152).contains(&low), "{backend:?}: {low}");
             assert!(zenith > 250, "{backend:?}: {zenith}");
         }
     }

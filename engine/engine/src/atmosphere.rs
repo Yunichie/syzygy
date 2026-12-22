@@ -1,4 +1,4 @@
-pub(crate) const EXTINCTION_MAG_PER_AIRMASS: f64 = 0.25;
+const EXTINCTION_MAG_PER_AIRMASS: f64 = 0.25;
 pub(crate) const GROUND_NIGHT_LINEAR: [f64; 3] = [0.012, 0.010, 0.008];
 const GROUND_DAY_LINEAR: [f64; 3] = [0.10, 0.09, 0.07];
 const SKY_DAY_LINEAR: [f64; 3] = [0.16, 0.32, 0.75];
@@ -82,12 +82,11 @@ mod tests {
     }
 
     #[test]
-    fn extinction_matches_the_points_shader() {
-        assert!(
-            (EXTINCTION_MAG_PER_AIRMASS - 0.25).abs() <= 1e-12,
-            "render/src/points.wgsl repeats k = 0.25 mag per airmass"
-        );
-        assert!(extinction_mag(std::f64::consts::FRAC_PI_2).abs() <= 1e-3);
+    fn extinction_grows_from_the_zenith_to_the_horizon() {
+        for (degrees, expected) in [(90.0_f64, 0.0), (30.0, 0.248), (10.0, 1.146)] {
+            let actual = extinction_mag(degrees.to_radians());
+            assert!((actual - expected).abs() <= 2e-3, "{actual} at {degrees}");
+        }
     }
 
     #[test]

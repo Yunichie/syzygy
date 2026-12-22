@@ -923,6 +923,7 @@ dependencies = [
 name = "render"
 version = "0.1.0"
 dependencies = [
+ "astro",
  "pollster",
  "raw-window-handle",
  "thiserror",

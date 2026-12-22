@@ -12,5 +12,8 @@ pollster.workspace = true
 thiserror.workspace = true
 raw-window-handle.workspace = true
 
+[dev-dependencies]
+astro.workspace = true
+
 [lints]
 workspace = true
