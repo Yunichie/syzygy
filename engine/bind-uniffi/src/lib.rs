@@ -202,6 +202,25 @@ pub struct TimeState {
     pub at_limit: bool,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum TimeJump {
+    Sunset,
+    Darkness,
+    Moonrise,
+    Highest,
+}
+
+impl From<TimeJump> for engine::TimeJump {
+    fn from(jump: TimeJump) -> Self {
+        match jump {
+            TimeJump::Sunset => Self::Sunset,
+            TimeJump::Darkness => Self::Darkness,
+            TimeJump::Moonrise => Self::Moonrise,
+            TimeJump::Highest => Self::Highest,
+        }
+    }
+}
+
 const MAX_RATE: f64 = 31_557_600.0;
 
 #[derive(Clone, Debug, PartialEq, uniffi::Record)]
@@ -474,6 +493,10 @@ impl SkyEngine {
         })
     }
 
+    pub fn find_time(&self, jump: TimeJump) -> Result<Option<i64>, SkyError> {
+        Ok(self.sky()?.find_time(jump.into()))
+    }
+
     pub fn selected(&self) -> Result<Option<Selected>, SkyError> {
         let sky = self.sky()?;
         Ok(sky
@@ -730,6 +753,28 @@ mod tests {
             .send(Command::ShiftTime { by_ms: 3_600_000 })
             .expect("send");
         assert_eq!(engine.time().expect("time").unix_ms, OPEN_MS + 3_600_000);
+    }
+
+    #[test]
+    fn find_time_needs_no_surface() {
+        let engine = golden_engine();
+        assert!(matches!(
+            engine.find_time(TimeJump::Sunset),
+            Ok(Some(unix_ms)) if unix_ms > OPEN_MS
+        ));
+        assert_eq!(engine.find_time(TimeJump::Highest), Ok(None));
+    }
+
+    #[test]
+    fn time_jumps_convert() {
+        for (jump, expected) in [
+            (TimeJump::Sunset, engine::TimeJump::Sunset),
+            (TimeJump::Darkness, engine::TimeJump::Darkness),
+            (TimeJump::Moonrise, engine::TimeJump::Moonrise),
+            (TimeJump::Highest, engine::TimeJump::Highest),
+        ] {
+            assert_eq!(engine::TimeJump::from(jump), expected);
+        }
     }
 
     #[test]
