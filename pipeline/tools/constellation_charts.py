@@ -1,17 +1,21 @@
 import argparse
 import csv
+import gzip
 import itertools
 import math
 import re
 import time
 import zlib
-from collections.abc import Callable, Sequence
+from collections import defaultdict
+from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import ProcessPoolExecutor
+from dataclasses import astuple
 from pathlib import Path
 from typing import NamedTuple
 
 import numpy as np
 
+from syzygy_pipeline.constellations import BoundaryRow
 from syzygy_pipeline.fetch import fetch
 from syzygy_pipeline.stars import read_hipparcos_rows
 
@@ -37,6 +41,12 @@ DRAWN_BESIDE_THEIR_STARS = {
     (28614, 29434): {(28614, 29038), (28614, 29426)},
     (77516, 79195): {(77516, 79593)},
 }
+DAY_S = 86_400
+SOUTH_POLE_ARCMIN = -5_400
+AROUND_NORTH_POLE, AROUND_SOUTH_POLE = "UMi", "Oct"
+OFF_GRID_ARCSEC = 1.5
+OPHIUCHUS_SLIPS = {(66318, 270): (66330, 270), (66318, 180): (66330, 180)}
+SERPENS_HEAD_ENDS_DEG = 255
 BOUNDARIES = {"sercp": "ser1", "sercd": "ser2"}
 
 Point = tuple[float, float]
@@ -324,6 +334,83 @@ def b1875_rotation() -> np.ndarray:
     return about_z(-z) @ np.array([[c, 0, -s], [0, 1, 0], [s, 0, c]]) @ about_z(-zeta)
 
 
+def snap_to_1875(corners: np.ndarray) -> list[tuple[int, int]]:
+    old = corners @ b1875_rotation().T
+    ra_s = np.degrees(np.arctan2(old[:, 1], old[:, 0])) % 360 * 240
+    dec_arcmin = np.degrees(np.arcsin(old[:, 2])) * 60
+    off_ra = np.abs(ra_s - ra_s.round()) * 15 * np.hypot(old[:, 0], old[:, 1])
+    off_dec = np.abs(dec_arcmin - dec_arcmin.round()) * 60
+    if max(off_ra.max(), off_dec.max()) > OFF_GRID_ARCSEC:
+        raise SystemExit(f"a corner is {max(off_ra.max(), off_dec.max()):.2f} arcsec off the grid")
+    snapped = [
+        (int(ra) % DAY_S, int(dec))
+        for ra, dec in zip(ra_s.round(), dec_arcmin.round(), strict=True)
+        if abs(dec) < -SOUTH_POLE_ARCMIN
+    ]
+    for (ra, dec), (next_ra, next_dec) in zip(snapped, [*snapped[1:], snapped[0]], strict=True):
+        if ra != next_ra and dec != next_dec:
+            raise SystemExit(f"slanted edge from {ra, dec} to {next_ra, next_dec}")
+    return snapped
+
+
+Polygon = Sequence[tuple[int, int]]
+
+
+def _edges(polygon: Polygon) -> list[tuple[int, int, int]]:
+    edges = []
+    for (ra_s, dec), (next_ra_s, next_dec) in zip(polygon, [*polygon[1:], polygon[0]], strict=True):
+        if dec != next_dec or ra_s == next_ra_s:
+            continue
+        eastward = (next_ra_s - ra_s) % DAY_S
+        start, length = (ra_s, eastward) if eastward <= DAY_S / 2 else (next_ra_s, DAY_S - eastward)
+        end = start + length
+        edges.append((dec, start, min(end, DAY_S)))
+        if end > DAY_S:
+            edges.append((dec, 0, end - DAY_S))
+    return edges
+
+
+def boundary_rows(polygons: Mapping[str, Sequence[Polygon]]) -> list[BoundaryRow]:
+    parts = [
+        (abbreviation, _edges(polygon))
+        for abbreviation, shapes in polygons.items()
+        for polygon in shapes
+    ]
+    spans = defaultdict(set)
+    for _, edges in parts:
+        for dec, start, end in edges:
+            spans[dec].add((start, end))
+
+    def above(ra_s: float, dec: int) -> str:
+        holders = [
+            abbreviation
+            for abbreviation, edges in parts
+            if sum(north > dec and start <= ra_s < end for north, start, end in edges) % 2
+            != (abbreviation == AROUND_NORTH_POLE)
+        ]
+        if len(holders) != 1:
+            raise ValueError(f"{holders} hold RA {ra_s} s above {dec}'")
+        return holders[0]
+
+    rows = []
+    for dec in sorted(spans, reverse=True):
+        cuts = sorted({ra_s for span in spans[dec] for ra_s in span})
+        for start, end in itertools.pairwise(cuts):
+            middle = (start + end) / 2
+            if not any(low < middle < high for low, high in spans[dec]):
+                continue
+            row = BoundaryRow(start, end, dec, above(middle, dec))
+            last = rows[-1] if rows else None
+            if last and (last.dec_arcmin, last.ra_to_s, last.abbreviation) == (
+                dec,
+                start,
+                row.abbreviation,
+            ):
+                row = BoundaryRow(rows.pop().ra_from_s, end, dec, row.abbreviation)
+            rows.append(row)
+    return [*rows, BoundaryRow(0, DAY_S, SOUTH_POLE_ARCMIN, AROUND_SOUTH_POLE)]
+
+
 def outline(corners: np.ndarray) -> np.ndarray:
     rotation = b1875_rotation()
     old = corners @ rotation.T
@@ -540,6 +627,78 @@ def write_figures(cache: Path, hipparcos: Path, out: Path, review: Path) -> None
         raise SystemExit(f"{open_ends} line ends have no star")
 
 
+def read_latin_names(page: Path) -> dict[str, str]:
+    text = gzip.decompress(page.read_bytes()).decode()
+    entries = re.findall(
+        r'>\s*([^<>]+?)\s*<a name="\w+"></a>.*?<td[^>]*>(\w{3})</td>', text, re.DOTALL
+    )
+    return {abbreviation: name for name, abbreviation in entries}
+
+
+def holder(rows: Sequence[BoundaryRow], direction: np.ndarray) -> str:
+    x, y, z = b1875_rotation() @ direction
+    ra_s = math.degrees(math.atan2(y, x)) % 360 * 240
+    dec_arcmin = math.degrees(math.atan2(z, math.hypot(x, y))) * 60
+    return next(
+        row.abbreviation
+        for row in rows
+        if row.ra_from_s <= ra_s < row.ra_to_s and row.dec_arcmin <= dec_arcmin
+    )
+
+
+def write_boundaries(
+    cache: Path, lines: Path, hipparcos: Path, out_names: Path, out_boundaries: Path
+) -> None:
+    names = read_latin_names(cache / "constellations.html.gz")
+    abbreviation_of = {abbreviation.upper(): abbreviation for abbreviation in names}
+    corners = defaultdict(list)
+    for path in sorted(cache.glob("*.txt")):
+        name, part = read_boundary(path)
+        corners[abbreviation_of[name]].append(part)
+    if len(names) != 88 or corners.keys() != names.keys():
+        raise SystemExit(f"{len(names)} names and {len(corners)} boundaries, expected the same 88")
+    polygons = {
+        abbreviation: [
+            [OPHIUCHUS_SLIPS.get(corner, corner) for corner in snap_to_1875(part)] for part in parts
+        ]
+        for abbreviation, parts in corners.items()
+    }
+    rows = boundary_rows(polygons)
+    catalogue = read_catalogue(hipparcos)
+    direction = dict(zip(catalogue.hips.tolist(), catalogue.directions, strict=True))
+    figure_stars = defaultdict(set)
+    with lines.open(newline="") as file:
+        for row in csv.DictReader(file):
+            figure_stars[abbreviation_of[row["constellation"]]] |= {
+                int(row["hip_a"]),
+                int(row["hip_b"]),
+            }
+    with (
+        out_names.open("w", newline="", encoding="utf-8") as names_file,
+        out_boundaries.open("w", newline="") as boundaries_file,
+    ):
+        names_writer = csv.writer(names_file, lineterminator="\n")
+        names_writer.writerow(("abbreviation", "name", "label_ra_deg", "label_dec_deg"))
+        boundaries_writer = csv.writer(boundaries_file, lineterminator="\n")
+        boundaries_writer.writerow(("ra_from_s", "ra_to_s", "dec_arcmin", "abbreviation"))
+        boundaries_writer.writerows(map(astuple, rows))
+        for abbreviation, name in sorted(names.items()):
+            points = [direction[hip] for hip in figure_stars[abbreviation]]
+            points = np.array(points or np.vstack(corners[abbreviation]))
+            ra_deg = np.degrees(np.arctan2(points[:, 1], points[:, 0])) % 360
+            if abbreviation == "Ser":
+                points = points[ra_deg < SERPENS_HEAD_ENDS_DEG]
+            middle = points.sum(axis=0) / np.linalg.norm(points.sum(axis=0))
+            if holder(rows, middle) != abbreviation:
+                middle = points[np.argmax(points @ middle)]
+            x, y, z = middle
+            label = (
+                math.degrees(math.atan2(y, x)) % 360,
+                math.degrees(math.atan2(z, math.hypot(x, y))),
+            )
+            names_writer.writerow((abbreviation, name, *(f"{angle:.3f}" for angle in label)))
+
+
 def main(argv: Sequence[str] | None = None) -> None:
     parser = argparse.ArgumentParser(prog="constellation_charts")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -551,9 +710,22 @@ def main(argv: Sequence[str] | None = None) -> None:
     figures_parser.add_argument("--hipparcos", type=Path, required=True)
     figures_parser.add_argument("--out", type=Path, required=True)
     figures_parser.add_argument("--review", type=Path, required=True)
+    boundaries_parser = commands.add_parser(
+        "boundaries", help="read the names, label positions and boundaries"
+    )
+    for option in ("cache", "lines", "hipparcos", "out-names", "out-boundaries"):
+        boundaries_parser.add_argument(f"--{option}", type=Path, required=True)
     arguments = parser.parse_args(argv)
     if arguments.command == "fetch":
         fetch_all(arguments.pins, arguments.cache)
+    elif arguments.command == "boundaries":
+        write_boundaries(
+            arguments.cache,
+            arguments.lines,
+            arguments.hipparcos,
+            arguments.out_names,
+            arguments.out_boundaries,
+        )
     else:
         write_figures(arguments.cache, arguments.hipparcos, arguments.out, arguments.review)
 

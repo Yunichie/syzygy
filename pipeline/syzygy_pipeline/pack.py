@@ -8,8 +8,11 @@ from pathlib import Path
 
 import numpy as np
 
+from syzygy_pipeline.constellations import BoundaryRow
+
 MANIFEST, STARS, STAR_COLOURS, EPHEMERIS, TIME_ZONES = 1, 2, 3, 4, 5
 DESIGNATIONS, NAMES, CONSTELLATION_LINES = 6, 7, 8
+CONSTELLATIONS, CONSTELLATION_BOUNDARIES = 9, 10
 HIPPARCOS, TYCHO2, GAIA_DR3 = 1, 2, 3
 UNKNOWN_B_V = -32768
 
@@ -25,6 +28,8 @@ DESIGNATION = struct.Struct("<B3xQ")
 NAMES_HEADER = struct.Struct("<I4x")
 NAME_ENTRY = struct.Struct("<III")
 LINE = struct.Struct("<II")
+CONSTELLATION = struct.Struct("<4s24sIi")
+BOUNDARY = struct.Struct("<IIhBx")
 MAX_NAME_BYTES = 64
 FULL_TURN = 2**32
 I16, I32 = (-(2**15), 2**15 - 1), (-(2**31), 2**31 - 1)
@@ -70,6 +75,13 @@ def core_order(stars: Iterable[StarRecord]) -> list[StarRecord]:
     return sorted(stars, key=lambda star: (_integer(star.v_mag * 1000, I16), star.source_id))
 
 
+def _direction(ra_deg: float, dec_deg: float) -> tuple[int, int]:
+    return (
+        _integer(ra_deg / 360 * FULL_TURN, (0, FULL_TURN)) % FULL_TURN,
+        _integer(dec_deg / 360 * FULL_TURN, (-(2**30), 2**30)),
+    )
+
+
 def _encode_star(star: StarRecord) -> bytes:
     b_v = (
         UNKNOWN_B_V
@@ -77,8 +89,7 @@ def _encode_star(star: StarRecord) -> bytes:
         else _integer(star.b_v_mag * 1000, (UNKNOWN_B_V + 1, I16[1]))
     )
     return STAR.pack(
-        _integer(star.ra_deg / 360 * FULL_TURN, (0, FULL_TURN)) % FULL_TURN,
-        _integer(star.dec_deg / 360 * FULL_TURN, (-(2**30), 2**30)),
+        *_direction(star.ra_deg, star.dec_deg),
         _thousandths(star.pm_ra_cosdec_mas_per_yr),
         _thousandths(star.pm_dec_mas_per_yr),
         _integer(star.v_mag * 1000, I16),
@@ -139,6 +150,28 @@ def encode_lines(stars: Iterable[StarRecord], pairs: Iterable[tuple[int, int]]) 
     if len(set(lines)) != len(lines) or any(first == second for first, second in lines):
         raise ValueError("constellation lines must be unique and join two different stars")
     return b"".join(LINE.pack(*line) for line in sorted(lines))
+
+
+def encode_constellations(rows: Sequence[tuple[str, str, float, float]]) -> bytes:
+    abbreviations = [abbreviation for abbreviation, *_ in rows]
+    if abbreviations != sorted(set(abbreviations)):
+        raise ValueError("constellations must be unique and sorted by abbreviation")
+    data = b""
+    for abbreviation, name, ra_deg, dec_deg in rows:
+        if not 1 <= len(name.encode()) <= 24 or len(abbreviation.encode()) != 3:
+            raise ValueError(f"{abbreviation!r} {name!r} does not fit its record")
+        data += CONSTELLATION.pack(
+            abbreviation.encode(), name.encode(), *_direction(ra_deg, dec_deg)
+        )
+    return data
+
+
+def encode_boundaries(rows: Sequence[BoundaryRow], abbreviations: Sequence[str]) -> bytes:
+    index_of = {abbreviation: index for index, abbreviation in enumerate(abbreviations)}
+    return b"".join(
+        BOUNDARY.pack(row.ra_from_s, row.ra_to_s, row.dec_arcmin, index_of[row.abbreviation])
+        for row in rows
+    )
 
 
 def encode_colours(
@@ -213,5 +246,5 @@ def write_pack(
         body += bytes(padding)
         toc += TOC_ENTRY.pack(kind, zlib.crc32(data), offset + len(body), len(data))
         body += data
-    header = HEADER.pack(b"SYZP", 0, 5, pack_id_bytes, pack_version, len(sections))
+    header = HEADER.pack(b"SYZP", 0, 6, pack_id_bytes, pack_version, len(sections))
     path.write_bytes(header + toc + body)

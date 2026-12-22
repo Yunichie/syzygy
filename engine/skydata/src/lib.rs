@@ -25,6 +25,12 @@ const NAME_ENTRY_LEN: usize = 12;
 const MAX_NAME_LEN: usize = 64;
 const LINE_LEN: usize = 8;
 const MAX_LINES: usize = 4_096;
+const CONSTELLATION_LEN: usize = 36;
+const CONSTELLATION_NAME_LEN: usize = 24;
+const BOUNDARY_LEN: usize = 12;
+const MAX_BOUNDARIES: usize = 4_096;
+const DAY_S: u32 = 86_400;
+const POLE_ARCMIN: i16 = 5_400;
 const MAX_HIPPARCOS: u32 = 120_416;
 const MAX_TYCHO_REGION: u16 = 9_537;
 const MAX_GAIA_DR3: u64 = (1 << 63) - 1;
@@ -36,6 +42,8 @@ const TIME_ZONES: u32 = 5;
 const DESIGNATIONS: u32 = 6;
 const NAMES: u32 = 7;
 const CONSTELLATION_LINES: u32 = 8;
+const CONSTELLATIONS: u32 = 9;
+const CONSTELLATION_BOUNDARIES: u32 = 10;
 const UNKNOWN_B_V: i16 = i16::MIN;
 const SUN_B_V_MAG: f64 = 0.65;
 const RAD_PER_UNIT: f64 = TAU / 4_294_967_296.0;
@@ -114,6 +122,22 @@ pub struct Source<'a> {
     pub credit: &'a str,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Constellation<'a> {
+    pub abbreviation: &'a str,
+    pub name: &'a str,
+    pub ra_rad: f64,
+    pub dec_rad: f64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BoundaryRow {
+    pub ra_from_s: u32,
+    pub ra_to_s: u32,
+    pub dec_arcmin: i16,
+    pub constellation: usize,
+}
+
 #[derive(Clone, Debug)]
 pub struct Pack<'a> {
     sources: Vec<Source<'a>>,
@@ -127,6 +151,8 @@ pub struct Pack<'a> {
     designations: &'a [[u8; DESIGNATION_LEN]],
     names: Vec<(usize, &'a str)>,
     lines: Vec<[usize; 2]>,
+    constellations: Vec<Constellation<'a>>,
+    boundaries: Vec<BoundaryRow>,
 }
 
 impl<'a> Pack<'a> {
@@ -155,6 +181,8 @@ impl<'a> Pack<'a> {
         let mut designations = None;
         let mut names = None;
         let mut lines = None;
+        let mut constellations = None;
+        let mut boundaries = None;
         for entry in toc.as_chunks::<TOC_ENTRY_LEN>().0 {
             let kind = u32::from_le_bytes(field(entry, 0)?);
             let offset = usize::try_from(u64::from_le_bytes(field(entry, 8)?))
@@ -184,6 +212,8 @@ impl<'a> Pack<'a> {
                 DESIGNATIONS => &mut designations,
                 NAMES => &mut names,
                 CONSTELLATION_LINES => &mut lines,
+                CONSTELLATIONS => &mut constellations,
+                CONSTELLATION_BOUNDARIES => &mut boundaries,
                 _ => continue,
             };
             if crc32(section) != u32::from_le_bytes(field(entry, 4)?) {
@@ -204,6 +234,12 @@ impl<'a> Pack<'a> {
         let lines = lines.ok_or(PackError::MissingSection {
             kind: CONSTELLATION_LINES,
         })?;
+        let constellations = constellations.ok_or(PackError::MissingSection {
+            kind: CONSTELLATIONS,
+        })?;
+        let boundaries = boundaries.ok_or(PackError::MissingSection {
+            kind: CONSTELLATION_BOUNDARIES,
+        })?;
         let (stars, remainder) = stars.as_chunks::<STAR_LEN>();
         if !remainder.is_empty() {
             return Err(bad_section(
@@ -223,6 +259,8 @@ impl<'a> Pack<'a> {
         let designations = read_designations(designations, stars.len())?;
         let names = read_names(names, stars.len())?;
         let lines = read_lines(lines, stars.len())?;
+        let constellations = read_constellations(constellations)?;
+        let boundaries = read_boundaries(boundaries, constellations.len())?;
         Ok(Self {
             sources: read_sources(manifest)?,
             stars,
@@ -235,6 +273,8 @@ impl<'a> Pack<'a> {
             designations,
             names,
             lines,
+            constellations,
+            boundaries,
         })
     }
 
@@ -258,6 +298,14 @@ impl<'a> Pack<'a> {
 
     pub fn lines(&self) -> &[[usize; 2]] {
         &self.lines
+    }
+
+    pub fn constellations(&self) -> &[Constellation<'a>] {
+        &self.constellations
+    }
+
+    pub fn boundaries(&self) -> &[BoundaryRow] {
+        &self.boundaries
     }
 
     pub fn earth_moon_mass_ratio(&self) -> f64 {
@@ -529,6 +577,95 @@ fn read_designation(record: &[u8; DESIGNATION_LEN]) -> Option<Designation> {
     }
 }
 
+fn read_constellations(section: &[u8]) -> Result<Vec<Constellation<'_>>, PackError> {
+    let bad = |reason| bad_section(CONSTELLATIONS, reason);
+    let (records, remainder) = section.as_chunks::<CONSTELLATION_LEN>();
+    if records.is_empty() || records.len() > usize::from(u8::MAX) || !remainder.is_empty() {
+        return Err(bad("length is not 1 to 255 whole records"));
+    }
+    let mut constellations: Vec<Constellation<'_>> = Vec::with_capacity(records.len());
+    for record in records {
+        let text = |bytes| {
+            padded_text(bytes).ok_or_else(|| bad("a name is not zero-padded printable UTF-8"))
+        };
+        let abbreviation = text(&record[..4])?;
+        let name = text(&record[4..4 + CONSTELLATION_NAME_LEN])?;
+        if abbreviation.len() != 3 {
+            return Err(bad("an abbreviation is not three letters"));
+        }
+        if constellations
+            .last()
+            .is_some_and(|previous| previous.abbreviation >= abbreviation)
+        {
+            return Err(bad("abbreviations are not strictly ascending"));
+        }
+        let dec = i32::from_le_bytes(field(record, 32)?);
+        if dec.unsigned_abs() > 1 << 30 {
+            return Err(bad("a declination is past a pole"));
+        }
+        constellations.push(Constellation {
+            abbreviation,
+            name,
+            ra_rad: f64::from(u32::from_le_bytes(field(record, 28)?)) * RAD_PER_UNIT,
+            dec_rad: f64::from(dec) * RAD_PER_UNIT,
+        });
+    }
+    Ok(constellations)
+}
+
+fn padded_text(bytes: &[u8]) -> Option<&str> {
+    let length = bytes
+        .iter()
+        .position(|&byte| byte == 0)
+        .unwrap_or(bytes.len());
+    let (text, padding) = bytes.split_at(length);
+    std::str::from_utf8(text).ok().filter(|text| {
+        !text.is_empty()
+            && !text.chars().any(char::is_control)
+            && padding.iter().all(|&byte| byte == 0)
+    })
+}
+
+fn read_boundaries(
+    section: &[u8],
+    constellation_count: usize,
+) -> Result<Vec<BoundaryRow>, PackError> {
+    let bad = |reason| bad_section(CONSTELLATION_BOUNDARIES, reason);
+    let (records, remainder) = section.as_chunks::<BOUNDARY_LEN>();
+    if records.len() > MAX_BOUNDARIES || !remainder.is_empty() {
+        return Err(bad("length is not a usable whole number of records"));
+    }
+    let mut rows: Vec<BoundaryRow> = Vec::with_capacity(records.len());
+    for record in records {
+        let row = BoundaryRow {
+            ra_from_s: u32::from_le_bytes(field(record, 0)?),
+            ra_to_s: u32::from_le_bytes(field(record, 4)?),
+            dec_arcmin: i16::from_le_bytes(field(record, 8)?),
+            constellation: usize::from(record[10]),
+        };
+        if row.ra_from_s >= row.ra_to_s
+            || row.ra_to_s > DAY_S
+            || !(-POLE_ARCMIN..=POLE_ARCMIN).contains(&row.dec_arcmin)
+            || row.constellation >= constellation_count
+        {
+            return Err(bad("a row is out of range"));
+        }
+        if rows.last().is_some_and(|last| {
+            last.dec_arcmin < row.dec_arcmin
+                || last.dec_arcmin == row.dec_arcmin && last.ra_to_s > row.ra_from_s
+        }) {
+            return Err(bad("rows are not sorted from north to south"));
+        }
+        rows.push(row);
+    }
+    if !rows.last().is_some_and(|last| {
+        (last.ra_from_s, last.ra_to_s, last.dec_arcmin) == (0, DAY_S, -POLE_ARCMIN)
+    }) {
+        return Err(bad("the rows do not reach the south pole"));
+    }
+    Ok(rows)
+}
+
 fn read_sources(section: &[u8]) -> Result<Vec<Source<'_>>, PackError> {
     let bad = |reason| bad_section(MANIFEST, reason);
     let text = std::str::from_utf8(section).map_err(|_| bad("not UTF-8"))?;
@@ -636,19 +773,23 @@ mod tests {
     const COLOURS_ENTRY_KIND: usize = 32 + 2 * 24;
     const STARS_ENTRY_LENGTH: usize = STARS_ENTRY_KIND + 16;
     const COLOURS_ENTRY_OFFSET: usize = COLOURS_ENTRY_KIND + 8;
-    const STAR_RECORDS: usize = 0x148;
-    const COLOURS: usize = 0x198;
-    const UNKNOWN_SECTION: usize = 0x1D0;
-    const EPHEMERIS_SECTION: usize = 480;
+    const STAR_RECORDS: usize = 0x178;
+    const COLOURS: usize = 0x1C8;
+    const UNKNOWN_SECTION: usize = 0x200;
+    const EPHEMERIS_SECTION: usize = 528;
     const EPHEMERIS_ENTRY_KIND: usize = 32 + 4 * 24;
-    const TIME_ZONES_SECTION: usize = 936;
+    const TIME_ZONES_SECTION: usize = 984;
     const TIME_ZONES_ENTRY_KIND: usize = 32 + 5 * 24;
-    const DESIGNATIONS_SECTION: usize = 1096;
+    const DESIGNATIONS_SECTION: usize = 1144;
     const DESIGNATIONS_ENTRY_KIND: usize = 32 + 6 * 24;
-    const NAMES_SECTION: usize = 1144;
+    const NAMES_SECTION: usize = 1192;
     const NAMES_ENTRY_KIND: usize = 32 + 7 * 24;
-    const LINES_SECTION: usize = 1200;
+    const LINES_SECTION: usize = 1248;
     const LINES_ENTRY_KIND: usize = 32 + 8 * 24;
+    const CONSTELLATIONS_SECTION: usize = 1264;
+    const CONSTELLATIONS_ENTRY_KIND: usize = 32 + 9 * 24;
+    const BOUNDARIES_SECTION: usize = 1336;
+    const BOUNDARIES_ENTRY_KIND: usize = 32 + 10 * 24;
     const SERIES_LEN: usize = 44;
 
     fn assert_near(actual: f64, expected: f64, tolerance: f64) {
@@ -724,7 +865,11 @@ mod tests {
     fn flipped_bytes_never_panic() {
         for (index, byte) in GOLDEN.iter().enumerate() {
             let pack = patched(index, &[byte ^ 0xFF]);
-            let pack = if index >= LINES_SECTION {
+            let pack = if index >= BOUNDARIES_SECTION {
+                resealed(pack, 10)
+            } else if index >= CONSTELLATIONS_SECTION {
+                resealed(pack, 9)
+            } else if index >= LINES_SECTION {
                 resealed(pack, 8)
             } else if index >= NAMES_SECTION {
                 resealed(pack, 7)
@@ -740,6 +885,12 @@ mod tests {
             let Ok(pack) = Pack::open(&pack) else {
                 continue;
             };
+            for row in pack.boundaries() {
+                assert!(row.ra_from_s < row.ra_to_s && row.constellation < 2);
+            }
+            for constellation in pack.constellations() {
+                assert!(!constellation.name.is_empty() && constellation.dec_rad.abs() <= 1.571);
+            }
             for star in pack.stars() {
                 assert!(star.ra_rad.is_finite() && star.dec_rad.is_finite());
                 assert!(star.v_mag.is_finite());
@@ -803,11 +954,11 @@ mod tests {
                 bad_colours("a value is outside [0, 1]"),
             ),
             (
-                patched(COLOURS_ENTRY_OFFSET, &0x19C_u64.to_le_bytes()),
+                patched(COLOURS_ENTRY_OFFSET, &0x1CC_u64.to_le_bytes()),
                 Some(bad_layout("section 3 is not 8-byte aligned")),
             ),
             (
-                patched(COLOURS_ENTRY_OFFSET, &0x190_u64.to_le_bytes()),
+                patched(COLOURS_ENTRY_OFFSET, &0x1C0_u64.to_le_bytes()),
                 Some(bad_layout("section 3 overlaps its predecessor")),
             ),
         ];
@@ -1069,6 +1220,91 @@ mod tests {
         assert_eq!(
             Pack::open(&pack).err(),
             Some(PackError::MissingSection { kind: 8 })
+        );
+    }
+
+    #[test]
+    fn reads_golden_constellations() {
+        let pack = Pack::open(GOLDEN).unwrap();
+        let [bootes, orion] = pack.constellations() else {
+            panic!("{:?}", pack.constellations());
+        };
+        assert_eq!((bootes.abbreviation, bootes.name), ("Boo", "Boötes"));
+        assert_eq!((orion.abbreviation, orion.name), ("Ori", "Orion"));
+        assert_near(bootes.ra_rad, 0.0, 1e-9);
+        assert_near(orion.ra_rad, FRAC_PI_2, 1e-9);
+        assert_near(orion.dec_rad, 0.0, 1e-9);
+        assert_eq!(
+            pack.boundaries(),
+            [
+                BoundaryRow {
+                    ra_from_s: 0,
+                    ra_to_s: 86_400,
+                    dec_arcmin: 0,
+                    constellation: 0,
+                },
+                BoundaryRow {
+                    ra_from_s: 0,
+                    ra_to_s: 86_400,
+                    dec_arcmin: -5_400,
+                    constellation: 1,
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn rejects_invalid_constellations() {
+        let second = CONSTELLATIONS_SECTION + CONSTELLATION_LEN;
+        let cases = [
+            patched(CONSTELLATIONS_SECTION + 4, &[0xFF]),
+            patched(CONSTELLATIONS_SECTION + 4, &[0x07]),
+            patched(CONSTELLATIONS_SECTION + 4 + 20, b"x"),
+            patched(CONSTELLATIONS_SECTION + 4, &[0; 24]),
+            patched(CONSTELLATIONS_SECTION, &[0; 4]),
+            patched(CONSTELLATIONS_SECTION + 3, b"t"),
+            patched(second, b"Boo"),
+            patched(second + 32, &(2_i32.pow(30) + 1).to_le_bytes()),
+        ];
+        for (index, pack) in cases.into_iter().enumerate() {
+            let error = Pack::open(&resealed(pack, 9)).err();
+            assert!(
+                matches!(error, Some(PackError::BadSection { kind: 9, .. })),
+                "case {index}: {error:?}"
+            );
+        }
+        let pack = patched(CONSTELLATIONS_ENTRY_KIND, &98_u32.to_le_bytes());
+        assert_eq!(
+            Pack::open(&pack).err(),
+            Some(PackError::MissingSection { kind: 9 })
+        );
+    }
+
+    #[test]
+    fn rejects_invalid_boundaries() {
+        let second = BOUNDARIES_SECTION + BOUNDARY_LEN;
+        let cases = [
+            patched(BOUNDARIES_SECTION, &86_400_u32.to_le_bytes()),
+            patched(BOUNDARIES_SECTION + 4, &86_401_u32.to_le_bytes()),
+            patched(BOUNDARIES_SECTION + 8, &5_401_i16.to_le_bytes()),
+            patched(BOUNDARIES_SECTION + 8, &(-5_401_i16).to_le_bytes()),
+            patched(BOUNDARIES_SECTION + 10, &[2]),
+            patched(second + 8, &0_i16.to_le_bytes()),
+            patched(second + 8, &(-5_399_i16).to_le_bytes()),
+            patched(second, &1_u32.to_le_bytes()),
+            patched(second + 4, &86_399_u32.to_le_bytes()),
+        ];
+        for (index, pack) in cases.into_iter().enumerate() {
+            let error = Pack::open(&resealed(pack, 10)).err();
+            assert!(
+                matches!(error, Some(PackError::BadSection { kind: 10, .. })),
+                "case {index}: {error:?}"
+            );
+        }
+        let pack = patched(BOUNDARIES_ENTRY_KIND, &98_u32.to_le_bytes());
+        assert_eq!(
+            Pack::open(&pack).err(),
+            Some(PackError::MissingSection { kind: 10 })
         );
     }
 

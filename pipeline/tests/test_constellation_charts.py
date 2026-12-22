@@ -7,13 +7,17 @@ from pathlib import Path
 
 import numpy as np
 
+from syzygy_pipeline.constellations import BoundaryRow
 from tools.constellation_charts import (
     Catalogue,
     Stars,
+    boundary_rows,
     merge_bends,
+    read_boundary,
     read_page,
     register,
     resolve,
+    snap_to_1875,
     unexplained,
     unit_vectors,
 )
@@ -185,6 +189,57 @@ class RegisterTest(unittest.TestCase):
         centre = (0.0, -90 + math.degrees(58 / 500))
         placed = register(discs, centre, catalogue)(catalogue.directions)
         self.assertLess(np.hypot(*(placed - page).T).max(), 0.2)
+
+
+class BoundaryRowsTest(unittest.TestCase):
+    def test_rows_name_the_constellation_above(self) -> None:
+        cap = [(0, 3000), (28800, 3000), (57600, 3000)]
+        upper = [(3600, 1200), (7200, 1200), (7200, 3000), (3600, 3000)]
+        lower = [(3600, 0), (7200, 0), (7200, 1200), (3600, 1200)]
+        rows = boundary_rows({"UMi": [cap], "Aaa": [upper], "Bbb": [lower]})
+        self.assertEqual(
+            rows,
+            [
+                BoundaryRow(0, 86400, 3000, "UMi"),
+                BoundaryRow(3600, 7200, 1200, "Aaa"),
+                BoundaryRow(3600, 7200, 0, "Bbb"),
+                BoundaryRow(0, 86400, -5400, "Oct"),
+            ],
+        )
+
+    def test_a_corner_above_the_middle_of_an_edge_counts_once(self) -> None:
+        cap = [(0, 3100), (200, 3100), (200, 3000), (28800, 3000), (57600, 3000), (0, 3000)]
+        stepped = [(0, 2000), (300, 2000), (300, 3000), (200, 3000), (200, 3100), (0, 3100)]
+        below = [(100, 1000), (300, 1000), (300, 2000), (100, 2000)]
+        rows = boundary_rows({"UMi": [cap], "Aaa": [stepped], "Bbb": [below]})
+        self.assertIn(BoundaryRow(100, 300, 1000, "Bbb"), rows)
+
+    def test_a_box_across_0h_gives_two_rows(self) -> None:
+        box = [(82800, 0), (3600, 0), (3600, 600), (82800, 600)]
+        rows = boundary_rows({"UMi": [[(0, 600), (28800, 600), (57600, 600)]], "Psc": [box]})
+        self.assertEqual(
+            [row for row in rows if row.abbreviation == "Psc"],
+            [BoundaryRow(0, 3600, 0, "Psc"), BoundaryRow(82800, 86400, 0, "Psc")],
+        )
+
+
+class SnapTest(unittest.TestCase):
+    def setUp(self) -> None:
+        _, self.corners = read_boundary(Path(__file__).parent / "data" / "iau-ori.txt")
+
+    def test_precesses_and_snaps_to_1875(self) -> None:
+        corners = snap_to_1875(self.corners)
+        self.assertEqual(len(corners), 28)
+        self.assertEqual(corners[:3], [(16620, 0), (16620, 930), (17880, 930)])
+
+    def test_refuses_an_off_grid_corner(self) -> None:
+        self.corners[3] += np.array([0.0, 0.0, math.radians(3 / 3600)])
+        with self.assertRaises(SystemExit):
+            snap_to_1875(self.corners)
+
+    def test_refuses_a_slanted_edge(self) -> None:
+        with self.assertRaises(SystemExit):
+            snap_to_1875(np.delete(self.corners, 1, axis=0))
 
 
 class ReferenceLinesTest(unittest.TestCase):

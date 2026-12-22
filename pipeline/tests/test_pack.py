@@ -48,7 +48,7 @@ class GoldenPackTest(unittest.TestCase):
 
     def test_header_and_toc_layout(self) -> None:
         magic, major, minor, pack_id = struct.unpack_from("<4sHH16s", self.data, 0)
-        self.assertEqual((magic, major, minor), (b"SYZP", 0, 5))
+        self.assertEqual((magic, major, minor), (b"SYZP", 0, 6))
         self.assertEqual(pack_id, b"golden" + 10 * b"\0")
         entries = sections(self.data)
         self.assertEqual(
@@ -63,6 +63,8 @@ class GoldenPackTest(unittest.TestCase):
                 pack.DESIGNATIONS,
                 pack.NAMES,
                 pack.CONSTELLATION_LINES,
+                pack.CONSTELLATIONS,
+                pack.CONSTELLATION_BOUNDARIES,
             ],
         )
         self.assertEqual(pack.CONSTELLATION_LINES, 8)

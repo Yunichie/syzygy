@@ -7,7 +7,7 @@ from pathlib import Path
 
 import numpy as np
 
-from syzygy_pipeline import colours, ephemeris, merge, names, pack, stars, zones
+from syzygy_pipeline import colours, constellations, ephemeris, merge, names, pack, stars, zones
 from syzygy_pipeline.fetch import fetch
 
 PIPELINE = Path(__file__).parent.parent
@@ -98,6 +98,20 @@ def golden(stars: Path, out: Path) -> None:
             (pack.DESIGNATIONS, pack.encode_designations(records)),
             (pack.NAMES, pack.encode_names(records, {87937: "Barnard’s Star", 32349: "Sirius"})),
             (pack.CONSTELLATION_LINES, pack.LINE.pack(0, 1) + pack.LINE.pack(1, 2)),
+            (
+                pack.CONSTELLATIONS,
+                pack.encode_constellations([("Boo", "Boötes", 0, 0), ("Ori", "Orion", 90, 0)]),
+            ),
+            (
+                pack.CONSTELLATION_BOUNDARIES,
+                pack.encode_boundaries(
+                    [
+                        constellations.BoundaryRow(0, 86_400, 0, "Boo"),
+                        constellations.BoundaryRow(0, 86_400, -5_400, "Ori"),
+                    ],
+                    ["Boo", "Ori"],
+                ),
+            ),
         ],
     )
 
@@ -169,6 +183,9 @@ def build_core(cache: Path, out: Path) -> None:
         print(f"name differs: {difference}")
     lines = read_lines(CONSTELLATION_LINES)
     print(f"{len(lines)} constellation lines")
+    sky_names = constellations.read_constellations()
+    rows_1875 = constellations.read_boundaries()
+    print(f"{len(sky_names)} constellations, {len(rows_1875)} boundary rows")
     time_zones = zones.read_tzdata(fetch(sources["tzdata"], cache))
     zones.validate(time_zones)
     print(f"{len(time_zones)} time zones")
@@ -196,8 +213,8 @@ def build_core(cache: Path, out: Path) -> None:
         ("credit", "IAU Working Group on Star Names"),
         (
             "source",
-            "Constellation figures adapted from the IAU and Sky & Telescope charts"
-            " (Roger Sinnott, Rick Fienberg, Alan MacRobert),"
+            "Constellation figures, names and boundaries adapted from the IAU and Sky & Telescope"
+            " charts (Roger Sinnott, Rick Fienberg, Alan MacRobert),"
             " CC BY 4.0, creativecommons.org/licenses/by/4.0",
         ),
         ("credit", sources["iau_constellations"]["credit"]),
@@ -216,6 +233,11 @@ def build_core(cache: Path, out: Path) -> None:
             (pack.DESIGNATIONS, pack.encode_designations(core)),
             (pack.NAMES, pack.encode_names(core, star_names)),
             (pack.CONSTELLATION_LINES, pack.encode_lines(core, lines)),
+            (pack.CONSTELLATIONS, pack.encode_constellations(sky_names)),
+            (
+                pack.CONSTELLATION_BOUNDARIES,
+                pack.encode_boundaries(rows_1875, [abbreviation for abbreviation, *_ in sky_names]),
+            ),
         ],
     )
     print(f"{len(core)} stars, V {core[0].v_mag:.3f} to {core[-1].v_mag:.3f}, {out}")

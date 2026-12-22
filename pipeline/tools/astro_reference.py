@@ -7,7 +7,8 @@ from pathlib import Path
 
 import astropy.units as u
 import erfa
-from astropy.coordinates import AltAz, EarthLocation, SkyCoord
+import numpy as np
+from astropy.coordinates import AltAz, EarthLocation, SkyCoord, get_constellation
 from astropy.time import Time
 from astropy.utils import iers
 from astropy.utils.exceptions import AstropyWarning
@@ -27,6 +28,9 @@ REFERENCE_STARS = (
     ("Groombridge 1830", 57939),
     ("epsilon Indi", 108870),
 )
+B1875_JD = 2_405_889.25855
+GRID_STEP_DEG = 4
+EDGE_MARGIN_DEG = 1 / 60
 STAR_OBSERVERS_DEG = ((51.4769, -0.0005), (-33.867, 151.217))
 
 
@@ -106,6 +110,41 @@ def star_rows(hipparcos: Path) -> list[list[str]]:
     return output
 
 
+def b1875_rows() -> list[list[str]]:
+    matrix = erfa.pmat76(B1875_JD, 0.0)
+    return [
+        [repr(ra_deg), repr(dec_deg), *(f"{part:.15f}" for part in matrix @ direction)]
+        for ra_deg, dec_deg in DIRECTIONS_DEG
+        for direction in [erfa.s2c(np.radians(ra_deg), np.radians(dec_deg))]
+    ]
+
+
+def constellation_rows() -> list[list[str]]:
+    points = np.array(
+        [
+            (ra_deg, dec_deg)
+            for dec_deg in range(-88, 89, GRID_STEP_DEG)
+            for ra_deg in range(0, 360, GRID_STEP_DEG)
+        ],
+        dtype=float,
+    )
+    corners = np.stack(
+        [
+            points
+            + np.stack([ra / np.cos(np.radians(points[:, 1])), np.full(len(points), dec)], -1)
+            for ra in (-EDGE_MARGIN_DEG, 0, EDGE_MARGIN_DEG)
+            for dec in (-EDGE_MARGIN_DEG, 0, EDGE_MARGIN_DEG)
+        ]
+    )
+    ra_deg, dec_deg = corners.reshape(-1, 2).T * u.deg
+    names = get_constellation(SkyCoord(ra_deg, dec_deg), short_name=True).reshape(9, -1)
+    return [
+        [f"{ra_deg:g}", f"{dec_deg:g}", str(around[4])]
+        for (ra_deg, dec_deg), around in zip(points, names.T, strict=True)
+        if len(set(around)) == 1
+    ]
+
+
 def main(argv: Sequence[str] | None = None) -> None:
     parser = argparse.ArgumentParser(prog="astro_reference")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -113,6 +152,8 @@ def main(argv: Sequence[str] | None = None) -> None:
     stars = commands.add_parser("stars")
     stars.add_argument("hipparcos", type=Path)
     stars.add_argument("out", type=Path)
+    commands.add_parser("b1875").add_argument("out", type=Path)
+    commands.add_parser("constellations").add_argument("out", type=Path)
     arguments = parser.parse_args(argv)
     iers.conf.auto_download = False
     iers.conf.iers_degraded_accuracy = "warn"
@@ -125,6 +166,10 @@ def main(argv: Sequence[str] | None = None) -> None:
                 ["unix_ms", "lat_deg", "lon_east_deg", "ra_deg", "dec_deg", "alt_deg", "az_deg"],
                 rows(),
             )
+        elif arguments.command == "b1875":
+            write(arguments.out, ["ra_deg", "dec_deg", "x", "y", "z"], b1875_rows())
+        elif arguments.command == "constellations":
+            write(arguments.out, ["ra_deg", "dec_deg", "abbreviation"], constellation_rows())
         else:
             write(
                 arguments.out,

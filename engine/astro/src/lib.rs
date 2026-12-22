@@ -11,7 +11,7 @@ pub use ephemeris::{
     Apparent, Body, CatalogueStar, ChebyshevSeries, Ephemeris, EphemerisError, StarVectors,
     julian_years_since, moved_direction,
 };
-pub use frames::{Observer, horizontal_from_icrs, multiply, rotate};
+pub use frames::{Observer, b1875_from_icrs, horizontal_from_icrs, multiply, rotate};
 pub use time::Utc;
 
 #[cfg(test)]
@@ -202,6 +202,23 @@ mod tests {
         Tt {
             jd_whole: jd,
             jd_fraction: 0.0,
+        }
+    }
+
+    #[test]
+    fn b1875_matches_erfa() {
+        let rows = csv_rows::<5>(include_str!("../tests/data/b1875.csv"));
+        assert_eq!(rows.len(), 8);
+        for [ra_deg, dec_deg, x, y, z] in rows {
+            let (sin_ra, cos_ra) = ra_deg.to_radians().sin_cos();
+            let (sin_dec, cos_dec) = dec_deg.to_radians().sin_cos();
+            let direction = b1875_from_icrs([cos_dec * cos_ra, cos_dec * sin_ra, sin_dec]);
+            for (computed, expected) in direction.into_iter().zip([x, y, z]) {
+                assert!(
+                    (computed - expected).abs() < 0.05 * ARCSEC_RAD,
+                    "{ra_deg} {dec_deg}"
+                );
+            }
         }
     }
 

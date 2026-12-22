@@ -15,6 +15,24 @@ pub struct Observer {
     pub longitude_east_rad: f64,
 }
 
+const B1875_FROM_ICRS: [[f64; 3]; 3] = [
+    [
+        0.999_535_872_941_861_2,
+        0.027_936_937_767_100_687,
+        0.012_147_683_340_830_539,
+    ],
+    [
+        -0.027_936_938_210_164_373,
+        0.999_609_673_167_286_8,
+        -0.000_169_687_453_075_327_25,
+    ],
+    [
+        -0.012_147_682_321_883_731,
+        -0.000_169_760_382_352_497_54,
+        0.999_926_199_774_573,
+    ],
+];
+
 pub fn horizontal_from_icrs(utc: Utc, observer: Observer) -> [[f64; 3]; 3] {
     multiply(
         horizon(observer.latitude_rad),
@@ -134,6 +152,10 @@ fn rotation_x(angle_rad: f64) -> [[f64; 3]; 3] {
 fn rotation_y(angle_rad: f64) -> [[f64; 3]; 3] {
     let (s, c) = angle_rad.sin_cos();
     [[c, 0.0, -s], [0.0, 1.0, 0.0], [s, 0.0, c]]
+}
+
+pub fn b1875_from_icrs(direction: [f64; 3]) -> [f64; 3] {
+    rotate(B1875_FROM_ICRS, direction)
 }
 
 pub fn rotate(matrix: [[f64; 3]; 3], vector: [f64; 3]) -> [f64; 3] {
