@@ -95,11 +95,18 @@ impl Labels {
             })
             .peekable();
         let limit_mag = label_limit_mag(camera.fov_rad).min(scene.limit_mag);
+        let screen = [f64::from(camera.width_px), f64::from(camera.height_px)];
+        let centre_px = screen.map(|side_px| side_px / 2.0);
+        let near = scene.near(core, camera, centre_px, centre_px[0].hypot(centre_px[1]));
         let mut stars = core
             .names
             .iter()
             .map_while(|&(index, _)| {
                 let v_mag = core.star_v_mag(index).filter(|&v_mag| v_mag <= limit_mag)?;
+                Some((index, v_mag))
+            })
+            .filter(|&(index, _)| near(index))
+            .filter_map(|(index, v_mag)| {
                 Some((
                     u32::try_from(BODY_COUNT + index).ok()?,
                     core.star_direction(index, &scene.epoch)?,
@@ -113,7 +120,6 @@ impl Labels {
             (Some(_), _) => bodies.next(),
             (None, _) => stars.next(),
         });
-        let screen = [f64::from(camera.width_px), f64::from(camera.height_px)];
         for (id, icrs, v_mag, color_linear) in candidates {
             if placed.len() == MAX_LABELS {
                 break;
