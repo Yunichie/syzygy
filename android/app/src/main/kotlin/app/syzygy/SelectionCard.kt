@@ -32,8 +32,6 @@ import java.time.format.DecimalStyle
 import java.time.format.FormatStyle
 import java.util.Locale
 
-private const val SUN_MOON_HORIZON_DEG = -0.21506
-
 fun compassPoint(azimuthDeg: Double): Int = ((azimuthDeg + 22.5) / 45).toInt() % 8
 
 @StringRes
@@ -78,11 +76,6 @@ private fun kindName(sky: SkyObject): Int =
             }
     }
 
-private fun isUp(selected: Selected): Boolean {
-    val body = (selected.`object` as? SkyObject.Body)?.body
-    return selected.altitudeDeg >= if (body == BodyKind.SUN || body == BodyKind.MOON) SUN_MOON_HORIZON_DEG else 0.0
-}
-
 fun eventTime(
     unixMs: Long,
     shownUnixMs: Long,
@@ -104,7 +97,6 @@ fun eventTime(
 @Composable
 private fun nextEventText(
     selected: Selected,
-    up: Boolean,
     shownUnixMs: Long,
     locale: Locale,
 ): String {
@@ -115,7 +107,7 @@ private fun nextEventText(
     return when {
         set != null && (rise == null || set < rise) -> stringResource(R.string.card_sets, time(set))
         rise != null -> stringResource(R.string.card_rises, time(rise))
-        up -> stringResource(R.string.card_no_set)
+        selected.up -> stringResource(R.string.card_no_set)
         else -> stringResource(R.string.card_no_rise)
     }
 }
@@ -143,7 +135,6 @@ fun SelectionCard(
             is SkyObject.Body -> stringResource(bodyName(sky.body))
         }
     val namedDesignation = (sky as? SkyObject.Star)?.takeIf { it.name != null }?.let { designationText(resources, it.designation) }
-    val up = isUp(selected)
     val direction = stringArrayResource(R.array.compass_points)[compassPoint(selected.azimuthDeg)]
     Surface(
         modifier = modifier.semantics { liveRegion = LiveRegionMode.Polite },
@@ -161,14 +152,14 @@ fun SelectionCard(
             )
             Text(
                 text =
-                    if (up) {
+                    if (selected.up) {
                         stringResource(R.string.card_above, degrees.format(selected.altitudeDeg.coerceAtLeast(0.0)), direction)
                     } else {
                         stringResource(R.string.card_below, direction)
                     },
                 style = MaterialTheme.typography.bodyMedium,
             )
-            Text(text = nextEventText(selected, up, shownUnixMs, locale), style = MaterialTheme.typography.bodyMedium)
+            Text(text = nextEventText(selected, shownUnixMs, locale), style = MaterialTheme.typography.bodyMedium)
             if (namedDesignation != null) {
                 Text(text = namedDesignation, style = MaterialTheme.typography.bodyMedium)
             }
@@ -187,10 +178,10 @@ private const val PREVIEW_MS = 1_797_832_800_000L
 private const val PREVIEW_SET_MS = 1_797_847_200_000L
 private const val PREVIEW_RISE_MS = 1_797_926_760_000L
 private val namedStar =
-    Selected(SkyObject.Star("Sirius", Designation.Hipparcos(32349u)), -1.46, 29.6, 180.4, PREVIEW_RISE_MS, null, PREVIEW_SET_MS)
-private val planet = Selected(SkyObject.Body(BodyKind.JUPITER), -2.6, 41.2, 95.0, null, null, null)
+    Selected(SkyObject.Star("Sirius", Designation.Hipparcos(32349u)), -1.46, 29.6, 180.4, PREVIEW_RISE_MS, null, PREVIEW_SET_MS, true)
+private val planet = Selected(SkyObject.Body(BodyKind.JUPITER), -2.6, 41.2, 95.0, null, null, null, true)
 private val unnamedStarBelow =
-    Selected(SkyObject.Star(null, Designation.Tycho2(4628u, 237u, 1u)), 9.8, -12.3, 310.0, PREVIEW_RISE_MS, null, null)
+    Selected(SkyObject.Star(null, Designation.Tycho2(4628u, 237u, 1u)), 9.8, -12.3, 310.0, PREVIEW_RISE_MS, null, null, false)
 
 @Preview
 @Composable

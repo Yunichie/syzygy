@@ -10,7 +10,6 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
-import app.syzygy.engine.BodyKind
 import app.syzygy.engine.Designation
 import app.syzygy.engine.Selected
 import app.syzygy.engine.SkyObject
@@ -108,33 +107,13 @@ class SelectionCardTest {
     }
 
     @Test
-    fun theSunIsUpUntilItsUpperEdgeSets() {
-        val setting = body(BodyKind.SUN, -0.1, "2026-12-21T15:53:00Z")
-        val staying = body(BodyKind.SUN, -0.1, null)
-        val down = body(BodyKind.SUN, -0.3, null)
+    fun theEngineDecidesWhatIsUp() {
+        val setting = star(-0.1, null, "2026-12-21T15:53:00Z").copy(up = true)
+        val staying = star(-0.1, null, null).copy(up = true)
         cardShows(
             "0° above the horizon in the south-west" to setting,
             "Sets 15:53" to setting,
             "Doesn't set in the next day" to staying,
-            "Below the horizon in the south-west" to down,
-            "Doesn't rise in the next day" to down,
-        )
-    }
-
-    @Test
-    fun theMoonIsUpUntilItsUpperEdgeSets() {
-        cardShows(
-            "0° above the horizon in the south-west" to body(BodyKind.MOON, -0.21503, null),
-            "Below the horizon in the south-west" to body(BodyKind.MOON, -0.21508, null),
-        )
-    }
-
-    @Test
-    fun aPlanetIsDownBelowTheHorizon() {
-        val jupiter = body(BodyKind.JUPITER, -0.1, null)
-        cardShows(
-            "Below the horizon in the south-west" to jupiter,
-            "Doesn't rise in the next day" to jupiter,
         )
     }
 
@@ -146,13 +125,16 @@ class SelectionCardTest {
         altitudeDeg: Double,
         rise: String?,
         set: String?,
-    ) = Selected(SkyObject.Star(null, Designation.GaiaDr3(3uL)), 8.0, altitudeDeg, 225.0, rise?.let(::ms), null, set?.let(::ms))
-
-    private fun body(
-        kind: BodyKind,
-        altitudeDeg: Double,
-        set: String?,
-    ) = star(altitudeDeg, null, set).copy(`object` = SkyObject.Body(kind))
+    ) = Selected(
+        SkyObject.Star(null, Designation.GaiaDr3(3uL)),
+        8.0,
+        altitudeDeg,
+        225.0,
+        rise?.let(::ms),
+        null,
+        set?.let(::ms),
+        altitudeDeg >= 0,
+    )
 
     private fun cardShows(vararg cases: Pair<String, Selected>) {
         val zone = TimeZone.getDefault()

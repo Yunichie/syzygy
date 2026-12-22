@@ -273,7 +273,9 @@ impl Sky {
                 self.core.star_v_mag(index)?,
             ),
         };
-        let horizontal = apparent_horizontal(rotate(self.scene.horizontal_from_icrs, icrs));
+        let true_horizontal = rotate(self.scene.horizontal_from_icrs, icrs);
+        let true_altitude_rad = true_horizontal[2].clamp(-1.0, 1.0).asin();
+        let horizontal = apparent_horizontal(true_horizontal);
         Some(Selected {
             target,
             v_mag,
@@ -283,6 +285,7 @@ impl Sky {
                 .events
                 .filter(|&(of, ..)| of == target)
                 .map_or_else(Events::default, |(.., events)| events),
+            up: true_altitude_rad >= almanac::rise_level_rad(self.sight(target)?),
         })
     }
 
@@ -1865,6 +1868,34 @@ mod tests {
         assert!(selected_star(&sky).altitude_rad < 0.0);
         switch(&mut sky, Command::SetGround { on: true });
         assert!(!sky.label_requests().contains(&9));
+    }
+
+    #[test]
+    fn selection_is_up_between_its_rise_and_its_set() {
+        let mut sky = phone();
+        for target in [
+            Target::Body(astro::Body::Sun),
+            Target::Body(astro::Body::Moon),
+            Target::Body(astro::Body::Jupiter),
+            Target::Star(0),
+        ] {
+            let mut up_at = |unix_ms| {
+                sky.selection = Some(target);
+                sky.handle(Command::SetTime { unix_ms });
+                assert!(draw_at(&mut sky, 0));
+                let Some(selected) = sky.selected() else {
+                    panic!("{target:?} is not selected");
+                };
+                (selected.up, selected.events)
+            };
+            let (_, events) = up_at(EVENING_UNIX_MS);
+            let (Some(rise_ms), Some(set_ms)) = (events.rise_ms, events.set_ms) else {
+                panic!("{target:?} does not rise and set: {events:?}");
+            };
+            let up = [rise_ms - 1000, rise_ms + 1000, set_ms - 1000, set_ms + 1000]
+                .map(|unix_ms| up_at(unix_ms).0);
+            assert_eq!(up, [false, true, true, false], "{target:?}");
+        }
     }
 
     #[test]

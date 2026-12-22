@@ -103,7 +103,7 @@ pub fn sun_crossing(
     next_crossing(altitude_rad, level_rad, crossing, from_ms, until_ms)
 }
 
-fn rise_level_rad(sight: Sight) -> f64 {
+pub fn rise_level_rad(sight: Sight) -> f64 {
     match sight {
         Sight::Body(Body::Sun | Body::Moon) => SUN_MOON_RISE_RAD,
         Sight::Body(_) | Sight::Star { .. } => RISE_RAD,

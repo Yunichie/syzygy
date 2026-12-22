@@ -410,6 +410,7 @@ pub struct Selected {
     pub rise_unix_ms: Option<i64>,
     pub transit_unix_ms: Option<i64>,
     pub set_unix_ms: Option<i64>,
+    pub up: bool,
 }
 
 fn to_selected(core: &engine::Core, selected: engine::Selected) -> Option<Selected> {
@@ -431,6 +432,7 @@ fn to_selected(core: &engine::Core, selected: engine::Selected) -> Option<Select
         rise_unix_ms: selected.events.rise_ms,
         transit_unix_ms: selected.events.transit_ms,
         set_unix_ms: selected.events.set_ms,
+        up: selected.up,
     })
 }
 
@@ -813,6 +815,7 @@ mod tests {
                         transit_ms: None,
                         set_ms: Some(3),
                     },
+                    up: true,
                 },
             )
         };
@@ -830,6 +833,7 @@ mod tests {
         assert_eq!(sirius.rise_unix_ms, Some(1));
         assert_eq!(sirius.transit_unix_ms, None);
         assert_eq!(sirius.set_unix_ms, Some(3));
+        assert!(sirius.up);
         assert_eq!(
             convert(engine::Target::Star(3)).map(|selected| selected.object),
             Some(SkyObject::Star {
