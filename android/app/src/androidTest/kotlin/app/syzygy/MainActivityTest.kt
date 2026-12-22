@@ -11,9 +11,12 @@ import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import app.syzygy.engine.Command
+import app.syzygy.engine.TimeJump
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
@@ -57,6 +60,22 @@ class MainActivityTest {
         }
     }
 
+    @Test
+    fun findTimeSearchesFromAQueuedTime() {
+        FirstFrames.clear()
+        val found = CompletableFuture<Long?>()
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            assertTrue("sky never drew after launch", FirstFrames.awaitOne())
+            scenario.onActivity { activity ->
+                val sky = checkNotNull(activity.window.decorView.sky())
+                sky.send(Command.SetTime(QUEUED_MS))
+                sky.findTime(TimeJump.SUNSET, found::complete)
+            }
+            val sunsetMs = checkNotNull(found.get(5, TimeUnit.SECONDS))
+            assertTrue(sunsetMs.toString(), sunsetMs in QUEUED_MS + 1..QUEUED_MS + 95_040_000)
+        }
+    }
+
     private fun tap(
         x: Float,
         y: Float,
@@ -72,4 +91,8 @@ class MainActivityTest {
     }
 
     private fun View.sky(): SkySurfaceView? = this as? SkySurfaceView ?: (this as? ViewGroup)?.children?.firstNotNullOfOrNull { it.sky() }
+
+    private companion object {
+        const val QUEUED_MS = 1_782_000_000_000L
+    }
 }

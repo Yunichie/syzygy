@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.ElevatedAssistChip
 import androidx.compose.material3.FilterChip
@@ -41,6 +42,17 @@ private val RATE_NAMES =
         R.string.time_rate_hour,
     )
 
+enum class Jump { SUNSET, DARKNESS, MIDNIGHT, MOONRISE, HIGHEST }
+
+private val JUMP_NAMES =
+    listOf(
+        R.string.jump_sunset,
+        R.string.jump_darkness,
+        R.string.jump_midnight,
+        R.string.jump_moonrise,
+        R.string.jump_highest,
+    )
+
 private const val HOUR_MS = 3_600_000L
 private const val DAY_MS = 86_400_000L
 
@@ -64,6 +76,19 @@ fun timeText(
         .withDecimalStyle(DecimalStyle.of(locale))
         .format(Instant.ofEpochMilli(unixMs))
 
+fun nextMidnight(
+    unixMs: Long,
+    zone: ZoneId,
+): Long =
+    Instant
+        .ofEpochMilli(unixMs)
+        .atZone(zone)
+        .toLocalDate()
+        .plusDays(1)
+        .atStartOfDay(zone)
+        .toInstant()
+        .toEpochMilli()
+
 @Composable
 fun TimeChip(
     time: TimeState,
@@ -83,7 +108,10 @@ fun TimeChip(
 @Composable
 fun TimePanel(
     time: TimeState,
+    canJumpToHighest: Boolean,
+    missedJump: Boolean,
     onCommand: (Command) -> Unit,
+    onJump: (Jump) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Surface(
@@ -105,6 +133,18 @@ fun TimePanel(
                         label = { Text(stringResource(name)) },
                     )
                 }
+            }
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                for ((jump, name) in Jump.entries.zip(JUMP_NAMES)) {
+                    AssistChip(
+                        onClick = { onJump(jump) },
+                        label = { Text(stringResource(name)) },
+                        enabled = jump != Jump.HIGHEST || canJumpToHighest,
+                    )
+                }
+            }
+            if (missedJump) {
+                Text(text = stringResource(R.string.jump_none), style = MaterialTheme.typography.bodyMedium)
             }
             Button(onClick = { onCommand(Command.Now) }, enabled = !time.live) { Text(stringResource(R.string.time_now)) }
             if (time.atLimit) {
@@ -128,9 +168,13 @@ private fun ChipPreview(time: TimeState) {
 }
 
 @Composable
-private fun PanelPreview(time: TimeState) {
+private fun PanelPreview(
+    time: TimeState,
+    canJumpToHighest: Boolean = false,
+    missedJump: Boolean = false,
+) {
     MaterialTheme(colorScheme = darkColorScheme()) {
-        TimePanel(time, {})
+        TimePanel(time, canJumpToHighest, missedJump, {}, {})
     }
 }
 
@@ -191,19 +235,19 @@ private fun LivePanelRightToLeftPreview() {
 @Preview
 @Composable
 private fun FastForwardPanelPreview() {
-    PanelPreview(fastForward)
+    PanelPreview(fastForward, canJumpToHighest = true)
 }
 
 @Preview(fontScale = 2f)
 @Composable
 private fun FastForwardPanelLargeFontPreview() {
-    PanelPreview(fastForward)
+    PanelPreview(fastForward, canJumpToHighest = true)
 }
 
 @Preview(locale = "ar")
 @Composable
 private fun FastForwardPanelRightToLeftPreview() {
-    PanelPreview(fastForward)
+    PanelPreview(fastForward, canJumpToHighest = true)
 }
 
 @Preview
@@ -222,4 +266,22 @@ private fun AtLimitPanelLargeFontPreview() {
 @Composable
 private fun AtLimitPanelRightToLeftPreview() {
     PanelPreview(atLimit)
+}
+
+@Preview
+@Composable
+private fun MissedJumpPanelPreview() {
+    PanelPreview(shifted, missedJump = true)
+}
+
+@Preview(fontScale = 2f)
+@Composable
+private fun MissedJumpPanelLargeFontPreview() {
+    PanelPreview(shifted, missedJump = true)
+}
+
+@Preview(locale = "ar")
+@Composable
+private fun MissedJumpPanelRightToLeftPreview() {
+    PanelPreview(shifted, missedJump = true)
 }

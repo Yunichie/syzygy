@@ -35,10 +35,13 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import app.syzygy.engine.Command
 import app.syzygy.engine.GraphicsBackend
 import app.syzygy.engine.Place
 import app.syzygy.engine.Selected
+import app.syzygy.engine.TimeJump
 import app.syzygy.engine.TimeState
+import java.time.ZoneId
 import java.util.concurrent.atomic.AtomicReference
 
 class MainActivity : ComponentActivity() {
@@ -122,7 +125,19 @@ fun SkyScreen(
 ) {
     var showTimePanel by rememberSaveable { mutableStateOf(false) }
     val shownTime = time?.takeUnless { failed }
+    var missedJump by remember { mutableStateOf(false) }
     val sky = remember { AtomicReference<SkySurfaceView>() }
+
+    fun send(command: Command) {
+        missedJump = false
+        sky.get()?.send(command)
+    }
+
+    fun find(jump: TimeJump) {
+        missedJump = false
+        sky.get()?.findTime(jump) { unixMs -> if (unixMs == null) missedJump = true else send(Command.SetTime(unixMs)) }
+    }
+
     MaterialTheme(colorScheme = darkColorScheme()) {
         Surface(modifier = modifier.fillMaxSize()) {
             if (failed) {
@@ -140,7 +155,12 @@ fun SkyScreen(
                 modifier = Modifier.fillMaxSize().systemBarsPadding().padding(16.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                shownTime?.let { TimeChip(it, onClick = { showTimePanel = !showTimePanel }) }
+                shownTime?.let {
+                    TimeChip(it, onClick = {
+                        showTimePanel = !showTimePanel
+                        missedJump = false
+                    })
+                }
                 Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.BottomCenter) {
                     Column(
                         modifier = Modifier.padding(top = 8.dp).verticalScroll(rememberScrollState(), reverseScrolling = true),
@@ -154,7 +174,22 @@ fun SkyScreen(
                             )
                         }
                         if (showTimePanel && shownTime != null) {
-                            TimePanel(shownTime, { command -> sky.get()?.send(command) }, Modifier.fillMaxWidth())
+                            TimePanel(
+                                time = shownTime,
+                                canJumpToHighest = selected != null,
+                                missedJump = missedJump,
+                                onCommand = ::send,
+                                onJump = { jump ->
+                                    when (jump) {
+                                        Jump.SUNSET -> find(TimeJump.SUNSET)
+                                        Jump.DARKNESS -> find(TimeJump.DARKNESS)
+                                        Jump.MIDNIGHT -> send(Command.SetTime(nextMidnight(shownTime.unixMs, ZoneId.systemDefault())))
+                                        Jump.MOONRISE -> find(TimeJump.MOONRISE)
+                                        Jump.HIGHEST -> find(TimeJump.HIGHEST)
+                                    }
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                            )
                         }
                         selected?.let { SelectionCard(it, time?.unixMs ?: System.currentTimeMillis(), Modifier.fillMaxWidth()) }
                     }

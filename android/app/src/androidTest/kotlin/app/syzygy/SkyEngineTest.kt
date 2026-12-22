@@ -13,6 +13,7 @@ import app.syzygy.engine.Place
 import app.syzygy.engine.SkyEngine
 import app.syzygy.engine.SkyException
 import app.syzygy.engine.SkyObject
+import app.syzygy.engine.TimeJump
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -321,6 +322,21 @@ class SkyEngineTest {
         }
     }
 
+    @Test
+    fun findTimeOnTheRealPack() {
+        SkyEngine(corePack(), OPEN_MS, null, "Etc/UTC", 1f).use { engine ->
+            val sunsetMs = checkNotNull(engine.findTime(TimeJump.SUNSET))
+            assertTrue(sunsetMs.toString(), sunsetMs in OPEN_MS + 1..OPEN_MS + JUMP_WINDOW_MS)
+        }
+    }
+
+    @Test
+    fun darknessIsMissingUnderTheMidnightSun() {
+        SkyEngine(corePack(), MIDSUMMER_MS, TROMSO, "Etc/UTC", 1f).use { engine ->
+            assertEquals(null, engine.findTime(TimeJump.DARKNESS))
+        }
+    }
+
     private fun SkyEngine.answer(outcome: FrameOutcome) {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val rasterizer = LabelRasterizer(LABEL_TEXT_PX)
@@ -408,11 +424,14 @@ class SkyEngineTest {
         const val FRAME_NS = 16_700_000uL
         const val OPEN_MS = 1_796_760_000_000L
         const val DAY_MS = 86_400_000L
+        const val JUMP_WINDOW_MS = 95_040_000L
+        const val MIDSUMMER_MS = 1_782_000_000_000L
         const val EPHEMERIS_KIND_OFFSET = 104
         const val TIME_ZONES_KIND_OFFSET = 128
         const val DESIGNATIONS_KIND_OFFSET = 152
         const val LABEL_TEXT_PX = 14f
         const val LABEL_ROUNDS = 10
+        val TROMSO = Place(69.65, 18.96)
         val SIRIUS_DUE_SOUTH_AT_30_DEG = Place(43.3, 84.0)
         val SIRIUS_LABEL = LabelText.Name("Sirius")
     }

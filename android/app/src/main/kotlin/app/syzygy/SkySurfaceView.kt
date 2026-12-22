@@ -16,6 +16,7 @@ import app.syzygy.engine.LabelText
 import app.syzygy.engine.Place
 import app.syzygy.engine.Selected
 import app.syzygy.engine.SkyEngine
+import app.syzygy.engine.TimeJump
 import app.syzygy.engine.TimeState
 import app.syzygy.engine.engineVersion
 import java.util.TimeZone
@@ -121,6 +122,22 @@ class SkySurfaceView(
         requestFrame()
     }
 
+    fun findTime(
+        jump: TimeJump,
+        onResult: (Long?) -> Unit,
+    ) {
+        onEngine {
+            val engine = engine ?: return@onEngine
+            sendQueued(engine)
+            val unixMs = engine.findTime(jump)
+            post { onResult(unixMs) }
+        }
+    }
+
+    private fun sendQueued(engine: SkyEngine) {
+        generateSequence { commands.poll() }.forEach { engine.send(it) }
+    }
+
     private fun requestFrame() {
         if (engineThread.isShutdown || !framePending.compareAndSet(false, true)) return
         Choreographer.getInstance().postFrameCallback { frameTimeNanos -> onEngine { drawFrame(frameTimeNanos) } }
@@ -129,7 +146,7 @@ class SkySurfaceView(
     private fun drawFrame(frameTimeNanos: Long) {
         framePending.set(false)
         val engine = engine?.takeIf { attached } ?: return
-        generateSequence { commands.poll() }.forEach { engine.send(it) }
+        sendQueued(engine)
         val frameUnixMs = System.currentTimeMillis() - (System.nanoTime() - frameTimeNanos) / 1_000_000
         val outcome = engine.frame(frameTimeNanos.toULong(), frameUnixMs)
         if (outcome.drew && awaitingFirstFrame) {
