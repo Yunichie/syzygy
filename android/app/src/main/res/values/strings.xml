@@ -58,6 +58,11 @@
     <string name="option_atmosphere">Atmosphere</string>
     <string name="option_ground">Ground</string>
     <string name="option_constellations">Constellations</string>
+    <string name="search">Search</string>
+    <string name="search_details">%1$s · %2$s</string>
+    <string name="search_up">Up now</string>
+    <string name="search_down">Below the horizon</string>
+    <string name="search_none">Nothing found</string>
     <string name="sources">Sources</string>
     <string name="close">Close</string>
     <string name="licence_data">Sky data: CC BY-NC 4.0, creativecommons.org/licenses/by-nc/4.0</string>

@@ -11,8 +11,10 @@ import android.view.Surface
 import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.view.ViewConfiguration
+import app.syzygy.engine.BodyKind
 import app.syzygy.engine.Command
 import app.syzygy.engine.GraphicsBackend
+import app.syzygy.engine.Hit
 import app.syzygy.engine.LabelText
 import app.syzygy.engine.Place
 import app.syzygy.engine.Selected
@@ -149,6 +151,20 @@ class SkySurfaceView(
             sendQueued(engine)
             val unixMs = engine.findTime(jump)
             post { onResult(unixMs) }
+        }
+    }
+
+    fun search(
+        text: String,
+        onResult: (List<Hit>) -> Unit,
+    ) {
+        val bodyNames = BodyKind.entries.map { resources.getString(bodyName(it)) }
+        val wellFormed = text.encodeToByteArray().decodeToString()
+        onEngine {
+            val engine = engine ?: return@onEngine
+            sendQueued(engine)
+            val hits = engine.search(wellFormed, bodyNames)
+            post { onResult(hits) }
         }
     }
 

@@ -11,6 +11,7 @@ import androidx.activity.result.contract.ActivityResultContracts.RequestPermissi
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -18,11 +19,14 @@ import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ElevatedAssistChip
+import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -30,6 +34,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
@@ -37,6 +42,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import app.syzygy.engine.Command
 import app.syzygy.engine.GraphicsBackend
+import app.syzygy.engine.Hit
 import app.syzygy.engine.Place
 import app.syzygy.engine.Selected
 import app.syzygy.engine.Source
@@ -142,6 +148,8 @@ fun SkyScreen(
     var showTimePanel by rememberSaveable { mutableStateOf(false) }
     var showSources by rememberSaveable { mutableStateOf(false) }
     var sources by remember { mutableStateOf(emptyList<Source>()) }
+    var searchText by rememberSaveable { mutableStateOf<String?>(null) }
+    var hits by remember { mutableStateOf<List<Hit>?>(null) }
     val shownTime = time?.takeUnless { failed }
     var missedJump by remember(place, selected?.`object`) { mutableStateOf(false) }
     val sky = remember { AtomicReference<SkySurfaceView>() }
@@ -170,6 +178,15 @@ fun SkyScreen(
         sky.get()?.centre()
     }
 
+    LaunchedEffect(searchText, shownTime == null) {
+        val text = searchText
+        if (text == null) {
+            hits = null
+        } else {
+            sky.get()?.search(text) { if (text == searchText) hits = it }
+        }
+    }
+
     MaterialTheme(colorScheme = darkColorScheme()) {
         Surface(modifier = modifier.fillMaxSize()) {
             if (failed) {
@@ -187,48 +204,78 @@ fun SkyScreen(
                     },
                 )
             }
-            Column(
-                modifier = Modifier.fillMaxSize().systemBarsPadding().padding(16.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                shownTime?.let {
-                    TimeChip(it, onClick = {
-                        showTimePanel = !showTimePanel
-                        missedJump = false
-                    })
+            val text = searchText?.takeUnless { failed }
+            if (text != null) {
+                Box(modifier = Modifier.systemBarsPadding().padding(horizontal = 16.dp, vertical = 8.dp)) {
+                    SearchPanel(
+                        text = text,
+                        hits = hits,
+                        onText = { searchText = it },
+                        onPick = { hit ->
+                            searchText = null
+                            showTimePanel = false
+                            send(Command.SelectObject(hit.id))
+                            centre()
+                        },
+                        onClose = { searchText = null },
+                    )
                 }
-                Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.BottomCenter) {
-                    Column(
-                        modifier = Modifier.padding(top = 8.dp).verticalScroll(rememberScrollState(), reverseScrolling = true),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                    ) {
-                        if (askForLocation) {
-                            ElevatedAssistChip(
-                                onClick = onUseLocation,
-                                label = { Text(stringResource(R.string.use_my_location)) },
-                            )
+            } else {
+                Column(
+                    modifier = Modifier.fillMaxSize().systemBarsPadding().padding(16.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    shownTime?.let {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            TimeChip(it, onClick = {
+                                showTimePanel = !showTimePanel
+                                missedJump = false
+                            }, modifier = Modifier.weight(1f, fill = false))
+                            FilledTonalIconButton(onClick = { searchText = "" }) {
+                                Icon(painterResource(R.drawable.ic_search), stringResource(R.string.search))
+                            }
                         }
-                        if (showTimePanel && shownTime != null) {
-                            SkyOptionsPanel(options, onOptions, { showSources = true }, Modifier.fillMaxWidth())
-                            TimePanel(
-                                time = shownTime,
-                                canJumpToHighest = selected != null,
-                                missedJump = missedJump,
-                                onCommand = ::send,
-                                onJump = { jump ->
-                                    when (jump) {
-                                        Jump.SUNSET -> find(TimeJump.SUNSET)
-                                        Jump.DARKNESS -> find(TimeJump.DARKNESS)
-                                        Jump.MIDNIGHT -> send(Command.SetTime(nextMidnight(shownTime.unixMs, ZoneId.systemDefault())))
-                                        Jump.MOONRISE -> find(TimeJump.MOONRISE)
-                                        Jump.HIGHEST -> find(TimeJump.HIGHEST, ::centre)
-                                    }
-                                },
-                                modifier = Modifier.fillMaxWidth(),
-                            )
+                    }
+                    Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.BottomCenter) {
+                        Column(
+                            modifier = Modifier.padding(top = 8.dp).verticalScroll(rememberScrollState(), reverseScrolling = true),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            if (askForLocation) {
+                                ElevatedAssistChip(
+                                    onClick = onUseLocation,
+                                    label = { Text(stringResource(R.string.use_my_location)) },
+                                )
+                            }
+                            if (showTimePanel && shownTime != null) {
+                                SkyOptionsPanel(options, onOptions, { showSources = true }, Modifier.fillMaxWidth())
+                                TimePanel(
+                                    time = shownTime,
+                                    canJumpToHighest = selected != null,
+                                    missedJump = missedJump,
+                                    onCommand = ::send,
+                                    onJump = { jump ->
+                                        when (jump) {
+                                            Jump.SUNSET -> find(TimeJump.SUNSET)
+                                            Jump.DARKNESS -> find(TimeJump.DARKNESS)
+                                            Jump.MIDNIGHT -> send(Command.SetTime(nextMidnight(shownTime.unixMs, ZoneId.systemDefault())))
+                                            Jump.MOONRISE -> find(TimeJump.MOONRISE)
+                                            Jump.HIGHEST -> find(TimeJump.HIGHEST, ::centre)
+                                        }
+                                    },
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            }
+                            selected?.let {
+                                SelectionCard(
+                                    it,
+                                    time?.unixMs ?: System.currentTimeMillis(),
+                                    Modifier.fillMaxWidth(),
+                                    ::centre,
+                                )
+                            }
                         }
-                        selected?.let { SelectionCard(it, time?.unixMs ?: System.currentTimeMillis(), Modifier.fillMaxWidth(), ::centre) }
                     }
                 }
             }

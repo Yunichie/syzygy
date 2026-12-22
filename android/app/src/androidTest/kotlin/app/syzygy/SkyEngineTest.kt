@@ -6,10 +6,12 @@ import android.os.Handler
 import android.os.Looper
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import app.syzygy.engine.BodyKind
 import app.syzygy.engine.Command
 import app.syzygy.engine.Designation
 import app.syzygy.engine.FrameOutcome
 import app.syzygy.engine.GraphicsBackend
+import app.syzygy.engine.Hit
 import app.syzygy.engine.LabelText
 import app.syzygy.engine.Place
 import app.syzygy.engine.SkyEngine
@@ -263,6 +265,36 @@ class SkyEngineTest {
                 engine.attach(window, SIZE_PX, SIZE_PX, GraphicsBackend.AUTO)
                 assertTrue(engine.frameAt(FRAME_NS).animating)
                 engine.detach()
+            }
+        }
+    }
+
+    @Test
+    fun searchFindsOnTheRealPack() {
+        val bodies = BodyKind.entries.map { it.name }
+        val wanted =
+            mapOf(
+                "Bootes" to "Boötes",
+                "Orion" to "Orion",
+                "hip32349" to "Sirius",
+                "HIP 32349" to "Sirius",
+                "Betelguese" to "Betelgeuse",
+                "Cassiopea" to "Cassiopeia",
+                "moon" to "MOON",
+                "scorpio" to "Scorpius",
+            )
+        SkyEngine(corePack(), OPEN_MS, null, "Etc/UTC", 1f).use { engine ->
+            val resources = InstrumentationRegistry.getInstrumentation().targetContext.resources
+            val found =
+                wanted.mapValues { (text, _) ->
+                    when (val first = engine.search(text, bodies).first().`object`) {
+                        is SkyObject.Body -> first.body.name
+                        else -> objectTitle(resources, first)
+                    }
+                }
+            assertEquals(wanted, found)
+            for (text in listOf("beta orionis", "β Orionis", "eta carinae", "alpha lyrae", "β Cygni")) {
+                assertEquals(text, emptyList<Hit>(), engine.search(text, bodies))
             }
         }
     }
