@@ -178,10 +178,20 @@ private const val PREVIEW_MS = 1_797_832_800_000L
 private const val PREVIEW_SET_MS = 1_797_847_200_000L
 private const val PREVIEW_RISE_MS = 1_797_926_760_000L
 private val namedStar =
-    Selected(SkyObject.Star("Sirius", Designation.Hipparcos(32349u)), -1.46, 29.6, 180.4, PREVIEW_RISE_MS, null, PREVIEW_SET_MS, true)
-private val planet = Selected(SkyObject.Body(BodyKind.JUPITER), -2.6, 41.2, 95.0, null, null, null, true)
+    Selected(
+        SkyObject.Star("Atria", Designation.Hipparcos(82273u)),
+        1.91,
+        29.6,
+        180.4,
+        PREVIEW_RISE_MS,
+        null,
+        PREVIEW_SET_MS,
+        true,
+        "Triangulum Australe",
+    )
+private val planet = Selected(SkyObject.Body(BodyKind.JUPITER), -2.6, 41.2, 95.0, null, null, null, true, "Leo")
 private val unnamedStarBelow =
-    Selected(SkyObject.Star(null, Designation.Tycho2(4628u, 237u, 1u)), 9.8, -12.3, 310.0, PREVIEW_RISE_MS, null, null, false)
+    Selected(SkyObject.Star(null, Designation.Tycho2(4628u, 237u, 1u)), 9.8, -12.3, 310.0, PREVIEW_RISE_MS, null, null, false, null)
 
 @Preview
 @Composable

@@ -4,6 +4,7 @@ mod atmosphere;
 mod bodies;
 mod camera;
 mod clock;
+mod constellations;
 mod labels;
 mod scene;
 mod select;
@@ -12,6 +13,7 @@ mod sky;
 pub use almanac::Events;
 use bodies::{BODY_COUNT, Bodies};
 pub use clock::TimeState;
+use constellations::Constellations;
 pub use labels::LabelText;
 pub use select::{Selected, Target};
 pub use sky::{Command, Sky, TimeJump};
@@ -38,6 +40,7 @@ pub struct Core {
     bodies: Bodies,
     designations: Vec<Designation>,
     names: Vec<(usize, Box<str>)>,
+    constellations: Constellations,
     sources: Vec<(Box<str>, Box<str>)>,
 }
 
@@ -62,6 +65,10 @@ impl Core {
             .ok()
             .map(|found| &*self.names[found].1);
         Some(StarIdentity { designation, name })
+    }
+
+    pub fn constellation_name(&self, index: usize) -> Option<&str> {
+        self.constellations.name(index)
     }
 
     pub fn star_count(&self) -> usize {
@@ -144,6 +151,7 @@ pub fn open_core(
                 .iter()
                 .map(|&(star, name)| (star, name.into()))
                 .collect(),
+            constellations: Constellations::from_pack(&pack),
             sources: pack
                 .sources()
                 .iter()

@@ -128,6 +128,7 @@ class SelectionCardTest {
         null,
         set?.let(::ms),
         altitudeDeg >= 0,
+        null,
     )
 
     private fun cardShows(vararg cases: Pair<String, Selected>) {

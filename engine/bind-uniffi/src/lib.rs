@@ -423,6 +423,7 @@ pub struct Selected {
     pub transit_unix_ms: Option<i64>,
     pub set_unix_ms: Option<i64>,
     pub up: bool,
+    pub constellation: Option<String>,
 }
 
 fn to_selected(core: &engine::Core, selected: engine::Selected) -> Option<Selected> {
@@ -445,6 +446,10 @@ fn to_selected(core: &engine::Core, selected: engine::Selected) -> Option<Select
         transit_unix_ms: selected.events.transit_ms,
         set_unix_ms: selected.events.set_ms,
         up: selected.up,
+        constellation: selected
+            .constellation
+            .and_then(|index| core.constellation_name(index))
+            .map(str::to_owned),
     })
 }
 
@@ -829,7 +834,7 @@ mod tests {
     fn selected_converts_to_foreign_records() {
         let engine = golden_engine();
         let sky = engine.sky.lock().expect("sky");
-        let convert = |target| {
+        let convert_in = |target, constellation| {
             to_selected(
                 sky.core(),
                 engine::Selected {
@@ -843,9 +848,11 @@ mod tests {
                         set_ms: Some(3),
                     },
                     up: true,
+                    constellation,
                 },
             )
         };
+        let convert = |target| convert_in(target, Some(1));
         let sirius = convert(engine::Target::Star(0)).expect("star 0 has an identity");
         assert_eq!(
             sirius.object,
@@ -861,6 +868,13 @@ mod tests {
         assert_eq!(sirius.transit_unix_ms, None);
         assert_eq!(sirius.set_unix_ms, Some(3));
         assert!(sirius.up);
+        assert_eq!(sirius.constellation.as_deref(), Some("Orion"));
+        for unknown in [None, Some(2)] {
+            assert_eq!(
+                convert_in(engine::Target::Star(0), unknown).map(|selected| selected.constellation),
+                Some(None)
+            );
+        }
         assert_eq!(
             convert(engine::Target::Star(3)).map(|selected| selected.object),
             Some(SkyObject::Star {

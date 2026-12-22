@@ -299,6 +299,7 @@ impl Sky {
                 .filter(|&(of, ..)| of == target)
                 .map_or_else(Events::default, |(.., events)| events),
             up: true_altitude_rad >= almanac::rise_level_rad(self.sight(target)?),
+            constellation: self.core.constellations.at(icrs),
         })
     }
 
@@ -1308,6 +1309,45 @@ mod tests {
             (selected.v_mag - jupiter.v_mag).abs() <= 1e-12 && selected.altitude_rad > 0.0,
             "{selected:?}"
         );
+    }
+
+    #[test]
+    fn card_constellation_follows_the_moon() {
+        let mut sky = sky_at_the_tap();
+        sky.selection = Some(Target::Body(astro::Body::Moon));
+        let moon_ra_s = |sky: &Sky| {
+            let Some(moon) = sky.scene.places[8] else {
+                panic!("the Moon has no place");
+            };
+            let [x, y, _] = astro::b1875_from_icrs(moon.direction);
+            y.atan2(x).rem_euclid(TAU) / TAU * 86_400.0
+        };
+        let before_s = moon_ra_s(&sky);
+        let shift = |sky: &mut Sky, by_ms| {
+            sky.handle(Command::ShiftTime { by_ms });
+            assert!(draw_at(sky, TAP_NS));
+        };
+        shift(&mut sky, 21_600_000);
+        let after_s = moon_ra_s(&sky);
+        assert!((before_s - after_s).abs() > 4.0, "{before_s} {after_s}");
+        let Some(middle_s) =
+            (0..86_400).find(|&ra_s| f64::from(ra_s) >= f64::midpoint(before_s, after_s))
+        else {
+            panic!("no middle of {before_s} and {after_s}");
+        };
+        let row = |ra_from_s, ra_to_s, constellation| skydata::BoundaryRow {
+            ra_from_s,
+            ra_to_s,
+            dec_arcmin: -5_400,
+            constellation,
+        };
+        sky.core.constellations.rows = vec![row(0, middle_s, 0), row(middle_s, 86_400, 1)];
+        let constellation = |sky: &Sky| sky.selected().and_then(|selected| selected.constellation);
+        let side = |ra_s: f64| Some(usize::from(ra_s >= f64::from(middle_s)));
+        assert_eq!(constellation(&sky), side(after_s));
+        shift(&mut sky, -21_600_000);
+        assert_eq!(constellation(&sky), side(before_s));
+        assert_ne!(side(before_s), side(after_s));
     }
 
     #[test]

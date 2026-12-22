@@ -12,6 +12,7 @@ pub struct Selected {
     pub azimuth_rad: f64,
     pub events: almanac::Events,
     pub up: bool,
+    pub constellation: Option<usize>,
 }
 
 pub(crate) fn pick(
