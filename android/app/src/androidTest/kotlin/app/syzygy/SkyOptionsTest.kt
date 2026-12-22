@@ -67,6 +67,19 @@ class SkyOptionsTest {
         }
     }
 
+    @Test
+    fun twoQuickPressesBothCount() {
+        ActivityScenario.launch(MainActivity::class.java).use {
+            clickTimeChip()
+            assertTrue(eventually { chip("Ground") != null })
+            val chips = listOf("Atmosphere", "Constellations", "Ground").map { checkNotNull(chip(it)) }
+            assertTrue(chips.all(::press))
+            assertTrue(preferences.skyOptions().toString(), eventually { preferences.skyOptions() == SkyOptions(false, false, false) })
+        }
+    }
+
+    private fun chip(text: String): AccessibilityNodeInfo? = root()?.first { it.text?.toString() == text }
+
     private fun lowPixel(): Int {
         val image = checkNotNull(instrumentation.uiAutomation.takeScreenshot())
         val reds =
@@ -80,7 +93,7 @@ class SkyOptionsTest {
 
     private fun clickTimeChip() = assertTrue(eventually { timeChip()?.let(::press) == true })
 
-    private fun click(text: String) = assertTrue(text, eventually { root()?.first { it.text?.toString() == text }?.let(::press) == true })
+    private fun click(text: String) = assertTrue(text, eventually { chip(text)?.let(::press) == true })
 
     private fun press(node: AccessibilityNodeInfo): Boolean =
         (generateSequence(node) { it.parent }.firstOrNull { it.isClickable } ?: node)

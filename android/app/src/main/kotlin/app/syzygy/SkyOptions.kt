@@ -40,7 +40,7 @@ private const val CONSTELLATIONS = "constellations"
 @Composable
 fun SkyOptionsPanel(
     options: SkyOptions,
-    onOptions: (SkyOptions) -> Unit,
+    onOptions: ((SkyOptions) -> SkyOptions) -> Unit,
     onSources: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -52,17 +52,17 @@ fun SkyOptionsPanel(
         FlowRow(modifier = Modifier.padding(16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             FilterChip(
                 selected = options.atmosphere,
-                onClick = { onOptions(options.copy(atmosphere = !options.atmosphere)) },
+                onClick = { onOptions { it.copy(atmosphere = !it.atmosphere) } },
                 label = { Text(stringResource(R.string.option_atmosphere)) },
             )
             FilterChip(
                 selected = options.ground,
-                onClick = { onOptions(options.copy(ground = !options.ground)) },
+                onClick = { onOptions { it.copy(ground = !it.ground) } },
                 label = { Text(stringResource(R.string.option_ground)) },
             )
             FilterChip(
                 selected = options.constellations,
-                onClick = { onOptions(options.copy(constellations = !options.constellations)) },
+                onClick = { onOptions { it.copy(constellations = !it.constellations) } },
                 label = { Text(stringResource(R.string.option_constellations)) },
             )
             TextButton(onClick = onSources) { Text(stringResource(R.string.sources)) }

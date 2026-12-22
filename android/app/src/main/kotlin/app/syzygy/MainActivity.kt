@@ -101,9 +101,9 @@ class MainActivity : ComponentActivity() {
                 onSelected = { selected = it },
                 onTime = { time = it },
                 options = options,
-                onOptions = {
-                    options = it
-                    optionsStore.save(it)
+                onOptions = { change ->
+                    options = change(options)
+                    optionsStore.save(options)
                 },
             )
         }
@@ -137,7 +137,7 @@ fun SkyScreen(
     onTime: (TimeState) -> Unit,
     modifier: Modifier = Modifier,
     options: SkyOptions = SkyOptions(),
-    onOptions: (SkyOptions) -> Unit = {},
+    onOptions: ((SkyOptions) -> SkyOptions) -> Unit = {},
 ) {
     var showTimePanel by rememberSaveable { mutableStateOf(false) }
     var showSources by rememberSaveable { mutableStateOf(false) }
