@@ -8,7 +8,7 @@ Short, enforceable rules for Rust, GPU rendering, Rust-to-Kotlin bindings, Kotli
 - Build what was asked. No speculative features, options or abstractions.
 - Names are full words: `observer_location`, not `obs_loc`. Exception: established domain abbreviations (in astronomy: `ra`, `dec`, `alt`, `az`, `fov`, `jd`, `mjd`, `utc`, `tt`, `tdb`, `au`), and `cx`/`cy` for centres.
 - Units are part of the name or the type: `fov_deg`, `distance_au`, `height_m`, `elapsed_ms`. A bare `angle` or `time` is a bug waiting to happen.
-- Comments explain *why*, never *what*. No comments restating the code, no commented-out code, no `TODO` without an issue link.
+- No comments, except `// SAFETY:` on every `unsafe` block and `# Safety` docs on `unsafe` functions. Names and tests carry the meaning.
 - Prefer extending an existing file over adding many small ones. A new file is for a new concept.
 
 ## Rust
@@ -18,7 +18,7 @@ Short, enforceable rules for Rust, GPU rendering, Rust-to-Kotlin bindings, Kotli
 - Pin the toolchain (`rust-toolchain.toml`). Use the latest stable edition.
 - `cargo fmt` and `cargo clippy --all-targets -- -D warnings` must pass. Don't `#[allow]` a lint without a one-line reason next to it.
 - No `mod.rs`. Use `src/name.rs` plus `src/name/…` for submodules.
-- Default to `pub(crate)`. Anything `pub` is API and needs a `///` doc comment stating units and valid ranges.
+- Default to `pub(crate)`.
 
 ### Errors and panics
 
@@ -36,7 +36,7 @@ Short, enforceable rules for Rust, GPU rendering, Rust-to-Kotlin bindings, Kotli
 ### Numbers, time and angles
 
 - Scientific computation uses `f64`. Convert to `f32` only when uploading to the GPU, and only as camera-relative values or unit vectors.
-- Keep angles in radians internally, behind a newtype. Degrees exist only at the API and UI boundary.
+- Keep angles in radians internally. Degrees exist only at the API and UI boundary.
 - Give each time scale its own type (UTC, TAI, TT, TDB, UT1). Never pass a bare `f64` Julian date between functions, and never convert implicitly.
 - Keep Julian dates as two parts (`whole`, `fraction`) when precision matters. A single `f64` JD only resolves about 40 µs.
 - Never compare floats with `==`. Tests use explicit tolerances from independent reference data.
@@ -60,7 +60,7 @@ Short, enforceable rules for Rust, GPU rendering, Rust-to-Kotlin bindings, Kotli
 
 - No allocation in the per-frame path. Reuse buffers; size them once.
 - No per-object CPU work per frame for large object sets. Do per-frame maths once (matrices, uniforms) and per-object maths in shaders.
-- Measure before and after (`cargo bench`, device traces) and record the numbers with the change.
+- Measure before and after and record the numbers with the change.
 
 ### Dependencies
 
@@ -73,7 +73,7 @@ Short, enforceable rules for Rust, GPU rendering, Rust-to-Kotlin bindings, Kotli
 - Unit tests live next to the code in `#[cfg(test)] mod tests`. Integration tests live in `tests/`.
 - Test names say what is checked: `leap_second_instant_converts_to_tai`, not `test1`.
 - Expected values come from independent reference sources stored as data files, never from running your own code.
-- Use property tests (`proptest`) for round trips (time scales, coordinate frames, encode/decode) and fuzzing (`cargo fuzz`) for every parser.
+- Every parser has tests that truncate valid input and flip its bytes.
 - No `sleep` in tests. Inject a clock.
 - Test-only hooks live behind a feature flag that is never enabled in release builds.
 
@@ -102,7 +102,7 @@ Short, enforceable rules for Rust, GPU rendering, Rust-to-Kotlin bindings, Kotli
 - Follow the Kotlin coding conventions. `ktlint` and Android Lint must pass.
 - No `!!`. Model absence with nullable types and handle it, or make it impossible with types.
 - Prefer `val`, immutable data classes and read-only collections. Model UI state with `sealed interface`s.
-- Coroutines use structured concurrency only: `viewModelScope`, `lifecycleScope` or a scope you own and cancel. Never `GlobalScope` or `runBlocking` in app code.
+- Coroutines use structured concurrency only: `lifecycleScope` or a scope you own and cancel. Never `GlobalScope` or `runBlocking` in app code.
 - Inject dispatchers as constructor parameters rather than hard-coding `Dispatchers.IO`. Nothing blocking runs on the main thread.
 - Prefer hand wiring over DI frameworks, reflection-based serialization and annotation-processing libraries in small, size-sensitive apps.
 - Use native-engine types only through the generated bindings package. One owner class holds the engine instance and its lifecycle.
@@ -112,7 +112,7 @@ Short, enforceable rules for Rust, GPU rendering, Rust-to-Kotlin bindings, Kotli
 ## Jetpack Compose
 
 - Don't draw high-frequency GPU content with Compose. Host it in a `SurfaceView` via `AndroidView`, and let Compose draw only the UI around it.
-- Hoist state. Composables take state and event lambdas; screen-level composables read from a `ViewModel`.
+- Hoist state. Composables take state and event lambdas.
 - Every reusable composable takes `modifier: Modifier = Modifier` as its first optional parameter and applies it to its root.
 - Keep parameters stable: `@Immutable` / `@Stable` data classes and read-only collections. Unstable parameters cause needless recomposition.
 - Read fast-changing values as late as possible: inside `Modifier` lambdas, `drawBehind` or `derivedStateOf`, not at the top of a composable.
@@ -143,12 +143,12 @@ Short, enforceable rules for Rust, GPU rendering, Rust-to-Kotlin bindings, Kotli
 ## Data and assets
 
 - Before adding any dataset, image, texture or font, record its source, licence and exact credit line, and check the licence against the project's policy.
-- Never add non-commercial or no-derivatives material, or anything without a clear licence.
+- Data packs may use non-commercial sources (they are CC BY-NC 4.0). Never add no-derivatives or ShareAlike material, or anything without a clear licence.
 - Keep large binaries out of git. Build and publish data separately.
 
 ## Commits
 
-- Titles are imperative and capitalised, with no trailing period and no conventional-commit prefix. An optional scope prefix is fine when one area is clearly affected: `astro: Fix ΔT jump at 1955`g
+- Title-only conventional commits, imperative and lower case, with no trailing period: `fix(astro): remove the ΔT jump at 1955`.
 - Each commit builds and passes tests on its own. Keep refactors and behaviour changes in separate commits.
 - No authorship or attribution footers in commits or PRs.
 - Reference data, golden images and performance budgets change only with a stated reason and a maintainer's approval.

@@ -39,6 +39,7 @@ cd android
 ./gradlew assembleDebug                 # app/build/outputs/apk/debug/
 ./gradlew installDebug                  # onto a connected device or emulator
 ./gradlew assembleRelease ktlintCheck lintDebug
+./gradlew connectedDebugAndroidTest     # needs a fully booted device or emulator; passes with 0 tests otherwise
 
 # Engine
 cd engine
@@ -51,6 +52,7 @@ cargo deny check licenses               # dependency licence allowlist in deny.t
 cd pipeline
 uv sync
 uv run ruff check .
+uv run python -m unittest discover
 ```
 
 The Rust library is rebuilt on every Gradle build (cargo skips the work when nothing changed). The Kotlin bindings in `app.syzygy.engine` are generated; change the Rust side, never the generated files.
