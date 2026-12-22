@@ -40,7 +40,7 @@ cd android
 ./gradlew installDebug                  # onto a connected device or emulator
 ./gradlew assembleRelease ktlintCheck lintDebug
 ./gradlew testDebugUnitTest
-./gradlew connectedDebugAndroidTest     # needs a fully booted device or emulator; passes with 0 tests otherwise
+./device-tests.sh                       # needs a device or emulator; fails if fewer tests ran than are written
 
 # Engine
 cd engine

@@ -1,0 +1,216 @@
+name: ci
+
+on:
+  push:
+    branches: ["**"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+env:
+  CARGO_NET_RETRY: 10
+  CARGO_PROFILE_DEV_DEBUG: 0
+
+jobs:
+  rust-lint:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: engine
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: engine
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - run: cargo fmt --all --check
+      - run: cargo clippy --all-targets --locked -- -D warnings
+      - run: cargo clippy -p bind-uniffi --target x86_64-linux-android --locked -- -D warnings
+      - name: Check licences, bans and sources
+        env:
+          NAME: cargo-deny-0.22.2-x86_64-unknown-linux-musl
+          SHA256: 9f831cfb5d03a5093c0810091a7bd3b5e4724a1288cbe5718d8ce8cef2590adf
+        run: |
+          curl -fsSL --retry 5 --retry-all-errors -o "$RUNNER_TEMP/deny.tar.gz" "https://github.com/EmbarkStudios/cargo-deny/releases/download/0.22.2/$NAME.tar.gz"
+          echo "$SHA256  $RUNNER_TEMP/deny.tar.gz" | sha256sum --check
+          tar -xzf "$RUNNER_TEMP/deny.tar.gz" -C "$RUNNER_TEMP"
+          "$RUNNER_TEMP/$NAME/cargo-deny" --locked check bans licenses sources
+
+  rust-test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: engine
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: engine
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Install software Vulkan and GLES drivers
+        run: |
+          sudo apt-get -o Acquire::Retries=5 update
+          sudo apt-get -o Acquire::Retries=5 install -y --no-install-recommends mesa-vulkan-drivers libvulkan1 libegl1 libgles2
+      - run: cargo test --locked
+
+  pipeline:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: pipeline
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: 0.13.6
+      - run: uv sync --locked
+      - run: uv run ruff check .
+      - run: uv run ruff format --check .
+      - run: uv run python -m unittest discover
+
+  pack:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: pipeline
+    outputs:
+      key: ${{ steps.pack.outputs.cache-primary-key }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Find a pack built from these sources
+        id: pack
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: pipeline/build/assets/core.syzp
+          key: core-pack-${{ hashFiles('pipeline/sources.toml', 'pipeline/pyproject.toml', 'pipeline/uv.lock', 'pipeline/reference/**', 'pipeline/syzygy_pipeline/**') }}
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        if: steps.pack.outputs.cache-hit != 'true'
+        with:
+          version: 0.13.6
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: pipeline/build/cache
+          key: catalogues-${{ hashFiles('pipeline/sources.toml') }}
+          restore-keys: catalogues-
+      - name: Download the catalogues that are missing
+        if: steps.pack.outputs.cache-hit != 'true'
+        env:
+          FETCH: |
+            import tomllib
+            from pathlib import Path
+            from syzygy_pipeline.fetch import fetch
+            sources = tomllib.loads(Path("sources.toml").read_text())
+            for name in ("gaia_dr3_bright", "hipparcos", "tycho2", "de440s", "tzdata"):
+                fetch(sources[name], Path("build/cache"))
+        run: |
+          for _ in 1 2 3; do
+            uv run --locked python -c "$FETCH" && exit 0
+            sleep 60
+          done
+          exit 1
+      - name: Build the core pack
+        if: steps.pack.outputs.cache-hit != 'true'
+        run: uv run --locked python -m syzygy_pipeline build-core --cache build/cache --out build/assets/core.syzp
+
+  android:
+    needs: pack
+    strategy:
+      fail-fast: false
+      matrix:
+        task: [build, device]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: android
+    env:
+      SYSTEM_IMAGE: system-images;android-36;default;x86_64
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: pipeline/build/assets/core.syzp
+          key: ${{ needs.pack.outputs.key }}
+          fail-on-cache-miss: true
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ matrix.task }}-${{ hashFiles('android/gradle/**', 'android/**/*.kts') }}
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: engine
+          key: ${{ matrix.task }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Install the Android SDK packages
+        run: |
+          ndk=$(sed -n 's/^ndk = "\(.*\)"/\1/p' gradle/libs.versions.toml)
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" platform-tools "platforms;android-37.2" "build-tools;36.1.0" "ndk;$ndk" > /dev/null
+      - run: cargo install cargo-ndk --version 4.1.2 --locked
+      - name: Build, lint and run the JVM tests
+        if: matrix.task == 'build'
+        run: ./gradlew assembleRelease ktlintCheck lintDebug testDebugUnitTest
+      - name: Build the device tests
+        if: matrix.task == 'device'
+        run: ./gradlew assembleDebug assembleDebugAndroidTest
+      - name: Start the emulator
+        if: matrix.task == 'device'
+        run: |
+          sudo chmod 666 /dev/kvm
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" emulator "$SYSTEM_IMAGE" > /dev/null
+          echo no | "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd -n ci -k "$SYSTEM_IMAGE" -d pixel_6
+          echo "hw.gpu.enabled=yes" >> "$ANDROID_AVD_HOME/ci.avd/config.ini"
+          nohup "$ANDROID_HOME/emulator/emulator" -avd ci -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+      - name: Keep system error dialogs off the screen
+        if: matrix.task == 'device'
+        run: timeout 300 adb wait-for-device shell 'until settings put global hide_error_dialogs 1; do sleep 1; done'
+      - name: Run the device tests
+        if: matrix.task == 'device'
+        run: ./device-tests.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: android-${{ matrix.task }}-reports
+          path: |
+            android/app/build/reports
+            android/app/build/outputs/androidTest-results
+            ${{ runner.temp }}/emulator.log
+
+  gate:
+    if: always()
+    needs: [rust-lint, rust-test, pipeline, pack, android]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Every job must have succeeded
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: jq -e 'all(.[]; .result == "success")' <<< "$NEEDS"
