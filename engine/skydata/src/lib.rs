@@ -23,6 +23,8 @@ const DESIGNATION_LEN: usize = 12;
 const NAMES_HEADER_LEN: usize = 8;
 const NAME_ENTRY_LEN: usize = 12;
 const MAX_NAME_LEN: usize = 64;
+const LINE_LEN: usize = 8;
+const MAX_LINES: usize = 4_096;
 const MAX_HIPPARCOS: u32 = 120_416;
 const MAX_TYCHO_REGION: u16 = 9_537;
 const MAX_GAIA_DR3: u64 = (1 << 63) - 1;
@@ -33,6 +35,7 @@ const EPHEMERIS: u32 = 4;
 const TIME_ZONES: u32 = 5;
 const DESIGNATIONS: u32 = 6;
 const NAMES: u32 = 7;
+const CONSTELLATION_LINES: u32 = 8;
 const UNKNOWN_B_V: i16 = i16::MIN;
 const SUN_B_V_MAG: f64 = 0.65;
 const RAD_PER_UNIT: f64 = TAU / 4_294_967_296.0;
@@ -116,6 +119,7 @@ pub struct Pack<'a> {
     zones: &'a [[u8; ZONE_LEN]],
     designations: &'a [[u8; DESIGNATION_LEN]],
     names: Vec<(usize, &'a str)>,
+    lines: Vec<[usize; 2]>,
 }
 
 impl<'a> Pack<'a> {
@@ -142,6 +146,7 @@ impl<'a> Pack<'a> {
         let mut zones = None;
         let mut designations = None;
         let mut names = None;
+        let mut lines = None;
         for entry in toc.as_chunks::<TOC_ENTRY_LEN>().0 {
             let kind = u32::from_le_bytes(field(entry, 0)?);
             let offset = usize::try_from(u64::from_le_bytes(field(entry, 8)?))
@@ -170,6 +175,7 @@ impl<'a> Pack<'a> {
                 TIME_ZONES => Some(&mut zones),
                 DESIGNATIONS => Some(&mut designations),
                 NAMES => Some(&mut names),
+                CONSTELLATION_LINES => Some(&mut lines),
                 _ => continue,
             };
             if crc32(section) != u32::from_le_bytes(field(entry, 4)?) {
@@ -188,6 +194,9 @@ impl<'a> Pack<'a> {
         let zones = zones.ok_or(PackError::MissingSection { kind: TIME_ZONES })?;
         let designations = designations.ok_or(PackError::MissingSection { kind: DESIGNATIONS })?;
         let names = names.ok_or(PackError::MissingSection { kind: NAMES })?;
+        let lines = lines.ok_or(PackError::MissingSection {
+            kind: CONSTELLATION_LINES,
+        })?;
         let (stars, remainder) = stars.as_chunks::<STAR_LEN>();
         if !remainder.is_empty() {
             return Err(bad_section(
@@ -206,6 +215,7 @@ impl<'a> Pack<'a> {
         let zones = read_zones(zones)?;
         let designations = read_designations(designations, stars.len())?;
         let names = read_names(names, stars.len())?;
+        let lines = read_lines(lines, stars.len())?;
         Ok(Self {
             stars,
             colour_start_mag,
@@ -216,6 +226,7 @@ impl<'a> Pack<'a> {
             zones,
             designations,
             names,
+            lines,
         })
     }
 
@@ -231,6 +242,10 @@ impl<'a> Pack<'a> {
 
     pub fn names(&self) -> &[(usize, &'a str)] {
         &self.names
+    }
+
+    pub fn lines(&self) -> &[[usize; 2]] {
+        &self.lines
     }
 
     pub fn earth_moon_mass_ratio(&self) -> f64 {
@@ -545,6 +560,33 @@ fn read_names(section: &[u8], star_count: usize) -> Result<Vec<(usize, &str)>, P
     Ok(names)
 }
 
+fn read_lines(section: &[u8], star_count: usize) -> Result<Vec<[usize; 2]>, PackError> {
+    let bad = |reason| bad_section(CONSTELLATION_LINES, reason);
+    let (records, remainder) = section.as_chunks::<LINE_LEN>();
+    if !remainder.is_empty() {
+        return Err(bad("length is not a whole number of records"));
+    }
+    if records.len() > MAX_LINES {
+        return Err(bad("too many lines"));
+    }
+    let mut lines = Vec::with_capacity(records.len());
+    for record in records {
+        let read = |at| -> Result<usize, PackError> {
+            usize::try_from(u32::from_le_bytes(field(record, at)?))
+                .map_err(|_| bad("a star index does not fit in memory"))
+        };
+        let line = [read(0)?, read(4)?];
+        if line[0] >= line[1] || line[1] >= star_count {
+            return Err(bad("a line does not join two stars in order"));
+        }
+        if lines.last().is_some_and(|previous| *previous >= line) {
+            return Err(bad("lines are not strictly ascending"));
+        }
+        lines.push(line);
+    }
+    Ok(lines)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -555,17 +597,19 @@ mod tests {
     const COLOURS_ENTRY_KIND: usize = 32 + 2 * 24;
     const STARS_ENTRY_LENGTH: usize = STARS_ENTRY_KIND + 16;
     const COLOURS_ENTRY_OFFSET: usize = COLOURS_ENTRY_KIND + 8;
-    const STAR_RECORDS: usize = 0x100;
-    const COLOURS: usize = 0x150;
-    const UNKNOWN_SECTION: usize = 0x188;
-    const EPHEMERIS_SECTION: usize = 408;
+    const STAR_RECORDS: usize = 0x118;
+    const COLOURS: usize = 0x168;
+    const UNKNOWN_SECTION: usize = 0x1A0;
+    const EPHEMERIS_SECTION: usize = 432;
     const EPHEMERIS_ENTRY_KIND: usize = 32 + 4 * 24;
-    const TIME_ZONES_SECTION: usize = 864;
+    const TIME_ZONES_SECTION: usize = 888;
     const TIME_ZONES_ENTRY_KIND: usize = 32 + 5 * 24;
-    const DESIGNATIONS_SECTION: usize = 1024;
+    const DESIGNATIONS_SECTION: usize = 1048;
     const DESIGNATIONS_ENTRY_KIND: usize = 32 + 6 * 24;
-    const NAMES_SECTION: usize = 1072;
+    const NAMES_SECTION: usize = 1096;
     const NAMES_ENTRY_KIND: usize = 32 + 7 * 24;
+    const LINES_SECTION: usize = 1152;
+    const LINES_ENTRY_KIND: usize = 32 + 8 * 24;
     const SERIES_LEN: usize = 44;
 
     fn assert_near(actual: f64, expected: f64, tolerance: f64) {
@@ -641,7 +685,9 @@ mod tests {
     fn flipped_bytes_never_panic() {
         for (index, byte) in GOLDEN.iter().enumerate() {
             let pack = patched(index, &[byte ^ 0xFF]);
-            let pack = if index >= NAMES_SECTION {
+            let pack = if index >= LINES_SECTION {
+                resealed(pack, 8)
+            } else if index >= NAMES_SECTION {
                 resealed(pack, 7)
             } else if index >= DESIGNATIONS_SECTION {
                 resealed(pack, 6)
@@ -665,6 +711,9 @@ mod tests {
             assert_eq!(pack.designations().len(), pack.stars().len());
             for &(star, name) in pack.names() {
                 assert!(star < pack.stars().len() && !name.is_empty());
+            }
+            for line in pack.lines() {
+                assert!(line[0] < line[1] && line[1] < pack.stars().len());
             }
             for b_v_mag in [None, Some(-1e9), Some(0.0), Some(1e9)] {
                 let colour = pack.star_colour(b_v_mag);
@@ -715,11 +764,11 @@ mod tests {
                 bad_colours("a value is outside [0, 1]"),
             ),
             (
-                patched(COLOURS_ENTRY_OFFSET, &0x154_u64.to_le_bytes()),
+                patched(COLOURS_ENTRY_OFFSET, &0x16C_u64.to_le_bytes()),
                 Some(bad_layout("section 3 is not 8-byte aligned")),
             ),
             (
-                patched(COLOURS_ENTRY_OFFSET, &0x148_u64.to_le_bytes()),
+                patched(COLOURS_ENTRY_OFFSET, &0x160_u64.to_le_bytes()),
                 Some(bad_layout("section 3 overlaps its predecessor")),
             ),
         ];
@@ -938,6 +987,50 @@ mod tests {
                 Some(PackError::MissingSection { kind })
             );
         }
+    }
+
+    #[test]
+    fn reads_golden_lines() {
+        assert_eq!(Pack::open(GOLDEN).unwrap().lines(), [[0, 1], [1, 2]]);
+    }
+
+    #[test]
+    fn rejects_invalid_lines() {
+        let second = LINES_SECTION + 8;
+        let cases = [
+            patched(LINES_ENTRY_KIND + 16, &15_u64.to_le_bytes()),
+            patched(second + 4, &4_u32.to_le_bytes()),
+            patched(second + 4, &1_u32.to_le_bytes()),
+            patched(second + 4, &0_u32.to_le_bytes()),
+            patched(LINES_SECTION, &[0; 8]),
+            patched(second, &GOLDEN[LINES_SECTION..second]),
+            patched(LINES_SECTION, &[1, 0, 0, 0, 3, 0, 0, 0]),
+        ];
+        for (index, pack) in cases.into_iter().enumerate() {
+            let error = Pack::open(&resealed(pack, 8)).err();
+            assert!(
+                matches!(error, Some(PackError::BadSection { kind: 8, .. })),
+                "case {index}: {error:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn rejects_too_many_lines() {
+        let section = [0; (MAX_LINES + 1) * LINE_LEN];
+        assert_eq!(
+            read_lines(&section, 4).err(),
+            Some(bad_section(CONSTELLATION_LINES, "too many lines"))
+        );
+    }
+
+    #[test]
+    fn rejects_pack_without_lines() {
+        let pack = patched(LINES_ENTRY_KIND, &98_u32.to_le_bytes());
+        assert_eq!(
+            Pack::open(&pack).err(),
+            Some(PackError::MissingSection { kind: 8 })
+        );
     }
 
     #[test]

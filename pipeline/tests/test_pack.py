@@ -48,7 +48,7 @@ class GoldenPackTest(unittest.TestCase):
 
     def test_header_and_toc_layout(self) -> None:
         magic, major, minor, pack_id = struct.unpack_from("<4sHH16s", self.data, 0)
-        self.assertEqual((magic, major, minor), (b"SYZP", 0, 4))
+        self.assertEqual((magic, major, minor), (b"SYZP", 0, 5))
         self.assertEqual(pack_id, b"golden" + 10 * b"\0")
         entries = sections(self.data)
         self.assertEqual(
@@ -62,8 +62,10 @@ class GoldenPackTest(unittest.TestCase):
                 pack.TIME_ZONES,
                 pack.DESIGNATIONS,
                 pack.NAMES,
+                pack.CONSTELLATION_LINES,
             ],
         )
+        self.assertEqual(pack.CONSTELLATION_LINES, 8)
         self.assertEqual((pack.DESIGNATIONS, pack.NAMES), (6, 7))
         for _, crc, offset, length in entries:
             self.assertEqual(offset % 8, 0)
@@ -157,6 +159,24 @@ class NamesSectionTest(unittest.TestCase):
         for name in ("", "x" * 65, "A\nB", "A\u202eB"):
             with self.subTest(name), self.assertRaises(ValueError):
                 pack.encode_names(stars, {32349: name})
+
+
+class LinesSectionTest(unittest.TestCase):
+    def test_lines_use_core_order(self) -> None:
+        stars = [
+            pack.StarRecord(hip, 0.0, 0.0, None, None, v_mag, None, hip=hip)
+            for hip, v_mag in ((10, 5.0), (20, 1.0), (30, 3.0))
+        ]
+        self.assertEqual(
+            pack.encode_lines(stars, [(10, 30), (10, 20), (30, 20)]),
+            struct.pack("<6I", 0, 1, 0, 2, 1, 2),
+        )
+
+    def test_lines_reject_bad_pairs(self) -> None:
+        stars = read_stars(GOLDEN_STARS)
+        for pairs in ([(1, 32349)], [(32349, 32349)], [(32349, 87937), (87937, 32349)]):
+            with self.subTest(pairs), self.assertRaises(ValueError):
+                pack.encode_lines(stars, pairs)
 
 
 class EphemerisSectionTest(unittest.TestCase):

@@ -13,6 +13,7 @@ from syzygy_pipeline.fetch import fetch
 PIPELINE = Path(__file__).parent.parent
 BRIGHT_STARS = PIPELINE / "reference" / "bright-stars.csv"
 STAR_NAMES = PIPELINE / "reference" / "star-names.csv"
+CONSTELLATION_LINES = PIPELINE / "reference" / "constellation-lines.csv"
 V_LIMIT_MAG = 8.0
 CORE_STAR_COUNT = range(40_000, 60_001)
 SOURCES = {
@@ -38,6 +39,11 @@ def read_stars(path: Path) -> list[pack.StarRecord]:
             )
             for row in csv.DictReader(file)
         ]
+
+
+def read_lines(path: Path) -> list[tuple[int, int]]:
+    with path.open(newline="") as file:
+        return [(int(row["hip_a"]), int(row["hip_b"])) for row in csv.DictReader(file)]
 
 
 def _golden_series() -> list[pack.SeriesRecord]:
@@ -81,6 +87,7 @@ def golden(stars: Path, out: Path) -> None:
             ),
             (pack.DESIGNATIONS, pack.encode_designations(records)),
             (pack.NAMES, pack.encode_names(records, {87937: "Barnard’s Star", 32349: "Sirius"})),
+            (pack.CONSTELLATION_LINES, pack.LINE.pack(0, 1) + pack.LINE.pack(1, 2)),
         ],
     )
 
@@ -150,6 +157,8 @@ def build_core(cache: Path, out: Path) -> None:
     print(f"{sum(star.hip in star_names for star in core)} named core stars")
     for difference in names.validate(core, star_names, BRIGHT_STARS):
         print(f"name differs: {difference}")
+    lines = read_lines(CONSTELLATION_LINES)
+    print(f"{len(lines)} constellation lines")
     time_zones = zones.read_tzdata(fetch(sources["tzdata"], cache))
     zones.validate(time_zones)
     print(f"{len(time_zones)} time zones")
@@ -175,6 +184,12 @@ def build_core(cache: Path, out: Path) -> None:
         ("credit", "Wikidata"),
         ("source", "IAU Catalog of Star Names (WGSN), public domain"),
         ("credit", "IAU Working Group on Star Names"),
+        (
+            "source",
+            "Constellation figures adapted from the IAU and Sky & Telescope charts"
+            " (Roger Sinnott, Rick Fienberg, Alan MacRobert), CC BY 4.0",
+        ),
+        ("credit", sources["iau_constellations"]["credit"]),
     ]
     out.parent.mkdir(parents=True, exist_ok=True)
     pack.write_pack(
@@ -189,6 +204,7 @@ def build_core(cache: Path, out: Path) -> None:
             (pack.TIME_ZONES, pack.encode_zones(time_zones)),
             (pack.DESIGNATIONS, pack.encode_designations(core)),
             (pack.NAMES, pack.encode_names(core, star_names)),
+            (pack.CONSTELLATION_LINES, pack.encode_lines(core, lines)),
         ],
     )
     print(f"{len(core)} stars, V {core[0].v_mag:.3f} to {core[-1].v_mag:.3f}, {out}")

@@ -9,7 +9,7 @@ from pathlib import Path
 import numpy as np
 
 MANIFEST, STARS, STAR_COLOURS, EPHEMERIS, TIME_ZONES = 1, 2, 3, 4, 5
-DESIGNATIONS, NAMES = 6, 7
+DESIGNATIONS, NAMES, CONSTELLATION_LINES = 6, 7, 8
 HIPPARCOS, TYCHO2, GAIA_DR3 = 1, 2, 3
 UNKNOWN_B_V = -32768
 
@@ -24,6 +24,7 @@ ZONE = struct.Struct("<32sii")
 DESIGNATION = struct.Struct("<B3xQ")
 NAMES_HEADER = struct.Struct("<I4x")
 NAME_ENTRY = struct.Struct("<III")
+LINE = struct.Struct("<II")
 MAX_NAME_BYTES = 64
 FULL_TURN = 2**32
 I16, I32 = (-(2**15), 2**15 - 1), (-(2**31), 2**31 - 1)
@@ -127,6 +128,19 @@ def encode_names(stars: Iterable[StarRecord], names: Mapping[int, str]) -> bytes
     return NAMES_HEADER.pack(len(entries)) + b"".join(entries) + blob
 
 
+def encode_lines(stars: Iterable[StarRecord], pairs: Iterable[tuple[int, int]]) -> bytes:
+    index_of = {star.hip: index for index, star in enumerate(core_order(stars)) if star.hip}
+    lines = []
+    for pair in pairs:
+        missing = [hip for hip in pair if hip not in index_of]
+        if missing:
+            raise ValueError(f"constellation line {pair} needs HIP {missing}, not in the pack")
+        lines.append(tuple(sorted(index_of[hip] for hip in pair)))
+    if len(set(lines)) != len(lines) or any(first == second for first, second in lines):
+        raise ValueError("constellation lines must be unique and join two different stars")
+    return b"".join(LINE.pack(*line) for line in sorted(lines))
+
+
 def encode_colours(
     start_mag: float, step_mag: float, rows: Sequence[tuple[float, float, float]]
 ) -> bytes:
@@ -199,5 +213,5 @@ def write_pack(
         body += bytes(padding)
         toc += TOC_ENTRY.pack(kind, zlib.crc32(data), offset + len(body), len(data))
         body += data
-    header = HEADER.pack(b"SYZP", 0, 4, pack_id_bytes, pack_version, len(sections))
+    header = HEADER.pack(b"SYZP", 0, 5, pack_id_bytes, pack_version, len(sections))
     path.write_bytes(header + toc + body)
