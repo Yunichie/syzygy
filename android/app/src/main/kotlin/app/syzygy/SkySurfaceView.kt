@@ -55,8 +55,7 @@ class SkySurfaceView(
     SurfaceHolder.Callback {
     private val engineThread: ExecutorService = Executors.newSingleThreadExecutor()
     private var engine: SkyEngine? = null
-    private var attached = false
-    private var awaitingFirstFrame = false
+    private var stage = Stage.DETACHED
     private var selected: Selected? = null
     private var shownMinute: TimeState? = null
     private var options = SkyOptions()
@@ -99,14 +98,19 @@ class SkySurfaceView(
         format: Int,
         width: Int,
         height: Int,
+    ) = connect(width, height)
+
+    private fun connect(
+        width: Int,
+        height: Int,
     ) {
         val density = resources.displayMetrics.density
         onEngine {
             val engine = engine ?: open(density)
-            if (attached) {
-                engine.resize(width.toUInt(), height.toUInt())
-            } else {
+            if (stage == Stage.DETACHED) {
                 attach(engine, holder.surface, width, height)
+            } else {
+                engine.resize(width.toUInt(), height.toUInt())
             }
         }
         requestFrame()
@@ -152,12 +156,12 @@ class SkySurfaceView(
 
     private fun drawFrame(frameTimeNanos: Long) {
         framePending.set(false)
-        val engine = engine?.takeIf { attached } ?: return
+        val engine = engine?.takeIf { stage != Stage.DETACHED } ?: return
         sendQueued(engine)
         val frameUnixMs = System.currentTimeMillis() - (System.nanoTime() - frameTimeNanos) / 1_000_000
         val outcome = engine.frame(frameTimeNanos.toULong(), frameUnixMs)
-        if (outcome.drew && awaitingFirstFrame) {
-            awaitingFirstFrame = false
+        if (outcome.drew && stage == Stage.ATTACHED) {
+            stage = Stage.DRAWN
             if (BuildConfig.DEBUG) FirstFrames.record()
             post(onFirstFrame)
         }
@@ -186,7 +190,12 @@ class SkySurfaceView(
                 job()
             } catch (error: Exception) {
                 Log.e(TAG, "Sky unavailable", error)
-                post(onError)
+                if (stage == Stage.DRAWN) {
+                    stage = Stage.DETACHED
+                    post { if (holder.surface.isValid) connect(width, height) }
+                } else {
+                    post(onError)
+                }
             }
         }
     }
@@ -199,7 +208,7 @@ class SkySurfaceView(
                 } catch (error: Exception) {
                     Log.e(TAG, "Couldn't release the surface", error)
                 }
-                attached = false
+                stage = Stage.DETACHED
             }.get()
         removeCallbacks(tick)
     }
@@ -222,8 +231,7 @@ class SkySurfaceView(
     ) {
         val gpu = engine.attach(NativeWindows.fromSurface(surface).toULong(), width.toUInt(), height.toUInt(), backend)
         Log.i(TAG, "Engine ${engineVersion()} on $gpu")
-        attached = true
-        awaitingFirstFrame = true
+        stage = Stage.ATTACHED
         publish(engine.selected())
         publishTime(engine.time())
     }
@@ -239,6 +247,8 @@ class SkySurfaceView(
     }
 
     private fun TimeState.toMinute(): TimeState = copy(unixMs = Math.floorDiv(unixMs, MINUTE_MS))
+
+    private enum class Stage { DETACHED, ATTACHED, DRAWN }
 
     private companion object {
         const val TAG = "Syzygy"

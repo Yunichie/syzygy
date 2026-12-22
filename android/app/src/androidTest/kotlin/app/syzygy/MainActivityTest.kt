@@ -12,6 +12,7 @@ import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import app.syzygy.engine.Command
+import app.syzygy.engine.Place
 import app.syzygy.engine.TimeJump
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -36,6 +37,18 @@ class MainActivityTest {
             }
             scenario.recreate()
             assertTrue("sky never came back after recreation", FirstFrames.awaitOne())
+        }
+    }
+
+    @Test
+    fun skyComesBackAfterAnEngineError() {
+        FirstFrames.clear()
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            assertTrue("sky never drew after launch", FirstFrames.awaitOne())
+            scenario.onActivity { activity ->
+                checkNotNull(activity.window.decorView.sky()).send(Command.SetPlace(Place(latitudeDeg = 999.0, longitudeEastDeg = 0.0)))
+            }
+            assertTrue("sky never came back after an engine error", FirstFrames.awaitOne())
         }
     }
 

@@ -108,6 +108,11 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        skyFailed = false
+    }
+
     private fun locate() {
         requestPlace(this) {
             places.save(it)
