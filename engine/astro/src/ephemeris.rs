@@ -187,7 +187,7 @@ pub struct Ephemeris {
 impl Ephemeris {
     pub fn new(
         earth_moon_mass_ratio: f64,
-        series: Vec<ChebyshevSeries>,
+        mut series: Vec<ChebyshevSeries>,
     ) -> Result<Self, EphemerisError> {
         if !(earth_moon_mass_ratio.is_finite() && earth_moon_mass_ratio > 0.0) {
             return Err(EphemerisError::BadSeries {
@@ -197,10 +197,10 @@ impl Ephemeris {
         let ordered = NAIF_ORDER
             .iter()
             .map(|&naif_id| {
-                let mut matching = series.iter().filter(|entry| entry.naif_id == naif_id);
+                let mut matching = series.extract_if(.., |entry| entry.naif_id == naif_id);
                 match (matching.next(), matching.next()) {
                     (None, _) => Err(EphemerisError::MissingSeries { naif_id }),
-                    (Some(entry), None) if entry.is_well_formed() => Ok(entry.clone()),
+                    (Some(entry), None) if entry.is_well_formed() => Ok(entry),
                     _ => Err(EphemerisError::BadSeries { naif_id }),
                 }
             })
