@@ -14,6 +14,8 @@ use crate::{BODY_COUNT, Core, STAR_EPOCH_JD, atmosphere, to_f32};
 const EARTH_ROTATION_RAD_PER_S: f64 = 7.292_115_146_706_979e-5;
 const TICK_PX: f64 = 0.5;
 const SELECT_RADIUS_DP: f64 = 24.0;
+pub(crate) const RING_RADIUS_DP: f32 = 16.0;
+pub(crate) const RING_LINEAR: [f64; 3] = [0.75; 3];
 const EVENTS_MAX_AGE_MS: i64 = almanac::WINDOW_MS - 86_400_000;
 const REVERSE_EVENTS_INTERVAL_MS: f64 = 250.0;
 
@@ -139,6 +141,7 @@ impl Sky {
                 line_alpha: 0.0,
                 atmosphere: true,
                 ground: true,
+                marker: None,
             },
             labels: Labels::new(),
             dirty: true,
@@ -258,12 +261,10 @@ impl Sky {
         self.dirty = false;
         self.refresh_scene();
         self.refresh_events(shown_ms);
-        if self.camera.is_turning() {
-            let target_rad = self
-                .selected_place()
-                .map(|(_, icrs, _)| azimuth_altitude_rad(self.scene.drawn_horizontal(icrs)));
-            self.camera.step_turn(now_ns, target_rad);
-        }
+        let selected = self.selected_place().map(|(_, icrs, _)| icrs);
+        let target_rad =
+            selected.map(|icrs| azimuth_altitude_rad(self.scene.drawn_horizontal(icrs)));
+        self.camera.step_turn(now_ns, target_rad);
         self.deadline_ns = self
             .tick_interval_ns()
             .and_then(|interval_ns| now_ns.checked_add(interval_ns));
@@ -283,8 +284,18 @@ impl Sky {
         self.draw.line_alpha = to_f32(scene.line_alpha());
         self.draw.atmosphere = scene.switches.atmosphere;
         self.draw.ground = scene.switches.ground;
-        self.labels
-            .place(&self.core, scene, &self.camera, &mut self.draw.labels);
+        self.draw.marker = selected.map(|icrs| render::MarkerInstance {
+            direction: icrs.map(to_f32),
+            radius_dp: RING_RADIUS_DP,
+            color_linear: atmosphere::label_linear(RING_LINEAR, scene.sun_altitude_rad).map(to_f32),
+        });
+        self.labels.place(
+            &self.core,
+            scene,
+            &self.camera,
+            self.selection,
+            &mut self.draw.labels,
+        );
         Some(&self.draw)
     }
 
@@ -2290,6 +2301,63 @@ mod tests {
                     .iter()
                     .all(|channel| channel.abs() <= 1e-6)),
             "{labels:?}"
+        );
+    }
+
+    #[test]
+    fn ring_follows_the_selection() {
+        let mut sky = sky_at_the_tap();
+        assert_eq!(sky.draw.marker, None);
+        tap_beside_sirius(&mut sky, 10.0);
+        sky.handle(Command::DragStart {
+            x_px: 540.0,
+            y_px: 1200.0,
+        });
+        for step in 1..=10_u32 {
+            sky.handle(Command::DragTo {
+                x_px: 540.0 + 20.0 * f64::from(step),
+                y_px: 1200.0,
+            });
+            assert!(draw_at(&mut sky, TAP_NS + u64::from(step) * FRAME_NS));
+            let Some(marker) = sky.draw.marker else {
+                panic!("no ring at step {step}");
+            };
+            assert_eq!(marker.direction, sirius(&sky).map(to_f32));
+            assert!((marker.radius_dp - 16.0).abs() <= f32::EPSILON);
+        }
+        sky.selection = None;
+        sky.dirty = true;
+        assert!(draw_at(&mut sky, TAP_NS + 11 * FRAME_NS));
+        assert_eq!(sky.draw.marker, None);
+    }
+
+    #[test]
+    fn ring_leaves_the_label_of_its_object_clear() {
+        let mut sky = sky_with_sirius_selected();
+        assert!(sky.add_label(9, 60, 20).is_some());
+        assert!(draw_at(&mut sky, TAP_NS + FRAME_NS));
+        assert!(sirius_label(&sky).offset_px[0] >= 17.0 * 2.625);
+        sky.selection = None;
+        sky.dirty = true;
+        assert!(draw_at(&mut sky, TAP_NS + 2 * FRAME_NS));
+        assert!(sirius_label(&sky).offset_px[0] < 12.0 * 2.625);
+    }
+
+    #[test]
+    fn ring_turns_black_by_day() {
+        let (mut sky, now_ns) = sky_when(|sun_z, _| sun_z > 10.0_f64.to_radians().sin());
+        sky.selection = Some(Target::Star(0));
+        sky.dirty = true;
+        assert!(draw_at(&mut sky, now_ns + FRAME_NS));
+        let Some(marker) = sky.draw.marker else {
+            panic!("daylight hid the ring");
+        };
+        assert!(
+            marker
+                .color_linear
+                .iter()
+                .all(|channel| channel.abs() <= 1e-6),
+            "{marker:?}"
         );
     }
 

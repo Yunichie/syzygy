@@ -82,6 +82,7 @@ pub(crate) fn extinction_mag(apparent_altitude_rad: f64) -> f64 {
 mod tests {
     use super::*;
     use crate::labels::{BODY_LABEL_LINEAR, STAR_LABEL_LINEAR};
+    use crate::sky::RING_LINEAR;
 
     fn sun(degrees: f64) -> f64 {
         degrees.to_radians()
@@ -200,7 +201,7 @@ mod tests {
         for quarter in -72..=60 {
             let altitude = sun(f64::from(quarter) / 4.0);
             let sky = luminance(sky_linear(altitude));
-            for night_linear in [BODY_LABEL_LINEAR, STAR_LABEL_LINEAR] {
+            for night_linear in [BODY_LABEL_LINEAR, STAR_LABEL_LINEAR, RING_LINEAR] {
                 let label = luminance(label_linear(night_linear, altitude));
                 let contrast = (label.max(sky) + 0.05) / (label.min(sky) + 0.05);
                 assert!(

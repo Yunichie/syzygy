@@ -5,6 +5,8 @@ use render::{AtlasRect, LabelInstance, MAX_LABELS};
 
 use crate::camera::{Camera, rotate_back};
 use crate::scene::Scene;
+use crate::select::Target;
+use crate::sky::RING_RADIUS_DP;
 use crate::{BODY_COUNT, Core, atmosphere, to_f32};
 
 const MAX_LABEL_REQUESTS: usize = 8;
@@ -95,6 +97,7 @@ impl Labels {
         core: &Core,
         scene: &Scene,
         camera: &Camera,
+        selection: Option<Target>,
         placed: &mut Vec<LabelInstance>,
     ) {
         placed.clear();
@@ -149,6 +152,10 @@ impl Labels {
             (Some(_), _) => bodies.next(),
             (None, _) => stars.next(),
         });
+        let ringed = selection.and_then(|target| match target {
+            Target::Body(body) => astro::Body::ALL.iter().position(|&each| each == body),
+            Target::Star(index) => Some(BODY_COUNT + index),
+        });
         for (id, icrs, v_mag, color_linear) in candidates {
             if placed.len() == MAX_OBJECT_LABELS {
                 break;
@@ -156,8 +163,12 @@ impl Labels {
             if !scene.visible(icrs, v_mag) {
                 continue;
             }
-            let gap_px =
-                (f64::from(crate::appearance(v_mag).0) / 2.0 + LABEL_GAP_DP) * camera.pixels_per_dp;
+            let radius_dp = if ringed == usize::try_from(id).ok() {
+                RING_RADIUS_DP
+            } else {
+                crate::appearance(v_mag).0 / 2.0
+            };
+            let gap_px = (f64::from(radius_dp) + LABEL_GAP_DP) * camera.pixels_per_dp;
             if let Some(anchor_px) = on_screen(scene, camera, icrs) {
                 let candidate = Candidate {
                     id,

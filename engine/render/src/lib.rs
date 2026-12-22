@@ -1,12 +1,14 @@
 mod ground;
 mod labels;
 mod lines;
+mod marker;
 mod points;
 mod view;
 
 use ground::GroundPipeline;
 use labels::LabelsPipeline;
 use lines::LinesPipeline;
+use marker::MarkerPipeline;
 use points::PointsPipeline;
 use raw_window_handle::{RawDisplayHandle, RawWindowHandle};
 use view::ViewUniforms;
@@ -48,6 +50,7 @@ pub struct DrawList {
     pub line_alpha: f32,
     pub atmosphere: bool,
     pub ground: bool,
+    pub marker: Option<MarkerInstance>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -94,6 +97,13 @@ pub struct LabelInstance {
     pub offset_px: [f32; 2],
     pub size_px: [f32; 2],
     pub atlas_px: [f32; 2],
+    pub color_linear: [f32; 3],
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MarkerInstance {
+    pub direction: [f32; 3],
+    pub radius_dp: f32,
     pub color_linear: [f32; 3],
 }
 
@@ -268,6 +278,7 @@ struct Pipelines {
     lines: LinesPipeline,
     points: PointsPipeline,
     ground: GroundPipeline,
+    marker: MarkerPipeline,
     labels: LabelsPipeline,
 }
 
@@ -282,6 +293,7 @@ impl Pipelines {
             lines: LinesPipeline::new(device, format, view.layout(), geometry.lines)?,
             points: PointsPipeline::new(device, format, view.layout(), geometry.points)?,
             ground: GroundPipeline::new(device, format, view.layout()),
+            marker: MarkerPipeline::new(device, format, view.layout()),
             labels: LabelsPipeline::new(device, format, view.layout()),
             view,
         })
@@ -289,6 +301,9 @@ impl Pipelines {
 
     fn write(&mut self, queue: &wgpu::Queue, draw: &DrawList) -> Result<(), RenderError> {
         self.points.write_bodies(queue, &draw.bodies)?;
+        if let Some(marker) = &draw.marker {
+            self.marker.write(queue, marker);
+        }
         self.labels.write_labels(queue, &draw.labels)
     }
 }
@@ -380,6 +395,7 @@ fn draw_frame(
         lines,
         points,
         ground,
+        marker,
         labels,
     } = pipelines;
     let size = target.texture().size();
@@ -406,6 +422,9 @@ fn draw_frame(
         points.draw(&mut pass, view.bind_group());
         if draw.ground {
             ground.draw(&mut pass, view.bind_group());
+        }
+        if draw.marker.is_some() {
+            marker.draw(&mut pass, view.bind_group());
         }
         labels.draw(&mut pass, view.bind_group());
     }
@@ -496,6 +515,7 @@ mod tests {
             line_alpha: 0.0,
             atmosphere: true,
             ground: true,
+            marker: None,
         }
     }
 
@@ -1575,6 +1595,90 @@ mod tests {
             let [red, _, blue, _] = pixel(&image, 64, 32, 32);
             assert!((180..=196).contains(&red), "{backend:?}: {red}");
             assert!((180..=196).contains(&blue), "{backend:?}: {blue}");
+        }
+    }
+
+    fn ringed(direction: [f32; 3]) -> DrawList {
+        DrawList {
+            marker: Some(MarkerInstance {
+                direction,
+                radius_dp: 16.0,
+                color_linear: WHITE,
+            }),
+            ..list(IDENTITY, &[])
+        }
+    }
+
+    fn ring_pixels(backend: Backend, format: wgpu::TextureFormat, draw: &DrawList) -> Vec<u8> {
+        render_offscreen_as(backend, format, [64, 64], 1.0, stars(&[]), &[], draw).unwrap()
+    }
+
+    #[test]
+    fn marker_draws_a_ring() {
+        for backend in BOTH_BACKENDS {
+            for format in [
+                wgpu::TextureFormat::Rgba8UnormSrgb,
+                wgpu::TextureFormat::Rgba8Unorm,
+            ] {
+                let image = ring_pixels(backend, format, &ringed([0.0, 0.0, -1.0]));
+                for [x, y] in [[48, 32], [15, 32], [32, 48], [32, 15]] {
+                    let [red, ..] = pixel(&image, 64, x, y);
+                    assert!(red > 150, "{backend:?} {format:?} ({x}, {y}) is {red}");
+                }
+                for [x, y] in [[32, 32], [52, 32], [11, 32], [32, 52], [32, 11], [42, 32]] {
+                    assert_eq!(
+                        pixel(&image, 64, x, y),
+                        [0, 0, 0, 255],
+                        "{backend:?} {format:?} ({x}, {y})"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn marker_grows_with_the_density() {
+        for backend in BOTH_BACKENDS {
+            let image =
+                render_offscreen(backend, 128, 128, 2.0, &[], &ringed([0.0, 0.0, -1.0])).unwrap();
+            assert!(pixel(&image, 128, 96, 64)[0] > 150, "{backend:?}");
+            assert_eq!(pixel(&image, 128, 80, 64)[0], 0, "{backend:?}");
+        }
+    }
+
+    #[test]
+    fn marker_shows_over_the_ground() {
+        for backend in BOTH_BACKENDS {
+            let draw = DrawList {
+                camera: Camera {
+                    zenith_view: [0.0, 0.0, 1.0],
+                    ..IDENTITY
+                },
+                ground_linear: [0.0, 0.0, 0.2],
+                atmosphere: false,
+                ..ringed([0.0, 0.0, -1.0])
+            };
+            let image = ring_pixels(backend, wgpu::TextureFormat::Rgba8UnormSrgb, &draw);
+            assert!(pixel(&image, 64, 48, 32)[0] > 150, "{backend:?}");
+            let [red, _, blue, _] = pixel(&image, 64, 32, 32);
+            assert!(red == 0 && blue > 100, "{backend:?} ({red}, {blue})");
+        }
+    }
+
+    #[test]
+    fn marker_behind_the_viewer_is_not_drawn() {
+        for backend in BOTH_BACKENDS {
+            let format = wgpu::TextureFormat::Rgba8UnormSrgb;
+            assert!(is_black(&ring_pixels(
+                backend,
+                format,
+                &ringed([0.0, 0.0, 1.0])
+            )));
+            assert!(is_black(&ring_pixels(
+                backend,
+                format,
+                &list(IDENTITY, &[])
+            )));
         }
     }
 
