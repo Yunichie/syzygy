@@ -4,7 +4,7 @@ struct View {
     encode_srgb: f32,
     projection_scale: vec2<f32>,
     atmosphere: f32,
-    world_to_view: mat3x3<f32>,
+    view_from_icrs: mat3x3<f32>,
     zenith_view: vec3<f32>,
     star_motion: vec4<f32>,
     daylight: vec4<f32>,
@@ -30,8 +30,8 @@ fn refract_view(direction: vec3<f32>) -> vec3<f32> {
     return direction * cos(r) + (view.zenith_view - sin_alt * direction) / cos_alt * sin(r);
 }
 
-fn project(world_direction: vec3<f32>) -> vec4<f32> {
-    let direction = refract_view(view.world_to_view * world_direction);
+fn project(icrs_direction: vec3<f32>) -> vec4<f32> {
+    let direction = refract_view(view.view_from_icrs * icrs_direction);
     if direction.z > 0.99 {
         return vec4<f32>(2.0, 2.0, 2.0, 1.0);
     }

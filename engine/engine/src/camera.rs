@@ -149,17 +149,18 @@ impl Camera {
             self.altitude_rad = current_rad + offset_rad;
         }
         self.altitude_rad = self.altitude_rad.clamp(-FRAC_PI_2, FRAC_PI_2);
-        let world = view_to_world(&world_to_view(0.0, self.altitude_rad), view);
-        self.azimuth_rad = (azimuth_rad(anchor) - azimuth_rad(world)).rem_euclid(TAU);
+        let horizontal = rotate_back(&view_from_horizontal(0.0, self.altitude_rad), view);
+        self.azimuth_rad = (azimuth_rad(anchor) - azimuth_rad(horizontal)).rem_euclid(TAU);
         true
     }
 
     pub(crate) fn to_render(&self, horizontal_from_icrs: [[f64; 3]; 3]) -> render::Camera {
-        let world_to_view = world_to_view(self.azimuth_rad, self.altitude_rad);
+        let view_from_horizontal = view_from_horizontal(self.azimuth_rad, self.altitude_rad);
         render::Camera {
-            world_to_view: multiply(world_to_view, horizontal_from_icrs).map(|row| row.map(to_f32)),
+            view_from_icrs: multiply(view_from_horizontal, horizontal_from_icrs)
+                .map(|row| row.map(to_f32)),
             fov_rad: to_f32(self.fov_rad),
-            zenith_view: world_to_view.map(|row| to_f32(row[2])),
+            zenith_view: view_from_horizontal.map(|row| to_f32(row[2])),
         }
     }
 
@@ -174,9 +175,12 @@ impl Camera {
         (shorter_px > 0).then(|| f64::from(shorter_px) / 2.0 / (self.fov_rad / 4.0).tan())
     }
 
-    pub(crate) fn project(&self, world: [f64; 3]) -> Option<[f64; 2]> {
+    pub(crate) fn project(&self, horizontal: [f64; 3]) -> Option<[f64; 2]> {
         let pixels_per_unit = self.pixels_per_unit()?;
-        let [x, y, z] = rotate(world_to_view(self.azimuth_rad, self.altitude_rad), world);
+        let [x, y, z] = rotate(
+            view_from_horizontal(self.azimuth_rad, self.altitude_rad),
+            horizontal,
+        );
         if z > 0.99 {
             return None;
         }
@@ -188,8 +192,8 @@ impl Camera {
 
     pub(crate) fn unproject(&self, screen_px: [f64; 2]) -> Option<[f64; 3]> {
         let view = self.view_direction(screen_px)?;
-        Some(view_to_world(
-            &world_to_view(self.azimuth_rad, self.altitude_rad),
+        Some(rotate_back(
+            &view_from_horizontal(self.azimuth_rad, self.altitude_rad),
             view,
         ))
     }
@@ -208,7 +212,7 @@ impl Camera {
     }
 }
 
-pub(crate) fn world_to_view(azimuth_rad: f64, altitude_rad: f64) -> [[f64; 3]; 3] {
+pub(crate) fn view_from_horizontal(azimuth_rad: f64, altitude_rad: f64) -> [[f64; 3]; 3] {
     let (sin_az, cos_az) = azimuth_rad.sin_cos();
     let (sin_alt, cos_alt) = altitude_rad.sin_cos();
     [
@@ -226,15 +230,15 @@ pub(crate) fn multiply(left: [[f64; 3]; 3], right: [[f64; 3]; 3]) -> [[f64; 3]; 
     })
 }
 
-pub(crate) fn view_to_world(world_to_view: &[[f64; 3]; 3], view: [f64; 3]) -> [f64; 3] {
-    let [right, up, back] = world_to_view;
-    [0, 1, 2].map(|axis| right[axis] * view[0] + up[axis] * view[1] + back[axis] * view[2])
+pub(crate) fn rotate_back(matrix: &[[f64; 3]; 3], vector: [f64; 3]) -> [f64; 3] {
+    let [x, y, z] = matrix;
+    [0, 1, 2].map(|axis| x[axis] * vector[0] + y[axis] * vector[1] + z[axis] * vector[2])
 }
 
 pub(crate) fn rotate(matrix: [[f64; 3]; 3], vector: [f64; 3]) -> [f64; 3] {
     matrix.map(|row| row[0] * vector[0] + row[1] * vector[1] + row[2] * vector[2])
 }
 
-pub(crate) fn azimuth_rad(world: [f64; 3]) -> f64 {
-    (-world[1]).atan2(world[0])
+pub(crate) fn azimuth_rad(horizontal: [f64; 3]) -> f64 {
+    (-horizontal[1]).atan2(horizontal[0])
 }

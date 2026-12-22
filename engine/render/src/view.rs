@@ -90,7 +90,7 @@ pub(crate) fn uniform_values(
         scale * height.min(width) / width,
         scale * height.min(width) / height,
     ];
-    let m = &camera.world_to_view;
+    let m = &camera.view_from_icrs;
     let z = &camera.zenith_view;
     let beta = &draw.star_motion.earth_beta;
     let ground = &draw.ground_linear;

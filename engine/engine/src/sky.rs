@@ -113,7 +113,7 @@ impl Sky {
             core,
             draw: render::DrawList {
                 camera: render::Camera {
-                    world_to_view: [[0.0; 3]; 3],
+                    view_from_icrs: [[0.0; 3]; 3],
                     fov_rad: 0.0,
                     zenith_view: [0.0; 3],
                 },
@@ -418,7 +418,7 @@ mod tests {
 
     use super::*;
     use crate::camera::{
-        GLIDE_DECAY_S, GLIDE_STOP_DP_PER_S, multiply, view_to_world, world_to_view,
+        GLIDE_DECAY_S, GLIDE_STOP_DP_PER_S, multiply, rotate_back, view_from_horizontal,
     };
 
     const FRAME_NS: u64 = 16_700_000;
@@ -595,13 +595,13 @@ mod tests {
             panic!("the tick did not draw");
         };
         let expected = render::Camera {
-            world_to_view: multiply(
-                world_to_view(sky.camera.azimuth_rad, sky.camera.altitude_rad),
+            view_from_icrs: multiply(
+                view_from_horizontal(sky.camera.azimuth_rad, sky.camera.altitude_rad),
                 astro::horizontal_from_icrs(utc(wall_at(tick_ns)), crate::DEFAULT_OBSERVER),
             )
             .map(|row| row.map(to_f32)),
             fov_rad: to_f32(sky.camera.fov_rad),
-            zenith_view: world_to_view(sky.camera.azimuth_rad, sky.camera.altitude_rad)
+            zenith_view: view_from_horizontal(sky.camera.azimuth_rad, sky.camera.altitude_rad)
                 .map(|row| to_f32(row[2])),
         };
         assert_eq!(ticked, expected);
@@ -609,7 +609,8 @@ mod tests {
         let Some(later) = sky.frame(hour_ns, wall_at(hour_ns)).map(|draw| draw.camera) else {
             panic!("an hour later did not draw");
         };
-        let image_of_x = |camera: render::Camera| camera.world_to_view.map(|row| f64::from(row[0]));
+        let image_of_x =
+            |camera: render::Camera| camera.view_from_icrs.map(|row| f64::from(row[0]));
         let [a, b] = [image_of_x(first), image_of_x(later)];
         let angle_deg = (a[0] * b[0] + a[1] * b[1] + a[2] * b[2])
             .acos()
@@ -635,10 +636,10 @@ mod tests {
                         f64::from(column) * 1080.0 / 8.0,
                         f64::from(row) * 2400.0 / 8.0,
                     ];
-                    let Some(world) = sky.camera.unproject(pixel) else {
+                    let Some(horizontal) = sky.camera.unproject(pixel) else {
                         panic!("{pixel:?} did not unproject");
                     };
-                    let icrs = view_to_world(&before, world);
+                    let icrs = rotate_back(&before, horizontal);
                     let moved =
                         after.map(|row| row[0] * icrs[0] + row[1] * icrs[1] + row[2] * icrs[2]);
                     let Some(moved_px) = sky.camera.project(moved) else {
@@ -714,9 +715,9 @@ mod tests {
             ([angle_rad.cos(), angle_rad.sin(), 0.0], [18.378, 32.0]),
             ([angle_rad.cos(), 0.0, angle_rad.sin()], [32.0, 18.378]),
         ];
-        for (world, expected_px) in cases {
-            let Some(actual_px) = sky.camera.project(world) else {
-                panic!("{world:?} did not project");
+        for (horizontal, expected_px) in cases {
+            let Some(actual_px) = sky.camera.project(horizontal) else {
+                panic!("{horizontal:?} did not project");
             };
             assert_near(actual_px, expected_px, 1e-3);
         }
@@ -744,11 +745,14 @@ mod tests {
             panic!("east did not project");
         };
         assert_near(actual_px, expected_px, 1e-6);
-        let Some(world) = sky.camera.unproject(expected_px) else {
+        let Some(horizontal) = sky.camera.unproject(expected_px) else {
             panic!("east did not unproject");
         };
         for axis in 0..3 {
-            assert!((world[axis] - east[axis]).abs() < 1e-9, "{world:?}");
+            assert!(
+                (horizontal[axis] - east[axis]).abs() < 1e-9,
+                "{horizontal:?}"
+            );
         }
     }
 
@@ -780,10 +784,10 @@ mod tests {
                     (f64::from(column) + 0.5) * 1080.0 / 9.0,
                     (f64::from(row) + 0.5) * 2400.0 / 9.0,
                 ];
-                let Some(world) = sky.camera.unproject(pixel) else {
+                let Some(horizontal) = sky.camera.unproject(pixel) else {
                     panic!("{pixel:?} did not unproject");
                 };
-                let Some(back) = sky.camera.project(world) else {
+                let Some(back) = sky.camera.project(horizontal) else {
                     panic!("{pixel:?} did not project back");
                 };
                 assert_near(back, pixel, 1e-6);
@@ -837,7 +841,7 @@ mod tests {
             assert!(camera.fov_rad.is_finite());
             assert!(
                 camera
-                    .world_to_view
+                    .view_from_icrs
                     .iter()
                     .flatten()
                     .all(|value| value.is_finite())
@@ -891,7 +895,7 @@ mod tests {
             velocity_x_px_per_s: 3000.0,
             velocity_y_px_per_s: 0.0,
         });
-        let Some(world) = sky.camera.unproject([740.0, 1200.0]) else {
+        let Some(horizontal) = sky.camera.unproject([740.0, 1200.0]) else {
             panic!("the probe did not unproject");
         };
         for index in 1..=3 {
@@ -900,7 +904,7 @@ mod tests {
                     .is_some()
             );
         }
-        let Some(moved) = sky.camera.project(world) else {
+        let Some(moved) = sky.camera.project(horizontal) else {
             panic!("the probe went behind the camera");
         };
         assert!(moved[0] > 740.0 + 1.0, "{moved:?}");
@@ -981,7 +985,7 @@ mod tests {
         };
         assert!(
             camera
-                .world_to_view
+                .view_from_icrs
                 .iter()
                 .flatten()
                 .all(|value| value.is_finite())
@@ -1051,7 +1055,7 @@ mod tests {
         };
         assert!(
             camera
-                .world_to_view
+                .view_from_icrs
                 .iter()
                 .flatten()
                 .all(|value| value.is_finite())
@@ -1106,7 +1110,7 @@ mod tests {
         let [x, y, z] = sky
             .camera
             .to_render(sky.scene.horizontal_from_icrs)
-            .world_to_view
+            .view_from_icrs
             .map(|row| f64::from(row[2]));
         assert!(z < 0.0, "the pole is behind the camera");
         let offset_px = pixels_per_unit * x.hypot(y) / (1.0 - z);
@@ -1148,10 +1152,10 @@ mod tests {
             panic!("the fresh sky did not draw");
         };
         for (actual, expected) in camera
-            .world_to_view
+            .view_from_icrs
             .iter()
             .flatten()
-            .zip(expected.world_to_view.iter().flatten())
+            .zip(expected.view_from_icrs.iter().flatten())
         {
             assert!(
                 (actual - expected).abs() <= 1e-6,
@@ -1178,7 +1182,7 @@ mod tests {
             };
             assert!(
                 draw.camera
-                    .world_to_view
+                    .view_from_icrs
                     .iter()
                     .flatten()
                     .chain(&draw.camera.zenith_view)
@@ -1508,7 +1512,7 @@ mod tests {
                 };
                 let index = sky.core.stars.len();
                 sky.core.stars.push(astro::StarVectors {
-                    position: view_to_world(&sky.scene.horizontal_from_icrs, horizontal),
+                    position: rotate_back(&sky.scene.horizontal_from_icrs, horizontal),
                     motion_rad_per_year: [0.0; 3],
                 });
                 sky.core.v_mags.push(0.01 * f32::from(row * 7 + column));
@@ -1721,7 +1725,7 @@ mod tests {
     fn refraction_lifts_objects_near_the_horizon() {
         let sky = sky_at_the_tap();
         let (sin_h, cos_h) = (-0.3_f64).to_radians().sin_cos();
-        let icrs = view_to_world(&sky.scene.horizontal_from_icrs, [-cos_h, 0.0, sin_h]);
+        let icrs = rotate_back(&sky.scene.horizontal_from_icrs, [-cos_h, 0.0, sin_h]);
         assert!(sky.scene.screen_px(&sky.camera, icrs).is_some());
         let lifted_rad = altitude_rad(apparent_horizontal(rotate(
             sky.scene.horizontal_from_icrs,
@@ -1926,7 +1930,7 @@ mod tests {
                 true_deg = degrees - astro::refraction_rad(true_deg.to_radians()).to_degrees();
             }
             let (sin_h, cos_h) = true_deg.to_radians().sin_cos();
-            view_to_world(&sky.scene.horizontal_from_icrs, [cos_h, 0.0, sin_h])
+            rotate_back(&sky.scene.horizontal_from_icrs, [cos_h, 0.0, sin_h])
         };
         assert!(!sky.scene.visible(at_apparent(1.0), 6.0));
         assert!(sky.scene.visible(at_apparent(45.0), 6.0));

@@ -2,7 +2,7 @@ use std::f64::consts::{FRAC_PI_2, PI};
 
 use crate::atmosphere;
 use crate::bodies::{BODY_COUNT, Bodies, BodyPlace};
-use crate::camera::{Camera, rotate, view_to_world};
+use crate::camera::{Camera, rotate, rotate_back};
 use crate::{Core, STAR_EPOCH_JD, StarEpoch};
 
 const MAX_CATALOGUE_OFFSET_RAD: f64 = PI / 90.0;
@@ -59,7 +59,7 @@ impl Scene {
             .zip(camera.pixels_per_unit())
             .map(|(centre, pixels_per_unit)| {
                 let reach_rad = 2.0 * radius_px / pixels_per_unit + MAX_CATALOGUE_OFFSET_RAD;
-                let centre_icrs = view_to_world(&self.horizontal_from_icrs, centre);
+                let centre_icrs = rotate_back(&self.horizontal_from_icrs, centre);
                 (centre_icrs, reach_rad.min(PI).cos())
             });
         move |index| {

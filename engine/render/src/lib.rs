@@ -29,7 +29,7 @@ pub struct GpuInfo {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Camera {
-    pub world_to_view: [[f32; 3]; 3],
+    pub view_from_icrs: [[f32; 3]; 3],
     pub fov_rad: f32,
     pub zenith_view: [f32; 3],
 }
@@ -402,7 +402,7 @@ mod tests {
     };
 
     const IDENTITY: Camera = Camera {
-        world_to_view: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+        view_from_icrs: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
         fov_rad: std::f32::consts::PI,
         zenith_view: [0.0, 0.0, -1.0],
     };
@@ -775,9 +775,9 @@ mod tests {
     }
 
     #[test]
-    fn rotation_brings_world_point_to_centre() {
+    fn rotation_brings_a_point_to_the_centre() {
         let camera = Camera {
-            world_to_view: [[0.0, -1.0, 0.0], [0.0, 0.0, 1.0], [-1.0, 0.0, 0.0]],
+            view_from_icrs: [[0.0, -1.0, 0.0], [0.0, 0.0, 1.0], [-1.0, 0.0, 0.0]],
             fov_rad: std::f32::consts::FRAC_PI_2,
             ..IDENTITY
         };
@@ -1109,7 +1109,7 @@ mod tests {
     }
 
     const SKEWED: Camera = Camera {
-        world_to_view: [[1.0, 2.0, 3.0], [4.0, 5.0, 6.0], [7.0, 8.0, 9.0]],
+        view_from_icrs: [[1.0, 2.0, 3.0], [4.0, 5.0, 6.0], [7.0, 8.0, 9.0]],
         fov_rad: std::f32::consts::FRAC_PI_2,
         zenith_view: [0.1, 0.2, 0.3],
     };

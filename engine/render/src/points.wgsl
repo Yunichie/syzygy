@@ -38,7 +38,7 @@ fn vertex_main(@builtin(vertex_index) vertex_index: u32, instance: Instance) -> 
             view.star_motion.xyz,
         );
     }
-    let sin_altitude = dot(refract_view(view.world_to_view * direction), view.zenith_view);
+    let sin_altitude = dot(refract_view(view.view_from_icrs * direction), view.zenith_view);
     let altitude = abs(asin(clamp(sin_altitude, -1.0, 1.0)));
     let extinction = view.atmosphere * 0.25 * (airmass(altitude) - 1.0);
     let visible = clamp(view.daylight.w - (instance.v_mag + extinction), 0.0, 1.0);
