@@ -26,7 +26,7 @@ fun requestPlace(
             listOf(LocationManager.NETWORK_PROVIDER)
         }
     val provider = candidates.firstOrNull(manager::isProviderEnabled) ?: return
-    val deliver = { location: Location? -> location?.let { placeOf(it.latitude, it.longitude) }?.let(onPlace) }
+    val deliver: (Location?) -> Unit = { location -> location?.let { placeOf(it.latitude, it.longitude) }?.let(onPlace) }
     try {
         deliver(manager.getLastKnownLocation(provider))
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {

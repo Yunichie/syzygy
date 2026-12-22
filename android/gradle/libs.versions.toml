@@ -1,11 +1,11 @@
 [versions]
 agp = "9.5.3"
-kotlin = "2.4.21"
+kotlin = "2.5.0"
 ndk = "29.0.14206865"
-composeBom = "2026.11.01"
-activityCompose = "1.13.0"
+composeBom = "2026.12.00"
+activityCompose = "1.13.1"
 jna = "5.19.1"
-ktlint = "14.2.0"
+ktlint = "15.0.1"
 androidxTestRunner = "1.7.0"
 androidxTestJunit = "1.3.0"
 
