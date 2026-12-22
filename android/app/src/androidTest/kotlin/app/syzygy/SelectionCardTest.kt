@@ -124,8 +124,8 @@ class SelectionCardTest {
     @Test
     fun theMoonIsUpUntilItsUpperEdgeSets() {
         cardShows(
-            "0° above the horizon in the south-west" to body(BodyKind.MOON, -0.1, null),
-            "Below the horizon in the south-west" to body(BodyKind.MOON, -0.3, null),
+            "0° above the horizon in the south-west" to body(BodyKind.MOON, -0.21503, null),
+            "Below the horizon in the south-west" to body(BodyKind.MOON, -0.21508, null),
         )
     }
 

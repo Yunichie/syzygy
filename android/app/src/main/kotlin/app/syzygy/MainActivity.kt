@@ -125,7 +125,7 @@ fun SkyScreen(
 ) {
     var showTimePanel by rememberSaveable { mutableStateOf(false) }
     val shownTime = time?.takeUnless { failed }
-    var missedJump by remember { mutableStateOf(false) }
+    var missedJump by remember(place, selected?.`object`) { mutableStateOf(false) }
     val sky = remember { AtomicReference<SkySurfaceView>() }
 
     fun send(command: Command) {
@@ -135,7 +135,9 @@ fun SkyScreen(
 
     fun find(jump: TimeJump) {
         missedJump = false
-        sky.get()?.findTime(jump) { unixMs -> if (unixMs == null) missedJump = true else send(Command.SetTime(unixMs)) }
+        sky.get()?.findTime(jump) { unixMs ->
+            if (unixMs == null) missedJump = true else send(Command.SetTime(landingTime(unixMs, ZoneId.systemDefault())))
+        }
     }
 
     MaterialTheme(colorScheme = darkColorScheme()) {

@@ -32,7 +32,7 @@ import java.time.format.DecimalStyle
 import java.time.format.FormatStyle
 import java.util.Locale
 
-private const val SUN_MOON_HORIZON_DEG = -0.215
+private const val SUN_MOON_HORIZON_DEG = -0.21506
 
 fun compassPoint(azimuthDeg: Double): Int = ((azimuthDeg + 22.5) / 45).toInt() % 8
 
@@ -90,7 +90,7 @@ fun eventTime(
     zone: ZoneId,
     resources: Resources,
 ): String {
-    val event = Instant.ofEpochMilli(unixMs).plusSeconds(30).atZone(zone)
+    val event = nearestMinute(unixMs, zone)
     val time =
         DateTimeFormatter
             .ofLocalizedTime(FormatStyle.SHORT)

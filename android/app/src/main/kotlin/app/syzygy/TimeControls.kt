@@ -17,7 +17,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
@@ -25,9 +27,11 @@ import app.syzygy.engine.Command
 import app.syzygy.engine.TimeState
 import java.time.Instant
 import java.time.ZoneId
+import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import java.time.format.DecimalStyle
 import java.time.format.FormatStyle
+import java.time.temporal.ChronoUnit
 import java.util.Locale
 
 val TIME_RATES = listOf(-3600.0, -60.0, 0.0, 1.0, 60.0, 3600.0)
@@ -89,6 +93,21 @@ fun nextMidnight(
         .toInstant()
         .toEpochMilli()
 
+fun nearestMinute(
+    unixMs: Long,
+    zone: ZoneId,
+): ZonedDateTime =
+    Instant
+        .ofEpochMilli(unixMs)
+        .atZone(zone)
+        .plusSeconds(30)
+        .truncatedTo(ChronoUnit.MINUTES)
+
+fun landingTime(
+    foundUnixMs: Long,
+    zone: ZoneId,
+): Long = maxOf(foundUnixMs, nearestMinute(foundUnixMs, zone).toInstant().toEpochMilli())
+
 @Composable
 fun TimeChip(
     time: TimeState,
@@ -144,7 +163,11 @@ fun TimePanel(
                 }
             }
             if (missedJump) {
-                Text(text = stringResource(R.string.jump_none), style = MaterialTheme.typography.bodyMedium)
+                Text(
+                    text = stringResource(R.string.jump_none),
+                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                    style = MaterialTheme.typography.bodyMedium,
+                )
             }
             Button(onClick = { onCommand(Command.Now) }, enabled = !time.live) { Text(stringResource(R.string.time_now)) }
             if (time.atLimit) {

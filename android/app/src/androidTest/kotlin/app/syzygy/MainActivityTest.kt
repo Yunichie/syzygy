@@ -20,6 +20,8 @@ import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
+internal fun View.sky(): SkySurfaceView? = this as? SkySurfaceView ?: (this as? ViewGroup)?.children?.firstNotNullOfOrNull { it.sky() }
+
 @RunWith(AndroidJUnit4::class)
 class MainActivityTest {
     @Test
@@ -89,8 +91,6 @@ class MainActivityTest {
             event.recycle()
         }
     }
-
-    private fun View.sky(): SkySurfaceView? = this as? SkySurfaceView ?: (this as? ViewGroup)?.children?.firstNotNullOfOrNull { it.sky() }
 
     private companion object {
         const val QUEUED_MS = 1_782_000_000_000L
