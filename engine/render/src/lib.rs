@@ -1,10 +1,12 @@
 mod ground;
 mod labels;
+mod lines;
 mod points;
 mod view;
 
 use ground::GroundPipeline;
 use labels::LabelsPipeline;
+use lines::LinesPipeline;
 use points::PointsPipeline;
 use raw_window_handle::{RawDisplayHandle, RawWindowHandle};
 use view::ViewUniforms;
@@ -43,6 +45,7 @@ pub struct DrawList {
     pub sky_linear: [f32; 3],
     pub ground_linear: [f32; 3],
     pub limit_mag: f32,
+    pub line_alpha: f32,
     pub atmosphere: bool,
     pub ground: bool,
 }
@@ -55,6 +58,20 @@ pub struct PointInstance {
     pub motion_rad_per_year: [f32; 3],
     pub moves: bool,
     pub v_mag: f32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LineInstance {
+    pub from: [f32; 3],
+    pub from_motion_rad_per_year: [f32; 3],
+    pub to: [f32; 3],
+    pub to_motion_rad_per_year: [f32; 3],
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Geometry<'a> {
+    pub points: &'a [PointInstance],
+    pub lines: &'a [LineInstance],
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -111,7 +128,7 @@ impl SurfaceRenderer {
         height_px: u32,
         pixels_per_dp: f32,
         backend: Backend,
-        points: &[PointInstance],
+        geometry: Geometry<'_>,
     ) -> Result<Self, RenderError> {
         check_pixels_per_dp(pixels_per_dp)?;
         let make_surface = |instance: &wgpu::Instance| {
@@ -156,7 +173,7 @@ impl SurfaceRenderer {
                 .unwrap_or(wgpu::CompositeAlphaMode::Auto),
             view_formats: Vec::new(),
         };
-        let pipelines = Pipelines::new(&gpu.device, format, points)?;
+        let pipelines = Pipelines::new(&gpu.device, format, geometry)?;
         let mut renderer = Self {
             surface,
             config,
@@ -248,6 +265,7 @@ impl SurfaceRenderer {
 
 struct Pipelines {
     view: ViewUniforms,
+    lines: LinesPipeline,
     points: PointsPipeline,
     ground: GroundPipeline,
     labels: LabelsPipeline,
@@ -257,11 +275,12 @@ impl Pipelines {
     fn new(
         device: &wgpu::Device,
         format: wgpu::TextureFormat,
-        points: &[PointInstance],
+        geometry: Geometry<'_>,
     ) -> Result<Self, RenderError> {
         let view = ViewUniforms::new(device, format);
         Ok(Self {
-            points: PointsPipeline::new(device, format, view.layout(), points)?,
+            lines: LinesPipeline::new(device, format, view.layout(), geometry.lines)?,
+            points: PointsPipeline::new(device, format, view.layout(), geometry.points)?,
             ground: GroundPipeline::new(device, format, view.layout()),
             labels: LabelsPipeline::new(device, format, view.layout()),
             view,
@@ -358,6 +377,7 @@ fn draw_frame(
 ) {
     let Pipelines {
         view,
+        lines,
         points,
         ground,
         labels,
@@ -380,6 +400,9 @@ fn draw_frame(
             })],
             ..wgpu::RenderPassDescriptor::default()
         });
+        if draw.line_alpha > 0.0 {
+            lines.draw(&mut pass, view.bind_group());
+        }
         points.draw(&mut pass, view.bind_group());
         if draw.ground {
             ground.draw(&mut pass, view.bind_group());
@@ -470,6 +493,7 @@ mod tests {
             sky_linear: [0.0; 3],
             ground_linear: [0.0; 3],
             limit_mag: 8.0,
+            line_alpha: 0.0,
             atmosphere: true,
             ground: true,
         }
@@ -512,10 +536,58 @@ mod tests {
             wgpu::TextureFormat::Rgba8UnormSrgb,
             [width_px, height_px],
             pixels_per_dp,
-            points,
+            stars(points),
             &[],
             draw,
         )
+    }
+
+    fn render_line(backend: Backend, size_px: u32, line: LineInstance, draw: &DrawList) -> Vec<u8> {
+        render_offscreen_as(
+            backend,
+            wgpu::TextureFormat::Rgba8UnormSrgb,
+            [size_px, size_px],
+            2.0,
+            Geometry {
+                points: &[],
+                lines: &[line],
+            },
+            &[],
+            draw,
+        )
+        .unwrap()
+    }
+
+    fn line(from: [f32; 3], to: [f32; 3]) -> LineInstance {
+        LineInstance {
+            from,
+            from_motion_rad_per_year: [0.0; 3],
+            to,
+            to_motion_rad_per_year: [0.0; 3],
+        }
+    }
+
+    fn lined(fov_deg: f32) -> DrawList {
+        DrawList {
+            line_alpha: 1.0,
+            atmosphere: false,
+            ground: false,
+            ..list(
+                Camera {
+                    fov_rad: fov_deg.to_radians(),
+                    ..IDENTITY
+                },
+                &[],
+            )
+        }
+    }
+
+    fn stars(points: &[PointInstance]) -> Geometry<'_> {
+        Geometry { points, lines: &[] }
+    }
+
+    fn is_black(image: &[u8]) -> bool {
+        image.as_chunks::<4>().0.iter().all(|p| p[..3] == [0; 3])
     }
 
     fn render_offscreen_as(
@@ -523,7 +595,7 @@ mod tests {
         format: wgpu::TextureFormat,
         [width_px, height_px]: [u32; 2],
         pixels_per_dp: f32,
-        points: &[PointInstance],
+        geometry: Geometry<'_>,
         uploads: &[(AtlasRect, &[u8])],
         draw: &DrawList,
     ) -> Result<Vec<u8>, RenderError> {
@@ -545,7 +617,7 @@ mod tests {
             view_formats: &[],
             texture_binding_view_dimension: None,
         });
-        let mut pipelines = Pipelines::new(&gpu.device, format, points)?;
+        let mut pipelines = Pipelines::new(&gpu.device, format, geometry)?;
         for &(rect, alpha) in uploads {
             pipelines.labels.upload(&gpu.queue, rect, alpha)?;
         }
@@ -621,7 +693,7 @@ mod tests {
                     format,
                     [64, 64],
                     1.0,
-                    &[grey],
+                    stars(&[grey]),
                     &[],
                     &list(IDENTITY, &[]),
                 )
@@ -644,7 +716,8 @@ mod tests {
                 wgpu::TextureFormat::Rgba8Unorm,
             ] {
                 let image =
-                    render_offscreen_as(backend, format, [64, 64], 1.0, &[], &[], &draw).unwrap();
+                    render_offscreen_as(backend, format, [64, 64], 1.0, stars(&[]), &[], &draw)
+                        .unwrap();
                 let sky = pixel(&image, 64, 32, 32);
                 assert!(
                     sky.iter()
@@ -1270,6 +1343,192 @@ mod tests {
         }
     }
 
+    const LINE_LINEAR: [f32; 3] = [0.16, 0.30, 0.20];
+
+    #[test]
+    fn line_joins_its_two_stars() {
+        let (sin, cos) = 20.0_f32.to_radians().sin_cos();
+        let figure = line([-sin, 0.0, -cos], [sin, 0.0, -cos]);
+        for backend in BOTH_BACKENDS {
+            let image = render_line(backend, 128, figure, &lined(90.0));
+            for x in [38, 64, 89] {
+                let [red, green, blue, _] = pixel(&image, 128, x, 64);
+                assert!(green > 140 && green > blue && blue > red, "{backend:?} {x}");
+            }
+            for (x, y) in [(64, 58), (64, 70), (31, 64), (97, 64)] {
+                assert_eq!(
+                    pixel(&image, 128, x, y),
+                    [0, 0, 0, 255],
+                    "{backend:?} {x},{y}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn line_colour_is_the_same_on_srgb_and_linear_targets() {
+        let expected = LINE_LINEAR.map(|channel| {
+            let encoded = 1.055 * channel.powf(1.0 / 2.4) - 0.055;
+            encoded * 255.0
+        });
+        for backend in BOTH_BACKENDS {
+            for format in [
+                wgpu::TextureFormat::Rgba8UnormSrgb,
+                wgpu::TextureFormat::Rgba8Unorm,
+            ] {
+                let image = render_offscreen_as(
+                    backend,
+                    format,
+                    [64, 64],
+                    8.0,
+                    Geometry {
+                        points: &[],
+                        lines: &[line([-0.5, 0.0, -0.866], [0.5, 0.0, -0.866])],
+                    },
+                    &[],
+                    &lined(90.0),
+                )
+                .unwrap();
+                let lit = pixel(&image, 64, 32, 32);
+                for (channel, expected) in lit.into_iter().zip(expected) {
+                    assert!(
+                        (f32::from(channel) - expected).abs() <= 1.5,
+                        "{backend:?} {format:?}: {lit:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn line_ends_follow_moving_stars() {
+        let moving = LineInstance {
+            from_motion_rad_per_year: [0.0, 0.01, 0.0],
+            ..line([0.0, -0.1, -1.0], [0.0, 0.6, -0.8])
+        };
+        let moved = line([0.6, 0.0, -0.8], [0.6, 0.48, -0.64]);
+        let draw = DrawList {
+            star_motion: StarMotion {
+                earth_beta: [0.6, 0.0, 0.0],
+                years: 10.0,
+            },
+            ..lined(180.0)
+        };
+        for backend in BOTH_BACKENDS {
+            let actual = render_line(backend, 64, moving, &draw);
+            let expected = render_line(backend, 64, moved, &lined(180.0));
+            let differs = actual
+                .iter()
+                .zip(&expected)
+                .filter(|(a, b)| a.abs_diff(**b) > 2)
+                .count();
+            assert_eq!(differs, 0, "{backend:?}");
+            assert!(!is_black(&expected), "{backend:?}");
+        }
+    }
+
+    #[test]
+    fn line_follows_the_great_circle() {
+        let (sin_centre, cos_centre) = 30.0_f32.to_radians().sin_cos();
+        let from_centre = |azimuth_deg: f32| {
+            let (sin_azimuth, cos_azimuth) = azimuth_deg.to_radians().sin_cos();
+            let (north, up) = (cos_centre * cos_azimuth, sin_centre);
+            [
+                cos_centre * sin_azimuth,
+                cos_centre * up - sin_centre * north,
+                -(cos_centre * north + sin_centre * up),
+            ]
+        };
+        let figure = line(from_centre(-60.0), from_centre(60.0));
+        let scale = 1.0 / 30.0_f32.to_radians().tan();
+        let expected_y = 128.0 * (1.0 - scale * (19.106_6_f32 / 2.0).to_radians().tan());
+        for backend in BOTH_BACKENDS {
+            let image = render_line(backend, 256, figure, &lined(120.0));
+            let (mut weight, mut total) = (0.0, 0.0);
+            for y in 0..256_u16 {
+                let green = f32::from(pixel(&image, 256, 128, y.into())[1]);
+                weight += green * (f32::from(y) + 0.5);
+                total += green;
+            }
+            assert!(
+                (weight / total - expected_y).abs() < 1.5,
+                "{backend:?}: {} vs {expected_y}",
+                weight / total
+            );
+        }
+    }
+
+    #[test]
+    fn line_behind_the_viewer_leaves_no_streak() {
+        let (sin, cos) = 20.0_f32.to_radians().sin_cos();
+        for backend in BOTH_BACKENDS {
+            for fov_deg in [10.0, 180.0] {
+                for turn in 0..8_u8 {
+                    let (dy, dx) = (f32::from(turn) * 45.0).to_radians().sin_cos();
+                    for aside in [0.0, 1.0_f32.to_radians()] {
+                        let end = |along: f32| {
+                            [
+                                along * dx - aside * dy,
+                                along * dy + aside * dx,
+                                (cos * cos - aside * aside).sqrt(),
+                            ]
+                        };
+                        let image =
+                            render_line(backend, 64, line(end(-sin), end(sin)), &lined(fov_deg));
+                        assert!(is_black(&image), "{backend:?} {fov_deg} {turn} {aside}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn line_alpha_zero_draws_nothing() {
+        let draw = DrawList {
+            line_alpha: 0.0,
+            ..lined(90.0)
+        };
+        for backend in BOTH_BACKENDS {
+            let image = render_line(
+                backend,
+                64,
+                line([-0.6, 0.0, -0.8], [0.6, 0.0, -0.8]),
+                &draw,
+            );
+            assert!(is_black(&image), "{backend:?}");
+        }
+    }
+
+    #[test]
+    fn ground_covers_lines_below_the_horizon() {
+        let mut draw = lined(90.0);
+        draw.ground = true;
+        draw.camera.zenith_view = [0.0, 1.0, 0.0];
+        let figure = line([-0.3, -0.3, -0.905_5], [0.3, -0.3, -0.905_5]);
+        for backend in BOTH_BACKENDS {
+            assert!(
+                is_black(&render_line(backend, 64, figure, &draw)),
+                "{backend:?}"
+            );
+            draw.ground = false;
+            assert!(
+                !is_black(&render_line(backend, 64, figure, &draw)),
+                "{backend:?}"
+            );
+            draw.ground = true;
+        }
+    }
+
+    #[test]
+    fn uniforms_carry_line_alpha() {
+        let draw = DrawList {
+            line_alpha: 0.6,
+            ..drifting()
+        };
+        let values = view::uniform_values(200, 100, 2.0, true, &draw);
+        assert!((values[7] - 0.6).abs() < f32::EPSILON, "{values:?}");
+    }
+
     #[test]
     fn label_draws_its_atlas_rect() {
         let draw = labelled(label([0.0, 0.0, -1.0], WHITE));
@@ -1279,7 +1538,7 @@ mod tests {
                 wgpu::TextureFormat::Rgba8UnormSrgb,
                 [64, 64],
                 1.0,
-                &[],
+                stars(&[]),
                 &[(LABEL_RECT, &[255; 32])],
                 &draw,
             )
@@ -1308,7 +1567,7 @@ mod tests {
                 wgpu::TextureFormat::Rgba8UnormSrgb,
                 [64, 64],
                 1.0,
-                &[red],
+                stars(&[red]),
                 &[(LABEL_RECT, &[128; 32])],
                 &draw,
             )
@@ -1328,7 +1587,7 @@ mod tests {
                 wgpu::TextureFormat::Rgba8UnormSrgb,
                 [64, 64],
                 1.0,
-                &[],
+                stars(&[]),
                 &[(LABEL_RECT, &[255; 32])],
                 &draw,
             )
@@ -1407,7 +1666,7 @@ mod tests {
                 wgpu::TextureFormat::Rgba8UnormSrgb,
                 [63, 63],
                 1.0,
-                &[],
+                stars(&[]),
                 &[(rect, &alpha)],
                 &draw,
             )

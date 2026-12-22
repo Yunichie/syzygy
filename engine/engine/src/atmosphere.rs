@@ -7,6 +7,8 @@ const WHITE_LABEL_DAYLIGHT: f64 = 0.2;
 const NIGHT_SKY_MAG: f64 = 21.6;
 const DAY_SKY_MAG: f64 = 4.0;
 pub(crate) const NIGHT_LIMIT_MAG: f64 = 8.0;
+const LINE_ALPHA: f64 = 0.6;
+const LINES_FROM_LIMIT_MAG: f64 = 4.0;
 const TWILIGHT: [(f64, f64); 5] = [
     (-18.0, NIGHT_SKY_MAG),
     (-12.0, 19.7),
@@ -36,6 +38,10 @@ pub(crate) fn naked_eye_limit(sky_mag_arcsec2: f64) -> f64 {
 pub(crate) fn display_limit(sun_altitude_rad: f64) -> f64 {
     NIGHT_LIMIT_MAG + naked_eye_limit(sky_brightness(sun_altitude_rad))
         - naked_eye_limit(NIGHT_SKY_MAG)
+}
+
+pub(crate) fn line_alpha(limit_mag: f64) -> f64 {
+    LINE_ALPHA * ((limit_mag - LINES_FROM_LIMIT_MAG) / 2.0).clamp(0.0, 1.0)
 }
 
 pub(crate) fn daylight(sun_altitude_rad: f64) -> f64 {
@@ -203,6 +209,15 @@ mod tests {
                     altitude.to_degrees()
                 );
             }
+        }
+    }
+
+    #[test]
+    fn line_alpha_follows_the_limit() {
+        for (limit_mag, expected) in [(8.0, 0.6), (6.0, 0.6), (5.0, 0.3), (4.0, 0.0), (-8.09, 0.0)]
+        {
+            let actual = line_alpha(limit_mag);
+            assert!((actual - expected).abs() <= 1e-9, "{limit_mag}: {actual}");
         }
     }
 

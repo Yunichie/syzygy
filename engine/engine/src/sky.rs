@@ -7,7 +7,7 @@ use render::{AtlasRect, MAX_LABELS};
 use crate::camera::{Camera, azimuth_rad};
 use crate::clock::{Clock, TimeState};
 use crate::labels::{self, LabelText, Labels};
-use crate::scene::{Scene, apparent_horizontal};
+use crate::scene::{Scene, Switches, apparent_horizontal};
 use crate::select::{self, Selected, Target};
 use crate::{BODY_COUNT, Core, STAR_EPOCH_JD, atmosphere, to_f32};
 
@@ -62,6 +62,9 @@ pub enum Command {
     SetGround {
         on: bool,
     },
+    SetConstellations {
+        on: bool,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -101,8 +104,11 @@ impl Sky {
             &core.bodies,
             astro::Utc::clamped(clock.state().unix_ms),
             observer,
-            true,
-            true,
+            Switches {
+                atmosphere: true,
+                ground: true,
+                constellations: true,
+            },
         );
         Self {
             camera: Camera::new(width_px, height_px, pixels_per_dp),
@@ -127,6 +133,7 @@ impl Sky {
                 sky_linear: [0.0; 3],
                 ground_linear: atmosphere::GROUND_NIGHT_LINEAR.map(to_f32),
                 limit_mag: to_f32(atmosphere::NIGHT_LIMIT_MAG),
+                line_alpha: 0.0,
                 atmosphere: true,
                 ground: true,
             },
@@ -216,11 +223,15 @@ impl Sky {
                 self.dirty = true;
             }
             Command::SetAtmosphere { on } => {
-                self.scene.atmosphere = on;
+                self.scene.switches.atmosphere = on;
                 self.dirty = true;
             }
             Command::SetGround { on } => {
-                self.scene.ground = on;
+                self.scene.switches.ground = on;
+                self.dirty = true;
+            }
+            Command::SetConstellations { on } => {
+                self.scene.switches.constellations = on;
                 self.dirty = true;
             }
         }
@@ -254,8 +265,9 @@ impl Sky {
         self.draw.limit_mag = to_f32(scene.limit_mag);
         self.draw.sky_linear = atmosphere::sky_linear(scene.sun_altitude_rad).map(to_f32);
         self.draw.ground_linear = atmosphere::ground_linear(scene.sun_altitude_rad).map(to_f32);
-        self.draw.atmosphere = scene.atmosphere;
-        self.draw.ground = scene.ground;
+        self.draw.line_alpha = to_f32(scene.line_alpha());
+        self.draw.atmosphere = scene.switches.atmosphere;
+        self.draw.ground = scene.switches.ground;
         self.labels
             .place(&self.core, scene, &self.camera, &mut self.draw.labels);
         Some(&self.draw)
@@ -344,8 +356,11 @@ impl Sky {
         &self.core
     }
 
-    pub fn star_points(&self) -> &[render::PointInstance] {
-        &self.core.star_points
+    pub fn geometry(&self) -> render::Geometry<'_> {
+        render::Geometry {
+            points: &self.core.star_points,
+            lines: &self.core.lines,
+        }
     }
 
     pub fn next_frame_ns(&self) -> Option<u64> {
@@ -365,8 +380,7 @@ impl Sky {
             &self.core.bodies,
             astro::Utc::clamped(self.clock.state().unix_ms),
             self.observer,
-            self.scene.atmosphere,
-            self.scene.ground,
+            self.scene.switches,
         );
     }
 
@@ -1839,6 +1853,25 @@ mod tests {
         selected_star(&sky);
         switch(&mut sky, Command::SetAtmosphere { on: true });
         assert!(sky.draw.limit_mag < -8.0 && sky.draw.atmosphere);
+    }
+
+    #[test]
+    fn daylight_hides_the_lines() {
+        let mut sky = noon();
+        assert!(sky.draw.line_alpha.abs() <= 1e-9, "{}", sky.draw.line_alpha);
+        switch(&mut sky, Command::SetAtmosphere { on: false });
+        assert!((sky.draw.line_alpha - 0.6).abs() <= 1e-6);
+    }
+
+    #[test]
+    fn constellations_switch_off_and_on() {
+        let (mut sky, _) = sky_when(|sun_z, _| sun_z < (-18.0_f64).to_radians().sin());
+        assert!((sky.draw.line_alpha - 0.6).abs() <= 1e-6);
+        switch(&mut sky, Command::SetConstellations { on: false });
+        assert!(sky.draw.line_alpha.abs() <= 1e-9);
+        assert!(sky.draw.atmosphere && sky.draw.ground);
+        switch(&mut sky, Command::SetConstellations { on: true });
+        assert!((sky.draw.line_alpha - 0.6).abs() <= 1e-6);
     }
 
     #[test]

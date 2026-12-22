@@ -78,7 +78,7 @@ impl SkyEngine {
                 height_px,
                 self.pixels_per_dp,
                 backend.into(),
-                sky.star_points(),
+                sky.geometry(),
             )
         }?;
         sky.handle(self.resize_command(width_px, height_px));

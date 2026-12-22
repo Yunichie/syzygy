@@ -17,7 +17,7 @@ pub use select::{Selected, Target};
 pub use sky::{Command, Sky, TimeJump};
 pub use skydata::{Designation, PackError};
 
-use render::PointInstance;
+use render::{LineInstance, PointInstance};
 use skydata::Pack;
 
 pub const DEFAULT_OBSERVER: astro::Observer = astro::Observer {
@@ -32,6 +32,7 @@ const RAD_PER_MAS: f64 = std::f64::consts::PI / 648_000_000.0;
 #[derive(Debug)]
 pub struct Core {
     star_points: Vec<PointInstance>,
+    lines: Vec<LineInstance>,
     stars: Vec<astro::StarVectors>,
     v_mags: Vec<f32>,
     bodies: Bodies,
@@ -112,6 +113,19 @@ pub fn open_core(
         stars.push(vectors);
         v_mags.push(to_f32(star.v_mag));
     }
+    let lines = pack
+        .lines()
+        .iter()
+        .filter_map(|&[from, to]| {
+            let (from, to) = (star_points.get(from)?, star_points.get(to)?);
+            Some(LineInstance {
+                from: from.direction,
+                from_motion_rad_per_year: from.motion_rad_per_year,
+                to: to.direction,
+                to_motion_rad_per_year: to.motion_rad_per_year,
+            })
+        })
+        .collect();
     let observer = pack.time_zone(time_zone).map(|centre| astro::Observer {
         latitude_rad: centre.latitude_rad,
         longitude_east_rad: centre.longitude_east_rad,
@@ -119,6 +133,7 @@ pub fn open_core(
     Ok((
         Core {
             star_points,
+            lines,
             stars,
             v_mags,
             bodies,
@@ -217,6 +232,23 @@ mod tests {
             })
         );
         assert_eq!(core.star(4), None);
+    }
+
+    #[test]
+    fn core_builds_a_line_per_pair() {
+        let Ok((core, _)) = open_core(GOLDEN, "Etc/UTC") else {
+            panic!("the golden pack did not read");
+        };
+        let ends = |from: usize, to: usize| {
+            let (from, to) = (core.star_points[from], core.star_points[to]);
+            LineInstance {
+                from: from.direction,
+                from_motion_rad_per_year: from.motion_rad_per_year,
+                to: to.direction,
+                to_motion_rad_per_year: to.motion_rad_per_year,
+            }
+        };
+        assert_eq!(core.lines, [ends(0, 1), ends(1, 2)]);
     }
 
     #[test]

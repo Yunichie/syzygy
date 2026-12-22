@@ -4,6 +4,7 @@ struct View {
     encode_srgb: f32,
     projection_scale: vec2<f32>,
     atmosphere: f32,
+    line_alpha: f32,
     view_from_icrs: mat3x3<f32>,
     zenith_view: vec3<f32>,
     star_motion: vec4<f32>,
@@ -16,6 +17,15 @@ fn linear_to_srgb(linear: vec3<f32>) -> vec3<f32> {
     let low = linear * 12.92;
     let high = 1.055 * pow(linear, vec3<f32>(1.0 / 2.4)) - 0.055;
     return select(high, low, linear <= vec3<f32>(0.0031308));
+}
+
+fn moved(direction: vec3<f32>, motion: vec3<f32>) -> vec3<f32> {
+    let beta = view.star_motion.xyz;
+    let now = normalize(direction + view.star_motion.w * motion);
+    let inverse_gamma = sqrt(1.0 - dot(beta, beta));
+    let now_dot_beta = dot(now, beta);
+    let beta_scale = 1.0 + now_dot_beta / (1.0 + inverse_gamma);
+    return (inverse_gamma * now + beta_scale * beta) / (1.0 + now_dot_beta);
 }
 
 fn refract_view(direction: vec3<f32>) -> vec3<f32> {

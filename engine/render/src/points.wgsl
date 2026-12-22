@@ -13,13 +13,6 @@ struct Varyings {
     @location(1) color_linear: vec3<f32>,
 }
 
-fn aberrate(direction: vec3<f32>, beta: vec3<f32>) -> vec3<f32> {
-    let inverse_gamma = sqrt(1.0 - dot(beta, beta));
-    let p_dot_beta = dot(direction, beta);
-    let beta_scale = 1.0 + p_dot_beta / (1.0 + inverse_gamma);
-    return (inverse_gamma * direction + beta_scale * beta) / (1.0 + p_dot_beta);
-}
-
 fn airmass(apparent_altitude: f32) -> f32 {
     let z = 90.0 - max(degrees(apparent_altitude), 0.0);
     return 1.0 / (cos(radians(z)) + 0.50572 * pow(96.07995 - z, -1.6364));
@@ -33,10 +26,7 @@ fn vertex_main(@builtin(vertex_index) vertex_index: u32, instance: Instance) -> 
     let offset = corner * instance.size_dp * view.pixels_per_dp / view.viewport_px;
     var direction = instance.direction;
     if instance.moves > 0.5 {
-        direction = aberrate(
-            normalize(direction + view.star_motion.w * instance.motion),
-            view.star_motion.xyz,
-        );
+        direction = moved(direction, instance.motion);
     }
     let sin_altitude = dot(refract_view(view.view_from_icrs * direction), view.zenith_view);
     let altitude = abs(asin(clamp(sin_altitude, -1.0, 1.0)));

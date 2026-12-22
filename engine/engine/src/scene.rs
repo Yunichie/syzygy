@@ -16,8 +16,14 @@ pub(crate) struct Scene {
     pub places: [Option<BodyPlace>; BODY_COUNT],
     pub sun_altitude_rad: f64,
     pub limit_mag: f64,
+    pub switches: Switches,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Switches {
     pub atmosphere: bool,
     pub ground: bool,
+    pub constellations: bool,
 }
 
 impl Scene {
@@ -25,16 +31,18 @@ impl Scene {
         bodies: &Bodies,
         utc: astro::Utc,
         observer: astro::Observer,
-        atmosphere: bool,
-        ground: bool,
+        switches: Switches,
     ) -> Self {
         let horizontal_from_icrs = astro::horizontal_from_icrs(utc, observer);
         let places = bodies.places(utc, observer);
-        let sun_altitude_rad = places[0].filter(|_| atmosphere).map_or(-FRAC_PI_2, |sun| {
-            rotate(horizontal_from_icrs, sun.direction)[2]
-                .clamp(-1.0, 1.0)
-                .asin()
-        });
+        let sun_altitude_rad =
+            places[0]
+                .filter(|_| switches.atmosphere)
+                .map_or(-FRAC_PI_2, |sun| {
+                    rotate(horizontal_from_icrs, sun.direction)[2]
+                        .clamp(-1.0, 1.0)
+                        .asin()
+                });
         Self {
             horizontal_from_icrs,
             epoch: StarEpoch {
@@ -44,8 +52,7 @@ impl Scene {
             places,
             sun_altitude_rad,
             limit_mag: atmosphere::display_limit(sun_altitude_rad),
-            atmosphere,
-            ground,
+            switches,
         }
     }
 
@@ -73,7 +80,7 @@ impl Scene {
     }
 
     pub(crate) fn visible(&self, icrs: [f64; 3], v_mag: f64) -> bool {
-        let extinction_mag = if self.atmosphere {
+        let extinction_mag = if self.switches.atmosphere {
             let altitude_rad = self.drawn_horizontal(icrs)[2].clamp(-1.0, 1.0).asin();
             atmosphere::extinction_mag(altitude_rad.abs())
         } else {
@@ -82,9 +89,17 @@ impl Scene {
         v_mag + extinction_mag < self.limit_mag
     }
 
+    pub(crate) fn line_alpha(&self) -> f64 {
+        if self.switches.constellations {
+            atmosphere::line_alpha(self.limit_mag)
+        } else {
+            0.0
+        }
+    }
+
     fn drawn_horizontal(&self, icrs: [f64; 3]) -> [f64; 3] {
         let horizontal = rotate(self.horizontal_from_icrs, icrs);
-        if self.atmosphere {
+        if self.switches.atmosphere {
             apparent_horizontal(horizontal)
         } else {
             horizontal
@@ -93,7 +108,7 @@ impl Scene {
 
     pub(crate) fn screen_px(&self, camera: &Camera, icrs: [f64; 3]) -> Option<[f64; 2]> {
         let horizontal = self.drawn_horizontal(icrs);
-        if self.ground && horizontal[2] < 0.0 {
+        if self.switches.ground && horizontal[2] < 0.0 {
             return None;
         }
         camera.project(horizontal)

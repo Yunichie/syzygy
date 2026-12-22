@@ -199,6 +199,9 @@ pub enum Command {
     SetGround {
         on: bool,
     },
+    SetConstellations {
+        on: bool,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, uniffi::Record)]
@@ -273,6 +276,9 @@ fn to_engine(command: Command) -> Result<engine::Command, SkyError> {
         Command::Now => return Ok(engine::Command::Now),
         Command::SetAtmosphere { on } => return Ok(engine::Command::SetAtmosphere { on }),
         Command::SetGround { on } => return Ok(engine::Command::SetGround { on }),
+        Command::SetConstellations { on } => {
+            return Ok(engine::Command::SetConstellations { on });
+        }
         Command::SetRate { rate } if rate.is_finite() && rate.abs() <= MAX_RATE => {
             return Ok(engine::Command::SetRate { rate });
         }
@@ -740,6 +746,10 @@ mod tests {
             assert_eq!(
                 to_engine(Command::SetGround { on }),
                 Ok(engine::Command::SetGround { on })
+            );
+            assert_eq!(
+                to_engine(Command::SetConstellations { on }),
+                Ok(engine::Command::SetConstellations { on })
             );
         }
     }

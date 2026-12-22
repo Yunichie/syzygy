@@ -102,7 +102,7 @@ pub(crate) fn uniform_values(
         projection_scale[0],
         projection_scale[1],
         if draw.atmosphere { 1.0 } else { 0.0 },
-        0.0,
+        draw.line_alpha,
         m[0][0],
         m[1][0],
         m[2][0],
