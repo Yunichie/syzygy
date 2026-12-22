@@ -125,6 +125,16 @@ class SelectionCardTest {
     }
 
     @Test
+    fun constellationCardHasNoMagnitude() {
+        val orion = star(20.0, null, "2026-12-21T15:53:00Z").copy(`object` = SkyObject.Constellation("Orion"), vMag = null)
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            scenario.onActivity { it.setContent { BritishCard(orion) } }
+            assertTrue(appears("Orion"))
+            assertTrue(shownTexts().toString(), "Constellation" in shownTexts() && shownTexts().none { "magnitude" in it })
+        }
+    }
+
+    @Test
     fun centreButtonReports() {
         val pressed = CountDownLatch(1)
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->

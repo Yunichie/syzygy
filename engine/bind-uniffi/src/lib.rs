@@ -211,6 +211,9 @@ pub enum Command {
     Centre {
         animated: bool,
     },
+    SelectObject {
+        id: u32,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, uniffi::Record)]
@@ -288,6 +291,7 @@ fn to_engine(command: Command) -> Result<engine::Command, SkyError> {
         Command::SetConstellations { on } => {
             return Ok(engine::Command::SetConstellations { on });
         }
+        Command::SelectObject { id } => return Ok(engine::Command::SelectObject { id }),
         Command::Centre { animated } => return Ok(engine::Command::Centre { animated }),
         Command::SetRate { rate } if rate.is_finite() && rate.abs() <= MAX_RATE => {
             return Ok(engine::Command::SetRate { rate });
@@ -419,12 +423,22 @@ pub enum SkyObject {
         name: Option<String>,
         designation: Designation,
     },
+    Constellation {
+        name: String,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, uniffi::Record)]
+pub struct Hit {
+    pub id: u32,
+    pub object: SkyObject,
+    pub up: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, uniffi::Record)]
 pub struct Selected {
     pub object: SkyObject,
-    pub v_mag: f64,
+    pub v_mag: Option<f64>,
     pub altitude_deg: f64,
     pub azimuth_deg: f64,
     pub rise_unix_ms: Option<i64>,
@@ -434,8 +448,8 @@ pub struct Selected {
     pub constellation: Option<String>,
 }
 
-fn to_selected(core: &engine::Core, selected: engine::Selected) -> Option<Selected> {
-    let object = match selected.target {
+fn to_object(core: &engine::Core, target: engine::Target) -> Option<SkyObject> {
+    Some(match target {
         engine::Target::Body(body) => SkyObject::Body { body: body.into() },
         engine::Target::Star(index) => {
             let star = core.star(index)?;
@@ -444,11 +458,16 @@ fn to_selected(core: &engine::Core, selected: engine::Selected) -> Option<Select
                 designation: star.designation.into(),
             }
         }
-        engine::Target::Constellation(_) => return None,
-    };
+        engine::Target::Constellation(index) => SkyObject::Constellation {
+            name: core.constellation_name(index)?.to_owned(),
+        },
+    })
+}
+
+fn to_selected(core: &engine::Core, selected: engine::Selected) -> Option<Selected> {
     Some(Selected {
-        object,
-        v_mag: selected.v_mag?,
+        object: to_object(core, selected.target)?,
+        v_mag: selected.v_mag,
         altitude_deg: selected.altitude_rad.to_degrees(),
         azimuth_deg: selected.azimuth_rad.to_degrees(),
         rise_unix_ms: selected.events.rise_ms,
@@ -543,6 +562,38 @@ impl SkyEngine {
 
     pub fn find_time(&self, jump: TimeJump) -> Result<Option<i64>, SkyError> {
         Ok(self.sky()?.find_time(jump.into()))
+    }
+
+    pub fn search(&self, text: String, body_names: Vec<String>) -> Result<Vec<Hit>, SkyError> {
+        let count = body_names.len();
+        let [
+            sun,
+            moon,
+            mercury,
+            venus,
+            mars,
+            jupiter,
+            saturn,
+            uranus,
+            neptune,
+        ] = <[String; 9]>::try_from(body_names).map_err(|_| SkyError::InvalidArgument {
+            reason: format!("{count} body names, expected 9"),
+        })?;
+        let names = [
+            sun, mercury, venus, mars, jupiter, saturn, uranus, neptune, moon,
+        ];
+        let mut sky = self.sky()?;
+        let hits = sky.search(&text, &names);
+        Ok(hits
+            .into_iter()
+            .filter_map(|hit| {
+                Some(Hit {
+                    id: hit.id,
+                    object: to_object(sky.core(), hit.target)?,
+                    up: hit.up,
+                })
+            })
+            .collect())
     }
 
     pub fn selected(&self) -> Result<Option<Selected>, SkyError> {
@@ -768,6 +819,10 @@ mod tests {
             to_engine(Command::SetRate { rate: 60.0 }),
             Ok(engine::Command::SetRate { rate: 60.0 })
         );
+        assert_eq!(
+            to_engine(Command::SelectObject { id: 7 }),
+            Ok(engine::Command::SelectObject { id: 7 })
+        );
         assert_eq!(to_engine(Command::Now), Ok(engine::Command::Now));
         for on in [true, false] {
             assert_eq!(
@@ -876,7 +931,7 @@ mod tests {
         );
         assert!((sirius.altitude_deg - 30.0).abs() <= 1e-9);
         assert!((sirius.azimuth_deg - 354.27).abs() <= 1e-2);
-        assert!((sirius.v_mag - 1.0).abs() <= 1e-12);
+        assert_eq!(sirius.v_mag, Some(1.0));
         assert_eq!(sirius.rise_unix_ms, Some(1));
         assert_eq!(sirius.transit_unix_ms, None);
         assert_eq!(sirius.set_unix_ms, Some(3));
@@ -901,7 +956,80 @@ mod tests {
                 body: BodyKind::Jupiter
             })
         );
+        assert_eq!(
+            convert(engine::Target::Constellation(1)).map(|selected| selected.object),
+            Some(SkyObject::Constellation {
+                name: "Orion".to_owned()
+            })
+        );
         assert_eq!(convert(engine::Target::Star(99)), None);
+        assert_eq!(convert(engine::Target::Constellation(2)), None);
+    }
+
+    const BODY_KINDS: [BodyKind; 9] = [
+        BodyKind::Sun,
+        BodyKind::Moon,
+        BodyKind::Mercury,
+        BodyKind::Venus,
+        BodyKind::Mars,
+        BodyKind::Jupiter,
+        BodyKind::Saturn,
+        BodyKind::Uranus,
+        BodyKind::Neptune,
+    ];
+
+    fn body_names() -> Vec<String> {
+        BODY_KINDS.iter().map(|kind| format!("{kind:?}")).collect()
+    }
+
+    #[test]
+    fn search_returns_foreign_records() {
+        let engine = golden_engine();
+        let hits = engine.search("sirius".to_owned(), body_names());
+        let objects: Vec<_> = hits
+            .expect("nine names")
+            .into_iter()
+            .map(|hit| (hit.id, hit.object))
+            .collect();
+        assert_eq!(
+            objects,
+            [(
+                9,
+                SkyObject::Star {
+                    name: Some("Sirius".to_owned()),
+                    designation: Designation::Hipparcos { number: 32349 }
+                }
+            )]
+        );
+    }
+
+    #[test]
+    fn every_body_is_found_by_its_own_name() {
+        let engine = golden_engine();
+        for body in BODY_KINDS {
+            let hits = engine
+                .search(format!("{body:?}"), body_names())
+                .expect("nine names");
+            assert_eq!(hits[0].object, SkyObject::Body { body });
+            engine
+                .send(Command::SelectObject { id: hits[0].id })
+                .expect("a known id");
+            let selected = engine.selected().expect("an engine");
+            assert_eq!(
+                selected.map(|selected| selected.object),
+                Some(SkyObject::Body { body })
+            );
+        }
+    }
+
+    #[test]
+    fn search_needs_nine_body_names() {
+        for count in [0, 8, 10] {
+            assert!(matches!(
+                golden_engine().search("mars".to_owned(), vec![String::new(); count]),
+                Err(SkyError::InvalidArgument { .. })
+            ));
+        }
     }
 
     #[test]

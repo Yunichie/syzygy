@@ -68,15 +68,26 @@ fun designationText(
     }
 
 @StringRes
-private fun kindName(sky: SkyObject): Int =
+fun kindName(sky: SkyObject): Int =
     when (sky) {
         is SkyObject.Star -> R.string.kind_star
+        is SkyObject.Constellation -> R.string.kind_constellation
         is SkyObject.Body ->
             when (sky.body) {
                 BodyKind.SUN -> R.string.kind_star
                 BodyKind.MOON -> R.string.kind_moon
                 else -> R.string.kind_planet
             }
+    }
+
+fun objectTitle(
+    resources: Resources,
+    sky: SkyObject,
+): String =
+    when (sky) {
+        is SkyObject.Star -> sky.name ?: designationText(resources, sky.designation)
+        is SkyObject.Body -> resources.getString(bodyName(sky.body))
+        is SkyObject.Constellation -> sky.name
     }
 
 fun eventTime(
@@ -133,11 +144,7 @@ fun SelectionCard(
         }
     val degrees = remember(locale) { NumberFormat.getInstance(locale).apply { maximumFractionDigits = 0 } }
     val sky = selected.`object`
-    val title =
-        when (sky) {
-            is SkyObject.Star -> sky.name ?: designationText(resources, sky.designation)
-            is SkyObject.Body -> stringResource(bodyName(sky.body))
-        }
+    val kind = stringResource(kindName(sky))
     val namedDesignation = (sky as? SkyObject.Star)?.takeIf { it.name != null }?.let { designationText(resources, it.designation) }
     val direction = stringArrayResource(R.array.compass_points)[compassPoint(selected.azimuthDeg)]
     Surface(
@@ -147,11 +154,11 @@ fun SelectionCard(
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
             Text(
-                text = title,
+                text = objectTitle(resources, sky),
                 style = MaterialTheme.typography.titleLarge,
             )
             Text(
-                text = stringResource(R.string.card_kind_magnitude, stringResource(kindName(sky)), magnitude.format(selected.vMag)),
+                text = selected.vMag?.let { stringResource(R.string.card_kind_magnitude, kind, magnitude.format(it)) } ?: kind,
                 style = MaterialTheme.typography.bodyMedium,
             )
             selected.constellation?.let {
@@ -200,6 +207,18 @@ private val namedStar =
         "Triangulum Australe",
     )
 private val planet = Selected(SkyObject.Body(BodyKind.JUPITER), -2.6, 41.2, 95.0, null, null, null, true, "Leo")
+private val constellation =
+    Selected(
+        SkyObject.Constellation("Triangulum Australe"),
+        null,
+        29.6,
+        180.4,
+        PREVIEW_RISE_MS,
+        null,
+        PREVIEW_SET_MS,
+        true,
+        null,
+    )
 private val unnamedStarBelow =
     Selected(SkyObject.Star(null, Designation.Tycho2(4628u, 237u, 1u)), 9.8, -12.3, 310.0, PREVIEW_RISE_MS, null, null, false, null)
 
@@ -237,6 +256,14 @@ private fun PlanetLargeFontPreview() {
 @Composable
 private fun PlanetRightToLeftPreview() {
     CardPreview(planet)
+}
+
+@Preview
+@Preview(fontScale = 2f)
+@Preview(locale = "ar")
+@Composable
+private fun ConstellationPreview() {
+    CardPreview(constellation)
 }
 
 @Preview

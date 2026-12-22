@@ -6,6 +6,7 @@
     <string name="kind_star">Star</string>
     <string name="kind_planet">Planet</string>
     <string name="kind_moon">Moon</string>
+    <string name="kind_constellation">Constellation</string>
     <string name="card_kind_magnitude">%1$s · magnitude %2$s</string>
     <string name="card_in_constellation">In %1$s</string>
     <string name="card_above">%1$s° above the horizon in the %2$s</string>
