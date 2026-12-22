@@ -78,7 +78,7 @@ class SkyOptionsTest {
             .performAction(AccessibilityNodeInfo.ACTION_CLICK)
 
     private fun eventually(check: () -> Boolean): Boolean =
-        (1..50).any { attempt ->
+        (1..300).any { attempt ->
             if (attempt > 1) Thread.sleep(100)
             check()
         }

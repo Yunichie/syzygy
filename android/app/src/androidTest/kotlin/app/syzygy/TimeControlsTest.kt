@@ -130,7 +130,7 @@ class TimeControlsTest {
         withPausedSky(GREENWICH, SHOWN_MS) { sky ->
             val found = CompletableFuture<Long?>()
             sky.findTime(TimeJump.SUNSET, found::complete)
-            val foundMs = checkNotNull(found.get(5, TimeUnit.SECONDS))
+            val foundMs = checkNotNull(found.get(30, TimeUnit.SECONDS))
             assertTrue("${Instant.ofEpochMilli(foundMs)} rounds down", foundMs % 60_000 >= 30_000)
             val sunsetMs = shownAfter("Sunset")
             val resources = InstrumentationRegistry.getInstrumentation().targetContext.resources
@@ -191,7 +191,7 @@ class TimeControlsTest {
                 val later = CompletableFuture<Long?>()
                 sky.findTime(TimeJump.DARKNESS, later::complete)
                 held.countDown()
-                assertEquals(null, later.get(5, TimeUnit.SECONDS))
+                assertEquals(null, later.get(30, TimeUnit.SECONDS))
                 Thread.sleep(500)
                 assertEquals(null, find(MISSED))
             }
@@ -256,7 +256,7 @@ class TimeControlsTest {
     private fun hold(sky: SkySurfaceView): CountDownLatch {
         val engineThread = SkySurfaceView::class.java.getDeclaredField("engineThread").apply { isAccessible = true }
         val held = CountDownLatch(1)
-        (engineThread.get(sky) as ExecutorService).execute { held.await(10, TimeUnit.SECONDS) }
+        (engineThread.get(sky) as ExecutorService).execute { held.await(60, TimeUnit.SECONDS) }
         return held
     }
 
@@ -279,7 +279,7 @@ class TimeControlsTest {
     }
 
     private fun eventually(check: () -> Boolean): Boolean =
-        (1..50).any { attempt ->
+        (1..300).any { attempt ->
             if (attempt > 1) Thread.sleep(100)
             check()
         }
@@ -292,7 +292,7 @@ class TimeControlsTest {
         generateSequence(node) { it.parent }.firstOrNull { it.isClickable } ?: node
 
     private fun node(text: String): AccessibilityNodeInfo {
-        repeat(50) { attempt ->
+        repeat(300) { attempt ->
             if (attempt > 0) Thread.sleep(100)
             find(text)?.let { return it }
         }

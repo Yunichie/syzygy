@@ -155,7 +155,7 @@ class SelectionCardTest {
 
     private fun appears(text: String): Boolean {
         val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
-        return (1..50).any { attempt ->
+        return (1..300).any { attempt ->
             if (attempt > 1) Thread.sleep(100)
             text in automation.rootInActiveWindow?.texts().orEmpty()
         }

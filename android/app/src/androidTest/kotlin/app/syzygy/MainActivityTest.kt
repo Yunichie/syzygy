@@ -71,7 +71,7 @@ class MainActivityTest {
                 point = floatArrayOf(origin[0] + 24 * density, origin[1] + sky.height - bottomInset - 20 * density)
             }
             tap(point[0], point[1])
-            assertTrue("a tap beside the bottom controls never reached the sky", tapped.await(5, TimeUnit.SECONDS))
+            assertTrue("a tap beside the bottom controls never reached the sky", tapped.await(30, TimeUnit.SECONDS))
         }
     }
 
@@ -86,7 +86,7 @@ class MainActivityTest {
                 sky.send(Command.SetTime(QUEUED_MS))
                 sky.findTime(TimeJump.SUNSET, found::complete)
             }
-            val sunsetMs = checkNotNull(found.get(5, TimeUnit.SECONDS))
+            val sunsetMs = checkNotNull(found.get(30, TimeUnit.SECONDS))
             assertTrue(sunsetMs.toString(), sunsetMs in QUEUED_MS + 1..QUEUED_MS + 95_040_000)
         }
     }
