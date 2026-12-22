@@ -162,6 +162,9 @@ impl Sky {
                 self.dirty = true;
             }
             Command::Select { x_px, y_px } => {
+                if self.dirty {
+                    self.refresh_scene();
+                }
                 let radius_px = SELECT_RADIUS_DP * self.camera.pixels_per_dp;
                 let near = self
                     .scene
@@ -232,13 +235,7 @@ impl Sky {
             return None;
         }
         self.dirty = false;
-        self.scene = Scene::new(
-            &self.core.bodies,
-            astro::Utc::clamped(shown_ms),
-            self.observer,
-            self.scene.atmosphere,
-            self.scene.ground,
-        );
+        self.refresh_scene();
         self.refresh_events(shown_ms);
         self.deadline_ns = self
             .tick_interval_ns()
@@ -357,6 +354,16 @@ impl Sky {
 
     pub fn is_animating(&self) -> bool {
         self.camera.is_gliding()
+    }
+
+    fn refresh_scene(&mut self) {
+        self.scene = Scene::new(
+            &self.core.bodies,
+            astro::Utc::clamped(self.clock.state().unix_ms),
+            self.observer,
+            self.scene.atmosphere,
+            self.scene.ground,
+        );
     }
 
     fn refresh_events(&mut self, shown_ms: i64) {
@@ -1858,6 +1865,16 @@ mod tests {
         assert!(selected_star(&sky).altitude_rad < 0.0);
         switch(&mut sky, Command::SetGround { on: true });
         assert!(!sky.label_requests().contains(&9));
+    }
+
+    #[test]
+    fn tap_sees_a_change_made_since_the_last_frame() {
+        let mut sky = noon();
+        tap_beside_sirius(&mut sky, 10.0);
+        assert_eq!(sky.selected(), None);
+        sky.handle(Command::SetAtmosphere { on: false });
+        tap_beside_sirius(&mut sky, 10.0);
+        selected_star(&sky);
     }
 
     #[test]
