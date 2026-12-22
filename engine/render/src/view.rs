@@ -42,7 +42,7 @@ impl ViewUniforms {
             buffer,
             layout,
             bind_group,
-            encode_srgb: !format.is_srgb(),
+            encode_srgb: !format.has_srgb_suffix(),
         }
     }
 

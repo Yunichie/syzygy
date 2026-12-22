@@ -136,7 +136,7 @@ impl SurfaceRenderer {
             .formats
             .iter()
             .copied()
-            .find(wgpu::TextureFormat::is_srgb)
+            .find(wgpu::TextureFormat::has_srgb_suffix)
             .or(capabilities.formats.first().copied())
             .ok_or_else(|| RenderError::Setup {
                 reason: "the surface offers no texture formats".to_owned(),
@@ -500,6 +500,7 @@ mod tests {
             format,
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         });
         let mut pipelines = Pipelines::new(&gpu.device, format, points)?;
         for &(rect, alpha) in uploads {
