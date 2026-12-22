@@ -1,0 +1,60 @@
+package app.syzygy
+
+import android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK
+import android.os.Build
+import android.view.accessibility.AccessibilityNodeInfo
+import androidx.test.core.app.ActivityScenario
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+
+@RunWith(AndroidJUnit4::class)
+class SourcesTest {
+    private val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
+
+    @Test
+    fun sourcesListEverythingShipped() {
+        ActivityScenario.launch(MainActivity::class.java).use {
+            assertTrue("no time chip", eventually { nodes().firstOrNull(::isTimeChip)?.let(::press) == true })
+            assertTrue("no Sources button", eventually { nodes().firstOrNull { it.text?.toString() == "Sources" }?.let(::press) == true })
+            val missing =
+                mutableListOf("ESA, Gaia DPAC", "NASA/JPL-Caltech", "IAU and Sky & Telescope", "CC BY-NC 4.0, creative", "MPL-2.0")
+            assertTrue(
+                "not shown: $missing",
+                eventually {
+                    val nodes = nodes()
+                    val texts = nodes.mapNotNull { it.text?.toString() }
+                    missing.removeAll { wanted -> texts.any { wanted in it } }
+                    nodes.lastOrNull { it.isScrollable }?.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)
+                    missing.isEmpty()
+                },
+            )
+            assertEquals("the time chip shows through the dialog", null, nodes().firstOrNull(::isTimeChip))
+            automation.performGlobalAction(GLOBAL_ACTION_BACK)
+            assertTrue("the sky didn't come back", eventually { nodes().any(::isTimeChip) })
+        }
+    }
+
+    private fun isTimeChip(node: AccessibilityNodeInfo): Boolean = node.contentDescription?.startsWith("Time: ") == true
+
+    private fun press(node: AccessibilityNodeInfo): Boolean =
+        (generateSequence(node) { it.parent }.firstOrNull { it.isClickable } ?: node)
+            .performAction(AccessibilityNodeInfo.ACTION_CLICK)
+
+    private fun eventually(check: () -> Boolean): Boolean =
+        (1..300).any { attempt ->
+            if (attempt > 1) Thread.sleep(100)
+            check()
+        }
+
+    private fun nodes(): List<AccessibilityNodeInfo> {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) automation.clearCache()
+        return automation.rootInActiveWindow?.let(::withDescendants).orEmpty()
+    }
+
+    private fun withDescendants(node: AccessibilityNodeInfo): List<AccessibilityNodeInfo> =
+        listOf(node) + (0 until node.childCount).mapNotNull { node.getChild(it) }.flatMap(::withDescendants)
+}

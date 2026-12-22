@@ -356,6 +356,13 @@ impl Sky {
         &self.core
     }
 
+    pub fn sources(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.core
+            .sources
+            .iter()
+            .map(|(title, credit)| (&**title, &**credit))
+    }
+
     pub fn geometry(&self) -> render::Geometry<'_> {
         render::Geometry {
             points: &self.core.star_points,

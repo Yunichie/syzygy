@@ -38,6 +38,7 @@ pub struct Core {
     bodies: Bodies,
     designations: Vec<Designation>,
     names: Vec<(usize, Box<str>)>,
+    sources: Vec<(Box<str>, Box<str>)>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -142,6 +143,11 @@ pub fn open_core(
                 .names()
                 .iter()
                 .map(|&(star, name)| (star, name.into()))
+                .collect(),
+            sources: pack
+                .sources()
+                .iter()
+                .map(|source| (source.title.into(), source.credit.into()))
                 .collect(),
         },
         observer,

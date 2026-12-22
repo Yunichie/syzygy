@@ -39,6 +39,7 @@ import app.syzygy.engine.Command
 import app.syzygy.engine.GraphicsBackend
 import app.syzygy.engine.Place
 import app.syzygy.engine.Selected
+import app.syzygy.engine.Source
 import app.syzygy.engine.TimeJump
 import app.syzygy.engine.TimeState
 import java.time.ZoneId
@@ -139,6 +140,8 @@ fun SkyScreen(
     onOptions: (SkyOptions) -> Unit = {},
 ) {
     var showTimePanel by rememberSaveable { mutableStateOf(false) }
+    var showSources by rememberSaveable { mutableStateOf(false) }
+    var sources by remember { mutableStateOf(emptyList<Source>()) }
     val shownTime = time?.takeUnless { failed }
     var missedJump by remember(place, selected?.`object`) { mutableStateOf(false) }
     val sky = remember { AtomicReference<SkySurfaceView>() }
@@ -162,7 +165,8 @@ fun SkyScreen(
             } else {
                 AndroidView(
                     factory = { context ->
-                        SkySurfaceView(context, backend, place, onFirstFrame, onError, onSelected, onTime).also(sky::set)
+                        SkySurfaceView(context, backend, place, onFirstFrame, onError, onSelected, onTime) { sources = it }
+                            .also(sky::set)
                     },
                     modifier = Modifier.fillMaxSize(),
                     update = { view ->
@@ -194,7 +198,7 @@ fun SkyScreen(
                             )
                         }
                         if (showTimePanel && shownTime != null) {
-                            SkyOptionsPanel(options, onOptions, Modifier.fillMaxWidth())
+                            SkyOptionsPanel(options, onOptions, { showSources = true }, Modifier.fillMaxWidth())
                             TimePanel(
                                 time = shownTime,
                                 canJumpToHighest = selected != null,
@@ -216,6 +220,7 @@ fun SkyScreen(
                     }
                 }
             }
+            if (showSources) SourcesDialog(sources, onClose = { showSources = false })
         }
     }
 }

@@ -16,6 +16,7 @@ import app.syzygy.engine.LabelText
 import app.syzygy.engine.Place
 import app.syzygy.engine.Selected
 import app.syzygy.engine.SkyEngine
+import app.syzygy.engine.Source
 import app.syzygy.engine.TimeJump
 import app.syzygy.engine.TimeState
 import app.syzygy.engine.engineVersion
@@ -51,6 +52,7 @@ class SkySurfaceView(
     private val onError: () -> Unit,
     private val onSelected: (Selected?) -> Unit,
     private val onTime: (TimeState) -> Unit,
+    private val onSources: (List<Source>) -> Unit,
 ) : SurfaceView(context),
     SurfaceHolder.Callback {
     private val engineThread: ExecutorService = Executors.newSingleThreadExecutor()
@@ -222,7 +224,11 @@ class SkySurfaceView(
     }
 
     private fun open(density: Float): SkyEngine =
-        SkyEngine(corePack, System.currentTimeMillis(), place, TimeZone.getDefault().id, density).also { engine = it }
+        SkyEngine(corePack, System.currentTimeMillis(), place, TimeZone.getDefault().id, density).also {
+            engine = it
+            val sources = it.sources()
+            post { onSources(sources) }
+        }
 
     private fun attach(
         engine: SkyEngine,

@@ -8,6 +8,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
@@ -40,6 +41,7 @@ private const val CONSTELLATIONS = "constellations"
 fun SkyOptionsPanel(
     options: SkyOptions,
     onOptions: (SkyOptions) -> Unit,
+    onSources: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Surface(
@@ -63,6 +65,7 @@ fun SkyOptionsPanel(
                 onClick = { onOptions(options.copy(constellations = !options.constellations)) },
                 label = { Text(stringResource(R.string.option_constellations)) },
             )
+            TextButton(onClick = onSources) { Text(stringResource(R.string.sources)) }
         }
     }
 }
@@ -70,7 +73,7 @@ fun SkyOptionsPanel(
 @Composable
 private fun OptionsPreview() {
     MaterialTheme(colorScheme = darkColorScheme()) {
-        SkyOptionsPanel(SkyOptions(atmosphere = false), {})
+        SkyOptionsPanel(SkyOptions(atmosphere = false), {}, {})
     }
 }
 

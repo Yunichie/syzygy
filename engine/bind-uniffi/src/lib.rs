@@ -159,6 +159,12 @@ pub struct Place {
     pub longitude_east_deg: f64,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct Source {
+    pub title: String,
+    pub credit: String,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, uniffi::Enum)]
 pub enum Command {
     DragStart {
@@ -498,6 +504,17 @@ impl SkyEngine {
     pub fn send(&self, command: Command) -> Result<(), SkyError> {
         self.sky()?.handle(to_engine(command)?);
         Ok(())
+    }
+
+    pub fn sources(&self) -> Result<Vec<Source>, SkyError> {
+        Ok(self
+            .sky()?
+            .sources()
+            .map(|(title, credit)| Source {
+                title: title.to_owned(),
+                credit: credit.to_owned(),
+            })
+            .collect())
     }
 
     pub fn time(&self) -> Result<TimeState, SkyError> {
@@ -996,6 +1013,19 @@ mod tests {
     fn golden_engine() -> Arc<SkyEngine> {
         SkyEngine::new(GOLDEN.to_vec(), OPEN_MS, None, "Etc/UTC".to_owned(), 2.0)
             .expect("golden pack opens")
+    }
+
+    #[test]
+    fn sources_come_from_the_pack() -> Result<(), SkyError> {
+        let engine = SkyEngine::new(GOLDEN.to_vec(), OPEN_MS, None, "Etc/UTC".to_owned(), 2.0)?;
+        assert_eq!(
+            engine.sources()?,
+            [Source {
+                title: "Test stars, CC0 1.0".to_owned(),
+                credit: "Syzygy".to_owned(),
+            }]
+        );
+        Ok(())
     }
 
     #[test]

@@ -108,8 +108,15 @@ impl Series<'_> {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Source<'a> {
+    pub title: &'a str,
+    pub credit: &'a str,
+}
+
 #[derive(Clone, Debug)]
 pub struct Pack<'a> {
+    sources: Vec<Source<'a>>,
     stars: &'a [[u8; STAR_LEN]],
     colour_start_mag: f64,
     colour_step_mag: f64,
@@ -140,6 +147,7 @@ impl<'a> Pack<'a> {
         let toc = bytes.get(HEADER_LEN..toc_end).ok_or(PackError::Truncated)?;
 
         let mut previous_end = toc_end;
+        let mut manifest = None;
         let mut stars = None;
         let mut colours = None;
         let mut ephemeris = None;
@@ -168,26 +176,25 @@ impl<'a> Pack<'a> {
             previous_end = end;
 
             let slot = match kind {
-                MANIFEST => None,
-                STARS => Some(&mut stars),
-                STAR_COLOURS => Some(&mut colours),
-                EPHEMERIS => Some(&mut ephemeris),
-                TIME_ZONES => Some(&mut zones),
-                DESIGNATIONS => Some(&mut designations),
-                NAMES => Some(&mut names),
-                CONSTELLATION_LINES => Some(&mut lines),
+                MANIFEST => &mut manifest,
+                STARS => &mut stars,
+                STAR_COLOURS => &mut colours,
+                EPHEMERIS => &mut ephemeris,
+                TIME_ZONES => &mut zones,
+                DESIGNATIONS => &mut designations,
+                NAMES => &mut names,
+                CONSTELLATION_LINES => &mut lines,
                 _ => continue,
             };
             if crc32(section) != u32::from_le_bytes(field(entry, 4)?) {
                 return Err(PackError::BadChecksum { kind });
             }
-            if let Some(slot) = slot
-                && slot.replace(section).is_some()
-            {
+            if slot.replace(section).is_some() {
                 return Err(PackError::DuplicateSection { kind });
             }
         }
 
+        let manifest = manifest.ok_or(PackError::MissingSection { kind: MANIFEST })?;
         let stars = stars.ok_or(PackError::MissingSection { kind: STARS })?;
         let colours = colours.ok_or(PackError::MissingSection { kind: STAR_COLOURS })?;
         let ephemeris = ephemeris.ok_or(PackError::MissingSection { kind: EPHEMERIS })?;
@@ -217,6 +224,7 @@ impl<'a> Pack<'a> {
         let names = read_names(names, stars.len())?;
         let lines = read_lines(lines, stars.len())?;
         Ok(Self {
+            sources: read_sources(manifest)?,
             stars,
             colour_start_mag,
             colour_step_mag,
@@ -228,6 +236,10 @@ impl<'a> Pack<'a> {
             names,
             lines,
         })
+    }
+
+    pub fn sources(&self) -> &[Source<'a>] {
+        &self.sources
     }
 
     pub fn stars(&self) -> impl ExactSizeIterator<Item = Star> + use<'a> {
@@ -517,6 +529,32 @@ fn read_designation(record: &[u8; DESIGNATION_LEN]) -> Option<Designation> {
     }
 }
 
+fn read_sources(section: &[u8]) -> Result<Vec<Source<'_>>, PackError> {
+    let bad = |reason| bad_section(MANIFEST, reason);
+    let text = std::str::from_utf8(section).map_err(|_| bad("not UTF-8"))?;
+    let mut sources = Vec::new();
+    let mut title = None;
+    for line in text.lines() {
+        let (key, value) = line
+            .split_once(": ")
+            .ok_or_else(|| bad("a line has no key"))?;
+        match (key, title.take()) {
+            ("credit", Some(title)) => sources.push(Source {
+                title,
+                credit: value,
+            }),
+            ("credit", None) => return Err(bad("a credit has no source")),
+            (_, Some(_)) => return Err(bad("a source has no credit")),
+            ("source", None) => title = Some(value),
+            _ => {}
+        }
+    }
+    if title.is_some() {
+        return Err(bad("a source has no credit"));
+    }
+    Ok(sources)
+}
+
 fn read_names(section: &[u8], star_count: usize) -> Result<Vec<(usize, &str)>, PackError> {
     let bad = |reason| bad_section(NAMES, reason);
     let (header, rest) = section
@@ -593,22 +631,23 @@ mod tests {
     use std::f64::consts::{FRAC_PI_2, PI};
 
     const GOLDEN: &[u8] = include_bytes!("../tests/data/golden.syzp");
+    const MANIFEST_ENTRY_KIND: usize = 32;
     const STARS_ENTRY_KIND: usize = 32 + 24;
     const COLOURS_ENTRY_KIND: usize = 32 + 2 * 24;
     const STARS_ENTRY_LENGTH: usize = STARS_ENTRY_KIND + 16;
     const COLOURS_ENTRY_OFFSET: usize = COLOURS_ENTRY_KIND + 8;
-    const STAR_RECORDS: usize = 0x118;
-    const COLOURS: usize = 0x168;
-    const UNKNOWN_SECTION: usize = 0x1A0;
-    const EPHEMERIS_SECTION: usize = 432;
+    const STAR_RECORDS: usize = 0x148;
+    const COLOURS: usize = 0x198;
+    const UNKNOWN_SECTION: usize = 0x1D0;
+    const EPHEMERIS_SECTION: usize = 480;
     const EPHEMERIS_ENTRY_KIND: usize = 32 + 4 * 24;
-    const TIME_ZONES_SECTION: usize = 888;
+    const TIME_ZONES_SECTION: usize = 936;
     const TIME_ZONES_ENTRY_KIND: usize = 32 + 5 * 24;
-    const DESIGNATIONS_SECTION: usize = 1048;
+    const DESIGNATIONS_SECTION: usize = 1096;
     const DESIGNATIONS_ENTRY_KIND: usize = 32 + 6 * 24;
-    const NAMES_SECTION: usize = 1096;
+    const NAMES_SECTION: usize = 1144;
     const NAMES_ENTRY_KIND: usize = 32 + 7 * 24;
-    const LINES_SECTION: usize = 1152;
+    const LINES_SECTION: usize = 1200;
     const LINES_ENTRY_KIND: usize = 32 + 8 * 24;
     const SERIES_LEN: usize = 44;
 
@@ -764,11 +803,11 @@ mod tests {
                 bad_colours("a value is outside [0, 1]"),
             ),
             (
-                patched(COLOURS_ENTRY_OFFSET, &0x16C_u64.to_le_bytes()),
+                patched(COLOURS_ENTRY_OFFSET, &0x19C_u64.to_le_bytes()),
                 Some(bad_layout("section 3 is not 8-byte aligned")),
             ),
             (
-                patched(COLOURS_ENTRY_OFFSET, &0x160_u64.to_le_bytes()),
+                patched(COLOURS_ENTRY_OFFSET, &0x190_u64.to_le_bytes()),
                 Some(bad_layout("section 3 overlaps its predecessor")),
             ),
         ];
@@ -1030,6 +1069,43 @@ mod tests {
         assert_eq!(
             Pack::open(&pack).err(),
             Some(PackError::MissingSection { kind: 8 })
+        );
+    }
+
+    #[test]
+    fn reads_golden_sources() {
+        let pack = Pack::open(GOLDEN).unwrap();
+        assert_eq!(
+            pack.sources(),
+            [Source {
+                title: "Test stars, CC0 1.0",
+                credit: "Syzygy",
+            }]
+        );
+    }
+
+    #[test]
+    fn rejects_invalid_manifests() {
+        let sections: [&[u8]; 7] = [
+            b"source: \xff\ncredit: b\n",
+            b"source: a\n",
+            b"source: a\nsource: b\ncredit: c\n",
+            b"source: a\npack: b\ncredit: c\n",
+            b"credit: a\n",
+            b"source: a\ncredit: b\ncredit: c\n",
+            b"source a\n",
+        ];
+        for section in sections {
+            let error = read_sources(section).err();
+            assert!(
+                matches!(error, Some(PackError::BadSection { kind: 1, .. })),
+                "{section:?}: {error:?}"
+            );
+        }
+        let pack = patched(MANIFEST_ENTRY_KIND, &98_u32.to_le_bytes());
+        assert_eq!(
+            Pack::open(&pack).err(),
+            Some(PackError::MissingSection { kind: 1 })
         );
     }
 

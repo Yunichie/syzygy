@@ -69,7 +69,17 @@ def golden(stars: Path, out: Path) -> None:
         "golden",
         1,
         [
-            (pack.MANIFEST, pack.encode_manifest([("pack", "golden"), ("licence", "CC0-1.0")])),
+            (
+                pack.MANIFEST,
+                pack.encode_manifest(
+                    [
+                        ("pack", "golden"),
+                        ("licence", "CC0-1.0"),
+                        ("source", "Test stars, CC0 1.0"),
+                        ("credit", "Syzygy"),
+                    ]
+                ),
+            ),
             (pack.STARS, pack.encode_stars(records)),
             (pack.STAR_COLOURS, pack.encode_colours(-0.5, 1.0, [(0, 0, 1), (0, 1, 0), (1, 0, 0)])),
             (99, b"ignore me"),
@@ -187,7 +197,8 @@ def build_core(cache: Path, out: Path) -> None:
         (
             "source",
             "Constellation figures adapted from the IAU and Sky & Telescope charts"
-            " (Roger Sinnott, Rick Fienberg, Alan MacRobert), CC BY 4.0",
+            " (Roger Sinnott, Rick Fienberg, Alan MacRobert),"
+            " CC BY 4.0, creativecommons.org/licenses/by/4.0",
         ),
         ("credit", sources["iau_constellations"]["credit"]),
     ]
