@@ -2,6 +2,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from syzygy_pipeline.merge import propagate
 from syzygy_pipeline.pack import StarRecord
 from syzygy_pipeline.stars import (
     GaiaRow,
@@ -96,10 +97,27 @@ class ReadRowsTest(unittest.TestCase):
                     directory,
                     HIPPARCOS_HEADER
                     + "5,7.0,0.5,7.1,,,,,,20.5,-30.25,4.0,10.0,-20.0\n"
-                    + "55203,3.79,0.606,3.8731,,,,,,,,,,\n",
+                    + "78727,3.79,0.606,3.8731,,,,,,,,,,\n",
                 )
             )
         self.assertEqual(rows, [HipparcosRow(5, 20.5, -30.25, 10.0, -20.0, 7.0, 0.5)])
+
+    def test_places_the_bright_double_hipparcos_left_without_a_position(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            rows = read_hipparcos_rows(
+                write_csv(directory, HIPPARCOS_HEADER + "55203,3.79,0.606,3.8731,,,,,,,,,,\n")
+            )
+        self.assertEqual([(row.hip, row.v_mag) for row in rows], [(55203, 3.79)])
+        ra_deg, dec_deg = propagate(
+            rows[0].ra_deg,
+            rows[0].dec_deg,
+            rows[0].pm_ra_cosdec_mas_per_yr,
+            rows[0].pm_dec_mas_per_yr,
+            1991.25,
+            2000.0,
+        )
+        self.assertAlmostEqual(ra_deg, 169.54548201, places=5)
+        self.assertAlmostEqual(dec_deg, 31.52919433, places=5)
 
     def test_reads_tycho_rows_and_counts_dropped(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

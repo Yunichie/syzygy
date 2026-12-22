@@ -8,6 +8,13 @@ from syzygy_pipeline.pack import StarRecord
 
 MATCH_RADIUS_DEG = 60 / 3600
 MATCH_MAG = 1.0
+XI_URSAE_MAJORIS = {
+    "new_ra": "169.546776",
+    "new_de": "31.530632",
+    "new_pmra": "-453.7",
+    "new_pmde": "-591.4",
+}
+WITHOUT_HIPPARCOS_POSITION = {"55203": XI_URSAE_MAJORIS}
 
 
 def v_from_g(g_mag: float, bp_rp_mag: float | None) -> float:
@@ -83,6 +90,7 @@ def read_gaia_rows(path: Path) -> list[GaiaRow]:
 def read_hipparcos_rows(path: Path) -> list[HipparcosRow]:
     rows = []
     for row in _read_csv(path):
+        row |= WITHOUT_HIPPARCOS_POSITION.get(row["hip"], {})
         prefix = "new_" if row["new_ra"] else ""
         if not row[f"{prefix}ra"]:
             continue
