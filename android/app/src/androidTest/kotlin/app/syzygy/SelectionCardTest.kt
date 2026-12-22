@@ -111,6 +111,17 @@ class SelectionCardTest {
         )
     }
 
+    @Test
+    fun cardNamesTheConstellation() {
+        val placed = star(20.0, null, null)
+        cardShows("In Triangulum Australe" to placed.copy(constellation = "Triangulum Australe"))
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            scenario.onActivity { it.setContent { BritishCard(placed) } }
+            assertTrue(appears("Doesn't set in the next day"))
+            assertTrue(shownTexts().none { it.startsWith("In ") })
+        }
+    }
+
     private val resources = InstrumentationRegistry.getInstrumentation().targetContext.resources
 
     private fun ms(time: String): Long = Instant.parse(time).toEpochMilli()
@@ -154,13 +165,18 @@ class SelectionCardTest {
         }
     }
 
-    private fun appears(text: String): Boolean {
-        val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
-        return (1..300).any { attempt ->
+    private fun appears(text: String): Boolean =
+        (1..300).any { attempt ->
             if (attempt > 1) Thread.sleep(100)
-            text in automation.rootInActiveWindow?.texts().orEmpty()
+            text in shownTexts()
         }
-    }
+
+    private fun shownTexts(): List<String> =
+        InstrumentationRegistry
+            .getInstrumentation()
+            .uiAutomation.rootInActiveWindow
+            ?.texts()
+            .orEmpty()
 
     private fun AccessibilityNodeInfo.texts(): List<String> =
         listOfNotNull(text?.toString()) + (0 until childCount).flatMap { getChild(it)?.texts().orEmpty() }

@@ -150,6 +150,9 @@ fun SelectionCard(
                 text = stringResource(R.string.card_kind_magnitude, stringResource(kindName(sky)), magnitude.format(selected.vMag)),
                 style = MaterialTheme.typography.bodyMedium,
             )
+            selected.constellation?.let {
+                Text(text = stringResource(R.string.card_in_constellation, it), style = MaterialTheme.typography.bodyMedium)
+            }
             Text(
                 text =
                     if (selected.up) {
