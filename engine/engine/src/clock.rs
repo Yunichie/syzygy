@@ -1,5 +1,3 @@
-use crate::Command;
-
 const RANGE: std::ops::Range<i64> = astro::Utc::RANGE_UNIX_MS;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -51,38 +49,41 @@ impl Clock {
         clock
     }
 
-    pub(crate) fn handle(&mut self, command: Command) {
-        let mut pending = self.pending.unwrap_or(Pending {
+    fn pending(&mut self) -> &mut Pending {
+        self.pending.get_or_insert(Pending {
             base: Base::Shown,
             shift_ms: 0,
             rate: self.rate,
             live: self.live,
+        })
+    }
+
+    pub(crate) fn set_time(&mut self, unix_ms: i64) {
+        let pending = self.pending();
+        pending.base = Base::At(unix_ms);
+        pending.shift_ms = 0;
+        pending.live = false;
+    }
+
+    pub(crate) fn shift(&mut self, by_ms: i64) {
+        let pending = self.pending();
+        pending.shift_ms = pending.shift_ms.saturating_add(by_ms);
+        pending.live = false;
+    }
+
+    pub(crate) fn set_rate(&mut self, rate: f64) {
+        let pending = self.pending();
+        pending.rate = rate;
+        pending.live = pending.live && is_one(rate);
+    }
+
+    pub(crate) fn follow_wall(&mut self) {
+        self.pending = Some(Pending {
+            base: Base::Wall,
+            shift_ms: 0,
+            rate: 1.0,
+            live: true,
         });
-        match command {
-            Command::SetTime { unix_ms } => {
-                pending.base = Base::At(unix_ms);
-                pending.shift_ms = 0;
-                pending.live = false;
-            }
-            Command::ShiftTime { by_ms } => {
-                pending.shift_ms = pending.shift_ms.saturating_add(by_ms);
-                pending.live = false;
-            }
-            Command::SetRate { rate } => {
-                pending.rate = rate;
-                pending.live = pending.live && is_one(rate);
-            }
-            Command::Now => {
-                pending = Pending {
-                    base: Base::Wall,
-                    shift_ms: 0,
-                    rate: 1.0,
-                    live: true,
-                };
-            }
-            _ => return,
-        }
-        self.pending = Some(pending);
     }
 
     pub(crate) fn advance(&mut self, wall_unix_ms: i64) -> i64 {
@@ -170,7 +171,7 @@ mod tests {
     #[test]
     fn shift_keeps_running() {
         let mut clock = Clock::new(WALL_MS);
-        clock.handle(Command::ShiftTime { by_ms: 3_600_000 });
+        clock.shift(3_600_000);
         assert_eq!(clock.advance(WALL_MS), WALL_MS + 3_600_000);
         assert_eq!(clock.advance(WALL_MS + 60_000), WALL_MS + 3_660_000);
         assert_state(&clock, WALL_MS + 3_660_000, 1.0, false, false);
@@ -179,7 +180,7 @@ mod tests {
     #[test]
     fn pause_holds_the_time() {
         let mut clock = Clock::new(WALL_MS);
-        clock.handle(Command::SetRate { rate: 0.0 });
+        clock.set_rate(0.0);
         clock.advance(WALL_MS);
         assert_eq!(clock.advance(WALL_MS + 600_000), WALL_MS);
         assert_state(&clock, WALL_MS, 0.0, false, false);
@@ -188,11 +189,11 @@ mod tests {
     #[test]
     fn rates_scale_and_reverse() {
         let mut clock = Clock::new(WALL_MS);
-        clock.handle(Command::SetRate { rate: 3600.0 });
+        clock.set_rate(3600.0);
         clock.advance(WALL_MS);
         let fast_ms = clock.advance(WALL_MS + 1000);
         assert_eq!(fast_ms, WALL_MS + 3_600_000);
-        clock.handle(Command::SetRate { rate: -60.0 });
+        clock.set_rate(-60.0);
         clock.advance(WALL_MS + 1000);
         assert_eq!(clock.advance(WALL_MS + 2000), fast_ms - 60_000);
         assert_state(&clock, fast_ms - 60_000, -60.0, false, false);
@@ -201,11 +202,11 @@ mod tests {
     #[test]
     fn now_returns_to_the_wall() {
         let mut clock = Clock::new(WALL_MS);
-        clock.handle(Command::ShiftTime { by_ms: -86_400_000 });
-        clock.handle(Command::SetRate { rate: 0.0 });
+        clock.shift(-86_400_000);
+        clock.set_rate(0.0);
         let later_ms = WALL_MS + 30_000;
         clock.advance(later_ms);
-        clock.handle(Command::Now);
+        clock.follow_wall();
         assert_eq!(clock.advance(later_ms + 5000), later_ms + 5000);
         assert_state(&clock, later_ms + 5000, 1.0, true, false);
     }
@@ -213,30 +214,26 @@ mod tests {
     #[test]
     fn time_stops_at_the_supported_range() {
         let mut clock = Clock::new(WALL_MS);
-        clock.handle(Command::SetTime {
-            unix_ms: RANGE.end - 1000,
-        });
-        clock.handle(Command::SetRate { rate: 3600.0 });
+        clock.set_time(RANGE.end - 1000);
+        clock.set_rate(3600.0);
         clock.advance(WALL_MS);
         assert_eq!(clock.advance(WALL_MS + 1000), RANGE.end - 1);
         assert_state(&clock, RANGE.end - 1, 0.0, false, true);
         assert_eq!(clock.advance(WALL_MS + 60_000), RANGE.end - 1);
-        clock.handle(Command::SetTime {
-            unix_ms: RANGE.start - 5,
-        });
+        clock.set_time(RANGE.start - 5);
         assert_eq!(clock.advance(WALL_MS + 60_000), RANGE.start);
         assert_state(&clock, RANGE.start, 0.0, false, true);
-        clock.handle(Command::SetTime { unix_ms: WALL_MS });
+        clock.set_time(WALL_MS);
         assert_state(&clock, WALL_MS, 0.0, false, false);
     }
 
     #[test]
     fn huge_shifts_saturate() {
         let mut clock = Clock::new(WALL_MS);
-        clock.handle(Command::ShiftTime { by_ms: i64::MAX });
+        clock.shift(i64::MAX);
         assert_eq!(clock.advance(WALL_MS), RANGE.end - 1);
         assert!(clock.state().at_limit);
-        clock.handle(Command::ShiftTime { by_ms: i64::MIN });
+        clock.shift(i64::MIN);
         assert_eq!(clock.advance(WALL_MS), RANGE.start);
         assert!(clock.state().at_limit);
     }
@@ -244,9 +241,9 @@ mod tests {
     #[test]
     fn rate_change_after_a_pause_starts_from_the_paused_time() {
         let mut clock = Clock::new(WALL_MS);
-        clock.handle(Command::SetRate { rate: 0.0 });
+        clock.set_rate(0.0);
         clock.advance(WALL_MS);
-        clock.handle(Command::SetRate { rate: 3600.0 });
+        clock.set_rate(3600.0);
         assert_eq!(clock.advance(WALL_MS + 600_000), WALL_MS);
         assert_eq!(clock.advance(WALL_MS + 601_000), WALL_MS + 3_600_000);
     }
@@ -255,7 +252,7 @@ mod tests {
     fn rate_change_while_live_does_not_jump() {
         let mut clock = Clock::new(WALL_MS);
         clock.advance(WALL_MS);
-        clock.handle(Command::SetRate { rate: 3600.0 });
+        clock.set_rate(3600.0);
         assert_eq!(clock.advance(WALL_MS + 5_000), WALL_MS + 5_000);
     }
 
@@ -263,7 +260,7 @@ mod tests {
     fn pause_holds_the_time_at_the_moment_it_is_applied() {
         let mut clock = Clock::new(WALL_MS);
         clock.advance(WALL_MS);
-        clock.handle(Command::SetRate { rate: 0.0 });
+        clock.set_rate(0.0);
         assert_eq!(clock.advance(WALL_MS + 5_000), WALL_MS + 5_000);
         assert_eq!(clock.advance(WALL_MS + 65_000), WALL_MS + 5_000);
     }
@@ -272,7 +269,7 @@ mod tests {
     fn shift_after_idle_is_relative_to_now() {
         let mut clock = Clock::new(WALL_MS);
         clock.advance(WALL_MS);
-        clock.handle(Command::ShiftTime { by_ms: 3_600_000 });
+        clock.shift(3_600_000);
         assert_eq!(clock.advance(WALL_MS + 10_000), WALL_MS + 3_610_000);
     }
 }

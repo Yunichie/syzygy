@@ -1,5 +1,6 @@
 package app.syzygy
 
+import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
@@ -34,28 +35,25 @@ import java.time.format.FormatStyle
 import java.time.temporal.ChronoUnit
 import java.util.Locale
 
-val TIME_RATES = listOf(-3600.0, -60.0, 0.0, 1.0, 60.0, 3600.0)
-
-private val RATE_NAMES =
+private val RATES =
     listOf(
-        R.string.time_rate_back_hour,
-        R.string.time_rate_back_minute,
-        R.string.time_rate_pause,
-        R.string.time_rate_real,
-        R.string.time_rate_minute,
-        R.string.time_rate_hour,
+        R.string.time_rate_back_hour to -3600.0,
+        R.string.time_rate_back_minute to -60.0,
+        R.string.time_rate_pause to 0.0,
+        R.string.time_rate_real to 1.0,
+        R.string.time_rate_minute to 60.0,
+        R.string.time_rate_hour to 3600.0,
     )
 
-enum class Jump { SUNSET, DARKNESS, MIDNIGHT, MOONRISE, HIGHEST }
-
-private val JUMP_NAMES =
-    listOf(
-        R.string.jump_sunset,
-        R.string.jump_darkness,
-        R.string.jump_midnight,
-        R.string.jump_moonrise,
-        R.string.jump_highest,
-    )
+enum class Jump(
+    @param:StringRes val label: Int,
+) {
+    SUNSET(R.string.jump_sunset),
+    DARKNESS(R.string.jump_darkness),
+    MIDNIGHT(R.string.jump_midnight),
+    MOONRISE(R.string.jump_moonrise),
+    HIGHEST(R.string.jump_highest),
+}
 
 private const val HOUR_MS = 3_600_000L
 private const val DAY_MS = 86_400_000L
@@ -145,7 +143,7 @@ fun TimePanel(
                 }
             }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                for ((rate, name) in TIME_RATES.zip(RATE_NAMES)) {
+                for ((name, rate) in RATES) {
                     FilterChip(
                         selected = time.rate == rate,
                         onClick = { onCommand(Command.SetRate(rate)) },
@@ -154,10 +152,10 @@ fun TimePanel(
                 }
             }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                for ((jump, name) in Jump.entries.zip(JUMP_NAMES)) {
+                for (jump in Jump.entries) {
                     AssistChip(
                         onClick = { onJump(jump) },
-                        label = { Text(stringResource(name)) },
+                        label = { Text(stringResource(jump.label)) },
                         enabled = jump != Jump.HIGHEST || canJumpToHighest,
                     )
                 }

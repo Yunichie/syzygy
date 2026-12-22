@@ -193,11 +193,20 @@ impl Sky {
                 self.events = None;
                 self.dirty = true;
             }
-            Command::SetTime { .. }
-            | Command::ShiftTime { .. }
-            | Command::SetRate { .. }
-            | Command::Now => {
-                self.clock.handle(command);
+            Command::SetTime { unix_ms } => {
+                self.clock.set_time(unix_ms);
+                self.dirty = true;
+            }
+            Command::ShiftTime { by_ms } => {
+                self.clock.shift(by_ms);
+                self.dirty = true;
+            }
+            Command::SetRate { rate } => {
+                self.clock.set_rate(rate);
+                self.dirty = true;
+            }
+            Command::Now => {
+                self.clock.follow_wall();
                 self.dirty = true;
             }
             Command::SetAtmosphere { on } => {
