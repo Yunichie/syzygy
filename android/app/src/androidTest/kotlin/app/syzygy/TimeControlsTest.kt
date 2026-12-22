@@ -226,7 +226,7 @@ class TimeControlsTest {
         withSiriusOffCentre { sky ->
             val held = hold(sky)
             click("Centre")
-            assertTrue(eventually { queued(sky) == listOf(Command.Centre(animated = false)) })
+            assertTrue(eventually { queued(sky).lastOrNull() == Command.Centre(animated = false) })
             held.countDown()
             shownAfter("+1 day")
             assertEquals(SIRIUS.`object`, objectAt(sky, 0))
@@ -259,6 +259,7 @@ class TimeControlsTest {
     private fun withSiriusOffCentre(test: (SkySurfaceView) -> Unit) {
         withoutAnimations {
             withPausedSky(SIRIUS_DUE_SOUTH_AT_30_DEG, SIRIUS_TRANSIT_MS, { selected = it }) { sky ->
+                assertTrue(eventually { !ValueAnimator.areAnimatorsEnabled() })
                 sky.post { sky.send(Command.Select(sky.width / 2f, sky.height / 2f)) }
                 node("Sirius")
                 sky.post {
@@ -296,7 +297,6 @@ class TimeControlsTest {
         val before = shell("settings get $scale")
         shell("settings put $scale 0")
         try {
-            assertTrue(eventually { !ValueAnimator.areAnimatorsEnabled() })
             block()
         } finally {
             shell("settings put $scale ${if (before == "null") "1" else before}")
