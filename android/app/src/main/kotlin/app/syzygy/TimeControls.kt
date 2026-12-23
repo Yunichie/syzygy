@@ -6,6 +6,7 @@ import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -18,12 +19,15 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -244,6 +248,7 @@ fun TimePanel(
     onJump: (Jump) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    var expanded by rememberSaveable { mutableStateOf(false) }
     Surface(
         modifier = modifier,
         shape = MaterialTheme.shapes.large,
@@ -254,29 +259,13 @@ fun TimePanel(
                 shownText = timeText(time.unixMs, LocalConfiguration.current.locales[0], ZoneId.systemDefault()),
                 onShift = { onCommand(Command.ShiftTime(it)) },
             )
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                for ((name, byMs) in SHIFTS) {
-                    OutlinedButton(onClick = { onCommand(Command.ShiftTime(byMs)) }) { Text(stringResource(name)) }
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Button(onClick = { onCommand(Command.Now) }, enabled = !time.live) { Text(stringResource(R.string.time_now)) }
+                TextButton(onClick = { expanded = !expanded }) {
+                    Text(stringResource(if (expanded) R.string.time_less else R.string.time_more))
                 }
             }
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                for ((name, rate) in RATES) {
-                    FilterChip(
-                        selected = time.rate == rate,
-                        onClick = { onCommand(Command.SetRate(rate)) },
-                        label = { Text(stringResource(name)) },
-                    )
-                }
-            }
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                for (jump in Jump.entries) {
-                    AssistChip(
-                        onClick = { onJump(jump) },
-                        label = { Text(stringResource(jump.label)) },
-                        enabled = jump != Jump.HIGHEST || canJumpToHighest,
-                    )
-                }
-            }
+            if (expanded) MoreTimeControls(time, canJumpToHighest, onCommand, onJump)
             if (missedJump) {
                 Text(
                     text = stringResource(R.string.jump_none),
@@ -284,9 +273,43 @@ fun TimePanel(
                     style = MaterialTheme.typography.bodyMedium,
                 )
             }
-            Button(onClick = { onCommand(Command.Now) }, enabled = !time.live) { Text(stringResource(R.string.time_now)) }
             if (time.atLimit) {
                 Text(text = stringResource(R.string.time_limit), style = MaterialTheme.typography.bodyMedium)
+            }
+        }
+    }
+}
+
+@Composable
+private fun MoreTimeControls(
+    time: TimeState,
+    canJumpToHighest: Boolean,
+    onCommand: (Command) -> Unit,
+    onJump: (Jump) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            for ((name, byMs) in SHIFTS) {
+                OutlinedButton(onClick = { onCommand(Command.ShiftTime(byMs)) }) { Text(stringResource(name)) }
+            }
+        }
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            for ((name, rate) in RATES) {
+                FilterChip(
+                    selected = time.rate == rate,
+                    onClick = { onCommand(Command.SetRate(rate)) },
+                    label = { Text(stringResource(name)) },
+                )
+            }
+        }
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            for (jump in Jump.entries) {
+                AssistChip(
+                    onClick = { onJump(jump) },
+                    label = { Text(stringResource(jump.label)) },
+                    enabled = jump != Jump.HIGHEST || canJumpToHighest,
+                )
             }
         }
     }
@@ -308,11 +331,17 @@ private fun ChipPreview(time: TimeState) {
 @Composable
 private fun PanelPreview(
     time: TimeState,
-    canJumpToHighest: Boolean = false,
     missedJump: Boolean = false,
 ) {
     MaterialTheme(colorScheme = darkColorScheme()) {
-        TimePanel(time, canJumpToHighest, missedJump, {}, {})
+        TimePanel(time, false, missedJump, {}, {})
+    }
+}
+
+@Composable
+private fun MorePreview(time: TimeState) {
+    MaterialTheme(colorScheme = darkColorScheme()) {
+        Surface { MoreTimeControls(time, canJumpToHighest = true, onCommand = {}, onJump = {}) }
     }
 }
 
@@ -372,20 +401,20 @@ private fun LivePanelRightToLeftPreview() {
 
 @Preview
 @Composable
-private fun FastForwardPanelPreview() {
-    PanelPreview(fastForward, canJumpToHighest = true)
+private fun FastForwardMorePreview() {
+    MorePreview(fastForward)
 }
 
 @Preview(fontScale = 2f)
 @Composable
-private fun FastForwardPanelLargeFontPreview() {
-    PanelPreview(fastForward, canJumpToHighest = true)
+private fun FastForwardMoreLargeFontPreview() {
+    MorePreview(fastForward)
 }
 
 @Preview(locale = "ar")
 @Composable
-private fun FastForwardPanelRightToLeftPreview() {
-    PanelPreview(fastForward, canJumpToHighest = true)
+private fun FastForwardMoreRightToLeftPreview() {
+    MorePreview(fastForward)
 }
 
 @Preview

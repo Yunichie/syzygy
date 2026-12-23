@@ -82,6 +82,7 @@ class TimeControlsTest {
         val commands = CopyOnWriteArrayList<Command>()
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             scenario.onActivity { it.setContent { MaterialTheme { TimePanel(LIVE, false, false, { commands.add(it) }, {}) } } }
+            openMore()
             click("+1 hour")
             click("−1 day")
             click("1 h/s")
@@ -101,13 +102,63 @@ class TimeControlsTest {
     }
 
     @Test
-    fun limitNoticeShows() {
-        val notice = InstrumentationRegistry.getInstrumentation().targetContext.getString(R.string.time_limit)
-        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
-            scenario.onActivity {
-                it.setContent { MaterialTheme { TimePanel(TimeState(SHOWN_MS, 0.0, false, true), false, false, {}, {}) } }
-            }
-            node(notice)
+    fun timePanelStartsShort() {
+        withTimePanel(LIVE) {
+            node("Now")
+            node("More")
+            for (hidden in listOf("−1 day", "Pause", "Sunset")) assertEquals(null, find(hidden))
+        }
+    }
+
+    @Test
+    fun moreShowsEveryControl() {
+        val controls = listOf("−1 day", "−1 hour", "+1 hour", "+1 day", "−1 h/s", "Pause", "1 h/s", "Sunset", "Highest")
+        withTimePanel(LIVE) {
+            openMore()
+            controls.forEach(::node)
+            click("Less")
+            assertTrue(eventually { find("More") != null && controls.all { find(it) == null } })
+        }
+    }
+
+    @Test
+    fun noticesShowWhileShort() {
+        val limit = InstrumentationRegistry.getInstrumentation().targetContext.getString(R.string.time_limit)
+        withTimePanel(TimeState(SHOWN_MS, 0.0, live = false, atLimit = true), missedJump = true) {
+            node("More")
+            node(limit)
+            node(MISSED)
+        }
+    }
+
+    @Test
+    fun aMissedJumpIsReportedUnderTheJumps() {
+        withTimePanel(LIVE, missedJump = true) {
+            openMore()
+            val (jump, notice) = listOf("Darkness", MISSED).map { Rect().also(node(it)::getBoundsInScreen) }
+            assertTrue("$notice is above $jump", notice.top >= jump.bottom)
+        }
+    }
+
+    @Test
+    fun nowStopsFastForwardWhileShort() {
+        val commands = CopyOnWriteArrayList<Command>()
+        withTimePanel(TimeState(SHOWN_MS, 3600.0, live = false, atLimit = false), onCommand = commands::add) {
+            node("More")
+            click("Now")
+            assertTrue(eventually { commands == listOf(Command.Now) })
+        }
+    }
+
+    @Test
+    fun scrubbingLeavesHalfTheSkyVisible() {
+        selected = SIRIUS
+        withPausedSky(GREENWICH, SHOWN_MS) { sky ->
+            click("Less")
+            node("Centre")
+            assertTrue(eventually { find("More") != null })
+            val top = Rect().also(scrubber()::getBoundsInScreen).top - 16 * sky.resources.displayMetrics.density
+            assertTrue("the panel starts at $top of ${sky.height}", top > sky.height / 2f)
         }
     }
 
@@ -116,6 +167,7 @@ class TimeControlsTest {
         val jumps = CopyOnWriteArrayList<Jump>()
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             scenario.onActivity { it.setContent { MaterialTheme { TimePanel(LIVE, true, false, {}, { jump -> jumps.add(jump) }) } } }
+            openMore()
             for (text in listOf("Sunset", "Darkness", "Midnight", "Moonrise", "Highest")) click(text)
             assertTrue(jumps.toString(), eventually { jumps.size >= 5 })
             assertEquals(listOf(Jump.SUNSET, Jump.DARKNESS, Jump.MIDNIGHT, Jump.MOONRISE, Jump.HIGHEST), jumps)
@@ -125,8 +177,11 @@ class TimeControlsTest {
     @Test
     fun highestNeedsSelection() {
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            var hasSelection by mutableStateOf(false)
+            scenario.onActivity { it.setContent { MaterialTheme { TimePanel(LIVE, hasSelection, false, {}, {}) } } }
+            openMore()
             for (selected in listOf(false, true)) {
-                scenario.onActivity { it.setContent { MaterialTheme { TimePanel(LIVE, selected, false, {}, {}) } } }
+                hasSelection = selected
                 assertTrue(eventually { clickable(node("Highest")).isEnabled == selected })
             }
         }
@@ -208,7 +263,7 @@ class TimeControlsTest {
     @Test
     fun verticalDragStillScrolls() {
         val scroll = ScrollState(0)
-        withScrubber(modifier = Modifier.height(200.dp).verticalScroll(scroll)) { shifts ->
+        withScrubber(modifier = Modifier.height(120.dp).verticalScroll(scroll)) { shifts ->
             drag(20, 2f, -10f)
             assertTrue("the panel stayed at ${scroll.value}", eventually { scroll.value > 0 })
             assertEquals(emptyList<Long>(), shifts)
@@ -250,6 +305,7 @@ class TimeControlsTest {
     fun jumpsMoveThePausedSky() {
         ActivityScenario.launch(MainActivity::class.java).use {
             clickTimeChip()
+            openMore()
             click("Pause")
             assertTrue(eventually { chipMoved("Now") })
             val midnightMs = shownAfter("Midnight")
@@ -288,6 +344,7 @@ class TimeControlsTest {
             clickTimeChip()
             assertTrue(eventually { find("Darkness") == null })
             clickTimeChip()
+            openMore()
             node("Darkness")
             assertEquals(null, find(MISSED))
             click("Darkness")
@@ -406,6 +463,7 @@ class TimeControlsTest {
                 val moonUpMs = checkNotNull(night.moon.upUnixMs)
                 assertTrue("${Instant.ofEpochMilli(moonUpMs)} rounds down", moonUpMs % 60_000 >= 30_000)
                 clickTimeChip()
+                openMore()
                 click("Pause")
                 openTonight()
                 assertEquals(null, find("Pause"))
@@ -413,7 +471,7 @@ class TimeControlsTest {
                 chipShows(moonUpMs)
                 node("Centre")
                 node("Moon")
-                assertEquals(null, find("Pause"))
+                assertEquals(null, find("More"))
                 openTonight()
                 assertEquals(null, find("Centre"))
                 click("Jupiter")
@@ -448,7 +506,7 @@ class TimeControlsTest {
                     click("Geminids")
                     chipShows(bestMs)
                     node("Gemini")
-                    assertEquals(null, find("Pause"))
+                    assertEquals(null, find("More"))
                     assertTrue(eventually { queued(sky).isEmpty() })
                     assertEquals("Gemini", selectedAt(sky, 0)?.constellation)
                 }
@@ -584,6 +642,20 @@ class TimeControlsTest {
             assertTrue("Back didn't leave the app", eventually { !lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) })
         }
     }
+
+    private fun withTimePanel(
+        time: TimeState,
+        missedJump: Boolean = false,
+        onCommand: (Command) -> Unit = {},
+        test: () -> Unit,
+    ) {
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            scenario.onActivity { it.setContent { MaterialTheme { TimePanel(time, false, missedJump, onCommand, {}) } } }
+            test()
+        }
+    }
+
+    private fun openMore() = click("More")
 
     private fun withScrubber(
         layoutDirection: LayoutDirection = LayoutDirection.Ltr,
@@ -764,6 +836,7 @@ class TimeControlsTest {
             }
             assertTrue(eventually { time != null })
             clickTimeChip()
+            openMore()
             click("Pause")
             assertTrue(eventually { time?.rate == 0.0 })
             lateinit var sky: SkySurfaceView
