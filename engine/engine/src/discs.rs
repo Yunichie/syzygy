@@ -191,6 +191,8 @@ fn disc(
             Body::Moon | Body::Mercury => Shading::Airless,
             _ => Shading::Cloudy,
         },
+        map: None,
+        ring: None,
     })
 }
 

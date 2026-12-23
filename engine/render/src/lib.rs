@@ -17,6 +17,7 @@ use view::ViewUniforms;
 
 pub const MAX_BODIES: usize = 16;
 pub const MAX_DISCS: usize = 9;
+pub const MAX_MAPS: usize = 16;
 pub const ATLAS_SIZE_PX: u32 = 2048;
 pub const MAX_LABELS: usize = 72;
 
@@ -130,6 +131,15 @@ pub struct DiscInstance {
     pub night_linear: [f32; 3],
     pub alpha: f32,
     pub shading: Shading,
+    pub map: Option<usize>,
+    pub ring: Option<RingInstance>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RingInstance {
+    pub map: usize,
+    pub inner: f32,
+    pub outer: f32,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -208,7 +218,7 @@ impl SurfaceRenderer {
                 .unwrap_or(wgpu::CompositeAlphaMode::Auto),
             view_formats: Vec::new(),
         };
-        let pipelines = Pipelines::new(&gpu.device, format, geometry)?;
+        let pipelines = Pipelines::new(&gpu.device, &gpu.queue, format, geometry)?;
         let mut renderer = Self {
             surface,
             config,
@@ -269,6 +279,17 @@ impl SurfaceRenderer {
         self.pipelines.labels.upload(&self.gpu.queue, rect, alpha)
     }
 
+    pub fn upload_map(
+        &mut self,
+        slot: usize,
+        size_px: [u32; 2],
+        rgba: &[u8],
+    ) -> Result<(), RenderError> {
+        self.pipelines
+            .discs
+            .upload(&self.gpu.device, &self.gpu.queue, slot, size_px, rgba)
+    }
+
     pub fn gpu_info(&self) -> GpuInfo {
         let info = self.gpu.adapter.get_info();
         GpuInfo {
@@ -311,6 +332,7 @@ struct Pipelines {
 impl Pipelines {
     fn new(
         device: &wgpu::Device,
+        queue: &wgpu::Queue,
         format: wgpu::TextureFormat,
         geometry: Geometry<'_>,
     ) -> Result<Self, RenderError> {
@@ -318,7 +340,7 @@ impl Pipelines {
         Ok(Self {
             lines: LinesPipeline::new(device, format, view.layout(), geometry.lines)?,
             points: PointsPipeline::new(device, format, view.layout(), geometry.points)?,
-            discs: DiscsPipeline::new(device, format, view.layout()),
+            discs: DiscsPipeline::new(device, queue, format, view.layout()),
             ground: GroundPipeline::new(device, format, view.layout()),
             marker: MarkerPipeline::new(device, format, view.layout()),
             labels: LabelsPipeline::new(device, format, view.layout()),
@@ -462,6 +484,63 @@ fn draw_frame(
     gpu.queue.submit([encoder.finish()]);
 }
 
+fn texture_layout(device: &wgpu::Device, label: &str) -> wgpu::BindGroupLayout {
+    device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some(label),
+        entries: &[
+            wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                    multisampled: false,
+                },
+                count: None,
+            },
+            wgpu::BindGroupLayoutEntry {
+                binding: 1,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                count: None,
+            },
+        ],
+    })
+}
+
+fn texture_group(
+    device: &wgpu::Device,
+    label: &str,
+    layout: &wgpu::BindGroupLayout,
+    texture: &wgpu::Texture,
+    address_mode_u: wgpu::AddressMode,
+) -> wgpu::BindGroup {
+    let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+    let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+        label: Some(label),
+        address_mode_u,
+        address_mode_v: wgpu::AddressMode::ClampToEdge,
+        mag_filter: wgpu::FilterMode::Linear,
+        min_filter: wgpu::FilterMode::Linear,
+        mipmap_filter: wgpu::MipmapFilterMode::Linear,
+        ..wgpu::SamplerDescriptor::default()
+    });
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some(label),
+        layout,
+        entries: &[
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: wgpu::BindingResource::TextureView(&view),
+            },
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: wgpu::BindingResource::Sampler(&sampler),
+            },
+        ],
+    })
+}
+
 fn create_pipeline(
     device: &wgpu::Device,
     label: &str,
@@ -575,6 +654,11 @@ mod tests {
         }
     }
 
+    enum Upload<'a> {
+        Label(AtlasRect, &'a [u8]),
+        Map(usize, [u32; 2], &'a [u8]),
+    }
+
     fn render_offscreen(
         backend: Backend,
         width_px: u32,
@@ -648,7 +732,7 @@ mod tests {
         [width_px, height_px]: [u32; 2],
         pixels_per_dp: f32,
         geometry: Geometry<'_>,
-        uploads: &[(AtlasRect, &[u8])],
+        uploads: &[Upload<'_>],
         draw: &DrawList,
     ) -> Result<Vec<u8>, RenderError> {
         check_pixels_per_dp(pixels_per_dp)?;
@@ -669,9 +753,20 @@ mod tests {
             view_formats: &[],
             texture_binding_view_dimension: None,
         });
-        let mut pipelines = Pipelines::new(&gpu.device, format, geometry)?;
-        for &(rect, alpha) in uploads {
-            pipelines.labels.upload(&gpu.queue, rect, alpha)?;
+        let mut pipelines = Pipelines::new(&gpu.device, &gpu.queue, format, geometry)?;
+        for upload in uploads {
+            match *upload {
+                Upload::Label(rect, alpha) => pipelines.labels.upload(&gpu.queue, rect, alpha)?,
+                Upload::Map(slot, [width_px, height_px], rgba) => {
+                    pipelines.discs.upload(
+                        &gpu.device,
+                        &gpu.queue,
+                        slot,
+                        [width_px, height_px],
+                        rgba,
+                    )?;
+                }
+            }
         }
         let target = texture.create_view(&wgpu::TextureViewDescriptor::default());
         pipelines.write(&gpu.queue, draw)?;
@@ -1676,7 +1771,7 @@ mod tests {
                 [64, 64],
                 1.0,
                 stars(&[]),
-                &[(LABEL_RECT, &[255; 32])],
+                &[Upload::Label(LABEL_RECT, &[255; 32])],
                 &draw,
             )
             .unwrap();
@@ -1705,7 +1800,7 @@ mod tests {
                 [64, 64],
                 1.0,
                 stars(&[red]),
-                &[(LABEL_RECT, &[128; 32])],
+                &[Upload::Label(LABEL_RECT, &[128; 32])],
                 &draw,
             )
             .unwrap();
@@ -1809,7 +1904,7 @@ mod tests {
                 [64, 64],
                 1.0,
                 stars(&[]),
-                &[(LABEL_RECT, &[255; 32])],
+                &[Upload::Label(LABEL_RECT, &[255; 32])],
                 &draw,
             )
             .unwrap();
@@ -1888,7 +1983,7 @@ mod tests {
                 [63, 63],
                 1.0,
                 stars(&[]),
-                &[(rect, &alpha)],
+                &[Upload::Label(rect, &alpha)],
                 &draw,
             )
             .unwrap();
@@ -1920,6 +2015,8 @@ mod tests {
             night_linear: NIGHT,
             alpha: 1.0,
             shading: Shading::Airless,
+            map: None,
+            ring: None,
         }
     }
 
@@ -2149,5 +2246,396 @@ mod tests {
             render_offscreen(Backend::Vulkan, 64, 64, 1.0, &[], &draw),
             Err(RenderError::InvalidArgument { .. })
         ));
+    }
+
+    const MAP_PX: [u32; 2] = [256, 128];
+    const RED: [u8; 4] = [255, 0, 0, 255];
+    const GREEN: [u8; 4] = [0, 255, 0, 255];
+    const BLUE: [u8; 4] = [0, 0, 255, 255];
+    const BLACK: [u8; 4] = [0, 0, 0, 255];
+    const LIT: u8 = 188;
+
+    fn map_of(colour_at: impl Fn(f64, f64) -> [u8; 4]) -> Vec<u8> {
+        let [width_px, height_px] = MAP_PX.map(f64::from);
+        (0..MAP_PX[1])
+            .flat_map(|y| (0..MAP_PX[0]).map(move |x| (f64::from(x), f64::from(y))))
+            .flat_map(|(x, y)| {
+                colour_at(
+                    ((x + 0.5) / width_px - 0.5) * 360.0,
+                    (0.5 - (y + 0.5) / height_px) * 180.0,
+                )
+            })
+            .collect()
+    }
+
+    fn draw_mapped(
+        backend: Backend,
+        format: wgpu::TextureFormat,
+        maps: &[(usize, &[u8])],
+        disc: DiscInstance,
+    ) -> Vec<u8> {
+        let uploads: Vec<Upload<'_>> = maps
+            .iter()
+            .map(|&(slot, rgba)| Upload::Map(slot, MAP_PX, rgba))
+            .collect();
+        let draw = with_discs(&[disc]);
+        render_offscreen_as(
+            backend,
+            format,
+            [128, 128],
+            1.0,
+            stars(&[]),
+            &uploads,
+            &draw,
+        )
+        .unwrap()
+    }
+
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "the tests stay inside the 128 px target"
+    )]
+    fn mapped(
+        backend: Backend,
+        maps: &[(usize, &[u8])],
+        disc: DiscInstance,
+    ) -> impl Fn(f32, f32) -> [u8; 3] + use<> {
+        let image = draw_mapped(backend, wgpu::TextureFormat::Rgba8UnormSrgb, maps, disc);
+        move |right_px, up_px| {
+            let [red, green, blue, _] =
+                pixel(&image, 128, (64.0 + right_px) as u32, (64.0 - up_px) as u32);
+            [red, green, blue]
+        }
+    }
+
+    fn assert_colour(actual: [u8; 3], expected: [u8; 3], context: &str) {
+        assert!(
+            actual.iter().zip(expected).all(|(a, b)| a.abs_diff(b) <= 4),
+            "{context}: {actual:?} is not {expected:?}"
+        );
+    }
+
+    fn with_map(disc: DiscInstance) -> DiscInstance {
+        DiscInstance {
+            map: Some(3),
+            ..disc
+        }
+    }
+
+    #[test]
+    fn map_is_the_right_way_round() {
+        let map = map_of(|longitude_deg, latitude_deg| {
+            if latitude_deg > 30.0 {
+                [255; 4]
+            } else if longitude_deg.abs() < 15.0 {
+                RED
+            } else if (30.0..60.0).contains(&longitude_deg) {
+                GREEN
+            } else if (-60.0..-30.0).contains(&longitude_deg) {
+                BLUE
+            } else {
+                BLACK
+            }
+        });
+        for backend in BOTH_BACKENDS {
+            let colour = mapped(backend, &[(3, &map)], with_map(full_disc()));
+            let context = format!("{backend:?}");
+            assert_colour(colour(0.0, 0.0), [LIT, 0, 0], &context);
+            assert_colour(colour(28.0, 0.0), [0, LIT, 0], &context);
+            assert_colour(colour(-28.0, 0.0), [0, 0, LIT], &context);
+            assert_colour(colour(0.0, 30.0), [LIT; 3], &context);
+            assert_colour(colour(0.0, -30.0), [LIT, 0, 0], &context);
+        }
+    }
+
+    #[test]
+    fn turning_the_body_turns_the_map() {
+        let map = map_of(|longitude_deg, _| {
+            if (75.0..105.0).contains(&longitude_deg) {
+                GREEN
+            } else {
+                BLACK
+            }
+        });
+        let turned = [[-1.0, 0.0, 0.0], [0.0, 0.0, 1.0], [0.0, 1.0, 0.0]];
+        for backend in BOTH_BACKENDS {
+            let disc = with_map(disc(turned, 1.0, FROM_THE_VIEWER));
+            let colour = mapped(backend, &[(3, &map)], disc);
+            assert_colour(colour(0.0, 0.0), [0, LIT, 0], &format!("{backend:?}"));
+            assert_colour(colour(20.0, 0.0), [0; 3], &format!("{backend:?}"));
+        }
+    }
+
+    #[test]
+    fn map_seam_leaves_no_line() {
+        let map = map_of(|_, latitude_deg| {
+            if latitude_deg.abs() < 10.0 {
+                [255; 4]
+            } else {
+                BLACK
+            }
+        });
+        let far_side = [[0.0, 0.0, -1.0], [-1.0, 0.0, 0.0], [0.0, 1.0, 0.0]];
+        for backend in BOTH_BACKENDS {
+            let disc = with_map(disc(far_side, 1.0, FROM_THE_VIEWER));
+            let colour = mapped(backend, &[(3, &map)], disc);
+            for right in -30..30_i8 {
+                let context = format!("{backend:?} {right}");
+                assert_colour(colour(f32::from(right), 0.0), [LIT; 3], &context);
+            }
+        }
+    }
+
+    #[test]
+    fn small_discs_use_smaller_mipmaps() {
+        let checks: Vec<u8> = (0..MAP_PX[1])
+            .flat_map(|y| (0..MAP_PX[0]).map(move |x| (x + y) % 2 == 0))
+            .flat_map(|white| if white { [255; 4] } else { BLACK })
+            .collect();
+        for backend in BOTH_BACKENDS {
+            let small = DiscInstance {
+                right_px: [8.0, 0.0],
+                up_px: [0.0, -8.0],
+                lit_linear: WHITE,
+                ..with_map(full_disc())
+            };
+            let colour = mapped(backend, &[(3, &checks)], small);
+            for at in -5..5_i8 {
+                for (right, up) in [(at, 0), (0, at)] {
+                    let red = colour(f32::from(right), f32::from(up))[0];
+                    assert!(red.abs_diff(128) <= 10, "{backend:?} {right} {up}: {red}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn flattened_body_keeps_its_poles_at_the_edge() {
+        let map = map_of(|_, latitude_deg| if latitude_deg > 60.0 { RED } else { BLUE });
+        for backend in BOTH_BACKENDS {
+            let disc = with_map(disc(POLE_UP, 0.9, FROM_THE_VIEWER));
+            let colour = mapped(backend, &[(3, &map)], disc);
+            assert_colour(colour(0.0, 34.0), [LIT, 0, 0], &format!("{backend:?}"));
+            assert_colour(colour(0.0, 29.0), [0, 0, LIT], &format!("{backend:?}"));
+        }
+    }
+
+    const RINGED_PX: f32 = 20.0;
+
+    fn tilted(tilt_deg: f32) -> [[f32; 3]; 3] {
+        let (sin, cos) = tilt_deg.to_radians().sin_cos();
+        [[0.0, -sin, cos], [1.0, 0.0, 0.0], [0.0, cos, sin]]
+    }
+
+    fn with_ring(tilt_deg: f32, sun: [f32; 3]) -> DiscInstance {
+        DiscInstance {
+            right_px: [RINGED_PX, 0.0],
+            up_px: [0.0, -RINGED_PX],
+            map: Some(3),
+            ring: Some(RingInstance {
+                map: 9,
+                inner: 1.2,
+                outer: 2.2,
+            }),
+            ..disc(tilted(tilt_deg), 1.0, sun)
+        }
+    }
+
+    fn ringed_colours(
+        backend: Backend,
+        disc: DiscInstance,
+    ) -> impl Fn(f32, f32) -> [u8; 3] + use<> {
+        let (planet, ring) = (map_of(|_, _| BLUE), map_of(|_, _| RED));
+        let colour = mapped(backend, &[(3, &planet), (9, &ring)], disc);
+        move |right, up| colour(right * RINGED_PX, up * RINGED_PX)
+    }
+
+    #[test]
+    fn ring_passes_in_front_and_behind() {
+        for backend in BOTH_BACKENDS {
+            for (tilt_deg, front) in [(27.0, -1.0), (-27.0, 1.0)] {
+                let colour = ringed_colours(backend, with_ring(tilt_deg, FROM_THE_VIEWER));
+                let context = format!("{backend:?} {tilt_deg}");
+                assert_colour(colour(0.0, 0.7 * front), [LIT, 0, 0], &context);
+                assert_colour(colour(0.0, -0.7 * front), [0, 0, LIT], &context);
+                assert_colour(colour(1.7, 0.0), [LIT, 0, 0], &context);
+                assert_colour(colour(-1.7, 0.0), [LIT, 0, 0], &context);
+                assert_colour(colour(1.1, 0.0), [0; 3], &context);
+                assert_colour(colour(2.4, 0.0), [0; 3], &context);
+                assert_colour(colour(0.0, -1.2), [0; 3], &context);
+            }
+        }
+    }
+
+    #[test]
+    fn ring_map_runs_from_the_inner_to_the_outer_edge() {
+        let ring = map_of(|longitude_deg, _| {
+            if longitude_deg < 0.0 {
+                RED
+            } else {
+                [0, 255, 0, 0]
+            }
+        });
+        for backend in BOTH_BACKENDS {
+            let colour = mapped(backend, &[(9, &ring)], with_ring(27.0, FROM_THE_VIEWER));
+            for side in [-1.0, 1.0] {
+                assert_colour(
+                    colour(side * 28.0, 0.0),
+                    [LIT, 0, 0],
+                    &format!("{backend:?}"),
+                );
+                assert_colour(colour(side * 40.0, 0.0), [0; 3], &format!("{backend:?}"));
+            }
+        }
+    }
+
+    #[test]
+    fn planet_shadow_falls_on_the_ring() {
+        for backend in BOTH_BACKENDS {
+            let colour = ringed_colours(backend, with_ring(27.0, [-0.98, 0.0, 0.2]));
+            assert!(
+                colour(1.7, 0.0)[0] < 40,
+                "{backend:?}: {:?}",
+                colour(1.7, 0.0)
+            );
+            assert_colour(colour(-1.7, 0.0), [LIT, 0, 0], &format!("{backend:?}"));
+        }
+    }
+
+    #[test]
+    fn ring_shadow_falls_on_the_planet() {
+        let (sin, cos) = 20.0_f32.to_radians().sin_cos();
+        for backend in BOTH_BACKENDS {
+            let ringed = with_ring(10.0, [0.0, sin, cos]);
+            let bare = DiscInstance {
+                ring: None,
+                ..ringed
+            };
+            let [shaded, lit] =
+                [ringed, bare].map(|disc| ringed_colours(backend, disc)(0.0, -0.5)[2]);
+            assert!(shaded < 40 && lit > 150, "{backend:?}: {shaded} {lit}");
+        }
+    }
+
+    #[test]
+    fn a_squeezed_ring_shadow_is_even() {
+        let planet = map_of(|_, _| BLUE);
+        let striped = map_of(|longitude_deg, _| {
+            if (longitude_deg + 180.0) % 45.0 < 22.5 {
+                RED
+            } else {
+                [255, 0, 0, 0]
+            }
+        });
+        let (sin, cos) = 8.0_f32.to_radians().sin_cos();
+        for backend in BOTH_BACKENDS {
+            let maps = [(3, planet.as_slice()), (9, striped.as_slice())];
+            let colour = mapped(backend, &maps, with_ring(3.0, [0.0, sin, cos]));
+            for up in [-3.0, -4.0] {
+                for right in -8..8_i8 {
+                    let blue = colour(f32::from(right), up)[2];
+                    assert!(blue.abs_diff(137) <= 8, "{backend:?} {right} {up}: {blue}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn ring_is_dimmer_from_its_dark_side() {
+        for backend in BOTH_BACKENDS {
+            let colour = ringed_colours(backend, with_ring(5.0, [0.0, -0.5, 0.866]));
+            let red = colour(1.7, 0.0)[0];
+            assert!((95..125).contains(&red), "{backend:?}: {red}");
+        }
+    }
+
+    #[test]
+    fn edge_on_ring_vanishes_smoothly() {
+        let (planet, ring) = (map_of(|_, _| BLUE), map_of(|_, _| RED));
+        let maps = [(3, planet.as_slice()), (9, ring.as_slice())];
+        let format = wgpu::TextureFormat::Rgba8UnormSrgb;
+        for backend in BOTH_BACKENDS {
+            for tilt_deg in [0.0, 0.002] {
+                let edge_on = with_ring(tilt_deg, FROM_THE_VIEWER);
+                let bare = DiscInstance {
+                    ring: None,
+                    ..edge_on
+                };
+                let [ringed, bare] =
+                    [edge_on, bare].map(|disc| draw_mapped(backend, format, &maps, disc));
+                let worst = ringed.iter().zip(&bare).map(|(a, b)| a.abs_diff(*b)).max();
+                assert!(worst <= Some(4), "{backend:?} {tilt_deg}: {worst:?}");
+            }
+            let colour = mapped(backend, &maps, with_ring(0.5, [0.0, 0.1, 0.995]));
+            for right in 28..42_i8 {
+                let brightest = (-3..=3_i8)
+                    .map(|up| colour(f32::from(right), f32::from(up))[0])
+                    .max()
+                    .unwrap();
+                assert!(brightest > 40, "{backend:?} {right}: {brightest}");
+            }
+        }
+    }
+
+    #[test]
+    fn missing_maps_draw_the_plain_disc() {
+        let format = wgpu::TextureFormat::Rgba8UnormSrgb;
+        for backend in BOTH_BACKENDS {
+            let waiting = with_ring(27.0, FROM_THE_VIEWER);
+            let plain = DiscInstance {
+                map: None,
+                ring: None,
+                ..waiting
+            };
+            assert!(
+                draw_mapped(backend, format, &[], waiting)
+                    == draw_mapped(backend, format, &[], plain),
+                "{backend:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn mapped_colour_is_the_same_on_srgb_and_linear_targets() {
+        let (planet, ring) = (map_of(|_, _| [90, 120, 200, 255]), map_of(|_, _| RED));
+        let maps = [(3, planet.as_slice()), (9, ring.as_slice())];
+        for backend in BOTH_BACKENDS {
+            let disc = with_ring(27.0, FROM_THE_VIEWER);
+            let [srgb, linear] = [
+                wgpu::TextureFormat::Rgba8UnormSrgb,
+                wgpu::TextureFormat::Rgba8Unorm,
+            ]
+            .map(|format| draw_mapped(backend, format, &maps, disc));
+            for (x, y) in [(64, 64), (64, 78), (98, 64)] {
+                let (srgb, linear) = (pixel(&srgb, 128, x, y), pixel(&linear, 128, x, y));
+                assert!(
+                    srgb.iter().zip(linear).all(|(a, b)| a.abs_diff(b) <= 2),
+                    "{backend:?} {x} {y}: {srgb:?} {linear:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn bad_map_sizes_are_rejected() {
+        for (slot, size_px, length) in [
+            (0, [0, 4], 0),
+            (0, [4, 0], 0),
+            (0, [4, 4], 63),
+            (0, [2049, 1], 2049 * 4),
+            (0, [1, 2049], 2049 * 4),
+            (0, [u32::MAX, u32::MAX], 4),
+            (MAX_MAPS, [4, 4], 64),
+        ] {
+            assert!(
+                matches!(
+                    discs::check_map(2048, slot, size_px, length),
+                    Err(RenderError::InvalidArgument { .. })
+                ),
+                "{slot} {size_px:?} {length}"
+            );
+        }
+        assert!(discs::check_map(2048, MAX_MAPS - 1, [2048, 1024], 2048 * 1024 * 4).is_ok());
     }
 }
