@@ -12,7 +12,7 @@ from syzygy_pipeline.constellations import BoundaryRow
 
 MANIFEST, STARS, STAR_COLOURS, EPHEMERIS, TIME_ZONES = 1, 2, 3, 4, 5
 DESIGNATIONS, NAMES, CONSTELLATION_LINES = 6, 7, 8
-CONSTELLATIONS, CONSTELLATION_BOUNDARIES = 9, 10
+CONSTELLATIONS, CONSTELLATION_BOUNDARIES, NICKNAMES = 9, 10, 11
 HIPPARCOS, TYCHO2, GAIA_DR3 = 1, 2, 3
 UNKNOWN_B_V = -32768
 
@@ -126,17 +126,38 @@ def is_printable(name: str) -> bool:
     )
 
 
-def encode_names(stars: Iterable[StarRecord], names: Mapping[int, str]) -> bytes:
+def _encode_name_entries(rows: Iterable[tuple[int, str]]) -> bytes:
     entries, blob = [], bytearray()
-    for index, star in enumerate(core_order(stars)):
-        if star.hip in names:
-            name = names[star.hip]
-            data = name.encode()
-            if not is_printable(name):
-                raise ValueError(f"name {name!r} must be 1-64 bytes without control characters")
-            entries.append(NAME_ENTRY.pack(index, len(blob), len(data)))
-            blob += data
+    for index, name in rows:
+        data = name.encode()
+        if not is_printable(name):
+            raise ValueError(f"name {name!r} must be 1-64 bytes without control characters")
+        entries.append(NAME_ENTRY.pack(index, len(blob), len(data)))
+        blob += data
     return NAMES_HEADER.pack(len(entries)) + b"".join(entries) + blob
+
+
+def encode_names(stars: Iterable[StarRecord], names: Mapping[int, str]) -> bytes:
+    return _encode_name_entries(
+        (index, names[star.hip])
+        for index, star in enumerate(core_order(stars))
+        if star.hip in names
+    )
+
+
+def encode_nicknames(
+    stars: Iterable[StarRecord], abbreviations: Sequence[str], rows: Sequence[tuple[str, str]]
+) -> bytes:
+    objects = [f"HIP {star.hip}" if star.hip else None for star in core_order(stars)]
+    index_of = {name: index for index, name in enumerate([*objects, *abbreviations]) if name}
+    unknown = [row for row in rows if row[0] not in index_of]
+    if unknown:
+        raise ValueError(f"nicknames for objects that are not in the pack: {unknown}")
+    if len({name for _, name in rows}) != len(rows):
+        raise ValueError("a nickname must belong to one object")
+    return _encode_name_entries(
+        sorted(((index_of[name], nickname) for name, nickname in rows), key=lambda row: row[0])
+    )
 
 
 def encode_lines(stars: Iterable[StarRecord], pairs: Iterable[tuple[int, int]]) -> bytes:
@@ -246,5 +267,5 @@ def write_pack(
         body += bytes(padding)
         toc += TOC_ENTRY.pack(kind, zlib.crc32(data), offset + len(body), len(data))
         body += data
-    header = HEADER.pack(b"SYZP", 0, 6, pack_id_bytes, pack_version, len(sections))
+    header = HEADER.pack(b"SYZP", 0, 7, pack_id_bytes, pack_version, len(sections))
     path.write_bytes(header + toc + body)

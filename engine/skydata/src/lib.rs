@@ -44,6 +44,7 @@ const NAMES: u32 = 7;
 const CONSTELLATION_LINES: u32 = 8;
 const CONSTELLATIONS: u32 = 9;
 const CONSTELLATION_BOUNDARIES: u32 = 10;
+const NICKNAMES: u32 = 11;
 const UNKNOWN_B_V: i16 = i16::MIN;
 const SUN_B_V_MAG: f64 = 0.65;
 const RAD_PER_UNIT: f64 = TAU / 4_294_967_296.0;
@@ -153,6 +154,7 @@ pub struct Pack<'a> {
     lines: Vec<[usize; 2]>,
     constellations: Vec<Constellation<'a>>,
     boundaries: Vec<BoundaryRow>,
+    nicknames: Vec<(usize, &'a str)>,
 }
 
 impl<'a> Pack<'a> {
@@ -183,6 +185,7 @@ impl<'a> Pack<'a> {
         let mut lines = None;
         let mut constellations = None;
         let mut boundaries = None;
+        let mut nicknames = None;
         for entry in toc.as_chunks::<TOC_ENTRY_LEN>().0 {
             let kind = u32::from_le_bytes(field(entry, 0)?);
             let offset = usize::try_from(u64::from_le_bytes(field(entry, 8)?))
@@ -214,6 +217,7 @@ impl<'a> Pack<'a> {
                 CONSTELLATION_LINES => &mut lines,
                 CONSTELLATIONS => &mut constellations,
                 CONSTELLATION_BOUNDARIES => &mut boundaries,
+                NICKNAMES => &mut nicknames,
                 _ => continue,
             };
             if crc32(section) != u32::from_le_bytes(field(entry, 4)?) {
@@ -240,6 +244,7 @@ impl<'a> Pack<'a> {
         let boundaries = boundaries.ok_or(PackError::MissingSection {
             kind: CONSTELLATION_BOUNDARIES,
         })?;
+        let nicknames = nicknames.ok_or(PackError::MissingSection { kind: NICKNAMES })?;
         let (stars, remainder) = stars.as_chunks::<STAR_LEN>();
         if !remainder.is_empty() {
             return Err(bad_section(
@@ -257,10 +262,14 @@ impl<'a> Pack<'a> {
         let (earth_moon_mass_ratio, series) = read_ephemeris(ephemeris)?;
         let zones = read_zones(zones)?;
         let designations = read_designations(designations, stars.len())?;
-        let names = read_names(names, stars.len())?;
+        let names = read_names(NAMES, names, stars.len())?;
+        if names.windows(2).any(|pair| pair[0].0 == pair[1].0) {
+            return Err(bad_section(NAMES, "a star has two names"));
+        }
         let lines = read_lines(lines, stars.len())?;
         let constellations = read_constellations(constellations)?;
         let boundaries = read_boundaries(boundaries, constellations.len())?;
+        let nicknames = read_names(NICKNAMES, nicknames, stars.len() + constellations.len())?;
         Ok(Self {
             sources: read_sources(manifest)?,
             stars,
@@ -275,6 +284,7 @@ impl<'a> Pack<'a> {
             lines,
             constellations,
             boundaries,
+            nicknames,
         })
     }
 
@@ -294,6 +304,10 @@ impl<'a> Pack<'a> {
 
     pub fn names(&self) -> &[(usize, &'a str)] {
         &self.names
+    }
+
+    pub fn nicknames(&self) -> &[(usize, &'a str)] {
+        &self.nicknames
     }
 
     pub fn lines(&self) -> &[[usize; 2]] {
@@ -692,8 +706,12 @@ fn read_sources(section: &[u8]) -> Result<Vec<Source<'_>>, PackError> {
     Ok(sources)
 }
 
-fn read_names(section: &[u8], star_count: usize) -> Result<Vec<(usize, &str)>, PackError> {
-    let bad = |reason| bad_section(NAMES, reason);
+fn read_names(
+    kind: u32,
+    section: &[u8],
+    object_count: usize,
+) -> Result<Vec<(usize, &str)>, PackError> {
+    let bad = |reason| bad_section(kind, reason);
     let (header, rest) = section
         .split_at_checked(NAMES_HEADER_LEN)
         .ok_or_else(|| bad("shorter than its header"))?;
@@ -711,8 +729,8 @@ fn read_names(section: &[u8], star_count: usize) -> Result<Vec<(usize, &str)>, P
                 .map_err(|_| bad("an entry does not fit in memory"))
         };
         let (index, offset, length) = (read(0)?, read(4)?, read(8)?);
-        if index >= star_count || names.last().is_some_and(|&(previous, _)| index <= previous) {
-            return Err(bad("star indices are not ascending below the star count"));
+        if index >= object_count || names.last().is_some_and(|&(previous, _)| index < previous) {
+            return Err(bad("objects are not ascending below the object count"));
         }
         if offset != blob_end || !(1..=MAX_NAME_LEN).contains(&length) {
             return Err(bad("names do not tile the blob"));
@@ -773,23 +791,25 @@ mod tests {
     const COLOURS_ENTRY_KIND: usize = 32 + 2 * 24;
     const STARS_ENTRY_LENGTH: usize = STARS_ENTRY_KIND + 16;
     const COLOURS_ENTRY_OFFSET: usize = COLOURS_ENTRY_KIND + 8;
-    const STAR_RECORDS: usize = 0x178;
-    const COLOURS: usize = 0x1C8;
-    const UNKNOWN_SECTION: usize = 0x200;
-    const EPHEMERIS_SECTION: usize = 528;
+    const STAR_RECORDS: usize = 0x190;
+    const COLOURS: usize = 0x1E0;
+    const UNKNOWN_SECTION: usize = 0x218;
+    const EPHEMERIS_SECTION: usize = 552;
     const EPHEMERIS_ENTRY_KIND: usize = 32 + 4 * 24;
-    const TIME_ZONES_SECTION: usize = 984;
+    const TIME_ZONES_SECTION: usize = 1008;
     const TIME_ZONES_ENTRY_KIND: usize = 32 + 5 * 24;
-    const DESIGNATIONS_SECTION: usize = 1144;
+    const DESIGNATIONS_SECTION: usize = 1168;
     const DESIGNATIONS_ENTRY_KIND: usize = 32 + 6 * 24;
-    const NAMES_SECTION: usize = 1192;
+    const NAMES_SECTION: usize = 1216;
     const NAMES_ENTRY_KIND: usize = 32 + 7 * 24;
-    const LINES_SECTION: usize = 1248;
+    const LINES_SECTION: usize = 1272;
     const LINES_ENTRY_KIND: usize = 32 + 8 * 24;
-    const CONSTELLATIONS_SECTION: usize = 1264;
+    const CONSTELLATIONS_SECTION: usize = 1288;
     const CONSTELLATIONS_ENTRY_KIND: usize = 32 + 9 * 24;
-    const BOUNDARIES_SECTION: usize = 1336;
+    const BOUNDARIES_SECTION: usize = 1360;
     const BOUNDARIES_ENTRY_KIND: usize = 32 + 10 * 24;
+    const NICKNAMES_SECTION: usize = 1384;
+    const NICKNAMES_ENTRY_KIND: usize = 32 + 11 * 24;
     const SERIES_LEN: usize = 44;
 
     fn assert_near(actual: f64, expected: f64, tolerance: f64) {
@@ -865,7 +885,9 @@ mod tests {
     fn flipped_bytes_never_panic() {
         for (index, byte) in GOLDEN.iter().enumerate() {
             let pack = patched(index, &[byte ^ 0xFF]);
-            let pack = if index >= BOUNDARIES_SECTION {
+            let pack = if index >= NICKNAMES_SECTION {
+                resealed(pack, 11)
+            } else if index >= BOUNDARIES_SECTION {
                 resealed(pack, 10)
             } else if index >= CONSTELLATIONS_SECTION {
                 resealed(pack, 9)
@@ -901,6 +923,9 @@ mod tests {
             assert_eq!(pack.designations().len(), pack.stars().len());
             for &(star, name) in pack.names() {
                 assert!(star < pack.stars().len() && !name.is_empty());
+            }
+            for &(object, name) in pack.nicknames() {
+                assert!(object < pack.stars().len() + 2 && !name.is_empty());
             }
             for line in pack.lines() {
                 assert!(line[0] < line[1] && line[1] < pack.stars().len());
@@ -954,11 +979,11 @@ mod tests {
                 bad_colours("a value is outside [0, 1]"),
             ),
             (
-                patched(COLOURS_ENTRY_OFFSET, &0x1CC_u64.to_le_bytes()),
+                patched(COLOURS_ENTRY_OFFSET, &0x1E4_u64.to_le_bytes()),
                 Some(bad_layout("section 3 is not 8-byte aligned")),
             ),
             (
-                patched(COLOURS_ENTRY_OFFSET, &0x1C0_u64.to_le_bytes()),
+                patched(COLOURS_ENTRY_OFFSET, &0x1D8_u64.to_le_bytes()),
                 Some(bad_layout("section 3 overlaps its predecessor")),
             ),
         ];
@@ -1150,6 +1175,7 @@ mod tests {
         let cases = [
             patched(NAMES_SECTION, &3_u32.to_le_bytes()),
             patched(second, &4_u32.to_le_bytes()),
+            patched(second, &0_u32.to_le_bytes()),
             patched(first, &3_u32.to_le_bytes()),
             patched(first + 4, &1_u32.to_le_bytes()),
             patched(first + 8, &0_u32.to_le_bytes()),
@@ -1177,6 +1203,41 @@ mod tests {
                 Some(PackError::MissingSection { kind })
             );
         }
+    }
+
+    #[test]
+    fn reads_golden_nicknames() {
+        let pack = Pack::open(GOLDEN).unwrap();
+        assert_eq!(pack.nicknames(), [(0, "Dog Star"), (5, "Hunter")]);
+        let second = NICKNAMES_SECTION + 8 + 12;
+        let pack = resealed(patched(second, &0_u32.to_le_bytes()), 11);
+        let pack = Pack::open(&pack).unwrap();
+        assert_eq!(pack.nicknames(), [(0, "Dog Star"), (0, "Hunter")]);
+    }
+
+    #[test]
+    fn rejects_invalid_nicknames() {
+        let first = NICKNAMES_SECTION + 8;
+        let second = first + 12;
+        let cases = [
+            patched(NICKNAMES_SECTION, &3_u32.to_le_bytes()),
+            patched(second, &6_u32.to_le_bytes()),
+            patched(first, &6_u32.to_le_bytes()),
+            patched(first + 8, &7_u32.to_le_bytes()),
+            patched(second + 12, &[0xFF]),
+        ];
+        for (index, pack) in cases.into_iter().enumerate() {
+            let error = Pack::open(&resealed(pack, 11)).err();
+            assert!(
+                matches!(error, Some(PackError::BadSection { kind: 11, .. })),
+                "case {index}: {error:?}"
+            );
+        }
+        let pack = patched(NICKNAMES_ENTRY_KIND, &98_u32.to_le_bytes());
+        assert_eq!(
+            Pack::open(&pack).err(),
+            Some(PackError::MissingSection { kind: 11 })
+        );
     }
 
     #[test]

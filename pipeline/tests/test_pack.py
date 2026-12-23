@@ -48,7 +48,7 @@ class GoldenPackTest(unittest.TestCase):
 
     def test_header_and_toc_layout(self) -> None:
         magic, major, minor, pack_id = struct.unpack_from("<4sHH16s", self.data, 0)
-        self.assertEqual((magic, major, minor), (b"SYZP", 0, 6))
+        self.assertEqual((magic, major, minor), (b"SYZP", 0, 7))
         self.assertEqual(pack_id, b"golden" + 10 * b"\0")
         entries = sections(self.data)
         self.assertEqual(
@@ -65,6 +65,7 @@ class GoldenPackTest(unittest.TestCase):
                 pack.CONSTELLATION_LINES,
                 pack.CONSTELLATIONS,
                 pack.CONSTELLATION_BOUNDARIES,
+                pack.NICKNAMES,
             ],
         )
         self.assertEqual(pack.CONSTELLATION_LINES, 8)
@@ -161,6 +162,32 @@ class NamesSectionTest(unittest.TestCase):
         for name in ("", "x" * 65, "A\nB", "A\u202eB"):
             with self.subTest(name), self.assertRaises(ValueError):
                 pack.encode_names(stars, {32349: name})
+
+
+class NicknamesSectionTest(unittest.TestCase):
+    def test_objects_are_numbered_stars_then_constellations(self) -> None:
+        data = pack.encode_nicknames(
+            read_stars(GOLDEN_STARS),
+            ["Boo", "Ori"],
+            [("Ori", "Hunter"), ("HIP 32349", "Dog Star"), ("Ori", "Giant")],
+        )
+        self.assertEqual(data[:8], struct.pack("<I4x", 3))
+        self.assertEqual(
+            [struct.unpack_from("<III", data, offset) for offset in (8, 20, 32)],
+            [(0, 0, 8), (5, 8, 6), (5, 14, 5)],
+        )
+        self.assertEqual(data[44:], b"Dog StarHunterGiant")
+
+    def test_bad_nicknames_are_rejected(self) -> None:
+        stars = read_stars(GOLDEN_STARS)
+        for rows in (
+            [("HIP 1", "Nowhere")],
+            [("Xyz", "Nowhere")],
+            [("Ori", "")],
+            [("Ori", "Hunter"), ("Boo", "Hunter")],
+        ):
+            with self.subTest(rows), self.assertRaises(ValueError):
+                pack.encode_nicknames(stars, ["Boo", "Ori"], rows)
 
 
 class LinesSectionTest(unittest.TestCase):

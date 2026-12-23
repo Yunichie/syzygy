@@ -41,6 +41,7 @@ pub struct Core {
     bodies: Bodies,
     designations: Vec<Designation>,
     names: Vec<(usize, Box<str>)>,
+    nicknames: Vec<(usize, Box<str>)>,
     constellations: Constellations,
     sources: Vec<(Box<str>, Box<str>)>,
 }
@@ -173,6 +174,11 @@ pub fn open_core(
                 .names()
                 .iter()
                 .map(|&(star, name)| (star, name.into()))
+                .collect(),
+            nicknames: pack
+                .nicknames()
+                .iter()
+                .map(|&(object, name)| (object, name.into()))
                 .collect(),
             constellations: Constellations::from_pack(&pack),
             sources: pack

@@ -87,11 +87,12 @@ impl Index {
             .iter()
             .enumerate()
             .filter_map(|(index, name)| Some((id(core.star_count() + index)?, &**name)));
-        let stars = core
+        let others = core
             .names
             .iter()
+            .chain(&core.nicknames)
             .filter_map(|(index, name)| Some((id(*index)?, &**name)));
-        Self::of(constellations.chain(stars))
+        Self::of(constellations.chain(others))
     }
 
     fn of<'a>(names: impl Iterator<Item = (u32, &'a str)>) -> Self {
@@ -110,18 +111,16 @@ impl Index {
         }
         let cut: String = text.chars().take(MAX_CHARS).collect();
         let folded = fold(&cut);
-        if let Some(star) = designation(&folded).and_then(|wanted| {
+        let folded = folded.strip_prefix("the ").unwrap_or(&folded);
+        if let Some(star) = designation(folded).and_then(|wanted| {
             core.designations
                 .iter()
                 .position(|&designation| designation == wanted)
         }) {
             return u32::try_from(BODY_COUNT + star).into_iter().collect();
         }
-        let greek = is_greek(&folded);
-        let query = match &*folded {
-            "scorpio" => "scorpius".to_owned(),
-            _ => folded.split(' ').collect(),
-        };
+        let greek = is_greek(folded);
+        let query: String = folded.split(' ').collect();
         if query.is_empty() {
             return Vec::new();
         }
@@ -132,8 +131,13 @@ impl Index {
                 .filter_map(|name| Some((rank(name)?, name.id)))
                 .collect();
             hits.sort_by_key(|&(rank, _)| rank);
-            hits.truncate(MAX_HITS);
-            hits.into_iter().map(|(_, id)| id).collect::<Vec<u32>>()
+            let mut found = Vec::new();
+            for (_, id) in hits {
+                if found.len() < MAX_HITS && !found.contains(&id) {
+                    found.push(id);
+                }
+            }
+            found
         };
         let hits = best(&|name| name.rank(&query).filter(|&rank| rank < 3 || !greek));
         let typos = match query.chars().count() {
@@ -316,7 +320,7 @@ mod tests {
         let ties = Index::of([(100, "Marsa"), (9, "Marsb"), (12, "Marsc")].into_iter());
         assert_eq!(ties.find(&core, "mars", &body_names()), [3, 100, 9, 12]);
         let ids: Vec<u32> = Index::new(&core).names.iter().map(|name| name.id).collect();
-        assert_eq!(ids, [13, 14, 9, 10]);
+        assert_eq!(ids, [13, 14, 9, 10, 9, 14]);
     }
 
     #[test]
@@ -396,9 +400,33 @@ mod tests {
     }
 
     #[test]
-    fn scorpio_finds_scorpius() {
-        let index = Index::of([(10, "Scorpius"), (20, "Beta Scorpii")].into_iter());
-        assert_eq!(index.find(&golden(), "Scorpio", &[]), [10]);
+    fn nicknames_from_the_pack_are_found() {
+        for (text, id) in [
+            ("dog star", 9),
+            ("dog st", 9),
+            ("Dog Satr", 9),
+            ("the Hunter", 14),
+            ("the Moon", 8),
+        ] {
+            assert_eq!(find(text), [id], "{text}");
+        }
+    }
+
+    #[test]
+    fn an_object_with_two_matching_names_is_listed_once() {
+        let index = Index::of(
+            [
+                (10, "Scorpius"),
+                (20, "Beta Scorpii"),
+                (50, "Rigil Kentaurus"),
+                (10, "Scorpio"),
+                (50, "Alpha Centauri"),
+            ]
+            .into_iter(),
+        );
+        assert_eq!(index.find(&golden(), "scorp", &[]), [10, 20]);
+        assert_eq!(index.find(&golden(), "α Cen", &[]), [50]);
+        assert_eq!(index.find(&golden(), "beta centauri", &[]), [0_u32; 0]);
     }
 
     #[test]

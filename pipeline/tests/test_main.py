@@ -5,6 +5,7 @@ import unittest
 from syzygy_pipeline.__main__ import (
     BRIGHT_STARS,
     CONSTELLATION_LINES,
+    NICKNAMES,
     PIPELINE,
     STAR_NAMES,
     _validate,
@@ -12,7 +13,7 @@ from syzygy_pipeline.__main__ import (
     read_stars,
 )
 from syzygy_pipeline.merge import MergeReport
-from syzygy_pipeline.names import read_star_names
+from syzygy_pipeline.names import read_nicknames, read_star_names
 from syzygy_pipeline.pack import StarRecord
 
 with BRIGHT_STARS.open(newline="") as file:
@@ -81,6 +82,13 @@ class ReadStarsTest(unittest.TestCase):
 class StarNamesTest(unittest.TestCase):
     def test_core_reads_the_reference_star_names(self) -> None:
         self.assertEqual(read_star_names(STAR_NAMES)[32349], "Sirius")
+
+
+class NicknamesTest(unittest.TestCase):
+    def test_core_reads_the_reference_nicknames(self) -> None:
+        nicknames = read_nicknames(NICKNAMES)
+        self.assertIn(("HIP 11767", "North Star"), nicknames)
+        self.assertIn(("UMa", "Big Dipper"), nicknames)
 
 
 class ConstellationLinesTest(unittest.TestCase):

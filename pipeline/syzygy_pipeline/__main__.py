@@ -13,6 +13,7 @@ from syzygy_pipeline.fetch import fetch
 PIPELINE = Path(__file__).parent.parent
 BRIGHT_STARS = PIPELINE / "reference" / "bright-stars.csv"
 STAR_NAMES = PIPELINE / "reference" / "star-names.csv"
+NICKNAMES = PIPELINE / "reference" / "nicknames.csv"
 CONSTELLATION_LINES = PIPELINE / "reference" / "constellation-lines.csv"
 V_LIMIT_MAG = 8.0
 CORE_STAR_COUNT = range(40_000, 60_001)
@@ -112,6 +113,12 @@ def golden(stars: Path, out: Path) -> None:
                     ["Boo", "Ori"],
                 ),
             ),
+            (
+                pack.NICKNAMES,
+                pack.encode_nicknames(
+                    records, ["Boo", "Ori"], [("HIP 32349", "Dog Star"), ("Ori", "Hunter")]
+                ),
+            ),
         ],
     )
 
@@ -181,9 +188,11 @@ def build_core(cache: Path, out: Path) -> None:
     print(f"{sum(star.hip in star_names for star in core)} named core stars")
     for difference in names.validate(core, star_names, BRIGHT_STARS):
         print(f"name differs: {difference}")
+    nicknames = names.read_nicknames(NICKNAMES)
     lines = read_lines(CONSTELLATION_LINES)
     print(f"{len(lines)} constellation lines")
     sky_names = constellations.read_constellations()
+    abbreviations = [abbreviation for abbreviation, *_ in sky_names]
     rows_1875 = constellations.read_boundaries()
     print(f"{len(sky_names)} constellations, {len(rows_1875)} boundary rows")
     time_zones = zones.read_tzdata(fetch(sources["tzdata"], cache))
@@ -234,10 +243,8 @@ def build_core(cache: Path, out: Path) -> None:
             (pack.NAMES, pack.encode_names(core, star_names)),
             (pack.CONSTELLATION_LINES, pack.encode_lines(core, lines)),
             (pack.CONSTELLATIONS, pack.encode_constellations(sky_names)),
-            (
-                pack.CONSTELLATION_BOUNDARIES,
-                pack.encode_boundaries(rows_1875, [abbreviation for abbreviation, *_ in sky_names]),
-            ),
+            (pack.CONSTELLATION_BOUNDARIES, pack.encode_boundaries(rows_1875, abbreviations)),
+            (pack.NICKNAMES, pack.encode_nicknames(core, abbreviations, nicknames)),
         ],
     )
     print(f"{len(core)} stars, V {core[0].v_mag:.3f} to {core[-1].v_mag:.3f}, {out}")

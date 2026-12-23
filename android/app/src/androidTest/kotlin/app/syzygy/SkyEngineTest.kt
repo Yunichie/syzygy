@@ -282,6 +282,20 @@ class SkyEngineTest {
                 "Cassiopea" to "Cassiopeia",
                 "moon" to "MOON",
                 "scorpio" to "Scorpius",
+                "north star" to "Polaris",
+                "pole star" to "Polaris",
+                "dog star" to "Sirius",
+                "alpha centauri" to "Rigil Kentaurus",
+                "southern cross" to "Crux",
+                "northern cross" to "Cygnus",
+                "big dipper" to "Ursa Major",
+                "plough" to "Ursa Major",
+                "plow" to "Ursa Major",
+                "great bear" to "Ursa Major",
+                "little dipper" to "Ursa Minor",
+                "little bear" to "Ursa Minor",
+                "teapot" to "Sagittarius",
+                "the sun" to "SUN",
             )
         SkyEngine(corePack(), OPEN_MS, null, "Etc/UTC", 1f).use { engine ->
             val resources = InstrumentationRegistry.getInstrumentation().targetContext.resources

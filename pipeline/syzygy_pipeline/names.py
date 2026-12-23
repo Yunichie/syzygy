@@ -42,6 +42,11 @@ def read_star_names(path: Path) -> dict[int, str]:
         return {int(row["hip"]): row["name"] for row in csv.DictReader(file)}
 
 
+def read_nicknames(path: Path) -> list[tuple[str, str]]:
+    with path.open(newline="", encoding="utf-8") as file:
+        return [(row["object"], row["name"]) for row in csv.DictReader(file)]
+
+
 def write_star_names(path: Path, names: Mapping[int, str]) -> None:
     with path.open("w", newline="", encoding="utf-8") as file:
         writer = csv.writer(file, lineterminator="\n")
