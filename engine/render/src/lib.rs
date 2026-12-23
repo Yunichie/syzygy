@@ -1,3 +1,4 @@
+mod discs;
 mod ground;
 mod labels;
 mod lines;
@@ -5,6 +6,7 @@ mod marker;
 mod points;
 mod view;
 
+use discs::DiscsPipeline;
 use ground::GroundPipeline;
 use labels::LabelsPipeline;
 use lines::LinesPipeline;
@@ -14,6 +16,7 @@ use raw_window_handle::{RawDisplayHandle, RawWindowHandle};
 use view::ViewUniforms;
 
 pub const MAX_BODIES: usize = 16;
+pub const MAX_DISCS: usize = 9;
 pub const ATLAS_SIZE_PX: u32 = 2048;
 pub const MAX_LABELS: usize = 72;
 
@@ -43,6 +46,7 @@ pub struct DrawList {
     pub camera: Camera,
     pub star_motion: StarMotion,
     pub bodies: Vec<PointInstance>,
+    pub discs: Vec<DiscInstance>,
     pub labels: Vec<LabelInstance>,
     pub sky_linear: [f32; 3],
     pub ground_linear: [f32; 3],
@@ -105,6 +109,27 @@ pub struct MarkerInstance {
     pub direction: [f32; 3],
     pub radius_dp: f32,
     pub color_linear: [f32; 3],
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Shading {
+    Glowing,
+    Airless,
+    Cloudy,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DiscInstance {
+    pub centre_px: [f32; 2],
+    pub right_px: [f32; 2],
+    pub up_px: [f32; 2],
+    pub body_from_disc: [[f32; 3]; 3],
+    pub axis_ratio: f32,
+    pub sun_body: [f32; 3],
+    pub lit_linear: [f32; 3],
+    pub night_linear: [f32; 3],
+    pub alpha: f32,
+    pub shading: Shading,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -277,6 +302,7 @@ struct Pipelines {
     view: ViewUniforms,
     lines: LinesPipeline,
     points: PointsPipeline,
+    discs: DiscsPipeline,
     ground: GroundPipeline,
     marker: MarkerPipeline,
     labels: LabelsPipeline,
@@ -292,6 +318,7 @@ impl Pipelines {
         Ok(Self {
             lines: LinesPipeline::new(device, format, view.layout(), geometry.lines)?,
             points: PointsPipeline::new(device, format, view.layout(), geometry.points)?,
+            discs: DiscsPipeline::new(device, format, view.layout()),
             ground: GroundPipeline::new(device, format, view.layout()),
             marker: MarkerPipeline::new(device, format, view.layout()),
             labels: LabelsPipeline::new(device, format, view.layout()),
@@ -301,6 +328,7 @@ impl Pipelines {
 
     fn write(&mut self, queue: &wgpu::Queue, draw: &DrawList) -> Result<(), RenderError> {
         self.points.write_bodies(queue, &draw.bodies)?;
+        self.discs.write(queue, &draw.discs, draw.sky_linear)?;
         if let Some(marker) = &draw.marker {
             self.marker.write(queue, marker);
         }
@@ -394,6 +422,7 @@ fn draw_frame(
         view,
         lines,
         points,
+        discs,
         ground,
         marker,
         labels,
@@ -419,7 +448,9 @@ fn draw_frame(
         if draw.line_alpha > 0.0 {
             lines.draw(&mut pass, view.bind_group());
         }
-        points.draw(&mut pass, view.bind_group());
+        points.draw_stars(&mut pass, view.bind_group());
+        discs.draw(&mut pass, view.bind_group());
+        points.draw_bodies(&mut pass, view.bind_group());
         if draw.ground {
             ground.draw(&mut pass, view.bind_group());
         }
@@ -508,6 +539,7 @@ mod tests {
             camera,
             star_motion: STILL,
             bodies: bodies.to_vec(),
+            discs: Vec::new(),
             labels: Vec::new(),
             sky_linear: [0.0; 3],
             ground_linear: [0.0; 3],
@@ -1784,5 +1816,253 @@ mod tests {
                 }
             }
         }
+    }
+
+    const POLE_UP: [[f32; 3]; 3] = [[0.0, 0.0, 1.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]];
+    const POLE_AHEAD: [[f32; 3]; 3] = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+    const FROM_THE_VIEWER: [f32; 3] = [0.0, 0.0, 1.0];
+    const NIGHT: [f32; 3] = [0.01, 0.01, 0.01];
+
+    fn disc(body_from_disc: [[f32; 3]; 3], axis_ratio: f32, sun: [f32; 3]) -> DiscInstance {
+        DiscInstance {
+            centre_px: [64.0, 64.0],
+            right_px: [40.0, 0.0],
+            up_px: [0.0, -40.0],
+            body_from_disc,
+            axis_ratio,
+            sun_body: body_from_disc.map(|row| row[0] * sun[0] + row[1] * sun[1] + row[2] * sun[2]),
+            lit_linear: [0.5; 3],
+            night_linear: NIGHT,
+            alpha: 1.0,
+            shading: Shading::Airless,
+        }
+    }
+
+    fn full_disc() -> DiscInstance {
+        disc(POLE_UP, 1.0, FROM_THE_VIEWER)
+    }
+
+    fn with_discs(discs: &[DiscInstance]) -> DrawList {
+        DrawList {
+            discs: discs.to_vec(),
+            ground: false,
+            ..list(IDENTITY, &[])
+        }
+    }
+
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "the tests stay inside the 128 px target"
+    )]
+    fn red_around(
+        backend: Backend,
+        points: &[PointInstance],
+        draw: &DrawList,
+    ) -> impl Fn(f32, f32) -> u8 + use<> {
+        let image = render_offscreen(backend, 128, 128, 1.0, points, draw).unwrap();
+        move |right_px, up_px| {
+            pixel(&image, 128, (64.0 + right_px) as u32, (64.0 - up_px) as u32)[0]
+        }
+    }
+
+    #[test]
+    fn full_disc_is_round_and_even() {
+        for backend in BOTH_BACKENDS {
+            let red = red_around(backend, &[], &with_discs(&[full_disc()]));
+            let centre = red(0.0, 0.0);
+            assert!((187..=190).contains(&centre), "{backend:?}: {centre}");
+            for eighth in 0..8_u8 {
+                let (up, right) = (f32::from(eighth) * std::f32::consts::FRAC_PI_4).sin_cos();
+                let inside = red(36.0 * right, 36.0 * up);
+                assert!(inside.abs_diff(centre) <= 3, "{backend:?}: {inside}");
+                assert_eq!(red(42.0 * right, 42.0 * up), 0, "{backend:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn half_phase_lights_the_sunward_half() {
+        let half = disc(POLE_UP, 1.0, [1.0, 0.0, 0.0]);
+        for backend in BOTH_BACKENDS {
+            let red = red_around(backend, &[], &with_discs(&[half]));
+            assert!(red(20.0, 0.0) > 150, "{backend:?}: {}", red(20.0, 0.0));
+            let night = red(-20.0, 0.0);
+            assert!(night.abs_diff(25) <= 2, "{backend:?}: {night}");
+        }
+    }
+
+    #[test]
+    fn only_a_cloudy_disc_darkens_to_its_edge() {
+        for backend in BOTH_BACKENDS {
+            for (shading, darkens) in [
+                (Shading::Airless, false),
+                (Shading::Cloudy, true),
+                (Shading::Glowing, false),
+            ] {
+                let draw = with_discs(&[DiscInstance {
+                    shading,
+                    ..full_disc()
+                }]);
+                let red = red_around(backend, &[], &draw);
+                let [centre, edge] = [red(0.0, 0.0), red(36.0, 0.0)];
+                assert_eq!(edge + 20 < centre, darkens, "{backend:?} {shading:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn flattened_disc_is_shorter_along_its_pole() {
+        for backend in BOTH_BACKENDS {
+            let upright = red_around(
+                backend,
+                &[],
+                &with_discs(&[disc(POLE_UP, 0.9, FROM_THE_VIEWER)]),
+            );
+            assert!(upright(38.0, 0.0) > 150, "{backend:?}");
+            assert!(upright(0.0, 34.0) > 150, "{backend:?}");
+            assert_eq!(upright(0.0, 38.0), 0, "{backend:?}");
+            let from_above = red_around(
+                backend,
+                &[],
+                &with_discs(&[disc(POLE_AHEAD, 0.9, FROM_THE_VIEWER)]),
+            );
+            assert!(from_above(38.0, 0.0) > 150, "{backend:?}");
+            assert!(from_above(0.0, 38.0) > 150, "{backend:?}");
+        }
+    }
+
+    #[test]
+    fn tilted_pole_turns_the_flattening() {
+        let s = std::f32::consts::FRAC_1_SQRT_2;
+        let tilted = disc(
+            [[0.0, 0.0, 1.0], [s, -s, 0.0], [s, s, 0.0]],
+            0.9,
+            FROM_THE_VIEWER,
+        );
+        for backend in BOTH_BACKENDS {
+            let red = red_around(backend, &[], &with_discs(&[tilted]));
+            assert_eq!(red(38.0 * s, 38.0 * s), 0, "{backend:?}");
+            assert!(red(38.0 * s, -38.0 * s) > 150, "{backend:?}");
+        }
+    }
+
+    #[test]
+    fn night_side_hides_stars() {
+        let new = disc(POLE_UP, 1.0, [0.0, 0.0, -1.0]);
+        for backend in BOTH_BACKENDS {
+            let star = [point([0.0, 0.0, -1.0], 8.0)];
+            assert!(red_around(backend, &star, &with_discs(&[]))(0.0, 0.0) > 200);
+            let hidden = red_around(backend, &star, &with_discs(&[new]))(0.0, 0.0);
+            assert!(hidden.abs_diff(25) <= 2, "{backend:?}: {hidden}");
+        }
+    }
+
+    #[test]
+    fn day_side_shows_sky_on_the_dark_part() {
+        let draw = DrawList {
+            sky_linear: [0.16, 0.32, 0.75],
+            ..with_discs(&[DiscInstance {
+                night_linear: [0.0; 3],
+                ..disc(POLE_UP, 1.0, [1.0, 0.0, 0.0])
+            }])
+        };
+        for backend in BOTH_BACKENDS {
+            for format in [
+                wgpu::TextureFormat::Rgba8UnormSrgb,
+                wgpu::TextureFormat::Rgba8Unorm,
+            ] {
+                let image =
+                    render_offscreen_as(backend, format, [128, 128], 1.0, stars(&[]), &[], &draw)
+                        .unwrap();
+                let [dark, sky] = [44, 4].map(|x| pixel(&image, 128, x, 64));
+                assert!(
+                    dark.iter().zip(sky).all(|(a, b)| a.abs_diff(b) <= 2),
+                    "{backend:?} {format:?}: {dark:?} beside {sky:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn disc_colour_is_the_same_on_srgb_and_linear_targets() {
+        for backend in BOTH_BACKENDS {
+            for format in [
+                wgpu::TextureFormat::Rgba8UnormSrgb,
+                wgpu::TextureFormat::Rgba8Unorm,
+            ] {
+                let draw = with_discs(&[full_disc()]);
+                let image =
+                    render_offscreen_as(backend, format, [128, 128], 1.0, stars(&[]), &[], &draw)
+                        .unwrap();
+                let red = pixel(&image, 128, 64, 64)[0];
+                assert!((187..=190).contains(&red), "{backend:?} {format:?}: {red}");
+            }
+        }
+    }
+
+    #[test]
+    fn later_disc_covers_the_earlier() {
+        let dark = DiscInstance {
+            lit_linear: [0.1; 3],
+            ..full_disc()
+        };
+        for backend in BOTH_BACKENDS {
+            let red = red_around(backend, &[], &with_discs(&[full_disc(), dark]))(0.0, 0.0);
+            assert!(red < 100, "{backend:?}: {red}");
+        }
+    }
+
+    #[test]
+    fn body_points_show_over_discs() {
+        let draw = DrawList {
+            bodies: vec![point([0.0, 0.0, -1.0], 8.0)],
+            ..with_discs(&[full_disc()])
+        };
+        for backend in BOTH_BACKENDS {
+            assert_eq!(
+                red_around(backend, &[], &draw)(0.0, 0.0),
+                255,
+                "{backend:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn ground_covers_a_setting_disc() {
+        let draw = DrawList {
+            ground: true,
+            camera: Camera {
+                zenith_view: [0.0, 1.0, 0.0],
+                ..IDENTITY
+            },
+            ..with_discs(&[full_disc()])
+        };
+        for backend in BOTH_BACKENDS {
+            let red = red_around(backend, &[], &draw);
+            assert!(red(0.0, 20.0) > 150, "{backend:?}");
+            assert_eq!(red(0.0, -20.0), 0, "{backend:?}");
+        }
+    }
+
+    #[test]
+    fn faded_disc_lets_the_sky_through() {
+        let faded = DiscInstance {
+            alpha: 0.5,
+            ..full_disc()
+        };
+        for backend in BOTH_BACKENDS {
+            let red = red_around(backend, &[], &with_discs(&[faded]))(0.0, 0.0);
+            assert!(red.abs_diff(137) <= 2, "{backend:?}: {red}");
+        }
+    }
+
+    #[test]
+    fn too_many_discs_are_rejected() {
+        let draw = with_discs(&[full_disc(); MAX_DISCS + 1]);
+        assert!(matches!(
+            render_offscreen(Backend::Vulkan, 64, 64, 1.0, &[], &draw),
+            Err(RenderError::InvalidArgument { .. })
+        ));
     }
 }

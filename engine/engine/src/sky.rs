@@ -140,6 +140,7 @@ impl Sky {
                     years: 0.0,
                 },
                 bodies: Vec::with_capacity(BODY_COUNT),
+                discs: Vec::with_capacity(BODY_COUNT),
                 labels: Vec::with_capacity(MAX_LABELS),
                 sky_linear: [0.0; 3],
                 ground_linear: atmosphere::GROUND_NIGHT_LINEAR.map(to_f32),

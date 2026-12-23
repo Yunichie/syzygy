@@ -126,17 +126,26 @@ impl PointsPipeline {
         Ok(())
     }
 
-    pub(crate) fn draw(&self, pass: &mut wgpu::RenderPass<'_>, view: &wgpu::BindGroup) {
-        pass.set_pipeline(&self.pipeline);
-        pass.set_bind_group(0, view, &[]);
-        for (buffer, count) in [
-            (&self.instances, self.instance_count),
-            (&self.bodies, self.body_count),
-        ] {
-            if count > 0 {
-                pass.set_vertex_buffer(0, buffer.slice(..));
-                pass.draw(0..4, 0..count);
-            }
+    pub(crate) fn draw_stars(&self, pass: &mut wgpu::RenderPass<'_>, view: &wgpu::BindGroup) {
+        self.draw(pass, view, &self.instances, self.instance_count);
+    }
+
+    pub(crate) fn draw_bodies(&self, pass: &mut wgpu::RenderPass<'_>, view: &wgpu::BindGroup) {
+        self.draw(pass, view, &self.bodies, self.body_count);
+    }
+
+    fn draw(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        view: &wgpu::BindGroup,
+        points: &wgpu::Buffer,
+        count: u32,
+    ) {
+        if count > 0 {
+            pass.set_pipeline(&self.pipeline);
+            pass.set_bind_group(0, view, &[]);
+            pass.set_vertex_buffer(0, points.slice(..));
+            pass.draw(0..4, 0..count);
         }
     }
 }
