@@ -77,38 +77,42 @@ fun SearchPanel(
                 )
             }
             LazyColumn(state = remember(hits) { LazyListState() }) {
-                items(hits.orEmpty()) { HitRow(it, onClick = { onPick(it) }) }
+                items(hits.orEmpty()) { hit ->
+                    PanelRow(
+                        title = objectTitle(LocalResources.current, hit.`object`),
+                        details =
+                            stringResource(
+                                R.string.search_details,
+                                stringResource(kindName(hit.`object`)),
+                                stringResource(if (hit.up) R.string.search_up else R.string.search_down),
+                            ),
+                        onClick = { onPick(hit) },
+                    )
+                }
             }
         }
     }
 }
 
 @Composable
-private fun HitRow(
-    hit: Hit,
-    onClick: () -> Unit,
+fun PanelRow(
+    title: String,
+    details: String,
+    onClick: (() -> Unit)?,
     modifier: Modifier = Modifier,
 ) {
+    val action = if (onClick == null) Modifier.semantics(mergeDescendants = true) {} else Modifier.clickable(onClick = onClick)
     Column(
         modifier =
             modifier
                 .fillMaxWidth()
                 .heightIn(min = 48.dp)
-                .clickable(onClick = onClick)
+                .then(action)
                 .padding(8.dp),
         verticalArrangement = Arrangement.Center,
     ) {
-        Text(objectTitle(LocalResources.current, hit.`object`), style = MaterialTheme.typography.titleMedium)
-        Text(
-            text =
-                stringResource(
-                    R.string.search_details,
-                    stringResource(kindName(hit.`object`)),
-                    stringResource(if (hit.up) R.string.search_up else R.string.search_down),
-                ),
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            style = MaterialTheme.typography.bodyMedium,
-        )
+        Text(title, style = MaterialTheme.typography.titleMedium)
+        Text(text = details, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
     }
 }
 

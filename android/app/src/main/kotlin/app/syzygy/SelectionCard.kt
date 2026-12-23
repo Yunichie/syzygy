@@ -90,6 +90,17 @@ fun objectTitle(
         is SkyObject.Constellation -> sky.name
     }
 
+fun clockTime(
+    unixMs: Long,
+    locale: Locale,
+    zone: ZoneId,
+): String =
+    DateTimeFormatter
+        .ofLocalizedTime(FormatStyle.SHORT)
+        .withLocale(locale)
+        .withDecimalStyle(DecimalStyle.of(locale))
+        .format(nearestMinute(unixMs, zone))
+
 fun eventTime(
     unixMs: Long,
     shownUnixMs: Long,
@@ -98,12 +109,7 @@ fun eventTime(
     resources: Resources,
 ): String {
     val event = nearestMinute(unixMs, zone)
-    val time =
-        DateTimeFormatter
-            .ofLocalizedTime(FormatStyle.SHORT)
-            .withLocale(locale)
-            .withDecimalStyle(DecimalStyle.of(locale))
-            .format(event)
+    val time = clockTime(unixMs, locale, zone)
     if (event.toLocalDate() == Instant.ofEpochMilli(shownUnixMs).atZone(zone).toLocalDate()) return time
     return resources.getString(R.string.event_day_time, DateTimeFormatter.ofPattern("EEE", locale).format(event), time)
 }

@@ -6,6 +6,7 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 import java.time.Instant
 import java.time.ZoneId
+import java.util.Locale
 
 class PlainFunctionsTest {
     @Test
@@ -46,5 +47,19 @@ class PlainFunctionsTest {
     fun compassPoints() {
         val expected = mapOf(0.0 to 0, 22.4 to 0, 22.6 to 1, 180.0 to 4, 337.4 to 7, 337.6 to 0, 359.9 to 0, 360.0 to 0)
         assertEquals(expected, expected.mapValues { compassPoint(it.key) })
+    }
+
+    @Test
+    fun clockTimeHasNoWeekday() {
+        val times =
+            mapOf(
+                "2026-12-21T15:53:00Z" to "22:53",
+                "2026-12-21T17:29:59.999Z" to "00:30",
+                "2026-12-22T17:30:00Z" to "00:30",
+            )
+        assertEquals(
+            times,
+            times.mapValues { clockTime(Instant.parse(it.key).toEpochMilli(), Locale.UK, ZoneId.of("Asia/Jakarta")) },
+        )
     }
 }
