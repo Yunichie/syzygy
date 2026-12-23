@@ -1,15 +1,31 @@
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
+use std::iter::successors;
 
-use astro::{Body, Ephemeris, Observer, Utc};
+use astro::{
+    Body, Ephemeris, Observer, Utc, extinction_mag, horizontal_from_icrs, magnitude,
+    naked_eye_limit, refraction_rad, sky_brightness,
+};
 
 use crate::{
     ALTITUDE, ASTRONOMICAL_RAD, Crossing, STEP_MS, SUN_MOON_RISE_RAD, Sight, WEST, WINDOW_MS,
-    altitude_and_west, events, next_crossing, sun_crossing,
+    altitude_and_west, altitude_west, bisect, events, next_crossing, sun_crossing,
 };
 
 const DAY_MS: i64 = 86_400_000;
 const SUN: Sight = Sight::Body(Body::Sun);
 const MOON: Sight = Sight::Body(Body::Moon);
+const PLANETS: [Body; 7] = [
+    Body::Mercury,
+    Body::Venus,
+    Body::Mars,
+    Body::Jupiter,
+    Body::Saturn,
+    Body::Uranus,
+    Body::Neptune,
+];
+const PLANET_MIN_ALTITUDE_RAD: f64 = 10.0_f64.to_radians();
+const PLANET_MIN_SPELL_MS: i64 = 600_000;
+const OPTICAL_AID_MAG: f64 = 4.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Span {
@@ -38,12 +54,20 @@ pub struct MoonNight {
     pub up_ms: Option<i64>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PlanetNight {
+    pub body: Body,
+    pub seen: Span,
+    pub best_ms: i64,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Night {
     pub window: Span,
     pub sun_down: Option<Span>,
     pub dark: Option<Span>,
     pub moon: MoonNight,
+    pub planets: Vec<PlanetNight>,
 }
 
 pub fn night(ephemeris: &Ephemeris, observer: Observer, shown_ms: i64) -> Option<Night> {
@@ -54,6 +78,7 @@ pub fn night(ephemeris: &Ephemeris, observer: Observer, shown_ms: i64) -> Option
         sun_down,
         dark: sun_below(ephemeris, observer, ASTRONOMICAL_RAD, window),
         moon: moon_night(ephemeris, observer, window, sun_down)?,
+        planets: planet_nights(ephemeris, observer, sun_down)?,
     })
 }
 
@@ -163,10 +188,146 @@ fn moon_phase(ephemeris: &Ephemeris, window: Span) -> Option<MoonPhase> {
     })
 }
 
+struct NightSky {
+    unix_ms: i64,
+    utc: Utc,
+    horizontal_from_icrs: [[f64; 3]; 3],
+    limit_mag: f64,
+}
+
+impl NightSky {
+    fn at(ephemeris: &Ephemeris, observer: Observer, unix_ms: i64) -> Option<Self> {
+        let utc = Utc::from_unix_ms(unix_ms)?;
+        let horizontal_from_icrs = horizontal_from_icrs(utc, observer);
+        let sun = ephemeris.apparent(Body::Sun, utc, observer).ok()?;
+        let [sun_altitude_rad, _] = altitude_west(horizontal_from_icrs, sun.direction);
+        Some(NightSky {
+            unix_ms,
+            utc,
+            horizontal_from_icrs,
+            limit_mag: naked_eye_limit(sky_brightness(sun_altitude_rad)),
+        })
+    }
+}
+
+struct Sighting {
+    unix_ms: i64,
+    altitude_rad: f64,
+    margin: f64,
+}
+
+impl Sighting {
+    fn is_visible(&self) -> bool {
+        self.margin >= 0.0
+    }
+}
+
+fn planet_nights(
+    ephemeris: &Ephemeris,
+    observer: Observer,
+    sun_down: Option<Span>,
+) -> Option<Vec<PlanetNight>> {
+    let Some(Span { from_ms, until_ms }) = sun_down else {
+        return Some(Vec::new());
+    };
+    let skies = successors(Some(from_ms), |unix_ms| {
+        Some((unix_ms.div_euclid(STEP_MS) + 1) * STEP_MS)
+    })
+    .take_while(|&unix_ms| unix_ms < until_ms)
+    .chain([until_ms])
+    .map(|unix_ms| NightSky::at(ephemeris, observer, unix_ms))
+    .collect::<Option<Vec<_>>>()?;
+    let mut planets = Vec::new();
+    for body in PLANETS {
+        let sightings = skies
+            .iter()
+            .map(|sky| sighting(ephemeris, observer, body, sky))
+            .collect::<Option<Vec<_>>>()?;
+        let sighting_at = |unix_ms| {
+            let sky = NightSky::at(ephemeris, observer, unix_ms)?;
+            sighting(ephemeris, observer, body, &sky)
+        };
+        let Some(seen) = longest_spell(spells(&sightings, sighting_at)?) else {
+            continue;
+        };
+        let edges = [sighting_at(seen.from_ms)?, sighting_at(seen.until_ms)?];
+        let highest = sightings
+            .iter()
+            .filter(|sighting| (seen.from_ms..=seen.until_ms).contains(&sighting.unix_ms))
+            .chain(&edges)
+            .max_by(|a, b| a.altitude_rad.total_cmp(&b.altitude_rad))?;
+        planets.push(PlanetNight {
+            body,
+            seen,
+            best_ms: highest.unix_ms,
+        });
+    }
+    planets.sort_by_key(|planet| match planet.body {
+        Body::Uranus | Body::Neptune => i64::MAX,
+        _ => planet.seen.from_ms,
+    });
+    Some(planets)
+}
+
+fn sighting(
+    ephemeris: &Ephemeris,
+    observer: Observer,
+    body: Body,
+    sky: &NightSky,
+) -> Option<Sighting> {
+    let planet = ephemeris.apparent(body, sky.utc, observer).ok()?;
+    let [true_altitude_rad, _] = altitude_west(sky.horizontal_from_icrs, planet.direction);
+    let altitude_rad = true_altitude_rad + refraction_rad(true_altitude_rad);
+    let aid_mag = match body {
+        Body::Uranus | Body::Neptune => OPTICAL_AID_MAG,
+        _ => 0.0,
+    };
+    let dimmed_mag = magnitude(body, &planet) + extinction_mag(altitude_rad);
+    Some(Sighting {
+        unix_ms: sky.unix_ms,
+        altitude_rad,
+        margin: (altitude_rad - PLANET_MIN_ALTITUDE_RAD).min(sky.limit_mag + aid_mag - dimmed_mag),
+    })
+}
+
+fn spells(
+    sightings: &[Sighting],
+    sighting_at: impl Fn(i64) -> Option<Sighting>,
+) -> Option<Vec<Span>> {
+    let end_ms = |end: Option<&Sighting>| end.filter(|end| end.is_visible()).map(|end| end.unix_ms);
+    let mut edges_ms = Vec::from_iter(end_ms(sightings.first()));
+    for [before, after] in sightings.array_windows() {
+        if before.is_visible() != after.is_visible() {
+            let starts = after.is_visible();
+            let sign = if starts { 1.0 } else { -1.0 };
+            let signed = |unix_ms| Some(sign * sighting_at(unix_ms)?.margin);
+            let [lo_ms, hi_ms] = bisect(&signed, before.unix_ms, after.unix_ms)?;
+            edges_ms.push(if starts { hi_ms } else { lo_ms });
+        }
+    }
+    edges_ms.extend(end_ms(sightings.last()));
+    let (edges_ms, _) = edges_ms.as_chunks();
+    Some(
+        edges_ms
+            .iter()
+            .map(|&[from_ms, until_ms]| Span { from_ms, until_ms })
+            .collect(),
+    )
+}
+
+fn longest_spell(spells: Vec<Span>) -> Option<Span> {
+    let length_ms = |spell: &Span| spell.until_ms - spell.from_ms;
+    spells
+        .into_iter()
+        .rev()
+        .filter(|spell| length_ms(spell) >= PLANET_MIN_SPELL_MS)
+        .max_by_key(length_ms)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tests::case_ephemeris;
+    use crate::tests::{case_ephemeris, case_series};
 
     const HOUR_MS: i64 = 3_600_000;
     const PHASES: [(&str, MoonPhase); 8] = [
@@ -192,6 +353,29 @@ mod tests {
         fn night(&self, shown_ms: i64) -> Night {
             night(&self.ephemeris, self.observer, shown_ms).unwrap()
         }
+    }
+
+    fn expected_planets(case: &str) -> Vec<PlanetNight> {
+        include_str!("../tests/data/tonight-planets.csv")
+            .lines()
+            .skip(1)
+            .map(|line| line.split(',').collect::<Vec<_>>())
+            .filter(|cells| cells[0] == case)
+            .map(|cells| {
+                let time = |index: usize| cells[index].parse::<i64>().unwrap();
+                PlanetNight {
+                    body: Body::ALL
+                        .into_iter()
+                        .find(|body| format!("{body:?}").to_lowercase() == cells[1])
+                        .unwrap(),
+                    seen: Span {
+                        from_ms: time(2),
+                        until_ms: time(3),
+                    },
+                    best_ms: time(4),
+                }
+            })
+            .collect()
     }
 
     fn cases() -> Vec<Case> {
@@ -233,6 +417,7 @@ mod tests {
                                 .1,
                             illuminated: cells[14].parse().unwrap(),
                         },
+                        planets: expected_planets(cells[0]),
                     },
                 }
             })
@@ -269,10 +454,64 @@ mod tests {
         largest_ms
     }
 
+    fn assert_planets_close(
+        found: &Night,
+        expected: &Night,
+        edge_tolerance_ms: i64,
+        best_tolerance_ms: i64,
+    ) -> [i64; 2] {
+        let bodies = |night: &Night| -> Vec<Body> {
+            night.planets.iter().map(|planet| planet.body).collect()
+        };
+        assert_eq!(bodies(found), bodies(expected));
+        let mut largest_ms = [0, 0];
+        for (found, expected) in found.planets.iter().zip(&expected.planets) {
+            let from_error_ms = (found.seen.from_ms - expected.seen.from_ms).abs();
+            let until_error_ms = (found.seen.until_ms - expected.seen.until_ms).abs();
+            let edge_error_ms = from_error_ms.max(until_error_ms);
+            let best_error_ms = (found.best_ms - expected.best_ms).abs();
+            assert!(
+                edge_error_ms <= edge_tolerance_ms && best_error_ms <= best_tolerance_ms,
+                "{found:?}, expected {expected:?}"
+            );
+            largest_ms = [
+                largest_ms[0].max(edge_error_ms),
+                largest_ms[1].max(best_error_ms),
+            ];
+        }
+        largest_ms
+    }
+
+    fn assert_same_night(found: &Night, expected: &Night) {
+        assert_close(found, expected, 1_000);
+        assert_planets_close(found, expected, 1_000, 1_000);
+    }
+
+    fn planet(night: &Night, body: Body) -> Option<PlanetNight> {
+        night
+            .planets
+            .iter()
+            .copied()
+            .find(|planet| planet.body == body)
+    }
+
+    fn is_visible(case: &Case, body: Body, unix_ms: i64) -> bool {
+        let sky = NightSky::at(&case.ephemeris, case.observer, unix_ms).unwrap();
+        sighting(&case.ephemeris, case.observer, body, &sky)
+            .unwrap()
+            .is_visible()
+    }
+
+    fn altitude_deg(case: &Case, body: Body, unix_ms: i64) -> f64 {
+        altitude_and_west(&case.ephemeris, Sight::Body(body), case.observer, unix_ms).unwrap()
+            [ALTITUDE]
+            .to_degrees()
+    }
+
     #[test]
     fn nights_match_astropy() {
         let cases = cases();
-        assert_eq!(cases.len(), 13);
+        assert_eq!(cases.len(), 14);
         for (name, phase) in PHASES {
             let covered = |case: &Case| case.expected.moon.phase == phase;
             assert!(cases.iter().any(covered), "no {name} night");
@@ -294,7 +533,7 @@ mod tests {
             let from_ms = case.expected.window.from_ms;
             events(&case.ephemeris, MOON, case.observer, from_ms)
         };
-        let [late_moonset, late_moonrise, late_sunrise] = &cases[10..] else {
+        let [late_moonset, late_moonrise, late_sunrise] = &cases[10..13] else {
             panic!("expected three cases");
         };
         past_the_end(late_moonset, moon_events(late_moonset).set_ms);
@@ -323,23 +562,23 @@ mod tests {
         let midnight_ms = case.shown_ms;
         let tonight = case.night(midnight_ms - 4 * HOUR_MS);
         for hours in [2, 5] {
-            assert_close(&case.night(midnight_ms + hours * HOUR_MS), &tonight, 1_000);
+            assert_same_night(&case.night(midnight_ms + hours * HOUR_MS), &tonight);
         }
         let next = case.night(midnight_ms + 9 * HOUR_MS);
         assert!((next.window.from_ms - tonight.window.until_ms).abs() <= 1_000);
         assert!((next.window.until_ms - next.window.from_ms - 24 * HOUR_MS).abs() <= 60_000);
-        assert_close(&case.night(midnight_ms + 20 * HOUR_MS), &next, 1_000);
+        assert_same_night(&case.night(midnight_ms + 20 * HOUR_MS), &next);
 
         let sunrise_ms = tonight.sun_down.unwrap().until_ms;
         let noon_ms = tonight.window.until_ms;
-        assert_close(&case.night(sunrise_ms - 1_000), &tonight, 1_000);
+        assert_same_night(&case.night(sunrise_ms - 1_000), &tonight);
         for shown_ms in [
             sunrise_ms + 1_000,
             noon_ms - 1_000,
             noon_ms,
             noon_ms + 1_000,
         ] {
-            assert_close(&case.night(shown_ms), &next, 1_000);
+            assert_same_night(&case.night(shown_ms), &next);
         }
     }
 
@@ -382,6 +621,7 @@ mod tests {
         assert_eq!((found.sun_down, found.dark), (None, None));
         assert_eq!(found.moon.up_ms, None);
         assert!(found.moon.rise_ms.is_some());
+        assert_eq!(found.planets, []);
     }
 
     #[test]
@@ -392,7 +632,7 @@ mod tests {
         let dark = found.dark.unwrap();
         assert!(dark.from_ms > found.window.from_ms && dark.until_ms < found.window.until_ms);
         for shown_ms in [found.window.from_ms + 1_000, found.window.until_ms - 1_000] {
-            assert_close(&case.night(shown_ms), &found, 1_000);
+            assert_same_night(&case.night(shown_ms), &found);
         }
     }
 
@@ -411,6 +651,188 @@ mod tests {
         assert!(!covered(morning_ms - 3 * day_ms));
         for shown_ms in [i64::MIN, i64::MAX] {
             assert!(!covered(shown_ms));
+        }
+    }
+
+    #[test]
+    fn planets_match_the_reference() {
+        let mut planets = 0;
+        for case in cases() {
+            let found = case.night(case.shown_ms);
+            let half_step_ms = STEP_MS / 2 + 30_000;
+            let [edge_ms, best_ms] =
+                assert_planets_close(&found, &case.expected, 60_000, half_step_ms);
+            println!("case {}: edges {edge_ms} ms, best {best_ms} ms", case.name);
+            planets += found.planets.len();
+        }
+        assert_eq!(planets, 65);
+    }
+
+    #[test]
+    fn uranus_and_neptune_come_last() {
+        let cases = cases();
+        let from_ms = |night: &Night, body| planet(night, body).unwrap().seen.from_ms;
+        let december = cases[0].night(cases[0].shown_ms);
+        assert!(from_ms(&december, Body::Neptune) < from_ms(&december, Body::Jupiter));
+
+        let quito_in_june =
+            night(&cases[3].ephemeris, cases[4].observer, cases[3].shown_ms).unwrap();
+        assert!(from_ms(&quito_in_june, Body::Neptune) < from_ms(&quito_in_june, Body::Uranus));
+
+        for found in [december, quito_in_june] {
+            let [bright @ .., uranus, neptune] = found.planets.as_slice() else {
+                panic!("{found:?}");
+            };
+            assert_eq!((uranus.body, neptune.body), (Body::Uranus, Body::Neptune));
+            assert!(bright.len() > 1);
+            assert!(bright.is_sorted_by_key(|planet| planet.seen.from_ms));
+        }
+    }
+
+    #[test]
+    fn uranus_needs_a_darker_sky_than_jupiter() {
+        let case = &cases()[0];
+        let found = case.night(case.shown_ms);
+        let dusk_ms = planet(&found, Body::Uranus).unwrap().seen.from_ms;
+        let dawn_ms = planet(&found, Body::Jupiter).unwrap().seen.until_ms;
+        assert!(altitude_deg(case, Body::Uranus, dusk_ms) > 15.0);
+        assert!(altitude_deg(case, Body::Jupiter, dawn_ms) > 15.0);
+        let sun_at_dusk_deg = altitude_deg(case, Body::Sun, dusk_ms);
+        let sun_at_dawn_deg = altitude_deg(case, Body::Sun, dawn_ms);
+        assert!(
+            sun_at_dusk_deg < sun_at_dawn_deg - 2.0,
+            "{sun_at_dusk_deg}, {sun_at_dawn_deg}"
+        );
+    }
+
+    #[test]
+    fn planet_lost_in_twilight_is_left_out() {
+        let case = &cases()[4];
+        let found = case.night(case.shown_ms);
+        let sunrise_ms = found.sun_down.unwrap().until_ms;
+        assert!(altitude_deg(case, Body::Mars, sunrise_ms) > 12.0);
+        assert_eq!(planet(&found, Body::Mars), None);
+        assert!(planet(&found, Body::Venus).is_some());
+    }
+
+    #[test]
+    fn best_time_is_inside_the_spell() {
+        let mut places = [0; 3];
+        for case in cases() {
+            let Night {
+                sun_down, planets, ..
+            } = case.night(case.shown_ms);
+            for PlanetNight {
+                body,
+                seen,
+                best_ms,
+            } in planets
+            {
+                assert!((seen.from_ms..=seen.until_ms).contains(&best_ms));
+                let sun_down = sun_down.unwrap();
+                assert!(sun_down.from_ms <= seen.from_ms && seen.until_ms <= sun_down.until_ms);
+                let best_deg = altitude_deg(&case, body, best_ms);
+                for edge_ms in [seen.from_ms, seen.until_ms] {
+                    assert!(altitude_deg(&case, body, edge_ms) <= best_deg);
+                }
+                let place = if best_ms == seen.from_ms {
+                    0
+                } else if best_ms == seen.until_ms {
+                    1
+                } else {
+                    2
+                };
+                places[place] += 1;
+            }
+        }
+        assert!(places.iter().all(|&count| count > 0), "{places:?}");
+    }
+
+    #[test]
+    fn spells_are_cut_at_the_ends_of_the_night() {
+        let case = &cases()[13];
+        let found = case.night(case.shown_ms);
+        let sun_down = found.sun_down.unwrap();
+        assert_eq!(planet(&found, Body::Uranus).unwrap().seen, sun_down);
+        for unix_ms in [sun_down.from_ms, sun_down.until_ms] {
+            assert!(altitude_deg(case, Body::Jupiter, unix_ms) > 10.0);
+        }
+        let jupiter = planet(&found, Body::Jupiter).unwrap().seen;
+        assert!(jupiter.from_ms > sun_down.from_ms + HOUR_MS);
+        assert_eq!(jupiter.until_ms, sun_down.until_ms);
+    }
+
+    #[test]
+    fn short_spells_are_left_out() {
+        let mut case = cases().swap_remove(4);
+        case.observer.longitude_east_rad += 1.0_f64.to_radians();
+        let found = case.night(case.shown_ms);
+        let Span { from_ms, until_ms } = found.sun_down.unwrap();
+        let visible_ms: Vec<i64> = (from_ms / 60_000 + 1..=until_ms / 60_000)
+            .map(|minute| minute * 60_000)
+            .filter(|&unix_ms| is_visible(&case, Body::Mercury, unix_ms))
+            .collect();
+        assert!((6..=8).contains(&visible_ms.len()), "{visible_ms:?}");
+        assert!(visible_ms.iter().any(|unix_ms| unix_ms % STEP_MS == 0));
+        assert_eq!(planet(&found, Body::Mercury), None);
+    }
+
+    #[test]
+    fn the_longest_spell_wins_and_the_earlier_of_two_equals() {
+        let spell = |from_ms, until_ms| Span { from_ms, until_ms };
+        let ten_minutes = spell(0, 600_000);
+        assert_eq!(longest_spell(vec![]), None);
+        assert_eq!(longest_spell(vec![spell(0, 599_999)]), None);
+        assert_eq!(longest_spell(vec![ten_minutes]), Some(ten_minutes));
+        let equal = spell(1_000_000, 1_600_000);
+        assert_eq!(longest_spell(vec![ten_minutes, equal]), Some(ten_minutes));
+        let longer = spell(1_000_000, 1_600_001);
+        assert_eq!(longest_spell(vec![ten_minutes, longer]), Some(longer));
+        let shorter = spell(2_000_000, 2_600_000);
+        assert_eq!(longest_spell(vec![longer, shorter]), Some(longer));
+    }
+
+    #[test]
+    fn a_planet_without_data_leaves_no_night() {
+        let case = &cases()[0];
+        let (ratio, mut series) = case_series(case.name);
+        let neptune = series
+            .iter_mut()
+            .find(|entry| entry.naif_id == Body::Neptune.naif_id())
+            .unwrap();
+        neptune.start_jd += 1_000.0;
+        let ephemeris = Ephemeris::new(ratio, series).unwrap();
+        assert_eq!(night(&ephemeris, case.observer, case.shown_ms), None);
+    }
+
+    #[test]
+    fn planets_are_visible_from_the_first_moment_to_the_last() {
+        for case in cases() {
+            for planet in case.night(case.shown_ms).planets {
+                for unix_ms in [planet.seen.from_ms, planet.seen.until_ms, planet.best_ms] {
+                    assert!(
+                        is_visible(&case, planet.body, unix_ms),
+                        "case {} {planet:?} at {unix_ms}",
+                        case.name
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn best_time_does_not_depend_on_the_shown_time() {
+        let case = &cases()[0];
+        for latitude_deg in [17.04_f64, 20.60] {
+            let observer = Observer {
+                latitude_rad: latitude_deg.to_radians(),
+                ..case.observer
+            };
+            let night_at = |shown_ms| night(&case.ephemeris, observer, shown_ms).unwrap();
+            assert_same_night(
+                &night_at(case.shown_ms - 3 * 60_000),
+                &night_at(case.shown_ms),
+            );
         }
     }
 }

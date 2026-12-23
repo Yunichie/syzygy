@@ -12,6 +12,7 @@ from astropy.constants import c
 from astropy.coordinates import (
     TETE,
     AltAz,
+    CartesianRepresentation,
     EarthLocation,
     GeocentricMeanEcliptic,
     HADec,
@@ -79,8 +80,18 @@ NIGHTS_SHARING_SERIES = (
     (8, "2027-01-30T02:00", -0.1807, -78.4678),
     (6, "2027-01-15T20:00", -0.1807, -78.4678),
     (4, "2026-03-18T00:00", 90.0, -0.0005),
+    (2, "2026-12-21T00:00", 84.0, 18.9553),
 )
 PRINCIPAL_PHASES = ("new", "first_quarter", "full", "last_quarter")
+PLANETS = BODIES[1:-1]
+OPTICAL_AID_MAG = {"uranus": 4.0, "neptune": 4.0}
+PLANET_MIN_ALTITUDE_DEG = 10.0
+PLANET_MIN_SPELL_MS = 600_000
+BEST_STEP_MS = 10_000
+SUN_ALTITUDES_DEG = (-18.0, -12.0, -6.0, 0.0, 10.0)
+SKY_MAG_ARCSEC2 = (21.6, 19.7, 13.3, 7.5, 4.0)
+EXTINCTION_MAG_PER_AIRMASS = 0.25
+SATURN_POLE = SkyCoord(ra=40.589 * u.deg, dec=83.537 * u.deg).cartesian
 PHASES_BETWEEN = ("waxing_crescent", "waxing_gibbous", "waning_gibbous", "waning_crescent")
 
 
@@ -163,14 +174,21 @@ def series_rows(
     return output
 
 
-def phase_angle_deg(body: str, time: Time, location: EarthLocation, distance: u.Quantity) -> float:
+def to_sun_and_observer(
+    body: str, time: Time, location: EarthLocation, distance: u.Quantity
+) -> tuple[CartesianRepresentation, CartesianRepresentation]:
     observer = get_body_barycentric("earth", time) + location.get_gcrs_posvel(time)[0]
     emitted = time - distance / c
     target = get_body_barycentric(body, emitted)
-    to_sun = get_body_barycentric("sun", emitted) - target
-    to_observer = observer - target
-    angle = np.arctan2(to_sun.cross(to_observer).norm(), to_sun.dot(to_observer))
-    return float(angle.to_value(u.deg))
+    return get_body_barycentric("sun", emitted) - target, observer - target
+
+
+def angle_between_deg(a: CartesianRepresentation, b: CartesianRepresentation) -> np.ndarray:
+    return np.arctan2(a.cross(b).norm(), a.dot(b)).to_value(u.deg)
+
+
+def phase_angle_deg(body: str, time: Time, location: EarthLocation, distance: u.Quantity) -> float:
+    return float(angle_between_deg(*to_sun_and_observer(body, time, location, distance)))
 
 
 def apparent_rows(kernel_path: Path) -> list[list[str]]:
@@ -387,8 +405,112 @@ def moon_illuminated(location: EarthLocation, unix_ms: int) -> float:
     return (1 + float(np.cos(np.radians(phase_angle_deg("moon", time, location, distance))))) / 2
 
 
-def night_rows(kernel_path: Path) -> list[list[str]]:
+def planet_magnitude(body: str, times: Time, location: EarthLocation) -> np.ndarray:
+    distance = get_body(body, times, location).distance
+    to_sun, to_observer = to_sun_and_observer(body, times, location, distance)
+    phase_deg = angle_between_deg(to_sun, to_observer)
+    if body == "mercury":
+        terms = (-0.613, 6.3280e-2, -1.6336e-3, 3.3644e-5, -3.4265e-7, 1.6893e-9, -3.0334e-12)
+        unit_mag = np.polynomial.Polynomial(terms)(phase_deg)
+    elif body == "venus":
+        near = np.polynomial.Polynomial((-4.384, -1.044e-3, 3.687e-4, -2.814e-6, 8.938e-9))
+        far = np.polynomial.Polynomial((236.05828, -2.81914, 8.39034e-3))
+        unit_mag = np.where(phase_deg < 163.7, near(phase_deg), far(phase_deg))
+    elif body == "mars":
+        near = np.polynomial.Polynomial((-1.601, 2.267e-2, -1.302e-4))
+        far = np.polynomial.Polynomial((-0.367, -0.02573, 3.445e-4))
+        unit_mag = np.where(phase_deg <= 50, near(phase_deg), far(phase_deg))
+    elif body == "jupiter":
+        unit_mag = np.polynomial.Polynomial((-9.395, -3.7e-4, 6.16e-4))(phase_deg)
+    elif body == "saturn":
+        sun_deg, observer_deg = (
+            90 - angle_between_deg(SATURN_POLE, towards) for towards in (to_sun, to_observer)
+        )
+        ring_sin = np.sin(np.radians(np.sqrt(np.maximum(sun_deg * observer_deg, 0))))
+        ring_mag = -ring_sin * (1.825 + 0.378 * np.exp(-2.25 * phase_deg))
+        unit_mag = -8.914 + 0.026 * phase_deg + ring_mag
+    else:
+        unit_mag = {"uranus": -7.110, "neptune": -7.00}[body]
+    distances_au = to_sun.norm().to_value(u.au) * to_observer.norm().to_value(u.au)
+    return unit_mag + 5 * np.log10(distances_au)
+
+
+def refracted_deg(true_deg: np.ndarray) -> np.ndarray:
+    clamped_deg = np.maximum(true_deg, -1.0)
+    return true_deg + 1.02 / 60 / np.tan(np.radians(clamped_deg + 10.3 / (clamped_deg + 5.11)))
+
+
+def airmass(apparent_deg: np.ndarray) -> np.ndarray:
+    clamped_deg = np.maximum(apparent_deg, 0.0)
+    return 1 / (np.sin(np.radians(clamped_deg)) + 0.50572 * (clamped_deg + 6.07995) ** -1.6364)
+
+
+def naked_eye_limit_mag(sun_deg: np.ndarray) -> np.ndarray:
+    sky_mag_arcsec2 = np.interp(sun_deg, SUN_ALTITUDES_DEG, SKY_MAG_ARCSEC2)
+    return 7.93 - 5 * np.log10(10 ** (4.316 - sky_mag_arcsec2 / 5) + 1)
+
+
+def planet_margin(
+    body: str, start: Time, location: EarthLocation, offsets_s: np.ndarray
+) -> np.ndarray:
+    apparent_deg = refracted_deg(event_value_deg(body, "rise", start, location, offsets_s))
+    limit_mag = naked_eye_limit_mag(event_value_deg("sun", "rise", start, location, offsets_s))
+    dimming_mag = EXTINCTION_MAG_PER_AIRMASS * (airmass(apparent_deg) - 1)
+    seen_mag = planet_magnitude(body, start + offsets_s * u.s, location) + dimming_mag
+    return np.minimum(
+        apparent_deg - PLANET_MIN_ALTITUDE_DEG,
+        limit_mag + OPTICAL_AID_MAG.get(body, 0.0) - seen_mag,
+    )
+
+
+def planet_spells_ms(
+    body: str, location: EarthLocation, from_ms: int, until_ms: int
+) -> list[tuple[int, int]]:
+    spells = []
+    while from_ms < until_ms:
+        margin = partial(planet_margin, body, time_at(from_ms), location)
+        if margin(np.zeros(1))[0] < 0:
+            found_s = first_crossing_s(margin, 0.0, 1)
+            if found_s is None:
+                break
+            from_ms += round(found_s * 1000)
+            continue
+        found_s = first_crossing_s(margin, 0.0, -1)
+        end_ms = until_ms if found_s is None else min(from_ms + round(found_s * 1000), until_ms)
+        spells.append((from_ms, end_ms))
+        from_ms = end_ms
+    return spells
+
+
+def highest_ms(body: str, location: EarthLocation, from_ms: int, until_ms: int) -> int:
+    offsets_ms = np.append(np.arange(0, until_ms - from_ms, BEST_STEP_MS), until_ms - from_ms)
+    altitudes_deg = event_value_deg(body, "rise", time_at(from_ms), location, offsets_ms / 1000)
+    return from_ms + int(offsets_ms[np.argmax(altitudes_deg)])
+
+
+def planet_rows(case: int, location: EarthLocation, down_ms: int, up_ms: int) -> list[list[str]]:
+    seen = []
+    for body in PLANETS:
+        spells = planet_spells_ms(body, location, down_ms, up_ms)
+        long_enough = [span for span in spells if span[1] - span[0] >= PLANET_MIN_SPELL_MS]
+        if long_enough:
+            seen.append((body, *max(long_enough, key=lambda span: span[1] - span[0])))
+    seen.sort(key=lambda planet: np.inf if planet[0] in OPTICAL_AID_MAG else planet[1])
+    return [
+        [
+            str(case),
+            body,
+            str(from_ms),
+            str(until_ms),
+            str(highest_ms(body, location, from_ms, until_ms)),
+        ]
+        for body, from_ms, until_ms in seen
+    ]
+
+
+def night_rows(kernel_path: Path) -> tuple[list[list[str]], list[list[str]]]:
     output = []
+    planets = []
     nights = [(series, *night) for series, night in enumerate(NIGHT_CASES)]
     nights += NIGHTS_SHARING_SERIES
     with solar_system_ephemeris.set(str(kernel_path)):
@@ -422,7 +544,9 @@ def night_rows(kernel_path: Path) -> list[list[str]]:
                     str(series),
                 ]
             )
-    return output
+            if sun_down is not None:
+                planets += planet_rows(case, location, *sun_down)
+    return output, planets
 
 
 def write(path: Path, header: list[str], table: list[list[str]]) -> None:
@@ -457,6 +581,7 @@ def write_tonight(kernel_path: Path, out_dir: Path) -> None:
         starts = [iso for iso, _, _ in NIGHT_CASES]
         series = series_rows(kernel, starts, MARGIN_DAYS, MARGIN_DAYS)
     new_series = [row for row in series if int(row[0]) >= len(EVENT_CASES)]
+    nights, planets = night_rows(kernel_path)
     write(out_dir / "tonight-series.csv", SERIES_HEADER, new_series)
     write(
         out_dir / "tonight.csv",
@@ -478,7 +603,12 @@ def write_tonight(kernel_path: Path, out_dir: Path) -> None:
             "illuminated",
             "series",
         ],
-        night_rows(kernel_path),
+        nights,
+    )
+    write(
+        out_dir / "tonight-planets.csv",
+        ["case", "body", "seen_from_unix_ms", "seen_until_unix_ms", "highest_unix_ms"],
+        planets,
     )
 
 

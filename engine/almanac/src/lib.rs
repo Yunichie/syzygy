@@ -4,10 +4,10 @@ mod tonight;
 
 use astro::{
     Body, Ephemeris, Observer, StarVectors, Utc, horizontal_from_icrs, julian_years_since,
-    moved_direction,
+    moved_direction, rotate,
 };
 
-pub use tonight::{MoonNight, MoonPhase, Night, Span, night};
+pub use tonight::{MoonNight, MoonPhase, Night, PlanetNight, Span, night};
 
 pub const WINDOW_MS: i64 = 95_040_000;
 const STEP_MS: i64 = 600_000;
@@ -127,9 +127,15 @@ fn altitude_and_west(
             ephemeris.earth_beta(utc).ok()?,
         ),
     };
-    let [_, west, up] = horizontal_from_icrs(utc, observer)
-        .map(|row| row[0] * direction[0] + row[1] * direction[1] + row[2] * direction[2]);
-    Some([up.asin(), west])
+    Some(altitude_west(
+        horizontal_from_icrs(utc, observer),
+        direction,
+    ))
+}
+
+fn altitude_west(horizontal_from_icrs: [[f64; 3]; 3], direction: [f64; 3]) -> [f64; 2] {
+    let [_, west, up] = rotate(horizontal_from_icrs, direction);
+    [up.asin(), west]
 }
 
 fn next_crossing(
@@ -149,7 +155,7 @@ fn next_crossing(
         if let (Some(a), Some(b)) = (d0, d1)
             && a < 0.0
             && b >= 0.0
-            && let Some(t) = bisect(&signed, t0, t1)
+            && let Some([_, t]) = bisect(&signed, t0, t1)
         {
             return Some(t);
         }
@@ -159,7 +165,7 @@ fn next_crossing(
     None
 }
 
-fn bisect(signed: &impl Fn(i64) -> Option<f64>, mut lo: i64, mut hi: i64) -> Option<i64> {
+fn bisect(signed: &impl Fn(i64) -> Option<f64>, mut lo: i64, mut hi: i64) -> Option<[i64; 2]> {
     while hi - lo > PRECISION_MS {
         let mid = lo + (hi - lo) / 2;
         if signed(mid)? >= 0.0 {
@@ -168,7 +174,7 @@ fn bisect(signed: &impl Fn(i64) -> Option<f64>, mut lo: i64, mut hi: i64) -> Opt
             lo = mid;
         }
     }
-    Some(hi)
+    Some([lo, hi])
 }
 
 #[cfg(test)]
@@ -272,6 +278,11 @@ mod tests {
     }
 
     pub(crate) fn case_ephemeris(case: &str) -> Ephemeris {
+        let (ratio, series) = case_series(case);
+        Ephemeris::new(ratio, series).unwrap()
+    }
+
+    pub(crate) fn case_series(case: &str) -> (f64, Vec<ChebyshevSeries>) {
         let mut ratio = 0.0;
         let mut series = Vec::new();
         for line in [
@@ -297,7 +308,7 @@ mod tests {
                     .collect(),
             });
         }
-        Ephemeris::new(ratio, series).unwrap()
+        (ratio, series)
     }
 
     fn southern_star() -> Sight {
