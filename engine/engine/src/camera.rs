@@ -218,9 +218,14 @@ impl Camera {
     }
 
     pub(crate) fn fastest_px_per_rad(&self) -> Option<f64> {
+        self.px_per_rad_at([0.0, 0.0])
+    }
+
+    pub(crate) fn px_per_rad_at(&self, screen_px: [f64; 2]) -> Option<f64> {
         let pixels_per_unit = self.pixels_per_unit()?;
-        let corner_px = f64::from(self.width_px).hypot(f64::from(self.height_px)) / 2.0;
-        Some(pixels_per_unit / 2.0 * (1.0 + (corner_px / pixels_per_unit).powi(2)))
+        let from_centre_px = (screen_px[0] - f64::from(self.width_px) / 2.0)
+            .hypot(screen_px[1] - f64::from(self.height_px) / 2.0);
+        Some(pixels_per_unit / 2.0 * (1.0 + (from_centre_px / pixels_per_unit).powi(2)))
     }
 
     pub(crate) fn pixels_per_unit(&self) -> Option<f64> {

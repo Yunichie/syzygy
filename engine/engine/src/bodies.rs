@@ -11,6 +11,9 @@ const FIT_END_JD: f64 = 2_488_436.5;
 pub(crate) struct BodyPlace {
     pub direction: [f64; 3],
     pub v_mag: f64,
+    pub distance_au: f64,
+    pub from_sun: [f64; 3],
+    pub radius_rad: f64,
 }
 
 #[derive(Debug)]
@@ -77,36 +80,27 @@ impl Bodies {
             Some(BodyPlace {
                 direction: apparent.direction,
                 v_mag: astro::magnitude(body, &apparent),
+                distance_au: apparent.distance_au,
+                from_sun: apparent.from_sun,
+                radius_rad: astro::radius_rad(body, apparent.distance_au),
             })
         })
     }
 
-    pub(crate) fn points(
-        &self,
-        places: &[Option<BodyPlace>; BODY_COUNT],
-    ) -> [PointInstance; BODY_COUNT] {
-        std::array::from_fn(|index| {
-            let Some(place) = places[index] else {
-                return PointInstance {
-                    direction: [0.0; 3],
-                    size_dp: 0.0,
-                    color_linear: [0.0; 3],
-                    motion_rad_per_year: [0.0; 3],
-                    moves: false,
-                    v_mag: 0.0,
-                };
-            };
-            let (size_dp, brightness) = crate::appearance(place.v_mag);
-            PointInstance {
-                direction: place.direction.map(crate::to_f32),
-                size_dp,
-                color_linear: self.colours_linear[index]
-                    .map(|channel| crate::to_f32(channel * brightness)),
-                motion_rad_per_year: [0.0; 3],
-                moves: false,
-                v_mag: crate::to_f32(place.v_mag),
-            }
-        })
+    pub(crate) fn point(&self, body: usize, place: &BodyPlace) -> PointInstance {
+        PointInstance {
+            direction: place.direction.map(crate::to_f32),
+            size_dp: crate::appearance(place.v_mag).0,
+            color_linear: self.colour_linear(body, place).map(crate::to_f32),
+            motion_rad_per_year: [0.0; 3],
+            moves: false,
+            v_mag: crate::to_f32(place.v_mag),
+        }
+    }
+
+    pub(crate) fn colour_linear(&self, body: usize, place: &BodyPlace) -> [f64; 3] {
+        let (_, brightness) = crate::appearance(place.v_mag);
+        self.colours_linear[body].map(|channel| channel * brightness)
     }
 }
 
@@ -137,6 +131,16 @@ mod tests {
         bodies
     }
 
+    fn points(bodies: &Bodies, unix_ms: i64) -> Vec<PointInstance> {
+        bodies
+            .places(utc(unix_ms), crate::DEFAULT_OBSERVER)
+            .iter()
+            .flatten()
+            .enumerate()
+            .map(|(body, place)| bodies.point(body, place))
+            .collect()
+    }
+
     fn utc(unix_ms: i64) -> astro::Utc {
         let Some(utc) = astro::Utc::from_unix_ms(unix_ms) else {
             panic!("{unix_ms} ms is out of range");
@@ -147,7 +151,8 @@ mod tests {
     #[test]
     fn bodies_read_the_golden_pack() {
         let bodies = golden();
-        let points = bodies.points(&bodies.places(utc(1_797_105_600_000), crate::DEFAULT_OBSERVER));
+        let points = points(&bodies, 1_797_105_600_000);
+        assert_eq!(points.len(), BODY_COUNT);
         let [x, y, z] = points[0].direction.map(f64::from);
         assert!(
             (x + 1.0).abs() <= 1e-4 && y.abs() <= 1e-4 && z.abs() <= 1e-4,
@@ -168,7 +173,9 @@ mod tests {
     fn bodies_place_at_the_edges_of_the_supported_years() {
         let bodies = golden();
         for unix_ms in [-2_208_988_800_000, 4_133_980_799_999] {
-            for point in bodies.points(&bodies.places(utc(unix_ms), crate::DEFAULT_OBSERVER)) {
+            let points = points(&bodies, unix_ms);
+            assert_eq!(points.len(), BODY_COUNT);
+            for point in points {
                 assert!(point.size_dp > 0.0, "{point:?} at {unix_ms} ms");
             }
         }

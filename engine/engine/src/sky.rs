@@ -6,6 +6,7 @@ use render::{AtlasRect, MAX_LABELS};
 
 use crate::camera::{Camera, azimuth_rad};
 use crate::clock::{Clock, TimeState};
+use crate::discs::{self, Drawn};
 use crate::labels::{self, LabelText, Labels};
 use crate::scene::{Scene, Switches, apparent_horizontal};
 use crate::search;
@@ -15,7 +16,6 @@ use crate::{BODY_COUNT, Core, STAR_EPOCH_JD, atmosphere, to_f32};
 const EARTH_ROTATION_RAD_PER_S: f64 = 7.292_115_146_706_979e-5;
 const TICK_PX: f64 = 0.5;
 const SELECT_RADIUS_DP: f64 = 24.0;
-pub(crate) const RING_RADIUS_DP: f32 = 16.0;
 pub(crate) const RING_LINEAR: [f64; 3] = [0.75; 3];
 const EVENTS_MAX_AGE_MS: i64 = almanac::WINDOW_MS - 86_400_000;
 const REVERSE_EVENTS_INTERVAL_MS: f64 = 250.0;
@@ -193,8 +193,15 @@ impl Sky {
                 let bodies = astro::Body::ALL
                     .into_iter()
                     .zip(self.scene.places)
-                    .filter_map(|(body, place)| {
-                        place.map(|place| (Target::Body(body), place.direction, place.v_mag))
+                    .enumerate()
+                    .filter_map(|(index, (body, place))| {
+                        let place = place?;
+                        let reach_px = match discs::drawn(&self.scene, &self.camera, index) {
+                            Drawn::Disc { radius_px } => radius_px,
+                            Drawn::Dot => 0.0,
+                            Drawn::Hidden => return None,
+                        };
+                        Some((Target::Body(body), place.direction, place.v_mag, reach_px))
                     });
                 let stars = (0..self.core.star_count())
                     .filter(|&index| near(index))
@@ -207,13 +214,15 @@ impl Sky {
                             Target::Star(index),
                             self.core.star_direction(index, &self.scene.epoch)?,
                             v_mag,
+                            0.0,
                         ))
                     });
                 let candidates = bodies
                     .chain(stars)
-                    .filter(|&(_, icrs, v_mag)| self.scene.visible(icrs, v_mag))
-                    .filter_map(|(target, icrs, v_mag)| {
-                        Some((target, self.scene.screen_px(&self.camera, icrs)?, v_mag))
+                    .filter(|&(_, icrs, v_mag, _)| self.scene.visible(icrs, v_mag))
+                    .filter_map(|(target, icrs, v_mag, reach_px)| {
+                        let px = self.scene.screen_px(&self.camera, icrs)?;
+                        Some((target, px, v_mag, reach_px))
                     });
                 self.selection = select::pick(candidates, [x_px, y_px], radius_px);
                 self.events = None;
@@ -291,21 +300,31 @@ impl Sky {
             earth_beta: scene.epoch.earth_beta.map(to_f32),
             years: to_f32(scene.epoch.years),
         };
-        self.draw.bodies.clear();
-        self.draw
-            .bodies
-            .extend(self.core.bodies.points(&scene.places));
+        discs::fill(
+            scene,
+            &self.camera,
+            &self.core.bodies,
+            &mut self.draw.bodies,
+            &mut self.draw.discs,
+        );
         self.draw.limit_mag = to_f32(scene.limit_mag);
         self.draw.sky_linear = atmosphere::sky_linear(scene.sun_altitude_rad).map(to_f32);
         self.draw.ground_linear = atmosphere::ground_linear(scene.sun_altitude_rad).map(to_f32);
         self.draw.line_alpha = to_f32(scene.line_alpha());
         self.draw.atmosphere = scene.switches.atmosphere;
         self.draw.ground = scene.switches.ground;
-        self.draw.marker = selected.map(|icrs| render::MarkerInstance {
-            direction: icrs.map(to_f32),
-            radius_dp: RING_RADIUS_DP,
-            color_linear: atmosphere::label_linear(RING_LINEAR, scene.sun_altitude_rad).map(to_f32),
-        });
+        self.draw.marker =
+            selected
+                .zip(self.selection)
+                .map(|(icrs, target)| render::MarkerInstance {
+                    direction: icrs.map(to_f32),
+                    radius_dp: to_f32(
+                        discs::ring_radius_px(scene, &self.camera, target)
+                            / self.camera.pixels_per_dp,
+                    ),
+                    color_linear: atmosphere::label_linear(RING_LINEAR, scene.sun_altitude_rad)
+                        .map(to_f32),
+                });
         self.labels.place(
             &self.core,
             scene,
@@ -546,7 +565,7 @@ impl Sky {
     }
 }
 
-fn azimuth_altitude_rad(horizontal: [f64; 3]) -> [f64; 2] {
+pub(crate) fn azimuth_altitude_rad(horizontal: [f64; 3]) -> [f64; 2] {
     [
         azimuth_rad(horizontal).rem_euclid(TAU),
         horizontal[2].atan2(horizontal[0].hypot(horizontal[1])),
@@ -554,7 +573,7 @@ fn azimuth_altitude_rad(horizontal: [f64; 3]) -> [f64; 2] {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::f64::consts::{FRAC_PI_2, PI};
 
     use super::*;
@@ -573,14 +592,14 @@ mod tests {
         wall_ms
     }
 
-    fn utc(unix_ms: i64) -> astro::Utc {
+    pub(crate) fn utc(unix_ms: i64) -> astro::Utc {
         let Some(utc) = astro::Utc::from_unix_ms(unix_ms) else {
             panic!("{unix_ms} ms is out of range");
         };
         utc
     }
 
-    fn golden_core() -> Core {
+    pub(crate) fn golden_core() -> Core {
         let Ok((core, _)) = crate::open_core(
             include_bytes!("../../skydata/tests/data/golden.syzp"),
             "Etc/UTC",
@@ -661,12 +680,15 @@ mod tests {
         let Some(draw) = sky.frame(0, wall_at(0)) else {
             panic!("the first frame did not draw");
         };
-        let [x, y, z] = draw.bodies[0].direction.map(f64::from);
-        assert!(
-            (x + 1.0).abs() <= 1e-4 && y.abs() <= 1e-4 && z.abs() <= 1e-4,
-            "{:?}",
-            draw.bodies[0]
-        );
+        assert_eq!(draw.bodies.len(), BODY_COUNT - 2);
+        let discs = draw.discs.clone();
+        let Some(sun_px) = sky
+            .camera
+            .project(sky.scene.drawn_horizontal([-1.0, 0.0, 0.0]))
+        else {
+            panic!("the Sun did not project");
+        };
+        assert_near(discs[0].centre_px.map(f64::from), sun_px, 1.0);
     }
 
     #[test]
@@ -675,14 +697,19 @@ mod tests {
         let Some(draw) = sky.frame(0, wall_at(0)) else {
             panic!("the first frame did not draw");
         };
-        let [pointer, capacity] = [draw.bodies.as_ptr() as usize, draw.bodies.capacity()];
+        let buffers = |draw: &render::DrawList| {
+            [
+                [draw.bodies.as_ptr() as usize, draw.bodies.capacity()],
+                [draw.discs.as_ptr() as usize, draw.discs.capacity()],
+            ]
+        };
+        let before = buffers(draw);
         drag(&mut sky, [540.0, 1200.0], [440.0, 1200.0]);
         let Some(draw) = sky.frame(FRAME_NS, wall_at(FRAME_NS)) else {
             panic!("the drag did not draw");
         };
-        assert_eq!(draw.bodies.as_ptr() as usize, pointer);
-        assert_eq!(draw.bodies.capacity(), capacity);
-        assert_eq!(draw.bodies.len(), BODY_COUNT);
+        assert_eq!(buffers(draw), before);
+        assert_eq!(draw.bodies.len() + draw.discs.len(), BODY_COUNT);
     }
 
     #[test]
@@ -1641,6 +1668,68 @@ mod tests {
                 && selected.altitude_rad > 0.0,
             "{selected:?}"
         );
+    }
+
+    fn sky_with_a_close_moon() -> (Sky, [f64; 2], f64) {
+        let mut sky = sky_at_the_tap();
+        sky.handle(Command::SelectObject { id: 8 });
+        turn_until_settled(&mut sky, false);
+        sky.camera.fov_rad = 1.0_f64.to_radians();
+        sky.selection = None;
+        sky.dirty = true;
+        assert!(draw_at(&mut sky, TAP_NS + FRAME_NS));
+        let Some(moon) = sky.scene.places[8] else {
+            panic!("the Moon has no place");
+        };
+        let centre_px = [540.0, 1200.0];
+        let Some(px_per_rad) = sky.camera.px_per_rad_at(centre_px) else {
+            panic!("no scale at the centre");
+        };
+        (sky, centre_px, moon.radius_rad * px_per_rad)
+    }
+
+    #[test]
+    fn tap_on_the_moons_edge_selects_it() {
+        let (mut sky, [x_px, y_px], radius_px) = sky_with_a_close_moon();
+        assert!(radius_px > 60.0 * 2.625, "{radius_px}");
+        for (beyond_dp, expected) in [
+            (-5.0, Some(Target::Body(astro::Body::Moon))),
+            (20.0, Some(Target::Body(astro::Body::Moon))),
+            (30.0, None),
+        ] {
+            sky.handle(Command::Select {
+                x_px: x_px + radius_px + beyond_dp * 2.625,
+                y_px,
+            });
+            assert_eq!(sky.selection, expected, "{beyond_dp} dp beyond the edge");
+        }
+    }
+
+    #[test]
+    fn ring_and_label_clear_the_disc() {
+        let (mut sky, _, radius_px) = sky_with_a_close_moon();
+        assert!(sky.add_label(8, 60, 20).is_some());
+        for (selection, expected_px) in [
+            (None, radius_px + 4.0 * 2.625),
+            (
+                Some(Target::Body(astro::Body::Moon)),
+                radius_px + 10.0 * 2.625,
+            ),
+        ] {
+            sky.selection = selection;
+            sky.dirty = true;
+            assert!(draw_at(&mut sky, TAP_NS + 2 * FRAME_NS));
+            assert_eq!(sky.draw.marker.is_some(), selection.is_some());
+            if let Some(marker) = sky.draw.marker {
+                let ring_px = f64::from(marker.radius_dp) * 2.625;
+                assert!(
+                    (ring_px - radius_px - 6.0 * 2.625).abs() <= 1.0,
+                    "{ring_px}"
+                );
+            }
+            let offset_px = f64::from(sky.draw.labels[0].offset_px[0]);
+            assert!((offset_px - expected_px).abs() <= 1.0, "{offset_px}");
+        }
     }
 
     #[test]

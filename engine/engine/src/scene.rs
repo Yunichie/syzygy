@@ -12,6 +12,7 @@ const MAX_CATALOGUE_OFFSET_RAD: f64 = PI / 90.0;
 #[derive(Debug)]
 pub(crate) struct Scene {
     pub horizontal_from_icrs: [[f64; 3]; 3],
+    pub utc: astro::Utc,
     pub epoch: StarEpoch,
     pub places: [Option<BodyPlace>; BODY_COUNT],
     pub sun_altitude_rad: f64,
@@ -45,6 +46,7 @@ impl Scene {
                 });
         Self {
             horizontal_from_icrs,
+            utc,
             epoch: StarEpoch {
                 years: astro::julian_years_since(STAR_EPOCH_JD, utc),
                 earth_beta: bodies.earth_beta(utc),
@@ -80,13 +82,17 @@ impl Scene {
     }
 
     pub(crate) fn visible(&self, icrs: [f64; 3], v_mag: f64) -> bool {
+        self.dimmed_mag(icrs, v_mag) < self.limit_mag
+    }
+
+    pub(crate) fn dimmed_mag(&self, icrs: [f64; 3], v_mag: f64) -> f64 {
         let extinction_mag = if self.switches.atmosphere {
             let altitude_rad = self.drawn_horizontal(icrs)[2].clamp(-1.0, 1.0).asin();
             astro::extinction_mag(altitude_rad.abs())
         } else {
             0.0
         };
-        v_mag + extinction_mag < self.limit_mag
+        v_mag + extinction_mag
     }
 
     pub(crate) fn line_alpha(&self) -> f64 {

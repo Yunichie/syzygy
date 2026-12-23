@@ -4,9 +4,9 @@ use std::f64::consts::{FRAC_PI_2, PI};
 use render::{AtlasRect, LabelInstance, MAX_LABELS};
 
 use crate::camera::{Camera, rotate_back};
+use crate::discs::{self, Drawn};
 use crate::scene::Scene;
 use crate::select::Target;
-use crate::sky::RING_RADIUS_DP;
 use crate::{BODY_COUNT, Core, atmosphere, to_f32};
 
 const MAX_LABEL_REQUESTS: usize = 8;
@@ -115,6 +115,7 @@ impl Labels {
         order.sort_unstable_by(|&a, &b| body_v_mag(a).total_cmp(&body_v_mag(b)));
         let mut bodies = order
             .into_iter()
+            .filter(|&index| !matches!(discs::drawn(scene, camera, index), Drawn::Hidden))
             .filter_map(|index| {
                 let place = scene.places[index]?;
                 Some((
@@ -151,7 +152,9 @@ impl Labels {
             (None, _) => stars.next(),
         });
         let ringed = selection.and_then(|target| core.id(target));
-        let ring_clear_px = (f64::from(RING_RADIUS_DP) + LABEL_GAP_DP) * camera.pixels_per_dp;
+        let ring_clear_px = selection.map_or(0.0, |target| {
+            discs::ring_radius_px(scene, camera, target) + LABEL_GAP_DP * camera.pixels_per_dp
+        });
         for (id, icrs, v_mag, color_linear) in candidates {
             if placed.len() == MAX_OBJECT_LABELS {
                 break;
@@ -162,7 +165,11 @@ impl Labels {
             let gap_px = if ringed == Some(id) {
                 ring_clear_px
             } else {
-                (f64::from(crate::appearance(v_mag).0) / 2.0 + LABEL_GAP_DP) * camera.pixels_per_dp
+                let dot_px = f64::from(crate::appearance(v_mag).0) / 2.0 * camera.pixels_per_dp;
+                let disc_px = core
+                    .target(id)
+                    .map_or(0.0, |target| discs::radius_px(scene, camera, target));
+                dot_px.max(disc_px) + LABEL_GAP_DP * camera.pixels_per_dp
             };
             if let Some(anchor_px) = on_screen(scene, camera, icrs) {
                 let candidate = Candidate {

@@ -5,6 +5,7 @@ mod bodies;
 mod camera;
 mod clock;
 mod constellations;
+mod discs;
 mod labels;
 mod scene;
 mod search;
