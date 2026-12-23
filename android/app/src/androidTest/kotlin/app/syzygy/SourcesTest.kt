@@ -21,7 +21,15 @@ class SourcesTest {
             assertTrue("no time chip", eventually { nodes().firstOrNull(::isTimeChip)?.let(::press) == true })
             assertTrue("no Sources button", eventually { nodes().firstOrNull { it.text?.toString() == "Sources" }?.let(::press) == true })
             val missing =
-                mutableListOf("ESA, Gaia DPAC", "NASA/JPL-Caltech", "IAU and Sky & Telescope", "CC BY-NC 4.0, creative", "MPL-2.0")
+                mutableListOf(
+                    "ESA, Gaia DPAC",
+                    "NASA/JPL-Caltech",
+                    "IAU and Sky & Telescope",
+                    "Jenniskens 1994",
+                    "Jenniskens et al. 2016",
+                    "CC BY-NC 4.0, creative",
+                    "MPL-2.0",
+                )
             assertTrue(
                 "not shown: $missing",
                 eventually {

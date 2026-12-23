@@ -2,12 +2,14 @@ import struct
 import tempfile
 import unittest
 import zlib
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
 
 from syzygy_pipeline import pack
 from syzygy_pipeline.__main__ import main, read_stars
+from syzygy_pipeline.showers import MeteorShower
 
 GOLDEN_STARS = Path(__file__).parent / "data" / "golden-stars.csv"
 CHECKED_IN_GOLDEN = (
@@ -48,7 +50,7 @@ class GoldenPackTest(unittest.TestCase):
 
     def test_header_and_toc_layout(self) -> None:
         magic, major, minor, pack_id = struct.unpack_from("<4sHH16s", self.data, 0)
-        self.assertEqual((magic, major, minor), (b"SYZP", 0, 7))
+        self.assertEqual((magic, major, minor), (b"SYZP", 0, 8))
         self.assertEqual(pack_id, b"golden" + 10 * b"\0")
         entries = sections(self.data)
         self.assertEqual(
@@ -66,8 +68,10 @@ class GoldenPackTest(unittest.TestCase):
                 pack.CONSTELLATIONS,
                 pack.CONSTELLATION_BOUNDARIES,
                 pack.NICKNAMES,
+                pack.METEOR_SHOWERS,
             ],
         )
+        self.assertEqual(pack.METEOR_SHOWERS, 12)
         self.assertEqual(pack.CONSTELLATION_LINES, 8)
         self.assertEqual((pack.DESIGNATIONS, pack.NAMES), (6, 7))
         for _, crc, offset, length in entries:
@@ -188,6 +192,39 @@ class NicknamesSectionTest(unittest.TestCase):
         ):
             with self.subTest(rows), self.assertRaises(ValueError):
                 pack.encode_nicknames(stars, ["Boo", "Ori"], rows)
+
+
+class ShowersSectionTest(unittest.TestCase):
+    def test_encode_showers_layout(self) -> None:
+        data = pack.encode_showers(
+            [
+                MeteorShower("Lyrids", 45.0, 270.0, 30.0, 20.8, "A paper"),
+                MeteorShower("Southern Delta Aquariids", 120.0, 315.0, -45.0, 30.4, "A paper"),
+            ]
+        )
+        self.assertEqual(
+            [struct.unpack_from("<24sIiIH2x", data, offset) for offset in (0, 40)],
+            [
+                (b"Lyrids" + 18 * b"\0", 3 * 2**30, 357_913_941, 2**29, 21),
+                (b"Southern Delta Aquariids", 7 * 2**29, -(2**29), 1_431_655_765, 30),
+            ],
+        )
+        self.assertEqual(len(data), 80)
+
+    def test_encode_showers_rejects_bad_rows(self) -> None:
+        good = MeteorShower("Lyrids", 45.0, 270.0, 30.0, 20.8, "A paper")
+        for showers in (
+            [replace(good, name="")],
+            [replace(good, name="L" * 25)],
+            [replace(good, name="Lyr\nids")],
+            [replace(good, radiant_dec_deg=90.1)],
+            [replace(good, peak_solar_longitude_deg=-1.0)],
+            [replace(good, zenithal_hourly_rate=0.4)],
+            [replace(good, zenithal_hourly_rate=65_536.0)],
+            [good] * 65,
+        ):
+            with self.subTest(showers[0]), self.assertRaises(ValueError):
+                pack.encode_showers(showers)
 
 
 class LinesSectionTest(unittest.TestCase):

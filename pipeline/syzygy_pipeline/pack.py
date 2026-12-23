@@ -9,10 +9,12 @@ from pathlib import Path
 import numpy as np
 
 from syzygy_pipeline.constellations import BoundaryRow
+from syzygy_pipeline.showers import MeteorShower
 
 MANIFEST, STARS, STAR_COLOURS, EPHEMERIS, TIME_ZONES = 1, 2, 3, 4, 5
 DESIGNATIONS, NAMES, CONSTELLATION_LINES = 6, 7, 8
 CONSTELLATIONS, CONSTELLATION_BOUNDARIES, NICKNAMES = 9, 10, 11
+METEOR_SHOWERS = 12
 HIPPARCOS, TYCHO2, GAIA_DR3 = 1, 2, 3
 UNKNOWN_B_V = -32768
 
@@ -30,10 +32,12 @@ NAME_ENTRY = struct.Struct("<III")
 LINE = struct.Struct("<II")
 CONSTELLATION = struct.Struct("<4s24sIi")
 BOUNDARY = struct.Struct("<IIhBx")
+METEOR_SHOWER = struct.Struct("<24sIiIH2x")
 MAX_NAME_BYTES = 64
 FULL_TURN = 2**32
 I16, I32 = (-(2**15), 2**15 - 1), (-(2**31), 2**31 - 1)
 LATITUDE_ARCSEC, LONGITUDE_ARCSEC = (-324_000, 324_000), (-648_000, 648_000)
+HOURLY_RATES = (1, 2**16 - 1)
 HIP_NUMBERS, GAIA_DR3_IDS = (1, 120_416), (1, 2**63 - 1)
 
 
@@ -75,9 +79,13 @@ def core_order(stars: Iterable[StarRecord]) -> list[StarRecord]:
     return sorted(stars, key=lambda star: (_integer(star.v_mag * 1000, I16), star.source_id))
 
 
+def _turn(angle_deg: float) -> int:
+    return _integer(angle_deg / 360 * FULL_TURN, (0, FULL_TURN)) % FULL_TURN
+
+
 def _direction(ra_deg: float, dec_deg: float) -> tuple[int, int]:
     return (
-        _integer(ra_deg / 360 * FULL_TURN, (0, FULL_TURN)) % FULL_TURN,
+        _turn(ra_deg),
         _integer(dec_deg / 360 * FULL_TURN, (-(2**30), 2**30)),
     )
 
@@ -195,6 +203,22 @@ def encode_boundaries(rows: Sequence[BoundaryRow], abbreviations: Sequence[str])
     )
 
 
+def encode_showers(showers: Sequence[MeteorShower]) -> bytes:
+    if len(showers) > 64:
+        raise ValueError(f"{len(showers)} meteor showers, expected at most 64")
+    data = b""
+    for shower in showers:
+        if not is_printable(shower.name) or len(shower.name.encode()) > 24:
+            raise ValueError(f"{shower.name!r} must be 1-24 bytes without control characters")
+        data += METEOR_SHOWER.pack(
+            shower.name.encode(),
+            *_direction(shower.radiant_ra_deg, shower.radiant_dec_deg),
+            _turn(shower.peak_solar_longitude_deg),
+            _integer(shower.zenithal_hourly_rate, HOURLY_RATES),
+        )
+    return data
+
+
 def encode_colours(
     start_mag: float, step_mag: float, rows: Sequence[tuple[float, float, float]]
 ) -> bytes:
@@ -267,5 +291,5 @@ def write_pack(
         body += bytes(padding)
         toc += TOC_ENTRY.pack(kind, zlib.crc32(data), offset + len(body), len(data))
         body += data
-    header = HEADER.pack(b"SYZP", 0, 7, pack_id_bytes, pack_version, len(sections))
+    header = HEADER.pack(b"SYZP", 0, 8, pack_id_bytes, pack_version, len(sections))
     path.write_bytes(header + toc + body)

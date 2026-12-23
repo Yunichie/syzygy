@@ -9,6 +9,7 @@ import numpy as np
 
 from syzygy_pipeline import colours, constellations, ephemeris, merge, names, pack, stars, zones
 from syzygy_pipeline.fetch import fetch
+from syzygy_pipeline.showers import MeteorShower, read_showers
 
 PIPELINE = Path(__file__).parent.parent
 BRIGHT_STARS = PIPELINE / "reference" / "bright-stars.csv"
@@ -21,6 +22,10 @@ SOURCES = {
     "gaia_dr3_bright": "Gaia DR3 (ESA/Gaia/DPAC)",
     "hipparcos": "Hipparcos (ESA)",
     "tycho2": "Tycho-2 (ESA)",
+}
+SHOWER_SOURCES = {
+    "jenniskens_1994": "Meteor shower peaks and hourly rates",
+    "jenniskens_2016": "Meteor shower radiants and one peak",
 }
 
 
@@ -119,6 +124,15 @@ def golden(stars: Path, out: Path) -> None:
                     records, ["Boo", "Ori"], [("HIP 32349", "Dog Star"), ("Ori", "Hunter")]
                 ),
             ),
+            (
+                pack.METEOR_SHOWERS,
+                pack.encode_showers(
+                    [
+                        MeteorShower("Lyrids", 45, 270, 30, 20.8, "Test"),
+                        MeteorShower("Southern Delta Aquariids", 120, 315, -45, 30.4, "Test"),
+                    ]
+                ),
+            ),
         ],
     )
 
@@ -195,6 +209,8 @@ def build_core(cache: Path, out: Path) -> None:
     abbreviations = [abbreviation for abbreviation, *_ in sky_names]
     rows_1875 = constellations.read_boundaries()
     print(f"{len(sky_names)} constellations, {len(rows_1875)} boundary rows")
+    showers = read_showers()
+    print(f"{len(showers)} meteor showers")
     time_zones = zones.read_tzdata(fetch(sources["tzdata"], cache))
     zones.validate(time_zones)
     print(f"{len(time_zones)} time zones")
@@ -228,6 +244,11 @@ def build_core(cache: Path, out: Path) -> None:
         ),
         ("credit", sources["iau_constellations"]["credit"]),
     ]
+    for name, title in SHOWER_SOURCES.items():
+        manifest += [
+            ("source", f"{title}. {sources[name]['licence']}"),
+            ("credit", sources[name]["credit"]),
+        ]
     out.parent.mkdir(parents=True, exist_ok=True)
     pack.write_pack(
         out,
@@ -245,6 +266,7 @@ def build_core(cache: Path, out: Path) -> None:
             (pack.CONSTELLATIONS, pack.encode_constellations(sky_names)),
             (pack.CONSTELLATION_BOUNDARIES, pack.encode_boundaries(rows_1875, abbreviations)),
             (pack.NICKNAMES, pack.encode_nicknames(core, abbreviations, nicknames)),
+            (pack.METEOR_SHOWERS, pack.encode_showers(showers)),
         ],
     )
     print(f"{len(core)} stars, V {core[0].v_mag:.3f} to {core[-1].v_mag:.3f}, {out}")

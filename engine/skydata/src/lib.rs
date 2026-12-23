@@ -29,6 +29,9 @@ const CONSTELLATION_LEN: usize = 36;
 const CONSTELLATION_NAME_LEN: usize = 24;
 const BOUNDARY_LEN: usize = 12;
 const MAX_BOUNDARIES: usize = 4_096;
+const METEOR_SHOWER_LEN: usize = 40;
+const METEOR_SHOWER_NAME_LEN: usize = 24;
+const MAX_METEOR_SHOWERS: usize = 64;
 const DAY_S: u32 = 86_400;
 const POLE_ARCMIN: i16 = 5_400;
 const MAX_HIPPARCOS: u32 = 120_416;
@@ -45,6 +48,7 @@ const CONSTELLATION_LINES: u32 = 8;
 const CONSTELLATIONS: u32 = 9;
 const CONSTELLATION_BOUNDARIES: u32 = 10;
 const NICKNAMES: u32 = 11;
+const METEOR_SHOWERS: u32 = 12;
 const UNKNOWN_B_V: i16 = i16::MIN;
 const SUN_B_V_MAG: f64 = 0.65;
 const RAD_PER_UNIT: f64 = TAU / 4_294_967_296.0;
@@ -139,6 +143,15 @@ pub struct BoundaryRow {
     pub constellation: usize,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MeteorShower<'a> {
+    pub name: &'a str,
+    pub radiant_ra_rad: f64,
+    pub radiant_dec_rad: f64,
+    pub peak_solar_longitude_rad: f64,
+    pub zenithal_hourly_rate: u16,
+}
+
 #[derive(Clone, Debug)]
 pub struct Pack<'a> {
     sources: Vec<Source<'a>>,
@@ -155,6 +168,7 @@ pub struct Pack<'a> {
     constellations: Vec<Constellation<'a>>,
     boundaries: Vec<BoundaryRow>,
     nicknames: Vec<(usize, &'a str)>,
+    meteor_showers: Vec<MeteorShower<'a>>,
 }
 
 impl<'a> Pack<'a> {
@@ -186,6 +200,7 @@ impl<'a> Pack<'a> {
         let mut constellations = None;
         let mut boundaries = None;
         let mut nicknames = None;
+        let mut meteor_showers = None;
         for entry in toc.as_chunks::<TOC_ENTRY_LEN>().0 {
             let kind = u32::from_le_bytes(field(entry, 0)?);
             let offset = usize::try_from(u64::from_le_bytes(field(entry, 8)?))
@@ -218,6 +233,7 @@ impl<'a> Pack<'a> {
                 CONSTELLATIONS => &mut constellations,
                 CONSTELLATION_BOUNDARIES => &mut boundaries,
                 NICKNAMES => &mut nicknames,
+                METEOR_SHOWERS => &mut meteor_showers,
                 _ => continue,
             };
             if crc32(section) != u32::from_le_bytes(field(entry, 4)?) {
@@ -245,6 +261,9 @@ impl<'a> Pack<'a> {
             kind: CONSTELLATION_BOUNDARIES,
         })?;
         let nicknames = nicknames.ok_or(PackError::MissingSection { kind: NICKNAMES })?;
+        let meteor_showers = meteor_showers.ok_or(PackError::MissingSection {
+            kind: METEOR_SHOWERS,
+        })?;
         let (stars, remainder) = stars.as_chunks::<STAR_LEN>();
         if !remainder.is_empty() {
             return Err(bad_section(
@@ -285,6 +304,7 @@ impl<'a> Pack<'a> {
             constellations,
             boundaries,
             nicknames,
+            meteor_showers: read_meteor_showers(meteor_showers)?,
         })
     }
 
@@ -308,6 +328,10 @@ impl<'a> Pack<'a> {
 
     pub fn nicknames(&self) -> &[(usize, &'a str)] {
         &self.nicknames
+    }
+
+    pub fn meteor_showers(&self) -> &[MeteorShower<'a>] {
+        &self.meteor_showers
     }
 
     pub fn lines(&self) -> &[[usize; 2]] {
@@ -680,6 +704,39 @@ fn read_boundaries(
     Ok(rows)
 }
 
+fn read_meteor_showers(section: &[u8]) -> Result<Vec<MeteorShower<'_>>, PackError> {
+    let bad = |reason| bad_section(METEOR_SHOWERS, reason);
+    let (records, remainder) = section.as_chunks::<METEOR_SHOWER_LEN>();
+    if !remainder.is_empty() {
+        return Err(bad("length is not a whole number of records"));
+    }
+    if records.len() > MAX_METEOR_SHOWERS {
+        return Err(bad("too many meteor showers"));
+    }
+    let mut showers = Vec::with_capacity(records.len());
+    for record in records {
+        let name = padded_text(&record[..METEOR_SHOWER_NAME_LEN])
+            .ok_or_else(|| bad("a name is not zero-padded printable UTF-8"))?;
+        let dec = i32::from_le_bytes(field(record, 28)?);
+        if dec.unsigned_abs() > 1 << 30 {
+            return Err(bad("a declination is past a pole"));
+        }
+        let zenithal_hourly_rate = u16::from_le_bytes(field(record, 36)?);
+        if zenithal_hourly_rate == 0 {
+            return Err(bad("an hourly rate is zero"));
+        }
+        showers.push(MeteorShower {
+            name,
+            radiant_ra_rad: f64::from(u32::from_le_bytes(field(record, 24)?)) * RAD_PER_UNIT,
+            radiant_dec_rad: f64::from(dec) * RAD_PER_UNIT,
+            peak_solar_longitude_rad: f64::from(u32::from_le_bytes(field(record, 32)?))
+                * RAD_PER_UNIT,
+            zenithal_hourly_rate,
+        });
+    }
+    Ok(showers)
+}
+
 fn read_sources(section: &[u8]) -> Result<Vec<Source<'_>>, PackError> {
     let bad = |reason| bad_section(MANIFEST, reason);
     let text = std::str::from_utf8(section).map_err(|_| bad("not UTF-8"))?;
@@ -783,7 +840,7 @@ fn read_lines(section: &[u8], star_count: usize) -> Result<Vec<[usize; 2]>, Pack
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::f64::consts::{FRAC_PI_2, PI};
+    use std::f64::consts::{FRAC_PI_2, FRAC_PI_4, PI};
 
     const GOLDEN: &[u8] = include_bytes!("../tests/data/golden.syzp");
     const MANIFEST_ENTRY_KIND: usize = 32;
@@ -791,25 +848,27 @@ mod tests {
     const COLOURS_ENTRY_KIND: usize = 32 + 2 * 24;
     const STARS_ENTRY_LENGTH: usize = STARS_ENTRY_KIND + 16;
     const COLOURS_ENTRY_OFFSET: usize = COLOURS_ENTRY_KIND + 8;
-    const STAR_RECORDS: usize = 0x190;
-    const COLOURS: usize = 0x1E0;
-    const UNKNOWN_SECTION: usize = 0x218;
-    const EPHEMERIS_SECTION: usize = 552;
+    const STAR_RECORDS: usize = 0x1A8;
+    const COLOURS: usize = 0x1F8;
+    const UNKNOWN_SECTION: usize = 0x230;
+    const EPHEMERIS_SECTION: usize = 576;
     const EPHEMERIS_ENTRY_KIND: usize = 32 + 4 * 24;
-    const TIME_ZONES_SECTION: usize = 1008;
+    const TIME_ZONES_SECTION: usize = 1032;
     const TIME_ZONES_ENTRY_KIND: usize = 32 + 5 * 24;
-    const DESIGNATIONS_SECTION: usize = 1168;
+    const DESIGNATIONS_SECTION: usize = 1192;
     const DESIGNATIONS_ENTRY_KIND: usize = 32 + 6 * 24;
-    const NAMES_SECTION: usize = 1216;
+    const NAMES_SECTION: usize = 1240;
     const NAMES_ENTRY_KIND: usize = 32 + 7 * 24;
-    const LINES_SECTION: usize = 1272;
+    const LINES_SECTION: usize = 1296;
     const LINES_ENTRY_KIND: usize = 32 + 8 * 24;
-    const CONSTELLATIONS_SECTION: usize = 1288;
+    const CONSTELLATIONS_SECTION: usize = 1312;
     const CONSTELLATIONS_ENTRY_KIND: usize = 32 + 9 * 24;
-    const BOUNDARIES_SECTION: usize = 1360;
+    const BOUNDARIES_SECTION: usize = 1384;
     const BOUNDARIES_ENTRY_KIND: usize = 32 + 10 * 24;
-    const NICKNAMES_SECTION: usize = 1384;
+    const NICKNAMES_SECTION: usize = 1408;
     const NICKNAMES_ENTRY_KIND: usize = 32 + 11 * 24;
+    const METEOR_SHOWERS_SECTION: usize = 1456;
+    const METEOR_SHOWERS_ENTRY_KIND: usize = 32 + 12 * 24;
     const SERIES_LEN: usize = 44;
 
     fn assert_near(actual: f64, expected: f64, tolerance: f64) {
@@ -885,7 +944,9 @@ mod tests {
     fn flipped_bytes_never_panic() {
         for (index, byte) in GOLDEN.iter().enumerate() {
             let pack = patched(index, &[byte ^ 0xFF]);
-            let pack = if index >= NICKNAMES_SECTION {
+            let pack = if index >= METEOR_SHOWERS_SECTION {
+                resealed(pack, 12)
+            } else if index >= NICKNAMES_SECTION {
                 resealed(pack, 11)
             } else if index >= BOUNDARIES_SECTION {
                 resealed(pack, 10)
@@ -926,6 +987,12 @@ mod tests {
             }
             for &(object, name) in pack.nicknames() {
                 assert!(object < pack.stars().len() + 2 && !name.is_empty());
+            }
+            for shower in pack.meteor_showers() {
+                assert!(!shower.name.is_empty() && shower.zenithal_hourly_rate > 0);
+                assert!(shower.radiant_dec_rad.abs() <= 1.571);
+                assert!((0.0..TAU).contains(&shower.radiant_ra_rad));
+                assert!((0.0..TAU).contains(&shower.peak_solar_longitude_rad));
             }
             for line in pack.lines() {
                 assert!(line[0] < line[1] && line[1] < pack.stars().len());
@@ -979,11 +1046,11 @@ mod tests {
                 bad_colours("a value is outside [0, 1]"),
             ),
             (
-                patched(COLOURS_ENTRY_OFFSET, &0x1E4_u64.to_le_bytes()),
+                patched(COLOURS_ENTRY_OFFSET, &0x1FC_u64.to_le_bytes()),
                 Some(bad_layout("section 3 is not 8-byte aligned")),
             ),
             (
-                patched(COLOURS_ENTRY_OFFSET, &0x1D8_u64.to_le_bytes()),
+                patched(COLOURS_ENTRY_OFFSET, &0x1F0_u64.to_le_bytes()),
                 Some(bad_layout("section 3 overlaps its predecessor")),
             ),
         ];
@@ -1237,6 +1304,63 @@ mod tests {
         assert_eq!(
             Pack::open(&pack).err(),
             Some(PackError::MissingSection { kind: 11 })
+        );
+    }
+
+    #[test]
+    fn reads_golden_meteor_showers() {
+        let pack = Pack::open(GOLDEN).unwrap();
+        let [lyrids, aquariids] = pack.meteor_showers() else {
+            panic!("{:?}", pack.meteor_showers());
+        };
+        assert_eq!((lyrids.name, lyrids.zenithal_hourly_rate), ("Lyrids", 21));
+        assert_near(lyrids.radiant_ra_rad, 270.0_f64.to_radians(), 1e-9);
+        assert_near(lyrids.radiant_dec_rad, 30.0_f64.to_radians(), 1e-9);
+        assert_near(lyrids.peak_solar_longitude_rad, FRAC_PI_4, 1e-9);
+        assert_eq!(aquariids.name.len(), METEOR_SHOWER_NAME_LEN);
+        assert_eq!(
+            (aquariids.name, aquariids.zenithal_hourly_rate),
+            ("Southern Delta Aquariids", 30)
+        );
+        assert_near(aquariids.radiant_ra_rad, 315.0_f64.to_radians(), 1e-9);
+        assert_near(aquariids.radiant_dec_rad, -FRAC_PI_4, 1e-9);
+        assert_near(
+            aquariids.peak_solar_longitude_rad,
+            120.0_f64.to_radians(),
+            1e-9,
+        );
+    }
+
+    #[test]
+    fn rejects_invalid_meteor_showers() {
+        let first = METEOR_SHOWERS_SECTION;
+        let cases = [
+            patched(METEOR_SHOWERS_ENTRY_KIND + 16, &79_u64.to_le_bytes()),
+            patched(first, &[0; 24]),
+            patched(first, &[0xFF]),
+            patched(first, &[0x07]),
+            patched(first + 23, b"x"),
+            patched(first + 28, &(2_i32.pow(30) + 1).to_le_bytes()),
+            patched(first + 28, &(-(2_i32.pow(30)) - 1).to_le_bytes()),
+            patched(first + 36, &0_u16.to_le_bytes()),
+        ];
+        for (index, pack) in cases.into_iter().enumerate() {
+            let error = Pack::open(&resealed(pack, 12)).err();
+            assert!(
+                matches!(error, Some(PackError::BadSection { kind: 12, .. })),
+                "case {index}: {error:?}"
+            );
+        }
+        let record = &GOLDEN[first..first + METEOR_SHOWER_LEN];
+        assert!(read_meteor_showers(&record.repeat(MAX_METEOR_SHOWERS)).is_ok());
+        assert_eq!(
+            read_meteor_showers(&record.repeat(MAX_METEOR_SHOWERS + 1)).err(),
+            Some(bad_section(METEOR_SHOWERS, "too many meteor showers"))
+        );
+        let pack = patched(METEOR_SHOWERS_ENTRY_KIND, &98_u32.to_le_bytes());
+        assert_eq!(
+            Pack::open(&pack).err(),
+            Some(PackError::MissingSection { kind: 12 })
         );
     }
 
