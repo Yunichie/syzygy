@@ -73,6 +73,9 @@ pub enum Command {
     SetConstellations {
         on: bool,
     },
+    SetMilkyWay {
+        on: bool,
+    },
     Centre {
         animated: bool,
     },
@@ -131,6 +134,7 @@ impl Sky {
                 atmosphere: true,
                 ground: true,
                 constellations: true,
+                milky_way: true,
             },
         );
         Self {
@@ -161,6 +165,7 @@ impl Sky {
                 ground_linear: atmosphere::GROUND_NIGHT_LINEAR.map(to_f32),
                 limit_mag: to_f32(atmosphere::NIGHT_LIMIT_MAG),
                 line_alpha: 0.0,
+                milky_way_alpha: 0.0,
                 atmosphere: true,
                 ground: true,
                 marker: None,
@@ -273,6 +278,10 @@ impl Sky {
                 self.scene.switches.constellations = on;
                 self.dirty = true;
             }
+            Command::SetMilkyWay { on } => {
+                self.scene.switches.milky_way = on;
+                self.dirty = true;
+            }
             Command::SelectObject { id } => {
                 if let Some(target) = self.core.target(id) {
                     self.selection = Some(target);
@@ -359,6 +368,17 @@ impl Sky {
             &mut self.draw.bodies,
             &mut self.draw.discs,
         );
+        self.draw.milky_way_alpha = if scene.switches.milky_way {
+            to_f32(atmosphere::milky_way_alpha(
+                scene.limit_mag,
+                self.camera.fov_rad,
+            ))
+        } else {
+            0.0
+        };
+        if self.draw.milky_way_alpha > 0.0 {
+            self.maps.want(render::MILKY_WAY_MAP);
+        }
         self.draw.limit_mag = to_f32(scene.limit_mag);
         self.draw.sky_linear = atmosphere::sky_linear(scene.sun_altitude_rad).map(to_f32);
         self.draw.ground_linear = atmosphere::ground_linear(scene.sun_altitude_rad).map(to_f32);
@@ -1426,6 +1446,37 @@ pub(crate) mod tests {
         assert!(draw_at(&mut sky, now_ns + 4));
         assert_eq!(sky.map_requests(), [4]);
         assert!(sky.draw.discs.iter().all(|disc| disc.map.is_none()));
+    }
+
+    fn carry_a_milky_way(sky: &mut Sky) {
+        sky.core.maps[render::MILKY_WAY_MAP] = b"Milky Way".as_slice().into();
+        sky.maps = Maps::new(&sky.core.maps);
+    }
+
+    #[test]
+    fn the_milky_way_shows_on_a_dark_night_until_switched_off() {
+        let (mut sky, _) = sky_when(|sun_z, _| sun_z < -0.35);
+        carry_a_milky_way(&mut sky);
+        switch(&mut sky, Command::SetAtmosphere { on: false });
+        assert_eq!(sky.map_requests(), [10]);
+        assert!((sky.draw.milky_way_alpha - 0.16).abs() <= 1e-6);
+        switch(&mut sky, Command::SetMilkyWay { on: false });
+        assert!(sky.map_requests().is_empty() && sky.draw.milky_way_alpha <= 0.0);
+        switch(&mut sky, Command::SetMilkyWay { on: true });
+        assert_eq!(sky.map_requests(), [10]);
+        sky.map_loaded(10);
+        switch(&mut sky, Command::SetGround { on: false });
+        assert!(sky.map_requests().is_empty() && sky.draw.milky_way_alpha > 0.0);
+    }
+
+    #[test]
+    fn daylight_asks_for_no_milky_way() {
+        let mut sky = noon();
+        carry_a_milky_way(&mut sky);
+        sky.dirty = true;
+        let now_ns = sky.deadline_ns.unwrap_or_default();
+        assert!(sky.frame(now_ns, sky.clock.state().unix_ms).is_some());
+        assert!(sky.map_requests().is_empty() && sky.draw.milky_way_alpha <= 0.0);
     }
 
     #[test]

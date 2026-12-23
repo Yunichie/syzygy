@@ -179,6 +179,14 @@ impl DiscsPipeline {
         Ok(())
     }
 
+    pub(crate) fn map_layout(&self) -> &wgpu::BindGroupLayout {
+        &self.layout
+    }
+
+    pub(crate) fn map(&self, slot: usize) -> Option<&wgpu::BindGroup> {
+        self.maps.get(slot)?.as_ref()
+    }
+
     pub(crate) fn draw(&self, pass: &mut wgpu::RenderPass<'_>, view: &wgpu::BindGroup) {
         if self.count == 0 {
             return;
@@ -187,7 +195,7 @@ impl DiscsPipeline {
         pass.set_bind_group(0, view, &[]);
         for (index, slots) in self.drawn.iter().take(self.count).enumerate() {
             for (group, slot) in (1..).zip(slots) {
-                let map = slot.and_then(|slot| self.maps.get(slot)?.as_ref());
+                let map = slot.and_then(|slot| self.map(slot));
                 pass.set_bind_group(group, map.unwrap_or(&self.blank), &[]);
             }
             pass.set_vertex_buffer(0, self.discs.slice((index * INSTANCE_BYTES) as u64..));

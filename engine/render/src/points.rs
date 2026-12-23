@@ -1,6 +1,6 @@
 use wgpu::util::DeviceExt;
 
-use crate::{MAX_BODIES, PointInstance, RenderError, create_pipeline, write_f32s};
+use crate::{ADDED, MAX_BODIES, PointInstance, RenderError, create_pipeline, write_f32s};
 
 const INSTANCE_BYTES: usize = 48;
 
@@ -72,11 +72,6 @@ impl PointsPipeline {
             usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        let additive = wgpu::BlendComponent {
-            src_factor: wgpu::BlendFactor::One,
-            dst_factor: wgpu::BlendFactor::One,
-            operation: wgpu::BlendOperation::Add,
-        };
         let pipeline = create_pipeline(
             device,
             "points",
@@ -96,10 +91,7 @@ impl PointsPipeline {
             })],
             wgpu::ColorTargetState {
                 format,
-                blend: Some(wgpu::BlendState {
-                    color: additive,
-                    alpha: additive,
-                }),
+                blend: Some(ADDED),
                 write_mask: wgpu::ColorWrites::ALL,
             },
         );

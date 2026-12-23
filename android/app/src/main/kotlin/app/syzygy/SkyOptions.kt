@@ -21,21 +21,29 @@ data class SkyOptions(
     val atmosphere: Boolean = true,
     val ground: Boolean = true,
     val constellations: Boolean = true,
+    val milkyWay: Boolean = true,
 )
 
 fun SharedPreferences.skyOptions(): SkyOptions =
-    SkyOptions(getBoolean(ATMOSPHERE, true), getBoolean(GROUND, true), getBoolean(CONSTELLATIONS, true))
+    SkyOptions(
+        getBoolean(ATMOSPHERE, true),
+        getBoolean(GROUND, true),
+        getBoolean(CONSTELLATIONS, true),
+        getBoolean(MILKY_WAY, true),
+    )
 
 fun SharedPreferences.save(options: SkyOptions) =
     edit {
         putBoolean(ATMOSPHERE, options.atmosphere)
         putBoolean(GROUND, options.ground)
         putBoolean(CONSTELLATIONS, options.constellations)
+        putBoolean(MILKY_WAY, options.milkyWay)
     }
 
 private const val ATMOSPHERE = "atmosphere"
 private const val GROUND = "ground"
 private const val CONSTELLATIONS = "constellations"
+private const val MILKY_WAY = "milky_way"
 
 @Composable
 fun SkyOptionsPanel(
@@ -64,6 +72,11 @@ fun SkyOptionsPanel(
                 selected = options.constellations,
                 onClick = { onOptions { it.copy(constellations = !it.constellations) } },
                 label = { Text(stringResource(R.string.option_constellations)) },
+            )
+            FilterChip(
+                selected = options.milkyWay,
+                onClick = { onOptions { it.copy(milkyWay = !it.milkyWay) } },
+                label = { Text(stringResource(R.string.option_milky_way)) },
             )
             TextButton(onClick = onSources) { Text(stringResource(R.string.sources)) }
         }

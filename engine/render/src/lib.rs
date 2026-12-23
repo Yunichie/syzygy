@@ -3,6 +3,7 @@ mod ground;
 mod labels;
 mod lines;
 mod marker;
+mod milky_way;
 mod points;
 mod view;
 
@@ -11,6 +12,7 @@ use ground::GroundPipeline;
 use labels::LabelsPipeline;
 use lines::LinesPipeline;
 use marker::MarkerPipeline;
+use milky_way::MilkyWayPipeline;
 use points::PointsPipeline;
 use raw_window_handle::{RawDisplayHandle, RawWindowHandle};
 use view::ViewUniforms;
@@ -18,8 +20,20 @@ use view::ViewUniforms;
 pub const MAX_BODIES: usize = 16;
 pub const MAX_DISCS: usize = 9;
 pub const MAX_MAPS: usize = 16;
+pub const MILKY_WAY_MAP: usize = 10;
 pub const ATLAS_SIZE_PX: u32 = 2048;
 pub const MAX_LABELS: usize = 72;
+const ADDED: wgpu::BlendState = {
+    let component = wgpu::BlendComponent {
+        src_factor: wgpu::BlendFactor::One,
+        dst_factor: wgpu::BlendFactor::One,
+        operation: wgpu::BlendOperation::Add,
+    };
+    wgpu::BlendState {
+        color: component,
+        alpha: component,
+    }
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Backend {
@@ -53,6 +67,7 @@ pub struct DrawList {
     pub ground_linear: [f32; 3],
     pub limit_mag: f32,
     pub line_alpha: f32,
+    pub milky_way_alpha: f32,
     pub atmosphere: bool,
     pub ground: bool,
     pub marker: Option<MarkerInstance>,
@@ -321,6 +336,7 @@ impl SurfaceRenderer {
 
 struct Pipelines {
     view: ViewUniforms,
+    milky_way: MilkyWayPipeline,
     lines: LinesPipeline,
     points: PointsPipeline,
     discs: DiscsPipeline,
@@ -337,10 +353,12 @@ impl Pipelines {
         geometry: Geometry<'_>,
     ) -> Result<Self, RenderError> {
         let view = ViewUniforms::new(device, format);
+        let discs = DiscsPipeline::new(device, queue, format, view.layout());
         Ok(Self {
+            milky_way: MilkyWayPipeline::new(device, format, view.layout(), discs.map_layout()),
             lines: LinesPipeline::new(device, format, view.layout(), geometry.lines)?,
             points: PointsPipeline::new(device, format, view.layout(), geometry.points)?,
-            discs: DiscsPipeline::new(device, queue, format, view.layout()),
+            discs,
             ground: GroundPipeline::new(device, format, view.layout()),
             marker: MarkerPipeline::new(device, format, view.layout()),
             labels: LabelsPipeline::new(device, format, view.layout()),
@@ -442,6 +460,7 @@ fn draw_frame(
 ) {
     let Pipelines {
         view,
+        milky_way,
         lines,
         points,
         discs,
@@ -467,6 +486,11 @@ fn draw_frame(
             })],
             ..wgpu::RenderPassDescriptor::default()
         });
+        if draw.milky_way_alpha > 0.0
+            && let Some(map) = discs.map(MILKY_WAY_MAP)
+        {
+            milky_way.draw(&mut pass, view.bind_group(), map);
+        }
         if draw.line_alpha > 0.0 {
             lines.draw(&mut pass, view.bind_group());
         }
@@ -624,6 +648,7 @@ mod tests {
             ground_linear: [0.0; 3],
             limit_mag: 8.0,
             line_alpha: 0.0,
+            milky_way_alpha: 0.0,
             atmosphere: true,
             ground: true,
             marker: None,
@@ -2615,6 +2640,190 @@ mod tests {
                 );
             }
         }
+    }
+
+    fn direction(ra_deg: f32, dec_deg: f32) -> [f32; 3] {
+        let (sin_ra, cos_ra) = ra_deg.to_radians().sin_cos();
+        let (sin_dec, cos_dec) = dec_deg.to_radians().sin_cos();
+        [cos_dec * cos_ra, cos_dec * sin_ra, sin_dec]
+    }
+
+    fn glowing(ra_deg: f32, dec_deg: f32) -> DrawList {
+        let (sin_ra, cos_ra) = ra_deg.to_radians().sin_cos();
+        let (sin_dec, cos_dec) = dec_deg.to_radians().sin_cos();
+        let camera = Camera {
+            view_from_icrs: [
+                [sin_ra, -cos_ra, 0.0],
+                [-sin_dec * cos_ra, -sin_dec * sin_ra, cos_dec],
+                direction(ra_deg, dec_deg).map(|axis| -axis),
+            ],
+            fov_rad: std::f32::consts::FRAC_PI_2,
+            zenith_view: [0.0, 1.0, 0.0],
+        };
+        DrawList {
+            milky_way_alpha: 1.0,
+            atmosphere: false,
+            ground: false,
+            ..list(camera, &[])
+        }
+    }
+
+    fn draw_glow(
+        backend: Backend,
+        format: wgpu::TextureFormat,
+        map: &[u8],
+        points: &[PointInstance],
+        draw: &DrawList,
+    ) -> Vec<u8> {
+        let uploads = [Upload::Map(MILKY_WAY_MAP, MAP_PX, map)];
+        render_offscreen_as(
+            backend,
+            format,
+            [128, 128],
+            1.0,
+            stars(points),
+            &uploads,
+            draw,
+        )
+        .unwrap()
+    }
+
+    fn glow(backend: Backend, map: &[u8], draw: &DrawList) -> Vec<u8> {
+        draw_glow(backend, wgpu::TextureFormat::Rgba8UnormSrgb, map, &[], draw)
+    }
+
+    fn centre_of_light(image: &[u8]) -> [f32; 2] {
+        let mut sums = [0.0_f32; 3];
+        for (index, texel) in (0_u16..).zip(image.as_chunks::<4>().0) {
+            let red = f32::from(texel[0]);
+            sums[0] += red * f32::from(index % 128);
+            sums[1] += red * f32::from(index / 128);
+            sums[2] += red;
+        }
+        assert!(sums[2] > 0.0, "nothing was drawn");
+        [sums[0] / sums[2], sums[1] / sums[2]]
+    }
+
+    #[test]
+    fn the_glow_lines_up_with_the_stars() {
+        for (ra_deg, dec_deg) in [(90.0, 30.0), (200.0, -50.0), (330.0, 78.0), (181.0, 5.0)] {
+            let spot = direction(ra_deg, dec_deg);
+            let map = map_of(|longitude_deg, latitude_deg| {
+                let (sin_dec, cos_dec) = latitude_deg.to_radians().sin_cos();
+                let (sin_ra, cos_ra) = longitude_deg.to_radians().sin_cos();
+                let cosine: f64 = [cos_dec * cos_ra, cos_dec * sin_ra, sin_dec]
+                    .into_iter()
+                    .zip(spot)
+                    .map(|(a, b)| a * f64::from(b))
+                    .sum();
+                if cosine > 5.0_f64.to_radians().cos() {
+                    [255; 4]
+                } else {
+                    BLACK
+                }
+            });
+            let draw = glowing(ra_deg + 14.0, dec_deg - 9.0);
+            let star = DrawList {
+                bodies: vec![point(spot, 6.0)],
+                ..draw.clone()
+            };
+            for backend in BOTH_BACKENDS {
+                let [x, y] = centre_of_light(&glow(backend, &map, &draw));
+                let star = render_offscreen(backend, 128, 128, 1.0, &[], &star).unwrap();
+                let [star_x, star_y] = centre_of_light(&star);
+                assert!(
+                    (x - star_x).hypot(y - star_y) <= 1.0,
+                    "{backend:?} {ra_deg} {dec_deg}: {x} {y}, star {star_x} {star_y}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_glow_is_dimmer_near_the_horizon() {
+        let map = map_of(|_, _| [128, 128, 128, 255]);
+        let clear = glowing(40.0, 0.0);
+        let hazy = DrawList {
+            atmosphere: true,
+            ..clear.clone()
+        };
+        for backend in BOTH_BACKENDS {
+            let (clear, hazy) = (glow(backend, &map, &clear), glow(backend, &map, &hazy));
+            for (y, expected) in [(2, 122), (59, 27)] {
+                assert!(
+                    pixel(&clear, 128, 64, y)[0].abs_diff(128) <= 1,
+                    "{backend:?} {y}"
+                );
+                let red = pixel(&hazy, 128, 64, y)[0];
+                assert!(red.abs_diff(expected) <= 2, "{backend:?} {y}: {red}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_glow_adds_to_the_sky_behind_the_stars_and_the_ground() {
+        let map = map_of(|_, _| BLUE);
+        let draw = DrawList {
+            ground: true,
+            sky_linear: [0.0, 0.2, 0.0],
+            bodies: vec![point(direction(40.0, 20.0), 8.0)],
+            ..glowing(40.0, 0.0)
+        };
+        for backend in BOTH_BACKENDS {
+            let image = glow(backend, &map, &draw);
+            let [red, green, blue, _] = pixel(&image, 128, 20, 30);
+            assert_colour([red, green, blue], [0, 124, 255], &format!("{backend:?}"));
+            assert_eq!(pixel(&image, 128, 64, 90), BLACK, "{backend:?}");
+            assert_eq!(centre_of_light(&image)[0].round(), 64.0, "{backend:?}");
+        }
+    }
+
+    #[test]
+    fn an_invisible_milky_way_is_not_drawn() {
+        let map = map_of(|_, _| [255; 4]);
+        let draw = glowing(0.0, 0.0);
+        let hidden = DrawList {
+            milky_way_alpha: 0.0,
+            ..draw.clone()
+        };
+        for backend in BOTH_BACKENDS {
+            assert!(is_black(&glow(backend, &map, &hidden)), "{backend:?}");
+            let missing = render_offscreen(backend, 64, 64, 1.0, &[], &draw).unwrap();
+            assert!(is_black(&missing), "{backend:?}");
+        }
+    }
+
+    #[test]
+    fn milky_way_colour_is_the_same_on_srgb_and_linear_targets() {
+        let map = map_of(|_, _| [200, 150, 90, 255]);
+        let draw = DrawList {
+            milky_way_alpha: 0.16,
+            ..glowing(0.0, 0.0)
+        };
+        for backend in BOTH_BACKENDS {
+            for format in [
+                wgpu::TextureFormat::Rgba8UnormSrgb,
+                wgpu::TextureFormat::Rgba8Unorm,
+            ] {
+                let image = draw_glow(backend, format, &map, &[], &draw);
+                let [red, green, blue, _] = pixel(&image, 128, 64, 64);
+                assert_colour(
+                    [red, green, blue],
+                    [86, 62, 34],
+                    &format!("{backend:?} {format:?}"),
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn uniforms_carry_milky_way_alpha() {
+        let draw = DrawList {
+            milky_way_alpha: 0.16,
+            ..drifting()
+        };
+        let values = view::uniform_values(200, 100, 2.0, true, &draw);
+        assert!((values[23] - 0.16).abs() < f32::EPSILON, "{values:?}");
     }
 
     #[test]

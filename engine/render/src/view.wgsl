@@ -7,6 +7,7 @@ struct View {
     line_alpha: f32,
     view_from_icrs: mat3x3<f32>,
     zenith_view: vec3<f32>,
+    milky_way_alpha: f32,
     star_motion: vec4<f32>,
     daylight: vec4<f32>,
 }
@@ -38,6 +39,12 @@ fn refract_view(direction: vec3<f32>) -> vec3<f32> {
     let arcmin = 1.02 / tan(radians(h + 10.3 / (h + 5.11))) + 0.0019279;
     let r = radians(arcmin / 60.0);
     return direction * cos(r) + (view.zenith_view - sin_alt * direction) / cos_alt * sin(r);
+}
+
+fn view_ray(clip: vec2<f32>) -> vec3<f32> {
+    let q = clip / view.projection_scale;
+    let r2 = dot(q, q);
+    return vec3<f32>(2.0 * q, r2 - 1.0) / (r2 + 1.0);
 }
 
 fn project(icrs_direction: vec3<f32>) -> vec4<f32> {

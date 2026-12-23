@@ -118,7 +118,7 @@ pub(crate) fn uniform_values(
         z[0],
         z[1],
         z[2],
-        0.0,
+        draw.milky_way_alpha,
         beta[0],
         beta[1],
         beta[2],

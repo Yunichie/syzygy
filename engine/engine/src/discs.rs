@@ -268,6 +268,7 @@ mod tests {
             atmosphere,
             ground: true,
             constellations: true,
+            milky_way: true,
         };
         let mut scene = Scene::new(
             &golden_core().bodies,

@@ -8,6 +8,8 @@ const WHITE_LABEL_DAYLIGHT: f64 = 0.2;
 pub(crate) const NIGHT_LIMIT_MAG: f64 = 8.0;
 const LINE_ALPHA: f64 = 0.6;
 const LINES_FROM_LIMIT_MAG: f64 = 4.0;
+const MILKY_WAY_ALPHA: f64 = 0.16;
+const MILKY_WAY_FROM_LIMIT_MAG: f64 = 6.0;
 
 pub(crate) fn display_limit(sun_altitude_rad: f64) -> f64 {
     NIGHT_LIMIT_MAG + naked_eye_limit(sky_brightness(sun_altitude_rad))
@@ -16,6 +18,12 @@ pub(crate) fn display_limit(sun_altitude_rad: f64) -> f64 {
 
 pub(crate) fn line_alpha(limit_mag: f64) -> f64 {
     LINE_ALPHA * ((limit_mag - LINES_FROM_LIMIT_MAG) / 2.0).clamp(0.0, 1.0)
+}
+
+pub(crate) fn milky_way_alpha(limit_mag: f64, fov_rad: f64) -> f64 {
+    let dark = ((limit_mag - MILKY_WAY_FROM_LIMIT_MAG) / 2.0).clamp(0.0, 1.0);
+    let wide = ((fov_rad.to_degrees() - 5.0) / 15.0).clamp(0.0, 1.0);
+    MILKY_WAY_ALPHA * dark * wide
 }
 
 pub(crate) fn daylight(sun_altitude_rad: f64) -> f64 {
@@ -141,6 +149,27 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn milky_way_alpha_follows_the_sky_and_the_zoom() {
+        for (limit_mag, fov_deg, expected) in [
+            (8.0, 90.0, 0.16),
+            (7.0, 90.0, 0.08),
+            (6.0, 90.0, 0.0),
+            (-8.0, 90.0, 0.0),
+            (8.0, 20.0, 0.16),
+            (8.0, 12.5, 0.08),
+            (8.0, 5.0, 0.0),
+            (8.0, 0.05, 0.0),
+        ] {
+            let actual = milky_way_alpha(limit_mag, f64::to_radians(fov_deg));
+            assert!(
+                (actual - expected).abs() <= 1e-9,
+                "{limit_mag} {fov_deg}: {actual}"
+            );
+        }
+        assert!(milky_way_alpha(display_limit(sun(-6.0)), 1.5) <= 0.0);
     }
 
     #[test]

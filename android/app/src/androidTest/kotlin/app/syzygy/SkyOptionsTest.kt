@@ -31,22 +31,22 @@ class SkyOptionsTest {
 
     @Test
     fun allAreOnUntilChanged() {
-        assertEquals(SkyOptions(atmosphere = true, ground = true, constellations = true), preferences.skyOptions())
+        assertEquals(SkyOptions(atmosphere = true, ground = true, constellations = true, milkyWay = true), preferences.skyOptions())
     }
 
     @Test
     fun savedOptionsRoundTrip() {
-        for (bits in 0 until 8) {
-            val options = SkyOptions(bits and 1 != 0, bits and 2 != 0, bits and 4 != 0)
+        for (bits in 0 until 16) {
+            val options = SkyOptions(bits and 1 != 0, bits and 2 != 0, bits and 4 != 0, bits and 8 != 0)
             preferences.save(options)
             assertEquals(options, preferences.skyOptions())
         }
     }
 
     @Test
-    fun olderSavedOptionsKeepLinesOn() {
+    fun olderSavedOptionsKeepLinesAndTheMilkyWayOn() {
         preferences.edit(commit = true) { putBoolean("ground", false) }
-        assertEquals(SkyOptions(atmosphere = true, ground = false, constellations = true), preferences.skyOptions())
+        assertEquals(SkyOptions(atmosphere = true, ground = false, constellations = true, milkyWay = true), preferences.skyOptions())
     }
 
     @Test
@@ -60,8 +60,10 @@ class SkyOptionsTest {
             click("Layers")
             click("Constellations")
             assertTrue(eventually { preferences.skyOptions() == SkyOptions(atmosphere = false, constellations = false) })
+            click("Milky Way")
+            assertTrue(eventually { preferences.skyOptions() == SkyOptions(false, true, false, false) })
             click("Ground")
-            assertTrue(eventually { preferences.skyOptions() == SkyOptions(false, false, false) })
+            assertTrue(eventually { preferences.skyOptions() == SkyOptions(false, false, false, false) })
             click("Layers")
             assertTrue("the ground is still drawn: ${lowPixel()}", eventually { lowPixel() < 5 })
             scenario.recreate()
@@ -74,9 +76,10 @@ class SkyOptionsTest {
         ActivityScenario.launch(MainActivity::class.java).use {
             click("Layers")
             assertTrue(eventually { chip("Ground") != null })
-            val chips = listOf("Atmosphere", "Constellations", "Ground").map { checkNotNull(chip(it)) }
+            val chips = listOf("Atmosphere", "Constellations", "Milky Way", "Ground").map { checkNotNull(chip(it)) }
             assertTrue(chips.all(::press))
-            assertTrue(preferences.skyOptions().toString(), eventually { preferences.skyOptions() == SkyOptions(false, false, false) })
+            val off = SkyOptions(false, false, false, false)
+            assertTrue(preferences.skyOptions().toString(), eventually { preferences.skyOptions() == off })
         }
     }
 

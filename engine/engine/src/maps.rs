@@ -1,4 +1,4 @@
-pub(crate) const COUNT: usize = 10;
+pub(crate) const COUNT: usize = 11;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum State {

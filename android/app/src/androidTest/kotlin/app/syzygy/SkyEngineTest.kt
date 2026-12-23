@@ -390,7 +390,23 @@ class SkyEngineTest {
                     engine.mapImage(id)?.let(::decodeMap)?.let { it.widthPx to it.heightPx }
                 }
             val planets = (1u..7u).associateWith { 1024 to 512 }
-            assertEquals(planets + mapOf(0u to null, 8u to (2048 to 1024), 9u to (1024 to 8), 10u to null), sizes)
+            assertEquals(planets + mapOf(0u to null, 8u to (2048 to 1024), 9u to (1024 to 8), 10u to (1024 to 512)), sizes)
+        }
+    }
+
+    @Test
+    fun theMilkyWayLoadsAtNight() {
+        for (backend in listOf(GraphicsBackend.VULKAN, GraphicsBackend.GLES)) {
+            SkyEngine(corePack(), MOONLIT_EVENING_MS, GREENWICH, "Etc/UTC", 1f).use { engine ->
+                engine.attach(window(), SIZE_PX, SIZE_PX, backend)
+                assertEquals(listOf(10u), engine.frameAt(0uL).mapRequests)
+                val pixels = checkNotNull(decodeMap(checkNotNull(engine.mapImage(10u))))
+                engine.addMap(10u, pixels.widthPx.toUInt(), pixels.heightPx.toUInt(), pixels.rgba)
+                val next = engine.frameAt(FRAME_NS)
+                assertTrue(next.drew && next.mapRequests.isEmpty())
+                engine.send(Command.SetMilkyWay(false))
+                assertTrue(engine.frameAt(2uL * FRAME_NS).drew)
+            }
         }
     }
 
