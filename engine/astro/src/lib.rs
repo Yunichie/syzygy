@@ -11,7 +11,7 @@ pub use atmosphere::{
     DAY_SKY_MAG, NIGHT_SKY_MAG, extinction_mag, naked_eye_limit, refraction_rad, sky_brightness,
 };
 pub use ephemeris::{
-    Apparent, Body, CatalogueStar, ChebyshevSeries, Ephemeris, EphemerisError, StarVectors,
+    AU_KM, Apparent, Body, CatalogueStar, ChebyshevSeries, Ephemeris, EphemerisError, StarVectors,
     julian_years_since, moved_direction,
 };
 pub use frames::{Observer, b1875_from_icrs, horizontal_from_icrs, multiply, rotate};

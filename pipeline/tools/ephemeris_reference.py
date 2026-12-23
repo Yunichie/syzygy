@@ -3,6 +3,7 @@ import csv
 import warnings
 from collections.abc import Callable, Sequence
 from functools import partial
+from itertools import combinations
 from pathlib import Path
 
 import astropy.units as u
@@ -81,9 +82,41 @@ NIGHTS_SHARING_SERIES = (
     (6, "2027-01-15T20:00", -0.1807, -78.4678),
     (4, "2026-03-18T00:00", 90.0, -0.0005),
     (2, "2026-12-21T00:00", 84.0, 18.9553),
+    (7, "2027-01-24T02:00", -0.1807, -78.4678),
+    (0, "2026-12-22T20:00", 51.4769, -0.0005),
+    (0, "2026-12-23T10:00", -33.8568, 151.2153),
+    (4, "2026-03-21T02:00", -0.1807, -78.4678),
+)
+LATER_NIGHT_CASES = (
+    ("2027-11-24T10:00", -33.8568, 151.2153),
+    ("2027-03-19T10:00", -33.8568, 151.2153),
+)
+PERSEIDS_SERIES_MIDDLE = "2027-08-13T12:00"
+PERSEIDS_MARGIN_DAYS = 3.1
+PERSEIDS_NIGHTS = (
+    ("2027-08-12T22:00", 51.4769, -0.0005),
+    ("2027-08-13T22:00", 51.4769, -0.0005),
+    ("2027-08-13T22:00", 57.3, -0.0005),
 )
 PRINCIPAL_PHASES = ("new", "first_quarter", "full", "last_quarter")
 PLANETS = BODIES[1:-1]
+MEETING_BODIES = ("moon", "mercury", "venus", "mars", "jupiter", "saturn")
+MOON_MEETING_DEG = 5.0
+PLANET_MEETING_DEG = 2.0
+MOON_MEAN_DISTANCE_AU = 0.00256955
+URSIDS = (271.0, 219.9, 75.4)
+PEAK_AT_ZERO_LONGITUDE = (0.0, 180.0, 0.0)
+PERSEIDS = (140.19, 48.2, 58.1)
+PERSEIDS_BEFORE_THE_MIDPOINT = (140.22, 48.2, 58.1)
+PERSEIDS_AFTER_THE_MIDPOINT = (140.25, 48.2, 58.1)
+SHOWERS = (
+    URSIDS,
+    PEAK_AT_ZERO_LONGITUDE,
+    PERSEIDS,
+    PERSEIDS_BEFORE_THE_MIDPOINT,
+    PERSEIDS_AFTER_THE_MIDPOINT,
+)
+MOON_RADIUS_KM = 1737.4
 OPTICAL_AID_MAG = {"uranus": 4.0, "neptune": 4.0}
 PLANET_MIN_ALTITUDE_DEG = 10.0
 PLANET_MIN_SPELL_MS = 600_000
@@ -266,6 +299,8 @@ def event_value_deg(
     times = start + offsets_s * u.s
     if isinstance(target, str):
         place = get_body(target, times, location)
+    elif target.obstime is None:
+        place = target
     else:
         place = target.apply_space_motion(new_obstime=times)
     if event == "transit":
@@ -409,7 +444,10 @@ def planet_magnitude(body: str, times: Time, location: EarthLocation) -> np.ndar
     distance = get_body(body, times, location).distance
     to_sun, to_observer = to_sun_and_observer(body, times, location, distance)
     phase_deg = angle_between_deg(to_sun, to_observer)
-    if body == "mercury":
+    if body == "moon":
+        near = np.polynomial.Polynomial((-12.73, 0.026, 0, 0, 4e-9))
+        unit_mag = near(phase_deg) - 5 * np.log10(MOON_MEAN_DISTANCE_AU)
+    elif body == "mercury":
         terms = (-0.613, 6.3280e-2, -1.6336e-3, 3.3644e-5, -3.4265e-7, 1.6893e-9, -3.0334e-12)
         unit_mag = np.polynomial.Polynomial(terms)(phase_deg)
     elif body == "venus":
@@ -445,6 +483,10 @@ def airmass(apparent_deg: np.ndarray) -> np.ndarray:
     return 1 / (np.sin(np.radians(clamped_deg)) + 0.50572 * (clamped_deg + 6.07995) ** -1.6364)
 
 
+def dimming_mag(apparent_deg: np.ndarray) -> np.ndarray:
+    return EXTINCTION_MAG_PER_AIRMASS * (airmass(apparent_deg) - 1)
+
+
 def naked_eye_limit_mag(sun_deg: np.ndarray) -> np.ndarray:
     sky_mag_arcsec2 = np.interp(sun_deg, SUN_ALTITUDES_DEG, SKY_MAG_ARCSEC2)
     return 7.93 - 5 * np.log10(10 ** (4.316 - sky_mag_arcsec2 / 5) + 1)
@@ -455,20 +497,30 @@ def planet_margin(
 ) -> np.ndarray:
     apparent_deg = refracted_deg(event_value_deg(body, "rise", start, location, offsets_s))
     limit_mag = naked_eye_limit_mag(event_value_deg("sun", "rise", start, location, offsets_s))
-    dimming_mag = EXTINCTION_MAG_PER_AIRMASS * (airmass(apparent_deg) - 1)
-    seen_mag = planet_magnitude(body, start + offsets_s * u.s, location) + dimming_mag
+    undimmed_mag = planet_magnitude(body, start + offsets_s * u.s, location)
+    seen_mag = undimmed_mag + dimming_mag(apparent_deg)
     return np.minimum(
         apparent_deg - PLANET_MIN_ALTITUDE_DEG,
         limit_mag + OPTICAL_AID_MAG.get(body, 0.0) - seen_mag,
     )
 
 
-def planet_spells_ms(
-    body: str, location: EarthLocation, from_ms: int, until_ms: int
+def shared_margin(
+    bodies: Sequence[str], start: Time, location: EarthLocation, offsets_s: np.ndarray
+) -> np.ndarray:
+    return np.min([planet_margin(body, start, location, offsets_s) for body in bodies], axis=0)
+
+
+def offsets_between_ms(from_ms: int, until_ms: int) -> np.ndarray:
+    return np.append(np.arange(0, until_ms - from_ms, BEST_STEP_MS), until_ms - from_ms)
+
+
+def long_spells_ms(
+    bodies: Sequence[str], location: EarthLocation, from_ms: int, until_ms: int
 ) -> list[tuple[int, int]]:
     spells = []
     while from_ms < until_ms:
-        margin = partial(planet_margin, body, time_at(from_ms), location)
+        margin = partial(shared_margin, bodies, time_at(from_ms), location)
         if margin(np.zeros(1))[0] < 0:
             found_s = first_crossing_s(margin, 0.0, 1)
             if found_s is None:
@@ -477,24 +529,27 @@ def planet_spells_ms(
             continue
         found_s = first_crossing_s(margin, 0.0, -1)
         end_ms = until_ms if found_s is None else min(from_ms + round(found_s * 1000), until_ms)
-        spells.append((from_ms, end_ms))
+        if end_ms - from_ms >= PLANET_MIN_SPELL_MS:
+            spells.append((from_ms, end_ms))
         from_ms = end_ms
     return spells
 
 
-def highest_ms(body: str, location: EarthLocation, from_ms: int, until_ms: int) -> int:
-    offsets_ms = np.append(np.arange(0, until_ms - from_ms, BEST_STEP_MS), until_ms - from_ms)
-    altitudes_deg = event_value_deg(body, "rise", time_at(from_ms), location, offsets_ms / 1000)
-    return from_ms + int(offsets_ms[np.argmax(altitudes_deg)])
+def highest(
+    target: str | SkyCoord, location: EarthLocation, from_ms: int, until_ms: int
+) -> tuple[int, float]:
+    offsets_ms = offsets_between_ms(from_ms, until_ms)
+    altitudes_deg = event_value_deg(target, "rise", time_at(from_ms), location, offsets_ms / 1000)
+    best = np.argmax(altitudes_deg)
+    return from_ms + int(offsets_ms[best]), float(altitudes_deg[best])
 
 
 def planet_rows(case: int, location: EarthLocation, down_ms: int, up_ms: int) -> list[list[str]]:
     seen = []
     for body in PLANETS:
-        spells = planet_spells_ms(body, location, down_ms, up_ms)
-        long_enough = [span for span in spells if span[1] - span[0] >= PLANET_MIN_SPELL_MS]
-        if long_enough:
-            seen.append((body, *max(long_enough, key=lambda span: span[1] - span[0])))
+        spells = long_spells_ms([body], location, down_ms, up_ms)
+        if spells:
+            seen.append((body, *max(spells, key=lambda span: span[1] - span[0])))
     seen.sort(key=lambda planet: np.inf if planet[0] in OPTICAL_AID_MAG else planet[1])
     return [
         [
@@ -502,17 +557,118 @@ def planet_rows(case: int, location: EarthLocation, down_ms: int, up_ms: int) ->
             body,
             str(from_ms),
             str(until_ms),
-            str(highest_ms(body, location, from_ms, until_ms)),
+            str(highest(body, location, from_ms, until_ms)[0]),
         ]
         for body, from_ms, until_ms in seen
     ]
 
 
-def night_rows(kernel_path: Path) -> tuple[list[list[str]], list[list[str]]]:
+def closest(
+    bodies: Sequence[str], location: EarthLocation, from_ms: int, until_ms: int
+) -> tuple[float, int]:
+    offsets_ms = offsets_between_ms(from_ms, until_ms)
+    times = time_at(from_ms) + offsets_ms / 1000 * u.s
+    first, second = (get_body(body, times, location) for body in bodies)
+    separations_deg = first.separation(second).deg
+    best = np.argmin(separations_deg)
+    return float(separations_deg[best]), from_ms + int(offsets_ms[best])
+
+
+def seen_magnitude(body: str, location: EarthLocation, unix_ms: int) -> float:
+    apparent_deg = refracted_deg(np.array(altitude_deg(body, location, unix_ms)))
+    undimmed_mag = planet_magnitude(body, time_at(unix_ms), location)
+    return float(undimmed_mag + dimming_mag(apparent_deg))
+
+
+def meeting_rows(case: int, location: EarthLocation, down_ms: int, up_ms: int) -> list[list[str]]:
+    output = []
+    for bodies in combinations(MEETING_BODIES, 2):
+        limit_deg = MOON_MEETING_DEG if "moon" in bodies else PLANET_MEETING_DEG
+        if closest(bodies, location, down_ms, up_ms)[0] > limit_deg:
+            continue
+        spells = long_spells_ms(bodies, location, down_ms, up_ms)
+        if not spells:
+            continue
+        separation_deg, unix_ms = min(closest(bodies, location, *spell) for spell in spells)
+        if separation_deg <= limit_deg:
+            seen_mags = {body: seen_magnitude(body, location, unix_ms) for body in bodies}
+            brightest_first = sorted(bodies, key=seen_mags.__getitem__)
+            planet_first = sorted(brightest_first, key=lambda body: body == "moon")
+            output.append([str(case), *planet_first, repr(separation_deg), str(unix_ms)])
+    return output
+
+
+def covered_rows(location: EarthLocation, meetings: list[list[str]]) -> list[list[str]]:
+    output = []
+    for case, body, other_body, separation_deg, unix_ms in meetings:
+        if other_body != "moon":
+            continue
+        distance = get_body("moon", time_at(int(unix_ms)), location).distance
+        radius_deg = float(np.degrees(np.arcsin(MOON_RADIUS_KM / distance.to_value(u.km))))
+        if float(separation_deg) < radius_deg:
+            output.append([case, body, repr(radius_deg)])
+    return output
+
+
+def shower_peak_ms(peak_deg: float, from_ms: int, until_ms: int) -> float | None:
+    times_ms = np.linspace(from_ms, until_ms, 41)
+    past_peak_deg = [
+        (geocentric_longitude_deg("sun", time_at(unix_ms)) - peak_deg + 180) % 360 - 180
+        for unix_ms in times_ms
+    ]
+    if past_peak_deg[0] > 0 or past_peak_deg[-1] < 0:
+        return None
+    return float(np.interp(0.0, past_peak_deg, times_ms))
+
+
+def dark_nights_around(
+    location: EarthLocation, window: tuple[int, int]
+) -> dict[int, tuple[int, int]]:
+    noons_ms = {0: window[0], 1: window[1]}
+    for day in (-1, -2):
+        noons_ms[day] = sun_transit_ms(location, noons_ms[day + 1] - DAY_MS - NIGHT_SLACK_MS)
+    for day in (2, 3):
+        noons_ms[day] = sun_transit_ms(location, noons_ms[day - 1] + DAY_MS - NIGHT_SLACK_MS)
+    level_deg = dict(DUSKS_DEG)["astronomical_dusk"]
+    nights = {
+        day: sun_below_ms(location, level_deg, noons_ms[day], noons_ms[day + 1])
+        for day in range(-2, 3)
+    }
+    return {day: dark for day, dark in nights.items() if dark is not None}
+
+
+def shower_rows(case: int, location: EarthLocation, window: tuple[int, int]) -> list[list[str]]:
+    output = []
+    for peak_deg, ra_deg, dec_deg in SHOWERS:
+        peak_ms = shower_peak_ms(peak_deg, window[0] - 2 * DAY_MS, window[1] + 2 * DAY_MS)
+        if peak_ms is None:
+            continue
+        radiant = SkyCoord(ra=ra_deg * u.deg, dec=dec_deg * u.deg)
+        best = {
+            day: highest(radiant, location, *dark)
+            for day, dark in dark_nights_around(location, window).items()
+        }
+        if 0 not in best:
+            continue
+        nearest = min(sorted(best), key=lambda day: abs(best[day][0] - peak_ms))
+        best_ms, altitude_deg = best[0]
+        if nearest == 0 and abs(best_ms - peak_ms) <= DAY_MS:
+            row = (peak_deg, ra_deg, dec_deg, best_ms, altitude_deg)
+            output.append([str(case), *map(repr, row)])
+    return output
+
+
+def night_rows(kernel_path: Path) -> tuple[list[list[str]], ...]:
     output = []
     planets = []
+    meetings = []
+    covered = []
+    showers = []
     nights = [(series, *night) for series, night in enumerate(NIGHT_CASES)]
     nights += NIGHTS_SHARING_SERIES
+    nights += [(series, *night) for series, night in enumerate(LATER_NIGHT_CASES, len(NIGHT_CASES))]
+    perseids_series = len(NIGHT_CASES + LATER_NIGHT_CASES)
+    nights += [(perseids_series, *night) for night in PERSEIDS_NIGHTS]
     with solar_system_ephemeris.set(str(kernel_path)):
         for case, (series, iso, lat_deg, lon_east_deg) in enumerate(nights):
             shown_ms = round(float(Time(iso, scale="utc").unix) * 1000)
@@ -546,7 +702,11 @@ def night_rows(kernel_path: Path) -> tuple[list[list[str]], list[list[str]]]:
             )
             if sun_down is not None:
                 planets += planet_rows(case, location, *sun_down)
-    return output, planets
+                tonight_meetings = meeting_rows(case, location, *sun_down)
+                meetings += tonight_meetings
+                covered += covered_rows(location, tonight_meetings)
+            showers += shower_rows(case, location, (from_ms, until_ms))
+    return output, planets, meetings, covered, showers
 
 
 def write(path: Path, header: list[str], table: list[list[str]]) -> None:
@@ -578,10 +738,13 @@ def write_events(kernel_path: Path, out_dir: Path) -> None:
 
 def write_tonight(kernel_path: Path, out_dir: Path) -> None:
     with SPK.open(str(kernel_path)) as kernel:
-        starts = [iso for iso, _, _ in NIGHT_CASES]
+        starts = [iso for iso, _, _ in NIGHT_CASES + LATER_NIGHT_CASES]
         series = series_rows(kernel, starts, MARGIN_DAYS, MARGIN_DAYS)
+        starts.append(PERSEIDS_SERIES_MIDDLE)
+        wide_series = series_rows(kernel, starts, PERSEIDS_MARGIN_DAYS, PERSEIDS_MARGIN_DAYS)
     new_series = [row for row in series if int(row[0]) >= len(EVENT_CASES)]
-    nights, planets = night_rows(kernel_path)
+    new_series += [row for row in wide_series if int(row[0]) == len(starts) - 1]
+    nights, planets, meetings, covered, showers = night_rows(kernel_path)
     write(out_dir / "tonight-series.csv", SERIES_HEADER, new_series)
     write(
         out_dir / "tonight.csv",
@@ -609,6 +772,24 @@ def write_tonight(kernel_path: Path, out_dir: Path) -> None:
         out_dir / "tonight-planets.csv",
         ["case", "body", "seen_from_unix_ms", "seen_until_unix_ms", "highest_unix_ms"],
         planets,
+    )
+    write(
+        out_dir / "tonight-meetings.csv",
+        ["case", "body", "other_body", "separation_deg", "closest_unix_ms"],
+        meetings,
+    )
+    write(out_dir / "tonight-covered.csv", ["case", "body", "moon_radius_deg"], covered)
+    write(
+        out_dir / "tonight-showers.csv",
+        [
+            "case",
+            "peak_longitude_deg",
+            "radiant_ra_deg",
+            "radiant_dec_deg",
+            "highest_unix_ms",
+            "altitude_deg",
+        ],
+        showers,
     )
 
 

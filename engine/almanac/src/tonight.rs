@@ -11,7 +11,7 @@ use crate::{
     altitude_and_west, altitude_west, bisect, events, next_crossing, sun_crossing,
 };
 
-const DAY_MS: i64 = 86_400_000;
+pub(crate) const DAY_MS: i64 = 86_400_000;
 const SUN: Sight = Sight::Body(Body::Sun);
 const MOON: Sight = Sight::Body(Body::Moon);
 const PLANETS: [Body; 7] = [
@@ -23,8 +23,8 @@ const PLANETS: [Body; 7] = [
     Body::Uranus,
     Body::Neptune,
 ];
-const PLANET_MIN_ALTITUDE_RAD: f64 = 10.0_f64.to_radians();
-const PLANET_MIN_SPELL_MS: i64 = 600_000;
+pub(crate) const MIN_ALTITUDE_RAD: f64 = 10.0_f64.to_radians();
+pub(crate) const MIN_SPELL_MS: i64 = 600_000;
 const OPTICAL_AID_MAG: f64 = 4.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -83,13 +83,9 @@ pub fn night(ephemeris: &Ephemeris, observer: Observer, shown_ms: i64) -> Option
 }
 
 fn window(ephemeris: &Ephemeris, observer: Observer, shown_ms: i64) -> Option<Span> {
-    let transit = |from_ms, until_ms| {
-        let west = |unix_ms| Some(altitude_and_west(ephemeris, SUN, observer, unix_ms)?[WEST]);
-        next_crossing(west, 0.0, Crossing::Rising, from_ms, until_ms)
-    };
+    let transit = |from_ms, until_ms| solar_noon(ephemeris, observer, from_ms, until_ms);
     let until_ms = transit(shown_ms, shown_ms.saturating_add(WINDOW_MS))?;
-    let day_before_ms = until_ms - DAY_MS;
-    let from_ms = transit(day_before_ms - STEP_MS, day_before_ms + STEP_MS)?;
+    let from_ms = solar_noon_near(ephemeris, observer, until_ms - DAY_MS)?;
     let sunrise_ms = sun_crossing(
         ephemeris,
         observer,
@@ -106,7 +102,25 @@ fn window(ephemeris: &Ephemeris, observer: Observer, shown_ms: i64) -> Option<Sp
     Some(Span { from_ms, until_ms })
 }
 
-fn sun_below(
+fn solar_noon(
+    ephemeris: &Ephemeris,
+    observer: Observer,
+    from_ms: i64,
+    until_ms: i64,
+) -> Option<i64> {
+    let west = |unix_ms| Some(altitude_and_west(ephemeris, SUN, observer, unix_ms)?[WEST]);
+    next_crossing(west, 0.0, Crossing::Rising, from_ms, until_ms)
+}
+
+pub(crate) fn solar_noon_near(
+    ephemeris: &Ephemeris,
+    observer: Observer,
+    unix_ms: i64,
+) -> Option<i64> {
+    solar_noon(ephemeris, observer, unix_ms - STEP_MS, unix_ms + STEP_MS)
+}
+
+pub(crate) fn sun_below(
     ephemeris: &Ephemeris,
     observer: Observer,
     level_rad: f64,
@@ -188,10 +202,10 @@ fn moon_phase(ephemeris: &Ephemeris, window: Span) -> Option<MoonPhase> {
     })
 }
 
-struct NightSky {
-    unix_ms: i64,
+pub(crate) struct NightSky {
+    pub(crate) unix_ms: i64,
     utc: Utc,
-    horizontal_from_icrs: [[f64; 3]; 3],
+    pub(crate) horizontal_from_icrs: [[f64; 3]; 3],
     limit_mag: f64,
 }
 
@@ -210,8 +224,11 @@ impl NightSky {
     }
 }
 
-struct Sighting {
-    unix_ms: i64,
+pub(crate) struct Sighting {
+    pub(crate) unix_ms: i64,
+    pub(crate) direction: [f64; 3],
+    pub(crate) distance_au: f64,
+    pub(crate) dimmed_mag: f64,
     altitude_rad: f64,
     margin: f64,
 }
@@ -222,35 +239,53 @@ impl Sighting {
     }
 }
 
-fn planet_nights(
+pub(crate) fn skies(
     ephemeris: &Ephemeris,
     observer: Observer,
-    sun_down: Option<Span>,
-) -> Option<Vec<PlanetNight>> {
-    let Some(Span { from_ms, until_ms }) = sun_down else {
-        return Some(Vec::new());
-    };
-    let skies = successors(Some(from_ms), |unix_ms| {
+    Span { from_ms, until_ms }: Span,
+) -> Option<Vec<NightSky>> {
+    successors(Some(from_ms), |unix_ms| {
         Some((unix_ms.div_euclid(STEP_MS) + 1) * STEP_MS)
     })
     .take_while(|&unix_ms| unix_ms < until_ms)
     .chain([until_ms])
     .map(|unix_ms| NightSky::at(ephemeris, observer, unix_ms))
-    .collect::<Option<Vec<_>>>()?;
+    .collect()
+}
+
+pub(crate) fn sightings_and_spells(
+    ephemeris: &Ephemeris,
+    observer: Observer,
+    body: Body,
+    skies: &[NightSky],
+) -> Option<(Vec<Sighting>, Vec<Span>)> {
+    let sightings = skies
+        .iter()
+        .map(|sky| sighting(ephemeris, observer, body, sky))
+        .collect::<Option<Vec<_>>>()?;
+    let spells = spells(&sightings, |unix_ms| {
+        sighting_at(ephemeris, observer, body, unix_ms)
+    })?;
+    Some((sightings, spells))
+}
+
+fn planet_nights(
+    ephemeris: &Ephemeris,
+    observer: Observer,
+    sun_down: Option<Span>,
+) -> Option<Vec<PlanetNight>> {
+    let Some(sun_down) = sun_down else {
+        return Some(Vec::new());
+    };
+    let skies = skies(ephemeris, observer, sun_down)?;
     let mut planets = Vec::new();
     for body in PLANETS {
-        let sightings = skies
-            .iter()
-            .map(|sky| sighting(ephemeris, observer, body, sky))
-            .collect::<Option<Vec<_>>>()?;
-        let sighting_at = |unix_ms| {
-            let sky = NightSky::at(ephemeris, observer, unix_ms)?;
-            sighting(ephemeris, observer, body, &sky)
-        };
-        let Some(seen) = longest_spell(spells(&sightings, sighting_at)?) else {
+        let (sightings, spells) = sightings_and_spells(ephemeris, observer, body, &skies)?;
+        let Some(seen) = longest_spell(spells) else {
             continue;
         };
-        let edges = [sighting_at(seen.from_ms)?, sighting_at(seen.until_ms)?];
+        let edge = |unix_ms| sighting_at(ephemeris, observer, body, unix_ms);
+        let edges = [edge(seen.from_ms)?, edge(seen.until_ms)?];
         let highest = sightings
             .iter()
             .filter(|sighting| (seen.from_ms..=seen.until_ms).contains(&sighting.unix_ms))
@@ -269,6 +304,16 @@ fn planet_nights(
     Some(planets)
 }
 
+pub(crate) fn sighting_at(
+    ephemeris: &Ephemeris,
+    observer: Observer,
+    body: Body,
+    unix_ms: i64,
+) -> Option<Sighting> {
+    let sky = NightSky::at(ephemeris, observer, unix_ms)?;
+    sighting(ephemeris, observer, body, &sky)
+}
+
 fn sighting(
     ephemeris: &Ephemeris,
     observer: Observer,
@@ -285,8 +330,11 @@ fn sighting(
     let dimmed_mag = magnitude(body, &planet) + extinction_mag(altitude_rad);
     Some(Sighting {
         unix_ms: sky.unix_ms,
+        direction: planet.direction,
+        distance_au: planet.distance_au,
+        dimmed_mag,
         altitude_rad,
-        margin: (altitude_rad - PLANET_MIN_ALTITUDE_RAD).min(sky.limit_mag + aid_mag - dimmed_mag),
+        margin: (altitude_rad - MIN_ALTITUDE_RAD).min(sky.limit_mag + aid_mag - dimmed_mag),
     })
 }
 
@@ -320,12 +368,12 @@ fn longest_spell(spells: Vec<Span>) -> Option<Span> {
     spells
         .into_iter()
         .rev()
-        .filter(|spell| length_ms(spell) >= PLANET_MIN_SPELL_MS)
+        .filter(|spell| length_ms(spell) >= MIN_SPELL_MS)
         .max_by_key(length_ms)
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::tests::{case_ephemeris, case_series};
 
@@ -341,18 +389,25 @@ mod tests {
         ("waning_crescent", MoonPhase::WaningCrescent),
     ];
 
-    struct Case {
-        name: &'static str,
-        ephemeris: Ephemeris,
-        observer: Observer,
-        shown_ms: i64,
-        expected: Night,
+    pub(crate) struct Case {
+        pub(crate) name: &'static str,
+        pub(crate) ephemeris: Ephemeris,
+        pub(crate) observer: Observer,
+        pub(crate) shown_ms: i64,
+        pub(crate) expected: Night,
     }
 
     impl Case {
-        fn night(&self, shown_ms: i64) -> Night {
+        pub(crate) fn night(&self, shown_ms: i64) -> Night {
             night(&self.ephemeris, self.observer, shown_ms).unwrap()
         }
+    }
+
+    pub(crate) fn body_named(name: &str) -> Body {
+        Body::ALL
+            .into_iter()
+            .find(|body| format!("{body:?}").to_lowercase() == name)
+            .unwrap()
     }
 
     fn expected_planets(case: &str) -> Vec<PlanetNight> {
@@ -364,10 +419,7 @@ mod tests {
             .map(|cells| {
                 let time = |index: usize| cells[index].parse::<i64>().unwrap();
                 PlanetNight {
-                    body: Body::ALL
-                        .into_iter()
-                        .find(|body| format!("{body:?}").to_lowercase() == cells[1])
-                        .unwrap(),
+                    body: body_named(cells[1]),
                     seen: Span {
                         from_ms: time(2),
                         until_ms: time(3),
@@ -378,7 +430,7 @@ mod tests {
             .collect()
     }
 
-    fn cases() -> Vec<Case> {
+    pub(crate) fn cases() -> Vec<Case> {
         include_str!("../tests/data/tonight.csv")
             .lines()
             .skip(1)
@@ -495,9 +547,8 @@ mod tests {
             .find(|planet| planet.body == body)
     }
 
-    fn is_visible(case: &Case, body: Body, unix_ms: i64) -> bool {
-        let sky = NightSky::at(&case.ephemeris, case.observer, unix_ms).unwrap();
-        sighting(&case.ephemeris, case.observer, body, &sky)
+    pub(crate) fn is_visible(case: &Case, body: Body, unix_ms: i64) -> bool {
+        sighting_at(&case.ephemeris, case.observer, body, unix_ms)
             .unwrap()
             .is_visible()
     }
@@ -511,7 +562,7 @@ mod tests {
     #[test]
     fn nights_match_astropy() {
         let cases = cases();
-        assert_eq!(cases.len(), 14);
+        assert_eq!(cases.len(), 23);
         for (name, phase) in PHASES {
             let covered = |case: &Case| case.expected.moon.phase == phase;
             assert!(cases.iter().any(covered), "no {name} night");
@@ -665,7 +716,7 @@ mod tests {
             println!("case {}: edges {edge_ms} ms, best {best_ms} ms", case.name);
             planets += found.planets.len();
         }
-        assert_eq!(planets, 65);
+        assert_eq!(planets, 107);
     }
 
     #[test]
