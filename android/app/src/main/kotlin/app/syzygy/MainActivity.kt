@@ -333,6 +333,7 @@ fun SkyScreen(
                                     time?.unixMs ?: System.currentTimeMillis(),
                                     Modifier.fillMaxWidth(),
                                     ::centre,
+                                    { closer -> sky.get()?.look(closer) },
                                 )
                             }
                         }

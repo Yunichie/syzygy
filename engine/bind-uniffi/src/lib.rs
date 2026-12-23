@@ -214,6 +214,12 @@ pub enum Command {
     SelectObject {
         id: u32,
     },
+    LookCloser {
+        animated: bool,
+    },
+    LookWide {
+        animated: bool,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, uniffi::Record)]
@@ -293,6 +299,8 @@ fn to_engine(command: Command) -> Result<engine::Command, SkyError> {
         }
         Command::SelectObject { id } => return Ok(engine::Command::SelectObject { id }),
         Command::Centre { animated } => return Ok(engine::Command::Centre { animated }),
+        Command::LookCloser { animated } => return Ok(engine::Command::LookCloser { animated }),
+        Command::LookWide { animated } => return Ok(engine::Command::LookWide { animated }),
         Command::SetRate { rate } if rate.is_finite() && rate.abs() <= MAX_RATE => {
             return Ok(engine::Command::SetRate { rate });
         }
@@ -446,6 +454,7 @@ pub struct Selected {
     pub set_unix_ms: Option<i64>,
     pub up: bool,
     pub constellation: Option<String>,
+    pub close: bool,
 }
 
 fn to_object(core: &engine::Core, target: engine::Target) -> Option<SkyObject> {
@@ -478,6 +487,7 @@ fn to_selected(core: &engine::Core, selected: engine::Selected) -> Option<Select
             .constellation
             .and_then(|index| core.constellation_name(index))
             .map(str::to_owned),
+        close: selected.close,
     })
 }
 
@@ -1016,6 +1026,14 @@ mod tests {
                 to_engine(Command::Centre { animated: on }),
                 Ok(engine::Command::Centre { animated: on })
             );
+            assert_eq!(
+                to_engine(Command::LookCloser { animated: on }),
+                Ok(engine::Command::LookCloser { animated: on })
+            );
+            assert_eq!(
+                to_engine(Command::LookWide { animated: on }),
+                Ok(engine::Command::LookWide { animated: on })
+            );
         }
     }
 
@@ -1111,7 +1129,7 @@ mod tests {
         assert_eq!(sirius.rise_unix_ms, Some(1));
         assert_eq!(sirius.transit_unix_ms, None);
         assert_eq!(sirius.set_unix_ms, Some(3));
-        assert!(sirius.up);
+        assert!(sirius.up && sirius.close);
         assert_eq!(sirius.constellation.as_deref(), Some("Orion"));
         for unknown in [None, Some(2)] {
             assert_eq!(

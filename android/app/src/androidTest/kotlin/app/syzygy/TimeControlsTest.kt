@@ -974,8 +974,9 @@ class TimeControlsTest {
         val SIRIUS_DUE_SOUTH_AT_30_DEG = Place(43.3, 84.0)
         const val OFF_CENTRE_DP = 100
         const val SIRIUS_TRANSIT_MS = 1_796_760_000_000L
-        val SIRIUS = Selected(SkyObject.Star("Sirius", Designation.Hipparcos(32349u)), -1.46, 29.6, 180.4, null, null, null, true, null)
-        val VEGA = Selected(SkyObject.Star("Vega", Designation.Hipparcos(91262u)), 0.03, 60.0, 90.0, null, null, null, true, null)
+        val SIRIUS =
+            Selected(SkyObject.Star("Sirius", Designation.Hipparcos(32349u)), -1.46, 29.6, 180.4, null, null, null, true, null, false)
+        val VEGA = Selected(SkyObject.Star("Vega", Designation.Hipparcos(91262u)), 0.03, 60.0, 90.0, null, null, null, true, null, false)
         val LIVE = TimeState(SHOWN_MS, 1.0, true, false)
     }
 }

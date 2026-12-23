@@ -1,15 +1,25 @@
 package app.syzygy
 
 import android.content.res.Configuration
+import android.graphics.Rect
+import android.os.Build
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.width
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import app.syzygy.engine.BodyKind
+import app.syzygy.engine.Command
 import app.syzygy.engine.Designation
 import app.syzygy.engine.Selected
 import app.syzygy.engine.SkyObject
@@ -21,6 +31,7 @@ import java.time.Instant
 import java.time.ZoneId
 import java.util.Locale
 import java.util.TimeZone
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
@@ -138,13 +149,81 @@ class SelectionCardTest {
     fun centreButtonReports() {
         val pressed = CountDownLatch(1)
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
-            scenario.onActivity { it.setContent { BritishCard(star(20.0, null, null)) { pressed.countDown() } } }
-            assertTrue(appears("Centre"))
-            val label = shown()?.first { it.text?.toString() == "Centre" }
-            val button = generateSequence(label) { it.parent }.first { it.isClickable }
-            assertTrue(button.performAction(AccessibilityNodeInfo.ACTION_CLICK))
+            scenario.onActivity { it.setContent { BritishCard(star(20.0, null, null), onCentre = { pressed.countDown() }) } }
+            press("Centre")
             assertTrue(pressed.await(30, TimeUnit.SECONDS))
         }
+    }
+
+    @Test
+    fun planetCardOffersLookCloser() {
+        val asked = CompletableFuture<Boolean>()
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            scenario.onActivity { it.setContent { BritishCard(jupiter(close = false), onLook = asked::complete) } }
+            press("Look closer")
+            assertTrue(asked.get(30, TimeUnit.SECONDS))
+            assertTrue("Zoom out" !in shownTexts())
+        }
+    }
+
+    @Test
+    fun starCardDoesNotOfferLookCloser() {
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            scenario.onActivity { it.setContent { BritishCard(star(20.0, null, null)) } }
+            assertTrue(appears("Centre"))
+            assertTrue(shownTexts().none { it == "Look closer" || it == "Zoom out" })
+        }
+    }
+
+    @Test
+    fun closeCardOffersZoomOut() {
+        for (selected in listOf(jupiter(close = true), star(20.0, null, null).copy(close = true))) {
+            val asked = CompletableFuture<Boolean>()
+            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                scenario.onActivity { it.setContent { BritishCard(selected, onLook = asked::complete) } }
+                press("Zoom out")
+                assertTrue(!asked.get(30, TimeUnit.SECONDS))
+                assertTrue("Look closer" !in shownTexts())
+            }
+        }
+    }
+
+    @Test
+    fun bothButtonsFitAtDoubleFontSize() {
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            scenario.onActivity {
+                it.setContent {
+                    CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, 2f)) {
+                        Box(Modifier.width(260.dp)) { BritishCard(jupiter(close = false)) }
+                    }
+                }
+            }
+            assertTrue(appears("Look closer"))
+            val density = resources.displayMetrics.density
+            val bounds = listOf("Centre", "Look closer").map { Rect().also(button(it)::getBoundsInScreen) }
+            assertTrue("$bounds", bounds.all { it.height() >= 48 * density - 1 && it.width() <= 260 * density })
+            assertTrue("$bounds", !Rect.intersects(bounds[0], bounds[1]))
+        }
+    }
+
+    @Test
+    fun lookCloserThenZoomOutInTheApp() {
+        FirstFrames.clear()
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            assertTrue("sky never drew after launch", FirstFrames.awaitOne())
+            scenario.onActivity { checkNotNull(it.window.decorView.sky()).send(Command.SelectObject(JUPITER_ID)) }
+            press("Look closer")
+            press("Zoom out")
+            assertTrue(appears("Look closer"))
+        }
+    }
+
+    private fun button(text: String): AccessibilityNodeInfo =
+        generateSequence(shown()?.first { it.text?.toString() == text }) { it.parent }.first { it.isClickable }
+
+    private fun press(text: String) {
+        assertTrue(text, appears(text))
+        assertTrue(button(text).performAction(AccessibilityNodeInfo.ACTION_CLICK))
     }
 
     private val resources = InstrumentationRegistry.getInstrumentation().targetContext.resources
@@ -165,7 +244,10 @@ class SelectionCardTest {
         set?.let(::ms),
         altitudeDeg >= 0,
         null,
+        false,
     )
+
+    private fun jupiter(close: Boolean) = star(20.0, null, null).copy(`object` = SkyObject.Body(BodyKind.JUPITER), close = close)
 
     private fun cardShows(vararg cases: Pair<String, Selected>) {
         val zone = TimeZone.getDefault()
@@ -186,10 +268,11 @@ class SelectionCardTest {
     private fun BritishCard(
         selected: Selected,
         onCentre: () -> Unit = {},
+        onLook: (Boolean) -> Unit = {},
     ) {
         val british = Configuration(LocalConfiguration.current).apply { setLocale(Locale.UK) }
         CompositionLocalProvider(LocalConfiguration provides british) {
-            MaterialTheme { SelectionCard(selected, SHOWN_MS, onCentre = onCentre) }
+            MaterialTheme { SelectionCard(selected, SHOWN_MS, onCentre = onCentre, onLook = onLook) }
         }
     }
 
@@ -199,7 +282,11 @@ class SelectionCardTest {
             text in shownTexts()
         }
 
-    private fun shown(): AccessibilityNodeInfo? = InstrumentationRegistry.getInstrumentation().uiAutomation.rootInActiveWindow
+    private fun shown(): AccessibilityNodeInfo? {
+        val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) automation.clearCache()
+        return automation.rootInActiveWindow
+    }
 
     private fun shownTexts(): List<String> = shown()?.texts().orEmpty()
 
@@ -210,6 +297,7 @@ class SelectionCardTest {
         listOfNotNull(text?.toString()) + (0 until childCount).flatMap { getChild(it)?.texts().orEmpty() }
 
     private companion object {
+        const val JUPITER_ID = 4u
         const val SHOWN_MS = 1_797_854_400_000L
         val UTC: ZoneId = ZoneId.of("UTC")
     }

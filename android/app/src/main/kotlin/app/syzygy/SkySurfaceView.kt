@@ -143,6 +143,11 @@ class SkySurfaceView(
 
     fun centre() = send(Command.Centre(ValueAnimator.areAnimatorsEnabled()))
 
+    fun look(closer: Boolean) {
+        val animated = ValueAnimator.areAnimatorsEnabled()
+        send(if (closer) Command.LookCloser(animated) else Command.LookWide(animated))
+    }
+
     fun findTime(
         jump: TimeJump,
         onResult: (Long?) -> Unit,

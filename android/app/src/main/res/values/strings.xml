@@ -16,6 +16,8 @@
     <string name="card_no_set">Doesn\'t set in the next day</string>
     <string name="card_no_rise">Doesn\'t rise in the next day</string>
     <string name="card_centre">Centre</string>
+    <string name="card_look_closer">Look closer</string>
+    <string name="card_zoom_out">Zoom out</string>
     <string name="event_day_time">%1$s %2$s</string>
     <string-array name="compass_points">
         <item>north</item>

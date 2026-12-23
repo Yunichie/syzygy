@@ -333,6 +333,19 @@ class SkyEngineTest {
     }
 
     @Test
+    fun lookCloserOnTheRealPack() {
+        SkyEngine(corePack(), OPEN_MS, GREENWICH, "Etc/UTC", 1f).use { engine ->
+            engine.attach(window(), SIZE_PX, SIZE_PX, GraphicsBackend.AUTO)
+            engine.send(Command.SelectObject(4u))
+            for ((step, command) in listOf(Command.LookCloser(false), Command.LookWide(false)).withIndex()) {
+                engine.send(command)
+                engine.frameAt(FRAME_NS * step.toUInt())
+                assertEquals(step == 0, engine.selected()?.close)
+            }
+        }
+    }
+
+    @Test
     fun selectionSurvivesReattach() {
         SkyEngine(corePack(), OPEN_MS, SIRIUS_DUE_SOUTH_AT_30_DEG, "Etc/UTC", 1f).use { engine ->
             engine.attach(window(), SIZE_PX, SIZE_PX, GraphicsBackend.AUTO)

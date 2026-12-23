@@ -2,7 +2,9 @@ package app.syzygy
 
 import android.content.res.Resources
 import androidx.annotation.StringRes
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
@@ -144,6 +146,7 @@ fun SelectionCard(
     shownUnixMs: Long,
     modifier: Modifier = Modifier,
     onCentre: () -> Unit = {},
+    onLook: (Boolean) -> Unit = {},
 ) {
     val resources = LocalResources.current
     val locale = LocalConfiguration.current.locales[0]
@@ -183,8 +186,15 @@ fun SelectionCard(
             if (namedDesignation != null) {
                 Text(text = namedDesignation, style = MaterialTheme.typography.bodyMedium)
             }
-            TextButton(onClick = onCentre, modifier = Modifier.align(Alignment.End).heightIn(min = 48.dp)) {
-                Text(stringResource(R.string.card_centre))
+            FlowRow(modifier = Modifier.align(Alignment.End), horizontalArrangement = Arrangement.End) {
+                TextButton(onClick = onCentre, modifier = Modifier.heightIn(min = 48.dp)) {
+                    Text(stringResource(R.string.card_centre))
+                }
+                if (selected.close || sky is SkyObject.Body) {
+                    TextButton(onClick = { onLook(!selected.close) }, modifier = Modifier.heightIn(min = 48.dp)) {
+                        Text(stringResource(if (selected.close) R.string.card_zoom_out else R.string.card_look_closer))
+                    }
+                }
             }
         }
     }
@@ -211,8 +221,9 @@ private val namedStar =
         PREVIEW_SET_MS,
         true,
         "Triangulum Australe",
+        false,
     )
-private val planet = Selected(SkyObject.Body(BodyKind.JUPITER), -2.6, 41.2, 95.0, null, null, null, true, "Leo")
+private val planet = Selected(SkyObject.Body(BodyKind.JUPITER), -2.6, 41.2, 95.0, null, null, null, true, "Leo", false)
 private val constellation =
     Selected(
         SkyObject.Constellation("Triangulum Australe"),
@@ -224,9 +235,10 @@ private val constellation =
         PREVIEW_SET_MS,
         true,
         null,
+        false,
     )
 private val unnamedStarBelow =
-    Selected(SkyObject.Star(null, Designation.Tycho2(4628u, 237u, 1u)), 9.8, -12.3, 310.0, PREVIEW_RISE_MS, null, null, false, null)
+    Selected(SkyObject.Star(null, Designation.Tycho2(4628u, 237u, 1u)), 9.8, -12.3, 310.0, PREVIEW_RISE_MS, null, null, false, null, false)
 
 @Preview
 @Composable
