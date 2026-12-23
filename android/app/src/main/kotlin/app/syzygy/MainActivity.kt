@@ -5,6 +5,7 @@ import android.graphics.Color
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts.RequestPermission
@@ -48,8 +49,11 @@ import app.syzygy.engine.Selected
 import app.syzygy.engine.Source
 import app.syzygy.engine.TimeJump
 import app.syzygy.engine.TimeState
+import app.syzygy.engine.TonightReport
 import java.time.ZoneId
+import java.util.Optional
 import java.util.concurrent.atomic.AtomicReference
+import kotlin.math.abs
 
 class MainActivity : ComponentActivity() {
     private var skyFailed by mutableStateOf(false)
@@ -151,6 +155,8 @@ fun SkyScreen(
     var searchText by rememberSaveable { mutableStateOf<String?>(null) }
     var hits by remember { mutableStateOf<List<Hit>?>(null) }
     val shownTime = time?.takeUnless { failed }
+    var showTonight by rememberSaveable { mutableStateOf(false) }
+    val tonight = remember(place, showTonight, shownTime == null) { mutableStateOf<Optional<TonightReport>?>(null) }
     var missedJump by remember(place, selected?.`object`) { mutableStateOf(false) }
     val sky = remember { AtomicReference<SkySurfaceView>() }
 
@@ -187,6 +193,10 @@ fun SkyScreen(
         }
     }
 
+    LaunchedEffect(tonight) {
+        if (showTonight) sky.get()?.tonight { tonight.value = Optional.ofNullable(it) }
+    }
+
     MaterialTheme(colorScheme = darkColorScheme()) {
         Surface(modifier = modifier.fillMaxSize()) {
             if (failed) {
@@ -204,9 +214,10 @@ fun SkyScreen(
                     },
                 )
             }
+            val panelInsets = Modifier.systemBarsPadding().padding(horizontal = 16.dp, vertical = 8.dp)
             val text = searchText?.takeUnless { failed }
             if (text != null) {
-                Box(modifier = Modifier.systemBarsPadding().padding(horizontal = 16.dp, vertical = 8.dp)) {
+                Box(modifier = panelInsets) {
                     SearchPanel(
                         text = text,
                         hits = hits,
@@ -220,6 +231,26 @@ fun SkyScreen(
                         onClose = { searchText = null },
                     )
                 }
+            } else if (showTonight && !failed) {
+                val answer = tonight.value
+                if (answer == null) {
+                    BackHandler { showTonight = false }
+                } else {
+                    Box(modifier = panelInsets) {
+                        TonightPanel(
+                            report = answer.orElse(null),
+                            onPick = { id, unixMs ->
+                                showTonight = false
+                                showTimePanel = false
+                                send(Command.SetTime(landingTime(unixMs, ZoneId.systemDefault())))
+                                if (shownTime != null && abs(shownTime.rate) > 1) send(Command.SetRate(1.0))
+                                send(Command.SelectObject(id))
+                                centre()
+                            },
+                            onClose = { showTonight = false },
+                        )
+                    }
+                }
             } else {
                 Column(
                     modifier = Modifier.fillMaxSize().systemBarsPadding().padding(16.dp),
@@ -231,7 +262,16 @@ fun SkyScreen(
                                 showTimePanel = !showTimePanel
                                 missedJump = false
                             }, modifier = Modifier.weight(1f, fill = false))
-                            FilledTonalIconButton(onClick = { searchText = "" }) {
+                            FilledTonalIconButton(onClick = {
+                                showTonight = true
+                                searchText = null
+                            }) {
+                                Icon(painterResource(R.drawable.ic_tonight), stringResource(R.string.tonight))
+                            }
+                            FilledTonalIconButton(onClick = {
+                                searchText = ""
+                                showTonight = false
+                            }) {
                                 Icon(painterResource(R.drawable.ic_search), stringResource(R.string.search))
                             }
                         }

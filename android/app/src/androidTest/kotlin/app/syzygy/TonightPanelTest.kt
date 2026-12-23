@@ -1,13 +1,20 @@
 package app.syzygy
 
+import android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK
+import android.content.pm.ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
 import android.content.res.Configuration
+import android.graphics.Rect
 import android.os.Build
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
@@ -18,10 +25,14 @@ import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import app.syzygy.engine.BodyKind
+import app.syzygy.engine.Command
+import app.syzygy.engine.GraphicsBackend
 import app.syzygy.engine.MoonNight
 import app.syzygy.engine.MoonPhase
+import app.syzygy.engine.Place
 import app.syzygy.engine.PlanetNight
 import app.syzygy.engine.TimeSpan
+import app.syzygy.engine.TimeState
 import app.syzygy.engine.TonightReport
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -156,19 +167,117 @@ class TonightPanelTest {
         val closed = CountDownLatch(1)
         withPanel(REPORT, height = 280.dp, fontScale = 2f, onClose = closed::countDown) {
             row("Tonight", "21 Dec 2026")
-            assertTrue(
-                "never reached Neptune",
-                eventually {
-                    val nodes = nodes()
-                    nodes.firstOrNull { it.isScrollable }?.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)
-                    nodes.any { it.text?.toString() == "Neptune" && it.isVisibleToUser }
-                },
-            )
-            assertTrue(nodes().any { it.text?.toString() == "Close" && it.isVisibleToUser })
+            scrollTo("Neptune")
+            assertTrue(shows("Close"))
             assertTrue(eventually { press("Close") })
             assertTrue(closed.await(30, TimeUnit.SECONDS))
         }
     }
+
+    @Test
+    fun backClosesTonight() {
+        ActivityScenario.launch(MainActivity::class.java).use {
+            openTonight()
+            assertTrue(automation.performGlobalAction(GLOBAL_ACTION_BACK))
+            assertTrue("Back didn't close the panel", eventually { chip() != null && node("Moon") == null })
+        }
+    }
+
+    @Test
+    fun tonightSurvivesRotation() {
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            openTonight()
+            turnToLandscape(scenario)
+            assertTrue("rotation closed the panel", shows("Close") && chip() == null)
+            scenario.recreate()
+            assertTrue("recreation closed the panel", eventually { shows("Moon") && shows("Close") })
+        }
+    }
+
+    @Test
+    fun largeTextStillScrolls() {
+        withLargeText { scenario ->
+            turnToLandscape(scenario)
+            openTonight()
+            assertFalse(shows("Neptune"))
+            scrollTo("Neptune")
+            assertTrue(shows("Close"))
+            assertTrue(eventually { press("Close") })
+            assertTrue(eventually { chip() != null && node("Moon") == null })
+        }
+    }
+
+    @Test
+    fun theButtonsFitBesideALongDate() {
+        withLargeText(width = 320.dp) { scenario ->
+            assertTrue(eventually { chip()?.contentDescription?.contains("2025") == true })
+            var density = 0f
+            scenario.onActivity { density = it.resources.displayMetrics.density }
+            val bounds = listOfNotNull(chip(), node("Tonight"), node("Search")).map { Rect().apply(clickable(it)::getBoundsInScreen) }
+            assertEquals(3, bounds.size)
+            assertTrue("$bounds", bounds.zipWithNext().all { (left, right) -> left.right <= right.left })
+            assertTrue("$bounds", bounds.first().left >= 0 && bounds.last().right <= 320 * density)
+            assertTrue("$bounds", bounds.drop(1).all { it.width() >= 48 * density - 1 && it.height() >= 48 * density - 1 })
+        }
+    }
+
+    private fun withLargeText(
+        width: Dp = Dp.Unspecified,
+        test: (ActivityScenario<MainActivity>) -> Unit,
+    ) {
+        var time by mutableStateOf<TimeState?>(null)
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            scenario.onActivity {
+                it.setContent {
+                    CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, 2f)) {
+                        Box(Modifier.width(width)) {
+                            SkyScreen(false, GraphicsBackend.AUTO, GREENWICH, false, null, time, {}, {}, {}, {}, { time = it })
+                        }
+                    }
+                }
+            }
+            assertTrue(eventually { time != null })
+            scenario.onActivity { checkNotNull(it.window.decorView.sky()).send(Command.SetTime(ms("2025-01-21T18:00:00Z"))) }
+            test(scenario)
+        }
+    }
+
+    private fun turnToLandscape(scenario: ActivityScenario<MainActivity>) {
+        scenario.onActivity { it.requestedOrientation = SCREEN_ORIENTATION_LANDSCAPE }
+        assertTrue(
+            "never turned to landscape",
+            eventually {
+                var landscape = false
+                scenario.onActivity { landscape = it.window.decorView.run { width > height } }
+                landscape
+            },
+        )
+    }
+
+    private fun openTonight() {
+        assertTrue("no Tonight button", eventually { press("Tonight") })
+        assertTrue("no report", eventually { node("Moon") != null })
+    }
+
+    private fun scrollTo(title: String) {
+        assertTrue(
+            "never reached $title",
+            eventually {
+                nodes().firstOrNull { it.isScrollable }?.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)
+                shows(title)
+            },
+        )
+    }
+
+    private fun shows(title: String): Boolean = node(title)?.isVisibleToUser == true
+
+    private fun chip(): AccessibilityNodeInfo? = nodes().firstOrNull { it.contentDescription?.startsWith("Time: ") == true }
+
+    private fun node(title: String): AccessibilityNodeInfo? =
+        nodes().firstOrNull { it.text?.toString() == title || it.contentDescription?.toString() == title }
+
+    private fun clickable(node: AccessibilityNodeInfo): AccessibilityNodeInfo =
+        generateSequence(node) { it.parent }.firstOrNull { it.isClickable } ?: node
 
     private fun withPanel(
         report: TonightReport?,
@@ -214,10 +323,7 @@ class TonightPanelTest {
 
     private fun joined(vararg parts: String): String = parts.joinToString(" · ") { "\u2068$it\u2069" }
 
-    private fun press(title: String): Boolean =
-        generateSequence(nodes().firstOrNull { it.text?.toString() == title }) { it.parent }
-            .firstOrNull { it.isClickable }
-            ?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true
+    private fun press(title: String): Boolean = node(title)?.let(::clickable)?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true
 
     private fun eventually(check: () -> Boolean): Boolean =
         (1..300).any { attempt ->
@@ -235,6 +341,8 @@ class TonightPanelTest {
 
     private companion object {
         const val DARK_TEXT = "Fully dark \u206817:57 – 06:00\u2069 (\u206812 h 3 min\u2069)"
+
+        val GREENWICH = Place(51.4779, 0.0)
 
         fun ms(time: String): Long = Instant.parse(time).toEpochMilli()
 

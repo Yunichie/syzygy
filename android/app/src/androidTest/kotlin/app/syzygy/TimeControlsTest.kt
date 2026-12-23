@@ -1,5 +1,6 @@
 package app.syzygy
 
+import android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK
 import android.animation.ValueAnimator
 import android.os.Build
 import android.os.ParcelFileDescriptor
@@ -11,9 +12,11 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import app.syzygy.engine.BodyKind
 import app.syzygy.engine.Command
 import app.syzygy.engine.Designation
 import app.syzygy.engine.GraphicsBackend
@@ -23,6 +26,7 @@ import app.syzygy.engine.SkyEngine
 import app.syzygy.engine.SkyObject
 import app.syzygy.engine.TimeJump
 import app.syzygy.engine.TimeState
+import app.syzygy.engine.TonightReport
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -256,6 +260,150 @@ class TimeControlsTest {
         }
     }
 
+    @Test
+    fun tonightTurnsToAPlanet() {
+        withoutAnimations {
+            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                assertTrue(eventually { chipText() != null && !ValueAnimator.areAnimatorsEnabled() })
+                lateinit var sky: SkySurfaceView
+                val report = CompletableFuture<TonightReport?>()
+                scenario.onActivity {
+                    sky = checkNotNull(it.window.decorView.sky())
+                    sky.send(Command.SetPlace(GREENWICH))
+                    sky.send(Command.SetTime(PLANETS_MS))
+                    sky.tonight(report::complete)
+                }
+                val night = checkNotNull(report.get(30, TimeUnit.SECONDS))
+                val moonUpMs = checkNotNull(night.moon.upUnixMs)
+                assertTrue("${Instant.ofEpochMilli(moonUpMs)} rounds down", moonUpMs % 60_000 >= 30_000)
+                clickTimeChip()
+                click("Pause")
+                openTonight()
+                assertEquals(null, find("Pause"))
+                click("Moon")
+                chipShows(moonUpMs)
+                node("Centre")
+                node("Moon")
+                assertEquals(null, find("Pause"))
+                openTonight()
+                assertEquals(null, find("Centre"))
+                click("Jupiter")
+                chipShows(night.planets.first { it.body == BodyKind.JUPITER }.bestUnixMs)
+                node("Centre")
+                node("Jupiter")
+                assertEquals(null, find("Moon"))
+                assertTrue(eventually { queued(sky).isEmpty() })
+                assertEquals(SkyObject.Body(BodyKind.JUPITER), objectAt(sky, 0))
+            }
+        }
+    }
+
+    @Test
+    fun aPickFromTonightStopsFastForward() {
+        withPausedSky(GREENWICH, PLANETS_MS) { sky ->
+            val report = CompletableFuture<TonightReport?>()
+            sky.tonight(report::complete)
+            val night = checkNotNull(report.get(30, TimeUnit.SECONDS))
+            click("1 h/s")
+            assertTrue(eventually { time?.rate == 3600.0 })
+            openTonight()
+            click("Jupiter")
+            assertTrue("still at ${time?.rate}", eventually { time?.rate == 1.0 })
+            chipShows(night.planets.first { it.body == BodyKind.JUPITER }.bestUnixMs)
+        }
+    }
+
+    @Test
+    fun aNewPlaceRefreshesTonight() {
+        withPausedSky(GREENWICH, MIDSUMMER_MS) { sky ->
+            openTonight()
+            node("Moon")
+            assertEquals(null, find(MIDNIGHT_SUN))
+            val held = hold(sky)
+            place = TROMSO
+            assertTrue("the old report stayed", eventually { root() != null && find("Moon") == null })
+            assertEquals(null, chipText())
+            held.countDown()
+            node(MIDNIGHT_SUN)
+        }
+    }
+
+    @Test
+    fun lateReportsAreDropped() {
+        withPausedSky(GREENWICH, MIDSUMMER_MS) { sky ->
+            val instrumentation = InstrumentationRegistry.getInstrumentation()
+            var held = hold(sky)
+            openTonight()
+            assertEquals("a sentence came before the answer", null, find("Close"))
+            goBack()
+            assertTrue("Back didn't close the panel", eventually { chipText() != null })
+            val later = CompletableFuture<TonightReport?>()
+            sky.tonight(later::complete)
+            held.countDown()
+            later.get(30, TimeUnit.SECONDS)
+            assertEquals("the answer opened a closed panel", null, find("Close"))
+            held = hold(sky)
+            openTonight()
+            assertEquals("a closed panel's report was kept", null, find("Moon"))
+            held.countDown()
+            node("Moon")
+            goBack()
+            held = hold(sky)
+            openTonight()
+            instrumentation.waitForIdleSync()
+            instrumentation.runOnMainSync {
+                held.countDown()
+                held = hold(sky)
+                place = TROMSO
+            }
+            assertTrue(eventually { composed == place to selected })
+            assertEquals("the old place's report was shown", null, find("Moon"))
+            held.countDown()
+            node(MIDNIGHT_SUN)
+        }
+    }
+
+    @Test
+    fun aNightTheEngineCannotDescribeSaysSo() {
+        withPausedSky(GREENWICH, LAST_DAY_MS) {
+            openTonight()
+            node("Tonight isn't available for this date")
+        }
+    }
+
+    @Test
+    fun tonightGoesWhenTheSkyFails() {
+        withPausedSky(GREENWICH, MIDSUMMER_MS) { sky ->
+            openTonight()
+            node("Moon")
+            failed = true
+            node("The sky can't be shown on this device.")
+            assertEquals(null, find("Moon"))
+            goBack()
+            val lifecycle = (sky.context as MainActivity).lifecycle
+            assertTrue("Back didn't leave the app", eventually { !lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) })
+        }
+    }
+
+    private fun goBack() {
+        assertTrue(InstrumentationRegistry.getInstrumentation().uiAutomation.performGlobalAction(GLOBAL_ACTION_BACK))
+    }
+
+    private fun chipShows(foundMs: Long) {
+        val landed = timeText(landingTime(foundMs, ZoneId.systemDefault()), Locale.getDefault(), ZoneId.systemDefault())
+        eventually { chipText() == landed }
+        assertEquals(landed, chipText())
+    }
+
+    private fun openTonight() {
+        val press = {
+            val button = root()?.first { it.contentDescription?.toString() == "Tonight" }
+            button?.let(::clickable)?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true
+        }
+        assertTrue("no Tonight button", eventually(press))
+        assertTrue("the time stayed", eventually { root() != null && chipText() == null })
+    }
+
     private fun withSiriusOffCentre(test: (SkySurfaceView) -> Unit) {
         withoutAnimations {
             withPausedSky(SIRIUS_DUE_SOUTH_AT_30_DEG, SIRIUS_TRANSIT_MS, { selected = it }) { sky ->
@@ -309,6 +457,7 @@ class TimeControlsTest {
         return ParcelFileDescriptor.AutoCloseInputStream(output).use { it.readBytes().decodeToString().trim() }
     }
 
+    private var failed by mutableStateOf(false)
     private var place by mutableStateOf(GREENWICH)
     private var selected by mutableStateOf<Selected?>(null)
     private var time by mutableStateOf<TimeState?>(null)
@@ -325,7 +474,7 @@ class TimeControlsTest {
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             scenario.onActivity {
                 it.setContent {
-                    SkyScreen(false, GraphicsBackend.AUTO, place, false, selected, time, {}, {}, {}, onSelected, { time = it })
+                    SkyScreen(failed, GraphicsBackend.AUTO, place, false, selected, time, {}, {}, {}, onSelected, { time = it })
                     val shown = place to selected
                     SideEffect { composed = shown }
                 }
@@ -420,7 +569,10 @@ class TimeControlsTest {
     private companion object {
         const val SHOWN_MS = 1_797_885_000_000L
         const val MISSED = "Not in the next day"
+        const val MIDNIGHT_SUN = "The Sun doesn't set"
         const val MIDSUMMER_MS = 1_782_043_200_000L
+        const val LAST_DAY_MS = 4_133_937_600_000L
+        const val PLANETS_MS = 1_737_482_400_000L
         val GREENWICH = Place(51.4779, 0.0)
         val TROMSO = Place(69.6, 18.9)
         val SVALBARD = Place(78.2, 15.6)

@@ -22,6 +22,7 @@ import app.syzygy.engine.SkyEngine
 import app.syzygy.engine.Source
 import app.syzygy.engine.TimeJump
 import app.syzygy.engine.TimeState
+import app.syzygy.engine.TonightReport
 import app.syzygy.engine.engineVersion
 import java.util.TimeZone
 import java.util.concurrent.ConcurrentLinkedQueue
@@ -151,6 +152,15 @@ class SkySurfaceView(
             sendQueued(engine)
             val unixMs = engine.findTime(jump)
             post { onResult(unixMs) }
+        }
+    }
+
+    fun tonight(onResult: (TonightReport?) -> Unit) {
+        onEngine {
+            val engine = engine ?: return@onEngine
+            sendQueued(engine)
+            val report = engine.tonight()
+            post { onResult(report) }
         }
     }
 
