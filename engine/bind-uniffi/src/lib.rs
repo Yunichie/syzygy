@@ -481,6 +481,104 @@ fn to_selected(core: &engine::Core, selected: engine::Selected) -> Option<Select
     })
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum MoonPhase {
+    New,
+    WaxingCrescent,
+    FirstQuarter,
+    WaxingGibbous,
+    Full,
+    WaningGibbous,
+    LastQuarter,
+    WaningCrescent,
+}
+
+impl From<engine::MoonPhase> for MoonPhase {
+    fn from(phase: engine::MoonPhase) -> Self {
+        match phase {
+            engine::MoonPhase::New => Self::New,
+            engine::MoonPhase::WaxingCrescent => Self::WaxingCrescent,
+            engine::MoonPhase::FirstQuarter => Self::FirstQuarter,
+            engine::MoonPhase::WaxingGibbous => Self::WaxingGibbous,
+            engine::MoonPhase::Full => Self::Full,
+            engine::MoonPhase::WaningGibbous => Self::WaningGibbous,
+            engine::MoonPhase::LastQuarter => Self::LastQuarter,
+            engine::MoonPhase::WaningCrescent => Self::WaningCrescent,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct TimeSpan {
+    pub from_unix_ms: i64,
+    pub until_unix_ms: i64,
+}
+
+impl From<engine::Span> for TimeSpan {
+    fn from(span: engine::Span) -> Self {
+        Self {
+            from_unix_ms: span.from_ms,
+            until_unix_ms: span.until_ms,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, uniffi::Record)]
+pub struct MoonNight {
+    pub id: u32,
+    pub phase: MoonPhase,
+    pub illuminated: f64,
+    pub rise_unix_ms: Option<i64>,
+    pub set_unix_ms: Option<i64>,
+    pub up_unix_ms: Option<i64>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct PlanetNight {
+    pub id: u32,
+    pub body: BodyKind,
+    pub seen: TimeSpan,
+    pub best_unix_ms: i64,
+}
+
+#[derive(Clone, Debug, PartialEq, uniffi::Record)]
+pub struct TonightReport {
+    pub window: TimeSpan,
+    pub sun_down: Option<TimeSpan>,
+    pub dark: Option<TimeSpan>,
+    pub moon: MoonNight,
+    pub planets: Vec<PlanetNight>,
+}
+
+fn to_tonight(sky: &Sky, night: engine::Night) -> Option<TonightReport> {
+    let id = |body| sky.object_id(engine::Target::Body(body));
+    Some(TonightReport {
+        window: night.window.into(),
+        sun_down: night.sun_down.map(TimeSpan::from),
+        dark: night.dark.map(TimeSpan::from),
+        moon: MoonNight {
+            id: id(astro::Body::Moon)?,
+            phase: night.moon.phase.into(),
+            illuminated: night.moon.illuminated,
+            rise_unix_ms: night.moon.rise_ms,
+            set_unix_ms: night.moon.set_ms,
+            up_unix_ms: night.moon.up_ms,
+        },
+        planets: night
+            .planets
+            .into_iter()
+            .map(|planet| {
+                Some(PlanetNight {
+                    id: id(planet.body)?,
+                    body: planet.body.into(),
+                    seen: planet.seen.into(),
+                    best_unix_ms: planet.best_ms,
+                })
+            })
+            .collect::<Option<_>>()?,
+    })
+}
+
 struct Attached {
     renderer: render::SurfaceRenderer,
     _window: Box<dyn Send + Sync>,
@@ -562,6 +660,11 @@ impl SkyEngine {
 
     pub fn find_time(&self, jump: TimeJump) -> Result<Option<i64>, SkyError> {
         Ok(self.sky()?.find_time(jump.into()))
+    }
+
+    pub fn tonight(&self) -> Result<Option<TonightReport>, SkyError> {
+        let sky = self.sky()?;
+        Ok(sky.tonight().and_then(|night| to_tonight(&sky, night)))
     }
 
     pub fn search(&self, text: String, body_names: Vec<String>) -> Result<Vec<Hit>, SkyError> {
@@ -1030,6 +1133,123 @@ mod tests {
                 Err(SkyError::InvalidArgument { .. })
             ));
         }
+    }
+
+    #[test]
+    fn tonight_returns_foreign_records() {
+        let engine = golden_engine();
+        let report = engine.tonight().expect("an engine").expect("a night");
+        assert!(report.window.from_unix_ms <= OPEN_MS && OPEN_MS < report.window.until_unix_ms);
+        assert!(!report.planets.is_empty());
+        let objects = report
+            .planets
+            .iter()
+            .map(|planet| (planet.id, planet.body))
+            .chain([(report.moon.id, BodyKind::Moon)]);
+        for (id, body) in objects {
+            engine
+                .send(Command::SelectObject { id })
+                .expect("a known id");
+            let selected = engine.selected().expect("an engine");
+            assert_eq!(
+                selected.map(|selected| selected.object),
+                Some(SkyObject::Body { body })
+            );
+            let hits = engine
+                .search(format!("{body:?}"), body_names())
+                .expect("nine names");
+            assert_eq!(hits[0].id, id);
+        }
+    }
+
+    #[test]
+    fn every_part_of_the_night_converts() {
+        let engine = golden_engine();
+        let sky = engine.sky.lock().expect("sky");
+        let span = |from_ms, until_ms| engine::Span { from_ms, until_ms };
+        let night = engine::Night {
+            window: span(1, 2),
+            sun_down: Some(span(3, 4)),
+            dark: Some(span(5, 6)),
+            moon: engine::MoonNight {
+                phase: engine::MoonPhase::LastQuarter,
+                illuminated: 0.25,
+                rise_ms: Some(7),
+                set_ms: Some(8),
+                up_ms: Some(9),
+            },
+            planets: vec![
+                engine::PlanetNight {
+                    body: astro::Body::Saturn,
+                    seen: span(10, 11),
+                    best_ms: 12,
+                },
+                engine::PlanetNight {
+                    body: astro::Body::Mars,
+                    seen: span(13, 14),
+                    best_ms: 15,
+                },
+            ],
+        };
+        let time_span = |from_unix_ms, until_unix_ms| TimeSpan {
+            from_unix_ms,
+            until_unix_ms,
+        };
+        let expected = TonightReport {
+            window: time_span(1, 2),
+            sun_down: Some(time_span(3, 4)),
+            dark: Some(time_span(5, 6)),
+            moon: MoonNight {
+                id: 8,
+                phase: MoonPhase::LastQuarter,
+                illuminated: 0.25,
+                rise_unix_ms: Some(7),
+                set_unix_ms: Some(8),
+                up_unix_ms: Some(9),
+            },
+            planets: vec![
+                PlanetNight {
+                    id: 5,
+                    body: BodyKind::Saturn,
+                    seen: time_span(10, 11),
+                    best_unix_ms: 12,
+                },
+                PlanetNight {
+                    id: 3,
+                    body: BodyKind::Mars,
+                    seen: time_span(13, 14),
+                    best_unix_ms: 15,
+                },
+            ],
+        };
+        assert_eq!(to_tonight(&sky, night), Some(expected));
+    }
+
+    #[test]
+    fn moon_phases_keep_their_names() {
+        for (phase, expected) in [
+            (engine::MoonPhase::New, MoonPhase::New),
+            (engine::MoonPhase::WaxingCrescent, MoonPhase::WaxingCrescent),
+            (engine::MoonPhase::FirstQuarter, MoonPhase::FirstQuarter),
+            (engine::MoonPhase::WaxingGibbous, MoonPhase::WaxingGibbous),
+            (engine::MoonPhase::Full, MoonPhase::Full),
+            (engine::MoonPhase::WaningGibbous, MoonPhase::WaningGibbous),
+            (engine::MoonPhase::LastQuarter, MoonPhase::LastQuarter),
+            (engine::MoonPhase::WaningCrescent, MoonPhase::WaningCrescent),
+        ] {
+            assert_eq!(MoonPhase::from(phase), expected);
+        }
+    }
+
+    #[test]
+    fn tonight_is_missing_after_the_supported_years() {
+        let engine = golden_engine();
+        engine
+            .send(Command::SetTime {
+                unix_ms: 4_133_980_799_999,
+            })
+            .expect("send");
+        assert_eq!(engine.tonight(), Ok(None));
     }
 
     #[test]

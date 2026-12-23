@@ -11,7 +11,7 @@ mod search;
 mod select;
 mod sky;
 
-pub use almanac::Events;
+pub use almanac::{Events, MoonNight, MoonPhase, Night, PlanetNight, Span};
 use bodies::{BODY_COUNT, Bodies};
 pub use clock::TimeState;
 use constellations::Constellations;

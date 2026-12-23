@@ -387,6 +387,18 @@ impl Sky {
         }
     }
 
+    pub fn tonight(&self) -> Option<almanac::Night> {
+        almanac::night(
+            self.core.bodies.ephemeris(),
+            self.observer,
+            self.time().unix_ms,
+        )
+    }
+
+    pub fn object_id(&self, target: Target) -> Option<u32> {
+        self.core.id(target)
+    }
+
     pub fn label_requests(&self) -> &[u32] {
         self.labels.requests()
     }
@@ -3065,6 +3077,83 @@ mod tests {
                 (82_800_000..=90_000_000).contains(&after_ms),
                 "{jump:?} came again after {after_ms} ms"
             );
+        }
+    }
+
+    #[test]
+    fn tonight_uses_the_shown_time_and_place() {
+        const DAY_MS: i64 = 86_400_000;
+        let tonight = |sky: &Sky| {
+            let Some(night) = sky.tonight() else {
+                panic!("no night at {:?}", sky.time());
+            };
+            night
+        };
+        let mut sky = phone();
+        let first = tonight(&sky);
+        sky.handle(Command::ShiftTime { by_ms: 3 * DAY_MS });
+        let shifted = tonight(&sky);
+        let later_ms = shifted.window.from_ms - first.window.from_ms;
+        assert!(
+            (later_ms - 3 * DAY_MS).abs() <= 900_000,
+            "{later_ms} ms later"
+        );
+        sky.handle(Command::SetObserver {
+            observer: observer_at(51.4769, -30.0),
+        });
+        let westward_ms = tonight(&sky).window.from_ms - shifted.window.from_ms;
+        assert!(
+            (westward_ms - 7_200_000).abs() <= 60_000,
+            "{westward_ms} ms later in the west"
+        );
+    }
+
+    #[test]
+    fn object_ids_select_their_object() {
+        let mut sky = sky_at_the_tap();
+        let bodies = astro::Body::ALL.map(Target::Body);
+        for target in bodies
+            .into_iter()
+            .chain([Target::Star(0), Target::Constellation(1)])
+        {
+            let Some(id) = sky.object_id(target) else {
+                panic!("{target:?} has no id");
+            };
+            sky.handle(Command::SelectObject { id });
+            assert_eq!(sky.selected().map(|selected| selected.target), Some(target));
+        }
+        assert_eq!(sky.object_id(Target::Star(0)), Some(9));
+        assert_eq!(sky.object_id(Target::Constellation(1)), Some(ORION));
+    }
+
+    #[test]
+    fn nights_stop_at_the_edges_of_the_supported_years() {
+        const HOUR_MS: i64 = 3_600_000;
+        let std::ops::Range {
+            start: start_ms,
+            end: end_ms,
+        } = astro::Utc::RANGE_UNIX_MS;
+        let mut sky = phone();
+        let sun = Sight::Body(astro::Body::Sun);
+        let ephemeris = sky.core.bodies.ephemeris();
+        let Some(first_noon_ms) =
+            almanac::events(ephemeris, sun, sky.observer, start_ms).transit_ms
+        else {
+            panic!("no solar noon on the first day");
+        };
+        assert!((start_ms..start_ms + 24 * HOUR_MS).contains(&first_noon_ms));
+        for (unix_ms, covered) in [
+            (start_ms, false),
+            (first_noon_ms - 1_000, false),
+            (first_noon_ms + 1_000, true),
+            (start_ms + 36 * HOUR_MS, true),
+            (end_ms - 26 * HOUR_MS, true),
+            (end_ms - 24 * HOUR_MS, false),
+            (end_ms - 12 * HOUR_MS, false),
+            (end_ms - 1, false),
+        ] {
+            sky.handle(Command::SetTime { unix_ms });
+            assert_eq!(sky.tonight().is_some(), covered, "at {unix_ms}");
         }
     }
 }

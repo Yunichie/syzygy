@@ -13,6 +13,7 @@ import app.syzygy.engine.FrameOutcome
 import app.syzygy.engine.GraphicsBackend
 import app.syzygy.engine.Hit
 import app.syzygy.engine.LabelText
+import app.syzygy.engine.MoonPhase
 import app.syzygy.engine.Place
 import app.syzygy.engine.SkyEngine
 import app.syzygy.engine.SkyException
@@ -26,6 +27,7 @@ import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.time.Instant
 
 @RunWith(AndroidJUnit4::class)
 class SkyEngineTest {
@@ -398,6 +400,49 @@ class SkyEngineTest {
         }
     }
 
+    private fun assertAt(
+        expected: String,
+        actualMs: Long?,
+    ) {
+        val expectedMs = Instant.parse(expected).toEpochMilli()
+        assertTrue(
+            "$actualMs is not $expected",
+            actualMs != null && actualMs in expectedMs - MINUTE_MS..expectedMs + MINUTE_MS,
+        )
+    }
+
+    @Test
+    fun tonightOnTheRealPack() {
+        val eveningMs = Instant.parse("2025-01-21T18:00:00Z").toEpochMilli()
+        SkyEngine(corePack(), eveningMs, GREENWICH, "Etc/UTC", 1f).use { engine ->
+            val report = checkNotNull(engine.tonight())
+            assertAt("2025-01-21T12:11:00Z", report.window.fromUnixMs)
+            assertAt("2025-01-22T12:12:00Z", report.window.untilUnixMs)
+            assertAt("2025-01-21T16:31:00Z", report.sunDown?.fromUnixMs)
+            assertAt("2025-01-22T07:52:00Z", report.sunDown?.untilUnixMs)
+            assertEquals(MoonPhase.LAST_QUARTER, report.moon.phase)
+            assertTrue(report.moon.toString(), report.moon.illuminated in 0.44..0.53)
+            assertAt("2025-01-22T01:22:00Z", report.moon.riseUnixMs)
+            assertAt("2025-01-22T01:22:00Z", report.moon.upUnixMs)
+            assertAt("2025-01-22T10:39:00Z", report.moon.setUnixMs)
+            assertEquals(
+                setOf(
+                    BodyKind.VENUS,
+                    BodyKind.MARS,
+                    BodyKind.JUPITER,
+                    BodyKind.SATURN,
+                    BodyKind.URANUS,
+                    BodyKind.NEPTUNE,
+                ),
+                report.planets.map { it.body }.toSet(),
+            )
+            for ((id, body) in report.planets.map { it.id to it.body } + (report.moon.id to BodyKind.MOON)) {
+                engine.send(Command.SelectObject(id))
+                assertEquals(SkyObject.Body(body), engine.selected()?.`object`)
+            }
+        }
+    }
+
     private fun SkyEngine.answer(outcome: FrameOutcome) {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val rasterizer = LabelRasterizer(LABEL_TEXT_PX)
@@ -498,6 +543,7 @@ class SkyEngineTest {
         const val SIZE_PX = 64u
         const val FRAME_NS = 16_700_000uL
         const val OPEN_MS = 1_796_760_000_000L
+        const val MINUTE_MS = 60_000L
         const val DAY_MS = 86_400_000L
         const val JUMP_WINDOW_MS = 95_040_000L
         const val MIDSUMMER_MS = 1_782_000_000_000L
@@ -506,6 +552,7 @@ class SkyEngineTest {
         const val DESIGNATIONS_KIND_OFFSET = 152
         const val LABEL_TEXT_PX = 14f
         const val LABEL_ROUNDS = 10
+        val GREENWICH = Place(51.4769, -0.0005)
         val TROMSO = Place(69.65, 18.96)
         val SIRIUS_DUE_SOUTH_AT_30_DEG = Place(43.3, 84.0)
         val SIRIUS_LABEL = LabelText.Name("Sirius")
