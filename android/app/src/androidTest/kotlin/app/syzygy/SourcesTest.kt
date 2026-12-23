@@ -18,7 +18,8 @@ class SourcesTest {
     @Test
     fun sourcesListEverythingShipped() {
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
-            assertTrue("no time chip", eventually { nodes().firstOrNull(::isTimeChip)?.let(::press) == true })
+            val layers = { nodes().firstOrNull { it.contentDescription?.toString() == "Layers" } }
+            assertTrue("no Layers button", eventually { layers()?.let(::press) == true })
             assertTrue("no Sources button", eventually { nodes().firstOrNull { it.text?.toString() == "Sources" }?.let(::press) == true })
             val missing =
                 mutableListOf(

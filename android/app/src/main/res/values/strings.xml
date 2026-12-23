@@ -58,6 +58,7 @@
     <string name="jump_moonrise">Moonrise</string>
     <string name="jump_highest">Highest</string>
     <string name="jump_none">Not in the next day</string>
+    <string name="layers">Layers</string>
     <string name="option_atmosphere">Atmosphere</string>
     <string name="option_ground">Ground</string>
     <string name="option_constellations">Constellations</string>

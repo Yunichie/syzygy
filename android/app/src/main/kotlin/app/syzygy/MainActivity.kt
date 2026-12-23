@@ -132,6 +132,8 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+enum class SkyPanel { TIME, LAYERS }
+
 @Composable
 fun SkyScreen(
     failed: Boolean,
@@ -149,7 +151,7 @@ fun SkyScreen(
     options: SkyOptions = SkyOptions(),
     onOptions: ((SkyOptions) -> SkyOptions) -> Unit = {},
 ) {
-    var showTimePanel by rememberSaveable { mutableStateOf(false) }
+    var panel by rememberSaveable { mutableStateOf<SkyPanel?>(null) }
     var showSources by rememberSaveable { mutableStateOf(false) }
     var sources by remember { mutableStateOf(emptyList<Source>()) }
     var searchText by rememberSaveable { mutableStateOf<String?>(null) }
@@ -181,6 +183,11 @@ fun SkyScreen(
         }
     }
 
+    fun toggle(toggled: SkyPanel) {
+        panel = toggled.takeIf { it != panel }
+        missedJump = false
+    }
+
     fun centre() {
         sky.get()?.centre()
     }
@@ -191,7 +198,7 @@ fun SkyScreen(
     ) {
         showTonight = false
         searchText = null
-        showTimePanel = false
+        panel = null
         if (shownTime != null && abs(shownTime.rate) > 1) send(Command.SetRate(1.0))
         send(Command.SetTime(landingTime(unixMs, ZoneId.systemDefault())))
         send(Command.SelectObject(id))
@@ -240,7 +247,7 @@ fun SkyScreen(
                         onText = { searchText = it },
                         onPick = { hit ->
                             searchText = null
-                            showTimePanel = false
+                            panel = null
                             send(Command.SelectObject(hit.id))
                             centre()
                         },
@@ -262,16 +269,14 @@ fun SkyScreen(
                     }
                 }
             } else {
+                BackHandler(enabled = panel != null && shownTime != null) { panel = null }
                 Column(
                     modifier = Modifier.fillMaxSize().systemBarsPadding().padding(16.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     shownTime?.let {
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                            TimeChip(it, onClick = {
-                                showTimePanel = !showTimePanel
-                                missedJump = false
-                            }, modifier = Modifier.weight(1f, fill = false))
+                            TimeChip(it, onClick = { toggle(SkyPanel.TIME) }, modifier = Modifier.weight(1f, fill = false))
                             FilledTonalIconButton(onClick = {
                                 showTonight = true
                                 searchText = null
@@ -283,6 +288,9 @@ fun SkyScreen(
                                 showTonight = false
                             }) {
                                 Icon(painterResource(R.drawable.ic_search), stringResource(R.string.search))
+                            }
+                            FilledTonalIconButton(onClick = { toggle(SkyPanel.LAYERS) }) {
+                                Icon(painterResource(R.drawable.ic_layers), stringResource(R.string.layers))
                             }
                         }
                     }
@@ -298,8 +306,10 @@ fun SkyScreen(
                                     label = { Text(stringResource(R.string.use_my_location)) },
                                 )
                             }
-                            if (showTimePanel && shownTime != null) {
+                            if (panel == SkyPanel.LAYERS && shownTime != null) {
                                 SkyOptionsPanel(options, onOptions, { showSources = true }, Modifier.fillMaxWidth())
+                            }
+                            if (panel == SkyPanel.TIME && shownTime != null) {
                                 TimePanel(
                                     time = shownTime,
                                     canJumpToHighest = selected != null,

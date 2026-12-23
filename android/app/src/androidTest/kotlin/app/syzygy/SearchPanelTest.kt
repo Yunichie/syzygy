@@ -117,13 +117,13 @@ class SearchPanelTest {
                         true
                 },
             )
-            assertTrue(eventually { "Sources" in texts() })
+            assertTrue(eventually { "Pause" in texts() })
             openSearch()
             type("jupiter")
             row("Jupiter", null)
             press("Jupiter")
             assertTrue(eventually { field() == null && "Centre" in texts() })
-            assertTrue(texts().toString(), "Sources" !in texts())
+            assertTrue(texts().toString(), "Pause" !in texts())
         }
     }
 

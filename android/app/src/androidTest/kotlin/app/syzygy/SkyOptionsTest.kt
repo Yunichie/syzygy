@@ -1,11 +1,13 @@
 package app.syzygy
 
+import android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK
 import android.content.Context.MODE_PRIVATE
 import android.content.SharedPreferences
 import android.graphics.Color
 import android.os.Build
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.core.content.edit
+import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -50,17 +52,17 @@ class SkyOptionsTest {
     @Test
     fun theSwitchesChangeTheSkyAndAreRemembered() {
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
-            clickTimeChip()
+            click("Layers")
             click("Atmosphere")
             assertTrue(eventually { preferences.skyOptions() == SkyOptions(atmosphere = false, ground = true) })
-            clickTimeChip()
+            click("Layers")
             assertTrue("no night ground: ${lowPixel()}", eventually { lowPixel() in 15..45 })
-            clickTimeChip()
+            click("Layers")
             click("Constellations")
             assertTrue(eventually { preferences.skyOptions() == SkyOptions(atmosphere = false, constellations = false) })
             click("Ground")
             assertTrue(eventually { preferences.skyOptions() == SkyOptions(false, false, false) })
-            clickTimeChip()
+            click("Layers")
             assertTrue("the ground is still drawn: ${lowPixel()}", eventually { lowPixel() < 5 })
             scenario.recreate()
             assertTrue("the options were lost: ${lowPixel()}", eventually { timeChip() != null && lowPixel() < 5 })
@@ -70,7 +72,7 @@ class SkyOptionsTest {
     @Test
     fun twoQuickPressesBothCount() {
         ActivityScenario.launch(MainActivity::class.java).use {
-            clickTimeChip()
+            click("Layers")
             assertTrue(eventually { chip("Ground") != null })
             val chips = listOf("Atmosphere", "Constellations", "Ground").map { checkNotNull(chip(it)) }
             assertTrue(chips.all(::press))
@@ -78,7 +80,43 @@ class SkyOptionsTest {
         }
     }
 
-    private fun chip(text: String): AccessibilityNodeInfo? = root()?.first { it.text?.toString() == text }
+    @Test
+    fun openingOnePanelClosesTheOther() {
+        ActivityScenario.launch(MainActivity::class.java).use {
+            clickTimeChip()
+            assertTrue(eventually { chip("Time") != null && chip("Atmosphere") == null })
+            click("Layers")
+            assertTrue(eventually { chip("Atmosphere") != null && chip("Time") == null })
+            clickTimeChip()
+            assertTrue(eventually { chip("Time") != null && chip("Atmosphere") == null })
+        }
+    }
+
+    @Test
+    fun layersStayOpenAfterRecreation() {
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            click("Layers")
+            assertTrue(eventually { chip("Atmosphere") != null })
+            scenario.recreate()
+            assertTrue(eventually { timeChip() != null && chip("Atmosphere") != null })
+        }
+    }
+
+    @Test
+    fun backClosesTheOpenPanel() {
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            for ((open, shown) in listOf(::clickTimeChip to "Time", { click("Layers") } to "Atmosphere")) {
+                open()
+                assertTrue(eventually { chip(shown) != null })
+                assertTrue(instrumentation.uiAutomation.performGlobalAction(GLOBAL_ACTION_BACK))
+                assertTrue(shown, eventually { timeChip() != null && chip(shown) == null })
+                assertEquals(Lifecycle.State.RESUMED, scenario.state)
+            }
+        }
+    }
+
+    private fun chip(text: String): AccessibilityNodeInfo? =
+        root()?.first { it.text?.toString() == text || it.contentDescription?.toString() == text }
 
     private fun lowPixel(): Int {
         val image = checkNotNull(instrumentation.uiAutomation.takeScreenshot())

@@ -248,8 +248,9 @@ class TonightPanelTest {
             assertTrue(eventually { chip()?.contentDescription?.contains("2025") == true })
             var density = 0f
             scenario.onActivity { density = it.resources.displayMetrics.density }
-            val bounds = listOfNotNull(chip(), node("Tonight"), node("Search")).map { Rect().apply(clickable(it)::getBoundsInScreen) }
-            assertEquals(3, bounds.size)
+            val controls = listOfNotNull(chip(), node("Tonight"), node("Search"), node("Layers"))
+            val bounds = controls.map { Rect().apply(clickable(it)::getBoundsInScreen) }
+            assertEquals(4, bounds.size)
             assertTrue("$bounds", bounds.zipWithNext().all { (left, right) -> left.right <= right.left })
             assertTrue("$bounds", bounds.first().left >= 0 && bounds.last().right <= 320 * density)
             assertTrue("$bounds", bounds.drop(1).all { it.width() >= 48 * density - 1 && it.height() >= 48 * density - 1 })
