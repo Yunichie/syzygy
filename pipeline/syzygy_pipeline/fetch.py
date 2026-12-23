@@ -41,6 +41,31 @@ def _run_query(tap: str, adql: str) -> bytes:
     return _get(f"{job}/results/result")
 
 
+def _query(source: Mapping[str, str], adql: str) -> bytes:
+    data = _run_query(source["tap"], adql)
+    if data.count(b"\n") > TAP_ROW_LIMIT:
+        raise SystemExit(f"result hit the TAP limit of {TAP_ROW_LIMIT} rows, so it is truncated")
+    return data
+
+
+def _save(path: Path, data: bytes) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as file:
+        file.write(data)
+    Path(file.name).replace(path)
+
+
+def _query_parts(source: Mapping[str, str], cache_dir: Path) -> bytes:
+    header, rows = b"", b""
+    for part in range(source["parts"]):
+        path = cache_dir / f"{source['file']}-parts" / f"{part}.csv"
+        if not path.exists():
+            _save(path, _query(source, source["adql"].format(part=part)))
+        header, more = path.read_bytes().split(b"\n", 1)
+        rows += more
+    return header + b"\n" + rows
+
+
 def fetch(source: Mapping[str, str], cache_dir: Path) -> Path:
     path = cache_dir / source["file"]
     if path.exists() and hashlib.sha256(path.read_bytes()).hexdigest() == source["sha256"]:
@@ -49,16 +74,11 @@ def fetch(source: Mapping[str, str], cache_dir: Path) -> Path:
         data = _get(source["url"])
     elif "sparql" in source:
         data = _get(f"{WDQS}?{urllib.parse.urlencode({'query': source['sparql']})}", "text/csv")
+    elif "parts" in source:
+        data = _query_parts(source, cache_dir)
     else:
-        data = _run_query(source["tap"], source["adql"])
-        if data.count(b"\n") > TAP_ROW_LIMIT:
-            raise SystemExit(
-                f"result hit the TAP limit of {TAP_ROW_LIMIT} rows, so it is truncated"
-            )
-    cache_dir.mkdir(parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile(dir=cache_dir, delete=False) as file:
-        file.write(data)
-    Path(file.name).replace(path)
+        data = _query(source, source["adql"])
+    _save(path, data)
     digest = hashlib.sha256(data).hexdigest()
     if not source["sha256"]:
         raise SystemExit(

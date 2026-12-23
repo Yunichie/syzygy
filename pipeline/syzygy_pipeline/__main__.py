@@ -10,6 +10,13 @@ import numpy as np
 from syzygy_pipeline import colours, constellations, ephemeris, merge, names, pack, stars, zones
 from syzygy_pipeline.fetch import fetch
 from syzygy_pipeline.maps import MAPS, RING, prepare, prepare_ring
+from syzygy_pipeline.milky_way import (
+    MILKY_WAY,
+    MILKY_WAY_MAP_ID,
+    encode_picture,
+    picture,
+    read_light,
+)
 from syzygy_pipeline.showers import MeteorShower, read_showers
 
 PIPELINE = Path(__file__).parent.parent
@@ -20,7 +27,7 @@ CONSTELLATION_LINES = PIPELINE / "reference" / "constellation-lines.csv"
 V_LIMIT_MAG = 8.0
 CORE_STAR_COUNT = range(40_000, 60_001)
 SOURCES = {
-    "gaia_dr3_bright": "Gaia DR3 (ESA/Gaia/DPAC)",
+    "gaia_dr3_bright": "Gaia DR3 (ESA/Gaia/DPAC), stars and Milky Way",
     "hipparcos": "Hipparcos (ESA)",
     "tycho2": "Tycho-2 (ESA)",
 }
@@ -188,14 +195,25 @@ def write_names(cache: Path, out: Path) -> None:
     names.write_star_names(out, wikidata_names | iau_names)
 
 
-def build_core(cache: Path, out: Path) -> None:
-    sources = _sources()
+def _merged_stars(sources: dict, cache: Path) -> tuple[list[pack.StarRecord], merge.MergeReport]:
     gaia, hipparcos, tycho = (fetch(sources[name], cache) for name in SOURCES)
     tycho_rows, dropped_tycho = stars.read_tycho_rows(tycho)
-    core, report = merge.merge(
+    print(f"dropped_tycho2_rows: {dropped_tycho}")
+    return merge.merge(
         stars.read_gaia_rows(gaia), stars.read_hipparcos_rows(hipparcos), tycho_rows, V_LIMIT_MAG
     )
-    print(f"dropped_tycho2_rows: {dropped_tycho}")
+
+
+def write_milky_way(cache: Path, out: Path) -> None:
+    sources = _sources()
+    _, report = _merged_stars(sources, cache)
+    light = read_light(fetch(sources["gaia_dr3_light"], cache))
+    out.write_bytes(encode_picture(picture(light, report.fit_coefficients)))
+
+
+def build_core(cache: Path, out: Path) -> None:
+    sources = _sources()
+    core, report = _merged_stars(sources, cache)
     for name, value in vars(report).items():
         print(f"{name}: {value}")
     start_mag, step_mag, rows = colours.colour_table()
@@ -227,6 +245,7 @@ def build_core(cache: Path, out: Path) -> None:
         (map_id, (prepare_ring if size == RING else prepare)(fetch(sources[name], cache), size))
         for name, (map_id, size) in MAPS.items()
     ]
+    maps.append((MILKY_WAY_MAP_ID, MILKY_WAY.read_bytes()))
     print(f"{len(maps)} maps, {sum(len(data) for _, data in maps)} bytes")
     manifest = [("pack", "core"), ("licence", "CC BY-NC 4.0")]
     for name, title in SOURCES.items():
@@ -304,11 +323,18 @@ def main(argv: Sequence[str] | None = None) -> None:
     )
     names_parser.add_argument("--cache", type=Path, required=True)
     names_parser.add_argument("--out", type=Path, required=True)
+    milky_way_parser = commands.add_parser(
+        "milky-way", help="draw the Milky Way from Gaia's faint stars"
+    )
+    milky_way_parser.add_argument("--cache", type=Path, required=True)
+    milky_way_parser.add_argument("--out", type=Path, required=True)
     arguments = parser.parse_args(argv)
     if arguments.command == "golden":
         golden(arguments.stars, arguments.out)
     elif arguments.command == "names":
         write_names(arguments.cache, arguments.out)
+    elif arguments.command == "milky-way":
+        write_milky_way(arguments.cache, arguments.out)
     else:
         build_core(arguments.cache, arguments.out)
 

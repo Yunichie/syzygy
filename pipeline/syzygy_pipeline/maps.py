@@ -19,7 +19,7 @@ RING_IMAGE_KM = (70_337, 140_648)
 RING_DRAWN_KM = (74_500, 136_775)
 
 
-def _webp(image: Image.Image) -> bytes:
+def webp(image: Image.Image) -> bytes:
     data = io.BytesIO()
     image.save(data, "WEBP", quality=80, method=6)
     return data.getvalue()
@@ -27,7 +27,7 @@ def _webp(image: Image.Image) -> bytes:
 
 def prepare(path: Path, size: tuple[int, int]) -> bytes:
     with Image.open(path) as image:
-        return _webp(image.convert("RGB").resize(size, Image.Resampling.LANCZOS))
+        return webp(image.convert("RGB").resize(size, Image.Resampling.LANCZOS))
 
 
 def prepare_ring(path: Path, size: tuple[int, int]) -> bytes:
@@ -42,4 +42,4 @@ def prepare_ring(path: Path, size: tuple[int, int]) -> bytes:
     *colour, alpha = ring.split()
     brightest = max(band.getextrema()[1] for band in colour)
     lit = [band.point([value * 255 // brightest for value in range(256)]) for band in colour]
-    return _webp(Image.merge("RGBA", (*lit, alpha)))
+    return webp(Image.merge("RGBA", (*lit, alpha)))

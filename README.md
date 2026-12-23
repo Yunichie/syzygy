@@ -34,6 +34,9 @@ uv run python -m syzygy_pipeline build-core --cache build/cache --out build/asse
 # Star names (build-core reads reference/star-names.csv; to refresh it, fetch from the IAU and Wikidata, review the diff and commit)
 uv run python -m syzygy_pipeline names --cache build/cache --out reference/star-names.csv
 
+# The Milky Way (build-core reads reference/milky-way.webp; to redraw it, add up Gaia's faint stars in 192 queries, about 2 hours; if the archive stops one, run it again and it carries on)
+uv run python -m syzygy_pipeline milky-way --cache build/cache --out reference/milky-way.webp
+
 # App (builds the Rust engine for arm64-v8a and x86_64, generates Kotlin bindings)
 cd android
 ./gradlew assembleDebug                 # app/build/outputs/apk/debug/
@@ -60,4 +63,4 @@ The Rust library is rebuilt on every Gradle build (cargo skips the work when not
 
 ## License
 
-Code: [MPL-2.0](LICENSE). Data packs: [CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/), with sources credited in the app. The star data comes from ESA's Gaia DR3, Hipparcos and Tycho-2 catalogues, which are CC BY-NC 3.0 IGO (credit: ESA, Gaia DPAC), so the packs and any build that ships them are for non-commercial use only. Sun, Moon and planet positions are our own fit to JPL's DE440 (credit: NASA/JPL-Caltech). Time-zone places come from the IANA Time Zone Database, which is in the public domain. The constellation figures, names and boundaries are adapted from the IAU and Sky & Telescope charts and tables, which are CC BY 4.0. The Moon map is adapted from NASA's CGI Moon Kit (public domain), and the planet maps and Saturn's rings from [Solar System Scope](https://www.solarsystemscope.com/textures/), CC BY 4.0. Star names come from the IAU Catalog of Star Names (public domain) and Wikidata (CC0). The meteor shower values are cited from Jenniskens 1994 (A&A 287, 990) and Jenniskens et al. 2016 (Icarus 266, 331), which are not openly licensed.
+Code: [MPL-2.0](LICENSE). Data packs: [CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/), with sources credited in the app. The star data comes from ESA's Gaia DR3, Hipparcos and Tycho-2 catalogues, which are CC BY-NC 3.0 IGO (credit: ESA, Gaia DPAC), so the packs and any build that ships them are for non-commercial use only. The Milky Way picture, `pipeline/reference/milky-way.webp`, is drawn from Gaia DR3 and is CC BY-NC 4.0 too. Sun, Moon and planet positions are our own fit to JPL's DE440 (credit: NASA/JPL-Caltech). Time-zone places come from the IANA Time Zone Database, which is in the public domain. The constellation figures, names and boundaries are adapted from the IAU and Sky & Telescope charts and tables, which are CC BY 4.0. The Moon map is adapted from NASA's CGI Moon Kit (public domain), and the planet maps and Saturn's rings from [Solar System Scope](https://www.solarsystemscope.com/textures/), CC BY 4.0. Star names come from the IAU Catalog of Star Names (public domain) and Wikidata (CC0). The meteor shower values are cited from Jenniskens 1994 (A&A 287, 990) and Jenniskens et al. 2016 (Icarus 266, 331), which are not openly licensed.

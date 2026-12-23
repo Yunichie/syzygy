@@ -8,6 +8,17 @@ licence_url = "https://www.cosmos.esa.int/web/gaia-users/license"
 terms = "https://www.cosmos.esa.int/web/esdc/terms-and-conditions"
 credit = "ESA, Gaia DPAC"
 
+[gaia_dr3_light]
+tap = "https://gea.esac.esa.int/tap-server/tap"
+adql = "SELECT source_id/35184372088832 AS hpx, COUNT(*) AS n, ROUND(SUM(phot_g_mean_flux), 0) AS g, ROUND(SUM(phot_bp_mean_flux), 0) AS bp, ROUND(SUM(phot_rp_mean_flux), 0) AS rp FROM gaiadr3.gaia_source WHERE phot_g_mean_mag >= 11 AND source_id >= {part} * 36028797018963968 AND source_id < ({part} + 1) * 36028797018963968 GROUP BY hpx ORDER BY hpx"
+parts = 192
+file = "gaia-dr3-light.csv"
+sha256 = "67c698be1979a0aa45932d120e81beba1d2883dafce9061b1b67a654cd66cef2"
+licence = "CC BY-NC 3.0 IGO"
+licence_url = "https://www.cosmos.esa.int/web/gaia-users/license"
+terms = "https://www.cosmos.esa.int/web/esdc/terms-and-conditions"
+credit = "ESA, Gaia DPAC"
+
 [hipparcos]
 tap = "https://gea.esac.esa.int/tap-server/tap"
 adql = "SELECT h.hip, h.vmag, h.b_v, h.hpmag, n.ra AS new_ra, n.dec AS new_de, n.plx AS new_plx, n.pm_ra AS new_pmra, n.pm_de AS new_pmde, h.ra, h.de, h.plx, h.pmra, h.pmde FROM public.hipparcos AS h LEFT OUTER JOIN public.hipparcos_newreduction AS n ON n.hip = h.hip WHERE h.vmag <= 8.0 OR (h.vmag IS NULL AND h.hpmag < 8.3) ORDER BY h.hip"
