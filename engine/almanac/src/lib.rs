@@ -1,9 +1,13 @@
 #![forbid(unsafe_code)]
 
+mod tonight;
+
 use astro::{
     Body, Ephemeris, Observer, StarVectors, Utc, horizontal_from_icrs, julian_years_since,
     moved_direction,
 };
+
+pub use tonight::{MoonNight, MoonPhase, Night, Span, night};
 
 pub const WINDOW_MS: i64 = 95_040_000;
 const STEP_MS: i64 = 600_000;
@@ -267,12 +271,15 @@ mod tests {
         }
     }
 
-    fn case_ephemeris(case: &str) -> Ephemeris {
+    pub(crate) fn case_ephemeris(case: &str) -> Ephemeris {
         let mut ratio = 0.0;
         let mut series = Vec::new();
-        for line in include_str!("../tests/data/events-series.csv")
-            .lines()
-            .skip(1)
+        for line in [
+            include_str!("../tests/data/events-series.csv"),
+            include_str!("../tests/data/tonight-series.csv"),
+        ]
+        .into_iter()
+        .flat_map(|file| file.lines().skip(1))
         {
             let cells: Vec<&str> = line.split(',').collect();
             if cells[0] != case {

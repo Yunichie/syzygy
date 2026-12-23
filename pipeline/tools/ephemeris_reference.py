@@ -64,6 +64,24 @@ EVENT_WINDOW_S = 95_040
 EVENT_STEP_S = 60
 EVENT_SERIES_END_DAYS = 2.2
 DUSKS_DEG = (("civil_dusk", -6.0), ("nautical_dusk", -12.0), ("astronomical_dusk", -18.0))
+SUN_MOON_RISE_DEG = -50 / 60
+DAY_MS = 86_400_000
+NIGHT_SLACK_MS = 600_000
+NIGHT_CASES = (
+    *EVENT_CASES,
+    ("2027-01-07T20:00", 51.4769, -0.0005),
+    ("2027-01-15T20:00", 51.4769, -0.0005),
+    ("2027-01-22T09:00", 51.4769, -0.0005),
+    ("2027-01-29T02:00", 51.4769, -0.0005),
+)
+NIGHTS_SHARING_SERIES = (
+    (7, "2027-01-23T09:00", 51.4769, -0.0005),
+    (8, "2027-01-30T02:00", -0.1807, -78.4678),
+    (6, "2027-01-15T20:00", -0.1807, -78.4678),
+    (4, "2026-03-18T00:00", 90.0, -0.0005),
+)
+PRINCIPAL_PHASES = ("new", "first_quarter", "full", "last_quarter")
+PHASES_BETWEEN = ("waxing_crescent", "waxing_gibbous", "waning_gibbous", "waning_crescent")
 
 
 def tt_jds() -> list[float]:
@@ -145,6 +163,16 @@ def series_rows(
     return output
 
 
+def phase_angle_deg(body: str, time: Time, location: EarthLocation, distance: u.Quantity) -> float:
+    observer = get_body_barycentric("earth", time) + location.get_gcrs_posvel(time)[0]
+    emitted = time - distance / c
+    target = get_body_barycentric(body, emitted)
+    to_sun = get_body_barycentric("sun", emitted) - target
+    to_observer = observer - target
+    angle = np.arctan2(to_sun.cross(to_observer).norm(), to_sun.dot(to_observer))
+    return float(angle.to_value(u.deg))
+
+
 def apparent_rows(kernel_path: Path) -> list[list[str]]:
     output = []
     with solar_system_ephemeris.set(str(kernel_path)):
@@ -153,17 +181,14 @@ def apparent_rows(kernel_path: Path) -> list[list[str]]:
             unix_ms = round(float(time.unix) * 1000)
             for lat_deg, lon_east_deg in OBSERVERS:
                 location = EarthLocation.from_geodetic(lon_east_deg * u.deg, lat_deg * u.deg, 0)
-                observer = get_body_barycentric("earth", time) + location.get_gcrs_posvel(time)[0]
                 for body in BODIES:
                     place = get_body(body, time, location).transform_to(
                         TETE(obstime=time, location=location)
                     )
-                    emitted = time - place.distance / c
-                    target = get_body_barycentric(body, emitted)
-                    to_sun = get_body_barycentric("sun", emitted) - target
-                    to_observer = observer - target
-                    phase_angle = np.arctan2(
-                        to_sun.cross(to_observer).norm(), to_sun.dot(to_observer)
+                    phase_deg = (
+                        0.0
+                        if body == "sun"
+                        else phase_angle_deg(body, time, location, place.distance)
                     )
                     output.append(
                         [
@@ -175,10 +200,15 @@ def apparent_rows(kernel_path: Path) -> list[list[str]]:
                             repr(float(place.ra.deg)),
                             repr(float(place.dec.deg)),
                             repr(float(place.distance.to_value(u.au))),
-                            repr(0.0 if body == "sun" else float(phase_angle.to_value(u.deg))),
+                            repr(phase_deg),
                         ]
                     )
     return output
+
+
+def geocentric_longitude_deg(body: str, time: Time) -> float:
+    ecliptic = GeocentricMeanEcliptic(equinox="J2000", obstime=time)
+    return float(get_body(body, time).transform_to(ecliptic).lon.deg)
 
 
 def geocentric_longitude_rows(kernel_path: Path) -> list[list[str]]:
@@ -188,10 +218,8 @@ def geocentric_longitude_rows(kernel_path: Path) -> list[list[str]]:
             time = Time(iso, scale="utc")
             unix_ms = round(float(time.unix) * 1000)
             for body in ("sun", "moon"):
-                place = get_body(body, time).transform_to(
-                    GeocentricMeanEcliptic(equinox="J2000", obstime=time)
-                )
-                output.append([str(case), str(unix_ms), body, repr(float(place.lon.deg))])
+                longitude_deg = geocentric_longitude_deg(body, time)
+                output.append([str(case), str(unix_ms), body, repr(longitude_deg)])
     return output
 
 
@@ -263,7 +291,7 @@ def event_rows(kernel_path: Path) -> list[list[str]]:
             from_unix_ms = round(float(start.unix) * 1000)
             location = EarthLocation.from_geodetic(lon_east_deg * u.deg, lat_deg * u.deg, 0)
             for name, target in targets:
-                rise_deg = -50 / 60 if name in ("sun", "moon") else -34 / 60
+                rise_deg = SUN_MOON_RISE_DEG if name in ("sun", "moon") else -34 / 60
                 events = [("rise", rise_deg, 1), ("transit", 0.0, 1), ("set", rise_deg, -1)]
                 if name == "sun":
                     events += [(dusk, level_deg, -1) for dusk, level_deg in DUSKS_DEG]
@@ -281,6 +309,119 @@ def event_rows(kernel_path: Path) -> list[list[str]]:
                             "" if found_s is None else str(from_unix_ms + round(found_s * 1000)),
                         ]
                     )
+    return output
+
+
+def time_at(unix_ms: int) -> Time:
+    return Time(unix_ms / 1000, format="unix", scale="utc")
+
+
+def altitude_deg(body: str, location: EarthLocation, unix_ms: int) -> float:
+    return float(event_value_deg(body, "rise", time_at(unix_ms), location, np.zeros(1))[0])
+
+
+def crossing_ms(
+    body: str, event: str, level_deg: float, location: EarthLocation, from_ms: int
+) -> int | None:
+    value_deg = partial(event_value_deg, body, event, time_at(from_ms), location)
+    found_s = first_crossing_s(value_deg, level_deg, -1 if event == "set" else 1)
+    return None if found_s is None else from_ms + round(found_s * 1000)
+
+
+def sun_transit_ms(location: EarthLocation, from_ms: int) -> int:
+    found_ms = crossing_ms("sun", "transit", 0.0, location, from_ms)
+    if found_ms is None:
+        raise SystemExit(f"no transit after {from_ms}")
+    return found_ms
+
+
+def night_window_ms(location: EarthLocation, shown_ms: int) -> tuple[int, int]:
+    until_ms = sun_transit_ms(location, shown_ms)
+    from_ms = sun_transit_ms(location, until_ms - DAY_MS - NIGHT_SLACK_MS)
+    sunrise_ms = crossing_ms("sun", "rise", SUN_MOON_RISE_DEG, location, from_ms)
+    if sunrise_ms is not None and sunrise_ms <= min(shown_ms, until_ms):
+        return until_ms, sun_transit_ms(location, until_ms)
+    return from_ms, until_ms
+
+
+def sun_below_ms(
+    location: EarthLocation, level_deg: float, from_ms: int, until_ms: int
+) -> tuple[int, int] | None:
+    below_ms: int | None = from_ms
+    if altitude_deg("sun", location, from_ms) >= level_deg:
+        below_ms = crossing_ms("sun", "set", level_deg, location, from_ms)
+    if below_ms is None or below_ms > until_ms:
+        return None
+    above_ms = crossing_ms("sun", "rise", level_deg, location, below_ms)
+    return below_ms, until_ms if above_ms is None else min(above_ms, until_ms)
+
+
+def moon_up_ms(location: EarthLocation, sun_down: tuple[int, int] | None) -> int | None:
+    if sun_down is None:
+        return None
+    from_ms, until_ms = sun_down
+    if altitude_deg("moon", location, from_ms) >= SUN_MOON_RISE_DEG:
+        return from_ms
+    rise_ms = crossing_ms("moon", "rise", SUN_MOON_RISE_DEG, location, from_ms)
+    return rise_ms if rise_ms is not None and rise_ms <= until_ms else None
+
+
+def moon_phase(from_ms: int, until_ms: int) -> str:
+    first, last = (
+        int(
+            (
+                geocentric_longitude_deg("moon", time_at(unix_ms))
+                - geocentric_longitude_deg("sun", time_at(unix_ms))
+            )
+            % 360
+            // 90
+        )
+        for unix_ms in (from_ms, until_ms)
+    )
+    return PHASES_BETWEEN[first] if first == last else PRINCIPAL_PHASES[last]
+
+
+def moon_illuminated(location: EarthLocation, unix_ms: int) -> float:
+    time = time_at(unix_ms)
+    distance = get_body("moon", time, location).distance
+    return (1 + float(np.cos(np.radians(phase_angle_deg("moon", time, location, distance))))) / 2
+
+
+def night_rows(kernel_path: Path) -> list[list[str]]:
+    output = []
+    nights = [(series, *night) for series, night in enumerate(NIGHT_CASES)]
+    nights += NIGHTS_SHARING_SERIES
+    with solar_system_ephemeris.set(str(kernel_path)):
+        for case, (series, iso, lat_deg, lon_east_deg) in enumerate(nights):
+            shown_ms = round(float(Time(iso, scale="utc").unix) * 1000)
+            location = EarthLocation.from_geodetic(lon_east_deg * u.deg, lat_deg * u.deg, 0)
+            from_ms, until_ms = night_window_ms(location, shown_ms)
+            sun_down = sun_below_ms(location, SUN_MOON_RISE_DEG, from_ms, until_ms)
+            dark = sun_below_ms(location, dict(DUSKS_DEG)["astronomical_dusk"], from_ms, until_ms)
+            moon_ms = [
+                crossing_ms("moon", event, SUN_MOON_RISE_DEG, location, from_ms)
+                for event in ("rise", "set")
+            ]
+            times_ms = [
+                from_ms,
+                until_ms,
+                *(sun_down or (None, None)),
+                *(dark or (None, None)),
+                *(None if ms is None or ms > until_ms else ms for ms in moon_ms),
+                moon_up_ms(location, sun_down),
+            ]
+            output.append(
+                [
+                    str(case),
+                    repr(lat_deg),
+                    repr(lon_east_deg),
+                    str(shown_ms),
+                    *("" if ms is None else str(ms) for ms in times_ms),
+                    moon_phase(from_ms, until_ms),
+                    repr(moon_illuminated(location, (from_ms + until_ms) // 2)),
+                    str(series),
+                ]
+            )
     return output
 
 
@@ -311,11 +452,42 @@ def write_events(kernel_path: Path, out_dir: Path) -> None:
     )
 
 
+def write_tonight(kernel_path: Path, out_dir: Path) -> None:
+    with SPK.open(str(kernel_path)) as kernel:
+        starts = [iso for iso, _, _ in NIGHT_CASES]
+        series = series_rows(kernel, starts, MARGIN_DAYS, MARGIN_DAYS)
+    new_series = [row for row in series if int(row[0]) >= len(EVENT_CASES)]
+    write(out_dir / "tonight-series.csv", SERIES_HEADER, new_series)
+    write(
+        out_dir / "tonight.csv",
+        [
+            "case",
+            "latitude_deg",
+            "longitude_east_deg",
+            "shown_unix_ms",
+            "from_unix_ms",
+            "until_unix_ms",
+            "sun_down_from_unix_ms",
+            "sun_down_until_unix_ms",
+            "dark_from_unix_ms",
+            "dark_until_unix_ms",
+            "moon_rise_unix_ms",
+            "moon_set_unix_ms",
+            "moon_up_unix_ms",
+            "phase",
+            "illuminated",
+            "series",
+        ],
+        night_rows(kernel_path),
+    )
+
+
 def main(argv: Sequence[str] | None = None) -> None:
     parser = argparse.ArgumentParser(prog="ephemeris_reference")
     parser.add_argument("--kernel", type=Path, required=True)
     parser.add_argument("--out-dir", type=Path, required=True)
     parser.add_argument("--events", action="store_true")
+    parser.add_argument("--tonight", action="store_true")
     arguments = parser.parse_args(argv)
     iers.conf.auto_download = False
     iers.conf.iers_degraded_accuracy = "warn"
@@ -324,6 +496,9 @@ def main(argv: Sequence[str] | None = None) -> None:
         warnings.simplefilter("ignore", erfa.ErfaWarning)
         if arguments.events:
             write_events(arguments.kernel, arguments.out_dir)
+            return
+        if arguments.tonight:
+            write_tonight(arguments.kernel, arguments.out_dir)
             return
         nutation = nutation_rows()
         gast = gast_rows()
