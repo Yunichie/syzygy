@@ -82,7 +82,7 @@ impl Scene {
     pub(crate) fn visible(&self, icrs: [f64; 3], v_mag: f64) -> bool {
         let extinction_mag = if self.switches.atmosphere {
             let altitude_rad = self.drawn_horizontal(icrs)[2].clamp(-1.0, 1.0).asin();
-            atmosphere::extinction_mag(altitude_rad.abs())
+            astro::extinction_mag(altitude_rad.abs())
         } else {
             0.0
         };

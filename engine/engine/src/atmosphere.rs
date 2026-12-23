@@ -1,39 +1,13 @@
-const EXTINCTION_MAG_PER_AIRMASS: f64 = 0.25;
+use astro::{DAY_SKY_MAG, NIGHT_SKY_MAG, naked_eye_limit, sky_brightness};
+
 pub(crate) const GROUND_NIGHT_LINEAR: [f64; 3] = [0.012, 0.010, 0.008];
 const GROUND_DAY_LINEAR: [f64; 3] = [0.10, 0.09, 0.07];
 const SKY_DAY_LINEAR: [f64; 3] = [0.16, 0.32, 0.75];
 const BLACK_LABEL_SKY_LUMINANCE: f64 = 0.18;
 const WHITE_LABEL_DAYLIGHT: f64 = 0.2;
-const NIGHT_SKY_MAG: f64 = 21.6;
-const DAY_SKY_MAG: f64 = 4.0;
 pub(crate) const NIGHT_LIMIT_MAG: f64 = 8.0;
 const LINE_ALPHA: f64 = 0.6;
 const LINES_FROM_LIMIT_MAG: f64 = 4.0;
-const TWILIGHT: [(f64, f64); 5] = [
-    (-18.0, NIGHT_SKY_MAG),
-    (-12.0, 19.7),
-    (-6.0, 13.3),
-    (0.0, 7.5),
-    (10.0, DAY_SKY_MAG),
-];
-
-pub(crate) fn sky_brightness(sun_altitude_rad: f64) -> f64 {
-    let degrees = sun_altitude_rad.to_degrees();
-    TWILIGHT
-        .windows(2)
-        .find_map(|pair| match *pair {
-            [(from_deg, from_mag), (to_deg, to_mag)] if degrees <= to_deg => {
-                let share = ((degrees - from_deg) / (to_deg - from_deg)).max(0.0);
-                Some(from_mag + (to_mag - from_mag) * share)
-            }
-            _ => None,
-        })
-        .unwrap_or(DAY_SKY_MAG)
-}
-
-pub(crate) fn naked_eye_limit(sky_mag_arcsec2: f64) -> f64 {
-    7.93 - 5.0 * (10.0_f64.powf(4.316 - sky_mag_arcsec2 / 5.0) + 1.0).log10()
-}
 
 pub(crate) fn display_limit(sun_altitude_rad: f64) -> f64 {
     NIGHT_LIMIT_MAG + naked_eye_limit(sky_brightness(sun_altitude_rad))
@@ -74,10 +48,6 @@ pub(crate) fn label_linear(night_linear: [f64; 3], sun_altitude_rad: f64) -> [f6
     night_linear.map(|channel| channel + (1.0 - channel) * share)
 }
 
-pub(crate) fn extinction_mag(apparent_altitude_rad: f64) -> f64 {
-    EXTINCTION_MAG_PER_AIRMASS * (astro::airmass(apparent_altitude_rad) - 1.0)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -89,39 +59,7 @@ mod tests {
     }
 
     #[test]
-    fn extinction_grows_from_the_zenith_to_the_horizon() {
-        for (degrees, expected) in [(90.0_f64, 0.0), (30.0, 0.248), (10.0, 1.146)] {
-            let actual = extinction_mag(degrees.to_radians());
-            assert!((actual - expected).abs() <= 2e-3, "{actual} at {degrees}");
-        }
-    }
-
-    #[test]
-    fn sky_brightness_follows_the_table() {
-        for (degrees, expected) in [
-            (-30.0, 21.6),
-            (-18.0, 21.6),
-            (-9.0, 16.5),
-            (5.0, 5.75),
-            (30.0, 4.0),
-        ] {
-            let actual = sky_brightness(sun(degrees));
-            assert!(
-                (actual - expected).abs() <= 1e-9,
-                "Sun at {degrees}° gave {actual}"
-            );
-        }
-    }
-
-    #[test]
-    fn limits_match_hand_values() {
-        for (sky_mag, expected) in [(21.6, 6.434_827), (15.0, 1.247_560), (4.0, -9.650_662)] {
-            let actual = naked_eye_limit(sky_mag);
-            assert!(
-                (actual - expected).abs() <= 1e-5,
-                "sky {sky_mag} gave {actual}"
-            );
-        }
+    fn display_limits_match_hand_values() {
         for (degrees, expected) in [
             (-20.0, 8.0),
             (-6.0, 1.167_748),
@@ -137,12 +75,10 @@ mod tests {
     }
 
     #[test]
-    fn brightness_is_continuous() {
+    fn the_limit_never_rises_as_the_sun_climbs() {
         let steps = (-250..=150).map(|tenth| sun(f64::from(tenth) / 10.0));
         let pairs = steps.clone().zip(steps.skip(1));
         for (before, after) in pairs {
-            let step = (sky_brightness(after) - sky_brightness(before)).abs();
-            assert!(step <= 0.13, "{step} mag at {}°", before.to_degrees());
             assert!(
                 display_limit(after) <= display_limit(before),
                 "the limit rose at {}°",
@@ -158,15 +94,9 @@ mod tests {
             let sky = sky_linear(altitude);
             let ground = ground_linear(altitude);
             assert!(
-                [
-                    sky_brightness(altitude),
-                    naked_eye_limit(sky_brightness(altitude)),
-                    display_limit(altitude),
-                    daylight(altitude),
-                    extinction_mag(altitude),
-                ]
-                .iter()
-                .all(|value| value.is_finite())
+                [display_limit(altitude), daylight(altitude)]
+                    .iter()
+                    .all(|value| value.is_finite())
                     && sky
                         .iter()
                         .chain(&ground)

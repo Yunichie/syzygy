@@ -3,19 +3,24 @@
 mod atmosphere;
 mod ephemeris;
 mod frames;
+mod magnitude;
 mod nutation;
 mod time;
 
-pub use atmosphere::{airmass, refraction_rad};
+pub use atmosphere::{
+    DAY_SKY_MAG, NIGHT_SKY_MAG, extinction_mag, naked_eye_limit, refraction_rad, sky_brightness,
+};
 pub use ephemeris::{
     Apparent, Body, CatalogueStar, ChebyshevSeries, Ephemeris, EphemerisError, StarVectors,
     julian_years_since, moved_direction,
 };
 pub use frames::{Observer, b1875_from_icrs, horizontal_from_icrs, multiply, rotate};
+pub use magnitude::magnitude;
 pub use time::Utc;
 
 #[cfg(test)]
 mod tests {
+    use super::atmosphere::airmass;
     use super::frames::{earth_rotation_angle_rad, gast_rad, gmst_rad, true_of_date_from_icrs};
     use super::nutation::nutation_rad;
     use super::time::{Tt, Ut1, tt_from_utc, ut1_from_utc};
