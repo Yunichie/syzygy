@@ -5,7 +5,7 @@ use crate::time::{Tt, Ut1, Utc, tt_from_utc, ut1_from_utc};
 
 const J2000_JD: f64 = 2_451_545.0;
 const J2000_OBLIQUITY_ARCSEC: f64 = 84_381.406;
-const DAYS_PER_JULIAN_CENTURY: f64 = 36_525.0;
+pub(crate) const DAYS_PER_JULIAN_CENTURY: f64 = 36_525.0;
 pub(crate) const ARCSEC_RAD: f64 = PI / 648_000.0;
 const WGS84_EQUATORIAL_RADIUS_KM: f64 = 6_378.137;
 const WGS84_INVERSE_FLATTENING: f64 = 298.257_223_563;
@@ -140,12 +140,12 @@ fn horizon(latitude_rad: f64) -> [[f64; 3]; 3] {
     [[-s, 0.0, c], [0.0, -1.0, 0.0], [c, 0.0, s]]
 }
 
-fn rotation_z(angle_rad: f64) -> [[f64; 3]; 3] {
+pub(crate) fn rotation_z(angle_rad: f64) -> [[f64; 3]; 3] {
     let (s, c) = angle_rad.sin_cos();
     [[c, s, 0.0], [-s, c, 0.0], [0.0, 0.0, 1.0]]
 }
 
-fn rotation_x(angle_rad: f64) -> [[f64; 3]; 3] {
+pub(crate) fn rotation_x(angle_rad: f64) -> [[f64; 3]; 3] {
     let (s, c) = angle_rad.sin_cos();
     [[1.0, 0.0, 0.0], [0.0, c, s], [0.0, -s, c]]
 }

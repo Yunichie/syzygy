@@ -1,6 +1,6 @@
 use std::f64::consts::{PI, TAU};
 
-use astro::{AU_KM, Body, Ephemeris, Observer, Utc};
+use astro::{Body, Ephemeris, Observer, Utc, radius_rad};
 
 use crate::tonight::{
     DAY_MS, MIN_ALTITUDE_RAD, MIN_SPELL_MS, Sighting, sighting_at, sightings_and_spells, skies,
@@ -21,7 +21,6 @@ const MEETING_BODIES: [Body; 6] = [
 ];
 const MOON_MEETING_RAD: f64 = 5.0_f64.to_radians();
 const PLANET_MEETING_RAD: f64 = 2.0_f64.to_radians();
-const MOON_RADIUS_KM: f64 = 1_737.4;
 const TOP_HOURLY_RATE: f64 = 100.0;
 const MAX_HIGHLIGHTS: usize = 5;
 
@@ -134,7 +133,8 @@ fn meetings(ephemeris: &Ephemeris, observer: Observer, sun_down: Span) -> Option
                 meetings.push(Highlight::Meeting {
                     bodies,
                     separation_rad,
-                    covered: first == Body::Moon && separation_rad < moon_radius_rad(a.distance_au),
+                    covered: first == Body::Moon
+                        && separation_rad < radius_rad(Body::Moon, a.distance_au),
                     best_ms: a.unix_ms,
                 });
             }
@@ -149,10 +149,6 @@ fn meeting_limit_rad(bodies: [Body; 2]) -> f64 {
     } else {
         PLANET_MEETING_RAD
     }
-}
-
-fn moon_radius_rad(distance_au: f64) -> f64 {
-    (MOON_RADIUS_KM / (distance_au * AU_KM)).asin()
 }
 
 fn shared_spells(first: &[Span], second: &[Span]) -> Vec<Span> {
@@ -243,7 +239,7 @@ mod tests {
     use super::*;
     use crate::tests::case_series;
     use crate::tonight::tests::{Case, body_named, cases, is_visible};
-    use astro::{ChebyshevSeries, horizontal_from_icrs};
+    use astro::{AU_KM, ChebyshevSeries, horizontal_from_icrs};
 
     const HOUR_MS: i64 = 3_600_000;
     const MINUTE_MS: i64 = 60_000;

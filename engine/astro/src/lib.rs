@@ -5,6 +5,7 @@ mod ephemeris;
 mod frames;
 mod magnitude;
 mod nutation;
+mod orientation;
 mod time;
 
 pub use atmosphere::{
@@ -16,6 +17,7 @@ pub use ephemeris::{
 };
 pub use frames::{Observer, b1875_from_icrs, horizontal_from_icrs, multiply, rotate};
 pub use magnitude::magnitude;
+pub use orientation::{body_from_icrs, radii_km, radius_rad};
 pub use time::Utc;
 
 #[cfg(test)]
@@ -375,6 +377,82 @@ mod tests {
         for (body, separation_arcsec, distance_error) in largest {
             assert!(separation_arcsec < 1.0, "{body}: {separation_arcsec}″");
             assert!(distance_error < 1e-6, "{body}: {distance_error}");
+        }
+    }
+
+    #[test]
+    fn orientation_matches_horizons() {
+        let mut rows = 0;
+        for line in include_str!("../tests/data/orientation.csv")
+            .lines()
+            .skip(1)
+        {
+            let cells: Vec<&str> = line.split(',').collect();
+            let body = body_named(cells[1]);
+            let date = utc(cells[2].parse().unwrap());
+            let [
+                diameter_arcsec,
+                observer_lon_deg,
+                observer_lat_deg,
+                sun_lon_deg,
+                sun_lat_deg,
+                pole_angle_deg,
+            ]: [f64; 6] = std::array::from_fn(|index| cells[index + 3].parse().unwrap());
+            let apparent = case_ephemeris(cells[0].parse().unwrap())
+                .apparent(body, date, GREENWICH)
+                .unwrap();
+            let rotation = body_from_icrs(body, date, apparent.distance_au);
+            let check = |what: &str, towards: [f64; 3], lon_deg: f64, lat_deg: f64| {
+                let expected = unit_vector(lon_deg.to_radians(), lat_deg.to_radians());
+                let error_deg = angle_between_rad(rotate(rotation, towards), expected).to_degrees();
+                assert!(error_deg <= 0.1, "{} {what}: {error_deg}°", cells[1]);
+            };
+            let to_viewer = apparent.direction.map(|value| -value);
+            check("viewer", to_viewer, observer_lon_deg, observer_lat_deg);
+            if body != Body::Sun {
+                let to_sun = apparent.from_sun.map(|value| -value);
+                check("Sun", to_sun, sun_lon_deg, sun_lat_deg);
+            }
+            let of_date = true_of_date_from_icrs(tt_from_utc(date));
+            let [x, y, z] = rotate(of_date, apparent.direction);
+            let [pole_x, pole_y, pole_z] = rotate(of_date, rotation[2]);
+            let east = x * pole_y - y * pole_x;
+            let north = pole_z - z * (x * pole_x + y * pole_y + z * pole_z);
+            let turned_deg = east.atan2(north).to_degrees() - pole_angle_deg;
+            let error_deg = (turned_deg + 540.0).rem_euclid(360.0) - 180.0;
+            assert!(error_deg.abs() <= 0.1, "{} pole: {error_deg}°", cells[1]);
+            let diameter_error =
+                2.0 * radius_rad(body, apparent.distance_au) / (diameter_arcsec * ARCSEC_RAD) - 1.0;
+            assert!(
+                diameter_error.abs() <= 1e-3,
+                "{} size: {diameter_error}",
+                cells[1]
+            );
+            rows += 1;
+        }
+        assert_eq!(rows, 36);
+    }
+
+    #[test]
+    fn orientations_are_rotations() {
+        for body in Body::ALL {
+            for unix_ms in [-2_208_988_800_000, 4_133_980_799_999] {
+                let [x, y, z] = body_from_icrs(body, utc(unix_ms), 1.0);
+                let dot = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+                let x_cross_y = [
+                    x[1] * y[2] - x[2] * y[1],
+                    x[2] * y[0] - x[0] * y[2],
+                    x[0] * y[1] - x[1] * y[0],
+                ];
+                for (actual, expected) in [
+                    (dot(x, x), 1.0),
+                    (dot(y, y), 1.0),
+                    (dot(x, y), 0.0),
+                    (dot(x_cross_y, z), 1.0),
+                ] {
+                    assert!((actual - expected).abs() <= 1e-12, "{body:?}: {actual}");
+                }
+            }
         }
     }
 

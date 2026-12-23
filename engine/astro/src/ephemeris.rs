@@ -3,8 +3,8 @@ use std::f64::consts::TAU;
 use crate::frames::{Observer, j2000_ecliptic_from_icrs, observer_icrs_km};
 use crate::time::{Utc, tt_from_utc};
 
-const SPEED_OF_LIGHT_KM_PER_S: f64 = 299_792.458;
-const SECONDS_PER_DAY: f64 = 86_400.0;
+pub(crate) const SPEED_OF_LIGHT_KM_PER_S: f64 = 299_792.458;
+pub(crate) const SECONDS_PER_DAY: f64 = 86_400.0;
 pub const AU_KM: f64 = 149_597_870.7;
 const DAYS_PER_JULIAN_YEAR: f64 = 365.25;
 const SUN: u32 = 10;
