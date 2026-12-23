@@ -32,6 +32,10 @@ const MAX_BOUNDARIES: usize = 4_096;
 const METEOR_SHOWER_LEN: usize = 40;
 const METEOR_SHOWER_NAME_LEN: usize = 24;
 const MAX_METEOR_SHOWERS: usize = 64;
+const MAPS_HEADER_LEN: usize = 8;
+const MAP_ENTRY_LEN: usize = 8;
+const MAX_MAPS: usize = 16;
+const MAX_MAP_LEN: usize = 1 << 20;
 const DAY_S: u32 = 86_400;
 const POLE_ARCMIN: i16 = 5_400;
 const MAX_HIPPARCOS: u32 = 120_416;
@@ -49,6 +53,7 @@ const CONSTELLATIONS: u32 = 9;
 const CONSTELLATION_BOUNDARIES: u32 = 10;
 const NICKNAMES: u32 = 11;
 const METEOR_SHOWERS: u32 = 12;
+const BODY_MAPS: u32 = 13;
 const UNKNOWN_B_V: i16 = i16::MIN;
 const SUN_B_V_MAG: f64 = 0.65;
 const RAD_PER_UNIT: f64 = TAU / 4_294_967_296.0;
@@ -169,6 +174,7 @@ pub struct Pack<'a> {
     boundaries: Vec<BoundaryRow>,
     nicknames: Vec<(usize, &'a str)>,
     meteor_showers: Vec<MeteorShower<'a>>,
+    body_maps: Vec<(u32, &'a [u8])>,
 }
 
 impl<'a> Pack<'a> {
@@ -201,6 +207,7 @@ impl<'a> Pack<'a> {
         let mut boundaries = None;
         let mut nicknames = None;
         let mut meteor_showers = None;
+        let mut body_maps = None;
         for entry in toc.as_chunks::<TOC_ENTRY_LEN>().0 {
             let kind = u32::from_le_bytes(field(entry, 0)?);
             let offset = usize::try_from(u64::from_le_bytes(field(entry, 8)?))
@@ -234,6 +241,7 @@ impl<'a> Pack<'a> {
                 CONSTELLATION_BOUNDARIES => &mut boundaries,
                 NICKNAMES => &mut nicknames,
                 METEOR_SHOWERS => &mut meteor_showers,
+                BODY_MAPS => &mut body_maps,
                 _ => continue,
             };
             if crc32(section) != u32::from_le_bytes(field(entry, 4)?) {
@@ -264,6 +272,7 @@ impl<'a> Pack<'a> {
         let meteor_showers = meteor_showers.ok_or(PackError::MissingSection {
             kind: METEOR_SHOWERS,
         })?;
+        let body_maps = body_maps.ok_or(PackError::MissingSection { kind: BODY_MAPS })?;
         let (stars, remainder) = stars.as_chunks::<STAR_LEN>();
         if !remainder.is_empty() {
             return Err(bad_section(
@@ -305,6 +314,7 @@ impl<'a> Pack<'a> {
             boundaries,
             nicknames,
             meteor_showers: read_meteor_showers(meteor_showers)?,
+            body_maps: read_body_maps(body_maps)?,
         })
     }
 
@@ -332,6 +342,10 @@ impl<'a> Pack<'a> {
 
     pub fn meteor_showers(&self) -> &[MeteorShower<'a>] {
         &self.meteor_showers
+    }
+
+    pub fn body_maps(&self) -> &[(u32, &'a [u8])] {
+        &self.body_maps
     }
 
     pub fn lines(&self) -> &[[usize; 2]] {
@@ -704,6 +718,40 @@ fn read_boundaries(
     Ok(rows)
 }
 
+fn read_body_maps(section: &[u8]) -> Result<Vec<(u32, &[u8])>, PackError> {
+    let bad = |reason| bad_section(BODY_MAPS, reason);
+    let (header, rest) = section
+        .split_at_checked(MAPS_HEADER_LEN)
+        .ok_or_else(|| bad("header is cut short"))?;
+    let count = usize::try_from(u32::from_le_bytes(field(header, 0)?))
+        .ok()
+        .filter(|&count| count <= MAX_MAPS)
+        .ok_or_else(|| bad("too many maps"))?;
+    let (entries, mut data) = rest
+        .split_at_checked(count * MAP_ENTRY_LEN)
+        .ok_or_else(|| bad("entries are cut short"))?;
+    let mut maps: Vec<(u32, &[u8])> = Vec::with_capacity(count);
+    for entry in entries.as_chunks::<MAP_ENTRY_LEN>().0 {
+        let id = u32::from_le_bytes(field(entry, 0)?);
+        if maps.last().is_some_and(|&(previous, _)| previous >= id) {
+            return Err(bad("map ids do not ascend"));
+        }
+        let length = usize::try_from(u32::from_le_bytes(field(entry, 4)?))
+            .ok()
+            .filter(|length| (1..=MAX_MAP_LEN).contains(length))
+            .ok_or_else(|| bad("a map is empty or too long"))?;
+        let (map, remainder) = data
+            .split_at_checked(length)
+            .ok_or_else(|| bad("a map is cut short"))?;
+        maps.push((id, map));
+        data = remainder;
+    }
+    if !data.is_empty() {
+        return Err(bad("data follows the last map"));
+    }
+    Ok(maps)
+}
+
 fn read_meteor_showers(section: &[u8]) -> Result<Vec<MeteorShower<'_>>, PackError> {
     let bad = |reason| bad_section(METEOR_SHOWERS, reason);
     let (records, remainder) = section.as_chunks::<METEOR_SHOWER_LEN>();
@@ -848,27 +896,29 @@ mod tests {
     const COLOURS_ENTRY_KIND: usize = 32 + 2 * 24;
     const STARS_ENTRY_LENGTH: usize = STARS_ENTRY_KIND + 16;
     const COLOURS_ENTRY_OFFSET: usize = COLOURS_ENTRY_KIND + 8;
-    const STAR_RECORDS: usize = 0x1A8;
-    const COLOURS: usize = 0x1F8;
-    const UNKNOWN_SECTION: usize = 0x230;
-    const EPHEMERIS_SECTION: usize = 576;
+    const STAR_RECORDS: usize = 0x1C0;
+    const COLOURS: usize = 0x210;
+    const UNKNOWN_SECTION: usize = 0x248;
+    const EPHEMERIS_SECTION: usize = 600;
     const EPHEMERIS_ENTRY_KIND: usize = 32 + 4 * 24;
-    const TIME_ZONES_SECTION: usize = 1032;
+    const TIME_ZONES_SECTION: usize = 1056;
     const TIME_ZONES_ENTRY_KIND: usize = 32 + 5 * 24;
-    const DESIGNATIONS_SECTION: usize = 1192;
+    const DESIGNATIONS_SECTION: usize = 1216;
     const DESIGNATIONS_ENTRY_KIND: usize = 32 + 6 * 24;
-    const NAMES_SECTION: usize = 1240;
+    const NAMES_SECTION: usize = 1264;
     const NAMES_ENTRY_KIND: usize = 32 + 7 * 24;
-    const LINES_SECTION: usize = 1296;
+    const LINES_SECTION: usize = 1320;
     const LINES_ENTRY_KIND: usize = 32 + 8 * 24;
-    const CONSTELLATIONS_SECTION: usize = 1312;
+    const CONSTELLATIONS_SECTION: usize = 1336;
     const CONSTELLATIONS_ENTRY_KIND: usize = 32 + 9 * 24;
-    const BOUNDARIES_SECTION: usize = 1384;
+    const BOUNDARIES_SECTION: usize = 1408;
     const BOUNDARIES_ENTRY_KIND: usize = 32 + 10 * 24;
-    const NICKNAMES_SECTION: usize = 1408;
+    const NICKNAMES_SECTION: usize = 1432;
     const NICKNAMES_ENTRY_KIND: usize = 32 + 11 * 24;
-    const METEOR_SHOWERS_SECTION: usize = 1456;
+    const METEOR_SHOWERS_SECTION: usize = 1480;
     const METEOR_SHOWERS_ENTRY_KIND: usize = 32 + 12 * 24;
+    const BODY_MAPS_SECTION: usize = 1560;
+    const BODY_MAPS_ENTRY_KIND: usize = 32 + 13 * 24;
     const SERIES_LEN: usize = 44;
 
     fn assert_near(actual: f64, expected: f64, tolerance: f64) {
@@ -944,7 +994,9 @@ mod tests {
     fn flipped_bytes_never_panic() {
         for (index, byte) in GOLDEN.iter().enumerate() {
             let pack = patched(index, &[byte ^ 0xFF]);
-            let pack = if index >= METEOR_SHOWERS_SECTION {
+            let pack = if index >= BODY_MAPS_SECTION {
+                resealed(pack, 13)
+            } else if index >= METEOR_SHOWERS_SECTION {
                 resealed(pack, 12)
             } else if index >= NICKNAMES_SECTION {
                 resealed(pack, 11)
@@ -993,6 +1045,9 @@ mod tests {
                 assert!(shower.radiant_dec_rad.abs() <= 1.571);
                 assert!((0.0..TAU).contains(&shower.radiant_ra_rad));
                 assert!((0.0..TAU).contains(&shower.peak_solar_longitude_rad));
+            }
+            for &(_, map) in pack.body_maps() {
+                assert!(!map.is_empty());
             }
             for line in pack.lines() {
                 assert!(line[0] < line[1] && line[1] < pack.stars().len());
@@ -1361,6 +1416,57 @@ mod tests {
         assert_eq!(
             Pack::open(&pack).err(),
             Some(PackError::MissingSection { kind: 12 })
+        );
+    }
+
+    #[test]
+    fn reads_golden_maps() {
+        let pack = Pack::open(GOLDEN).unwrap();
+        assert_eq!(
+            pack.body_maps(),
+            [(4, b"Jupiter".as_slice()), (9, b"ring".as_slice())]
+        );
+    }
+
+    #[test]
+    fn rejects_invalid_maps() {
+        let first = BODY_MAPS_SECTION;
+        let cases = [
+            patched(BODY_MAPS_ENTRY_KIND + 16, &7_u64.to_le_bytes()),
+            patched(BODY_MAPS_ENTRY_KIND + 16, &34_u64.to_le_bytes()),
+            patched(first, &1_u32.to_le_bytes()),
+            patched(first, &3_u32.to_le_bytes()),
+            patched(first, &17_u32.to_le_bytes()),
+            patched(first, &u32::MAX.to_le_bytes()),
+            patched(first + 8, &9_u32.to_le_bytes()),
+            patched(first + 8, &10_u32.to_le_bytes()),
+            patched(first + 12, &0_u32.to_le_bytes()),
+            patched(first + 12, &6_u32.to_le_bytes()),
+            patched(first + 12, &8_u32.to_le_bytes()),
+            patched(first + 20, &u32::MAX.to_le_bytes()),
+        ];
+        for (index, pack) in cases.into_iter().enumerate() {
+            let error = Pack::open(&resealed(pack, 13)).err();
+            assert!(
+                matches!(error, Some(PackError::BadSection { kind: 13, .. })),
+                "case {index}: {error:?}"
+            );
+        }
+        let large = |length: u32| {
+            let header = [1_u32, 0, 4, length].map(u32::to_le_bytes).concat();
+            let map = vec![0; usize::try_from(length).unwrap()];
+            read_body_maps(&[header, map].concat()).map(|maps| maps.len())
+        };
+        assert_eq!(large(1 << 20), Ok(1));
+        assert!(large((1 << 20) + 1).is_err());
+    }
+
+    #[test]
+    fn rejects_pack_without_maps() {
+        let pack = patched(BODY_MAPS_ENTRY_KIND, &98_u32.to_le_bytes());
+        assert_eq!(
+            Pack::open(&pack).err(),
+            Some(PackError::MissingSection { kind: 13 })
         );
     }
 

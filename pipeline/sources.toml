@@ -86,6 +86,87 @@ licence = "Paper © Elsevier Inc., all rights reserved; only its measured values
 licence_url = "https://doi.org/10.1016/j.icarus.2015.09.013"
 credit = "Jenniskens et al. 2016, Icarus 266, 331"
 
+[moon_map]
+url = "https://assets.science.nasa.gov/content/dam/science/cds/svs/a000000/a004700/a004720/lroc_color_2k.jpg"
+file = "moon-map.jpg"
+sha256 = "f7130a1822681fa7512d7dcfd40db8c10b9ba4f06777910348698260ed7a2170"
+licence = "Public domain"
+licence_url = "https://science.nasa.gov/svs/svs-faq"
+terms = "https://science.nasa.gov/svs/cgi-moon-kit"
+credit = "NASA's Scientific Visualization Studio"
+
+[mercury_map]
+url = "https://www.solarsystemscope.com/textures/download/2k_mercury.jpg"
+file = "mercury-map.jpg"
+sha256 = "5a5c80607f643496bac9a631e71957def35ed788895f18b678ac849c2b38e48a"
+licence = "CC BY 4.0"
+licence_url = "https://creativecommons.org/licenses/by/4.0/"
+terms = "https://www.solarsystemscope.com/textures/"
+credit = "Solar System Scope"
+
+[venus_map]
+url = "https://www.solarsystemscope.com/textures/download/2k_venus_atmosphere.jpg"
+file = "venus-map.jpg"
+sha256 = "225012ad4911730605c4e189ca2a3bf674fce50cc48aab4102b936b47d6991ac"
+licence = "CC BY 4.0"
+licence_url = "https://creativecommons.org/licenses/by/4.0/"
+terms = "https://www.solarsystemscope.com/textures/"
+credit = "Solar System Scope"
+
+[mars_map]
+url = "https://www.solarsystemscope.com/textures/download/2k_mars.jpg"
+file = "mars-map.jpg"
+sha256 = "2d187f3e77a98eaa8cea5f4cc722f633c122ef170b9e94ace6b5fb6cbc3f8e01"
+licence = "CC BY 4.0"
+licence_url = "https://creativecommons.org/licenses/by/4.0/"
+terms = "https://www.solarsystemscope.com/textures/"
+credit = "Solar System Scope"
+
+[jupiter_map]
+url = "https://www.solarsystemscope.com/textures/download/2k_jupiter.jpg"
+file = "jupiter-map.jpg"
+sha256 = "b0f04d005350252636b0e3396fc592548cbd9e9126b269d32d5c6abd4b0e4f2b"
+licence = "CC BY 4.0"
+licence_url = "https://creativecommons.org/licenses/by/4.0/"
+terms = "https://www.solarsystemscope.com/textures/"
+credit = "Solar System Scope"
+
+[saturn_map]
+url = "https://www.solarsystemscope.com/textures/download/2k_saturn.jpg"
+file = "saturn-map.jpg"
+sha256 = "54a900ca9bf7ab62e70f862852759abdf342e6d6436a95a2fe9ebdb6bcd3bbac"
+licence = "CC BY 4.0"
+licence_url = "https://creativecommons.org/licenses/by/4.0/"
+terms = "https://www.solarsystemscope.com/textures/"
+credit = "Solar System Scope"
+
+[uranus_map]
+url = "https://www.solarsystemscope.com/textures/download/2k_uranus.jpg"
+file = "uranus-map.jpg"
+sha256 = "d15239d46f82d3ea13d2b260b5b29b2a382f42f2916dae0694d0387b1204a09d"
+licence = "CC BY 4.0"
+licence_url = "https://creativecommons.org/licenses/by/4.0/"
+terms = "https://www.solarsystemscope.com/textures/"
+credit = "Solar System Scope"
+
+[neptune_map]
+url = "https://www.solarsystemscope.com/textures/download/2k_neptune.jpg"
+file = "neptune-map.jpg"
+sha256 = "cb42ea82709741d28b0af44d8b283cbc6dbd0c521a7f0e1e1e010ade00977df6"
+licence = "CC BY 4.0"
+licence_url = "https://creativecommons.org/licenses/by/4.0/"
+terms = "https://www.solarsystemscope.com/textures/"
+credit = "Solar System Scope"
+
+[saturn_ring_map]
+url = "https://www.solarsystemscope.com/textures/download/2k_saturn_ring_alpha.png"
+file = "saturn-ring-map.png"
+sha256 = "4b0644b2f3ef259fd0bfaedd9dc52f9e7d9738f65f50363e8c4dd19f650d7334"
+licence = "CC BY 4.0"
+licence_url = "https://creativecommons.org/licenses/by/4.0/"
+terms = "https://www.solarsystemscope.com/textures/"
+credit = "Solar System Scope"
+
 [references]
 g_to_v = "Riello et al. 2021, A&A 649, A3, Table C.2 (G - V as a cubic in BP - RP)"
 b_v_to_teff = "Ballesteros 2012, New insights into black bodies, EPL 97, 34008 (arXiv:1201.1809), eq. 14: T = 4600 K (1/(0.92 (B - V) + 1.7) + 1/(0.92 (B - V) + 0.62))"
@@ -98,4 +179,5 @@ delta_t = "Espenak & Meeus 2006, NASA Polynomial expressions for Delta T (1900-1
 nutation = "IERS Conventions 2010 (IERS TN 36), Chapter 5: Tables 5.3a and 5.3b (IAU 2000A_R06, https://iers-conventions.obspm.fr/content/chapter5/additional_info/), lunisolar terms of at least 50 uas from the j = 0 and j = 1 blocks; Delaunay arguments eq. 5.43; IAU 2006 mean obliquity eq. 5.40"
 planet_magnitudes = "Mallama & Hilton 2018, Computing apparent planetary magnitudes for The Astronomical Almanac, Astronomy and Computing 25, 10: V(1,0) Mercury -0.613, Venus -4.384, Mars -1.601, Jupiter -9.395, Saturn -8.914, Uranus -7.110, Neptune -7.00, V = V(1,0) + 5 log10(r Delta); Sun -26.74 + 5 log10 Delta; Moon -12.73 + 5 log10(Delta / 0.00256955 au)"
 planet_colours = "Allen's Astrophysical Quantities, 4th ed. (Cox 2000): B - V Sun 0.65, Moon 0.92, Mercury 0.93, Venus 0.82, Mars 1.36, Jupiter 0.83, Saturn 1.04, Uranus 0.56, Neptune 0.41"
+ring_radii = "PDS Ring-Moon Systems Node, Vital Statistics for Saturn's Rings (https://pds-rings.seti.org/saturn/saturn_tables.html): C ring inner edge 74491 km, B ring outer edge 117570 km, Encke gap 133423-133745 km, A ring outer edge 136770 km, F ring 139826-140612 km; a straight line through the last four gives 70337-140648 km for the ring image, each within 410 km"
 meteor_showers = "reference/meteor-showers.csv: ZHR max of Jenniskens 1994, Table 3b, at least 10, without the Daytime Arietids (54), which pass this cut but peak in daylight and are almost never up in a dark sky; geocentric radiant (J2000) of Jenniskens et al. 2016, Tables 4, 5 and 7-9, as printed; peak solar longitude of Jenniskens 1994, Table 3b, converted from equinox B1950 to J2000 by adding the IAU 2006 general precession in longitude, 5028.796195 arcsec per Julian century over 0.5000 centuries = 0.698 deg, rounded to 0.01 deg; except the Southern Delta Aquariids, whose peak is the 128 deg of Jenniskens et al. 2016, Table 13 (the paper does not state the equinox of its solar longitudes; J2000 is inferred), because the converted 1994 value (125.60 deg) is 2.4 deg earlier, while the other showers agree within 0.5 deg"

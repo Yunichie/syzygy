@@ -9,6 +9,7 @@ import numpy as np
 
 from syzygy_pipeline import colours, constellations, ephemeris, merge, names, pack, stars, zones
 from syzygy_pipeline.fetch import fetch
+from syzygy_pipeline.maps import MAPS, RING, prepare, prepare_ring
 from syzygy_pipeline.showers import MeteorShower, read_showers
 
 PIPELINE = Path(__file__).parent.parent
@@ -133,6 +134,7 @@ def golden(stars: Path, out: Path) -> None:
                     ]
                 ),
             ),
+            (pack.BODY_MAPS, pack.encode_maps([(4, b"Jupiter"), (9, b"ring")])),
         ],
     )
 
@@ -221,6 +223,11 @@ def build_core(cache: Path, out: Path) -> None:
             f"ephemeris {naif_id}: {interval_days:g} d, degree {degree}, {size} bytes,"
             f" max error {error:.3f} {unit}"
         )
+    maps = [
+        (map_id, (prepare_ring if size == RING else prepare)(fetch(sources[name], cache), size))
+        for name, (map_id, size) in MAPS.items()
+    ]
+    print(f"{len(maps)} maps, {sum(len(data) for _, data in maps)} bytes")
     manifest = [("pack", "core"), ("licence", "CC BY-NC 4.0")]
     for name, title in SOURCES.items():
         manifest += [
@@ -243,6 +250,14 @@ def build_core(cache: Path, out: Path) -> None:
             " CC BY 4.0, creativecommons.org/licenses/by/4.0",
         ),
         ("credit", sources["iau_constellations"]["credit"]),
+        ("source", "Moon map: CGI Moon Kit, resized, public domain"),
+        ("credit", sources["moon_map"]["credit"]),
+        (
+            "source",
+            "Planet maps and Saturn's rings, resized, CC BY 4.0,"
+            " creativecommons.org/licenses/by/4.0",
+        ),
+        ("credit", sources["jupiter_map"]["credit"]),
     ]
     for name, title in SHOWER_SOURCES.items():
         manifest += [
@@ -267,6 +282,7 @@ def build_core(cache: Path, out: Path) -> None:
             (pack.CONSTELLATION_BOUNDARIES, pack.encode_boundaries(rows_1875, abbreviations)),
             (pack.NICKNAMES, pack.encode_nicknames(core, abbreviations, nicknames)),
             (pack.METEOR_SHOWERS, pack.encode_showers(showers)),
+            (pack.BODY_MAPS, pack.encode_maps(maps)),
         ],
     )
     print(f"{len(core)} stars, V {core[0].v_mag:.3f} to {core[-1].v_mag:.3f}, {out}")

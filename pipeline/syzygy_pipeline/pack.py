@@ -14,7 +14,7 @@ from syzygy_pipeline.showers import MeteorShower
 MANIFEST, STARS, STAR_COLOURS, EPHEMERIS, TIME_ZONES = 1, 2, 3, 4, 5
 DESIGNATIONS, NAMES, CONSTELLATION_LINES = 6, 7, 8
 CONSTELLATIONS, CONSTELLATION_BOUNDARIES, NICKNAMES = 9, 10, 11
-METEOR_SHOWERS = 12
+METEOR_SHOWERS, BODY_MAPS = 12, 13
 HIPPARCOS, TYCHO2, GAIA_DR3 = 1, 2, 3
 UNKNOWN_B_V = -32768
 
@@ -33,6 +33,9 @@ LINE = struct.Struct("<II")
 CONSTELLATION = struct.Struct("<4s24sIi")
 BOUNDARY = struct.Struct("<IIhBx")
 METEOR_SHOWER = struct.Struct("<24sIiIH2x")
+MAPS_HEADER = struct.Struct("<I4x")
+MAP_ENTRY = struct.Struct("<II")
+MAX_MAPS, MAX_MAP_BYTES = 16, 2**20
 MAX_NAME_BYTES = 64
 FULL_TURN = 2**32
 I16, I32 = (-(2**15), 2**15 - 1), (-(2**31), 2**31 - 1)
@@ -217,6 +220,16 @@ def encode_showers(showers: Sequence[MeteorShower]) -> bytes:
             _integer(shower.zenithal_hourly_rate, HOURLY_RATES),
         )
     return data
+
+
+def encode_maps(maps: Sequence[tuple[int, bytes]]) -> bytes:
+    ids = [map_id for map_id, _ in maps]
+    if len(maps) > MAX_MAPS or ids != sorted(set(ids)):
+        raise ValueError(f"map ids {ids} must ascend, at most {MAX_MAPS}")
+    if any(not 0 < len(data) <= MAX_MAP_BYTES for _, data in maps):
+        raise ValueError(f"each map must be 1-{MAX_MAP_BYTES} bytes")
+    entries = [MAP_ENTRY.pack(map_id, len(data)) for map_id, data in maps]
+    return MAPS_HEADER.pack(len(maps)) + b"".join(entries + [data for _, data in maps])
 
 
 def encode_colours(

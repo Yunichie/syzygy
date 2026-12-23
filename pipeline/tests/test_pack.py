@@ -69,6 +69,7 @@ class GoldenPackTest(unittest.TestCase):
                 pack.CONSTELLATION_BOUNDARIES,
                 pack.NICKNAMES,
                 pack.METEOR_SHOWERS,
+                pack.BODY_MAPS,
             ],
         )
         self.assertEqual(pack.METEOR_SHOWERS, 12)
@@ -225,6 +226,25 @@ class ShowersSectionTest(unittest.TestCase):
         ):
             with self.subTest(showers[0]), self.assertRaises(ValueError):
                 pack.encode_showers(showers)
+
+
+class MapsSectionTest(unittest.TestCase):
+    def test_encode_maps_layout(self) -> None:
+        self.assertEqual(
+            pack.encode_maps([(4, b"abc"), (9, b"de")]),
+            struct.pack("<I4xIIII", 2, 4, 3, 9, 2) + b"abcde",
+        )
+
+    def test_encode_maps_rejects(self) -> None:
+        for maps in (
+            [(9, b"a"), (4, b"a")],
+            [(4, b"a"), (4, b"a")],
+            [(4, b"")],
+            [(4, bytes(2**20 + 1))],
+            [(map_id, b"a") for map_id in range(17)],
+        ):
+            with self.subTest(len(maps)), self.assertRaises(ValueError):
+                pack.encode_maps(maps)
 
 
 class LinesSectionTest(unittest.TestCase):

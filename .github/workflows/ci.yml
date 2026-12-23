@@ -118,8 +118,9 @@ jobs:
             import tomllib
             from pathlib import Path
             from syzygy_pipeline.fetch import fetch
+            from syzygy_pipeline.maps import MAPS
             sources = tomllib.loads(Path("sources.toml").read_text())
-            for name in ("gaia_dr3_bright", "hipparcos", "tycho2", "de440s", "tzdata"):
+            for name in ("gaia_dr3_bright", "hipparcos", "tycho2", "de440s", "tzdata", *MAPS):
                 fetch(sources[name], Path("build/cache"))
         run: |
           for _ in 1 2 3; do
