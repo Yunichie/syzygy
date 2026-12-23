@@ -2,17 +2,35 @@ package app.syzygy
 
 import android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK
 import android.animation.ValueAnimator
+import android.graphics.PointF
+import android.graphics.Rect
 import android.os.Build
 import android.os.ParcelFileDescriptor
+import android.os.SystemClock
 import android.view.Choreographer
+import android.view.InputDevice
+import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
+import androidx.core.view.accessibility.AccessibilityNodeInfoCompat
 import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -45,6 +63,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
+import kotlin.math.abs
 
 @RunWith(AndroidJUnit4::class)
 class TimeControlsTest {
@@ -118,6 +137,112 @@ class TimeControlsTest {
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             scenario.onActivity { it.setContent { MaterialTheme { TimePanel(LIVE, false, true, {}, {}) } } }
             assertEquals(View.ACCESSIBILITY_LIVE_REGION_POLITE, node(MISSED).liveRegion)
+        }
+    }
+
+    @Test
+    fun draggingMovesTime() {
+        withScrubber { shifts ->
+            drag(6, 1f)
+            assertEquals(emptyList<Long>(), shifts)
+            for (towards in listOf(1, -1)) {
+                shifts.clear()
+                drag(24, towards * 10 * DENSITY)
+                val released = shifts.toList()
+                val expectedMs = towards * 300_000.0 * draggedDp(24 * 10 * DENSITY)
+                assertEquals(expectedMs, released.sum().toDouble(), abs(expectedMs) / 10)
+                awaitFrames()
+                assertEquals("time moved on after the finger lifted", released, shifts)
+            }
+        }
+    }
+
+    @Test
+    fun slowDragsAddUp() {
+        withScrubber { shifts ->
+            for (towards in listOf(1, -1)) {
+                shifts.clear()
+                drag(60, towards * 2.5f)
+                assertTrue("${shifts.size} shifts", shifts.size > 50)
+                assertEquals(towards * 30_000.0 * draggedDp(60 * 2.5f), shifts.sum().toDouble(), 5.0)
+            }
+        }
+    }
+
+    @Test
+    fun swappingFingersKeepsTheSpeed() {
+        withScrubber { shifts ->
+            val strip = Rect().also(scrubber()::getBoundsInScreen)
+            val y = strip.bottom - 40f
+            val first = strip.centerX() - 100 * DENSITY
+            val second = strip.centerX() + 100 * DENSITY
+            val startMs = SystemClock.uptimeMillis() - 60 * STEP_MS
+            val secondFinger = 1 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT
+
+            touch(MotionEvent.ACTION_DOWN, startMs, 0, 0 to PointF(first, y))
+            touch(MotionEvent.ACTION_POINTER_DOWN or secondFinger, startMs, 0, 0 to PointF(first, y), 1 to PointF(second, y))
+            for (step in 1..30) {
+                touch(MotionEvent.ACTION_MOVE, startMs, step, 0 to PointF(first + step * 2.5f, y), 1 to PointF(second, y))
+            }
+            touch(MotionEvent.ACTION_POINTER_UP, startMs, 30, 0 to PointF(first + 30 * 2.5f, y), 1 to PointF(second, y))
+            val swappedAt = shifts.size
+            for (step in 31..60) touch(MotionEvent.ACTION_MOVE, startMs, step, 1 to PointF(second + (step - 30) * 2.5f, y))
+            touch(MotionEvent.ACTION_UP, startMs, 60, 1 to PointF(second + 30 * 2.5f, y))
+
+            assertTrue("the second finger moved nothing", shifts.size > swappedAt)
+            assertEquals(30_000.0 * draggedDp(60 * 2.5f), shifts.sum().toDouble(), 5.0)
+        }
+    }
+
+    @Test
+    fun dragDirectionMirrorsInArabic() {
+        withScrubber(LayoutDirection.Rtl) { shifts ->
+            drag(24, -10 * DENSITY)
+            assertTrue("$shifts", shifts.isNotEmpty() && shifts.all { it > 0 })
+            shifts.clear()
+            drag(24, 10 * DENSITY)
+            assertTrue("$shifts", shifts.isNotEmpty() && shifts.all { it < 0 })
+        }
+    }
+
+    @Test
+    fun verticalDragStillScrolls() {
+        val scroll = ScrollState(0)
+        withScrubber(modifier = Modifier.height(200.dp).verticalScroll(scroll)) { shifts ->
+            drag(20, 2f, -10f)
+            assertTrue("the panel stayed at ${scroll.value}", eventually { scroll.value > 0 })
+            assertEquals(emptyList<Long>(), shifts)
+        }
+    }
+
+    @Test
+    fun scrubbingStopsAtTheYearLimit() {
+        val notice = InstrumentationRegistry.getInstrumentation().targetContext.getString(R.string.time_limit)
+        withPausedSky(GREENWICH, LAST_DAY_MS) {
+            assertEquals(null, find(notice))
+            repeat(2) {
+                drag(12, 54f)
+                assertTrue("stopped at $time", eventually { time?.unixMs == LAST_MS && time?.atLimit == true })
+                node(notice)
+            }
+            drag(12, -54f)
+            assertTrue("stuck at $time", eventually { time?.let { it.unixMs < LAST_MS && !it.atLimit } == true })
+            assertTrue(eventually { find(notice) == null })
+        }
+    }
+
+    @Test
+    fun screenReaderActionsShiftTime() {
+        withScrubber { shifts ->
+            val scrubber = scrubber()
+            val shown = timeText(SHOWN_MS, Locale.getDefault(), ZoneId.systemDefault())
+            assertEquals(shown, AccessibilityNodeInfoCompat.wrap(scrubber).stateDescription?.toString())
+            assertEquals("the time is read twice", null, find(shown))
+            for (name in listOf("10 minutes later", "10 minutes earlier")) {
+                assertTrue(name, scrubber.performAction(scrubber.actionList.first { it.label == name }.id))
+            }
+            assertTrue("$shifts", eventually { shifts.size >= 2 })
+            assertEquals(listOf(600_000L, -600_000L), shifts)
         }
     }
 
@@ -460,6 +585,80 @@ class TimeControlsTest {
         }
     }
 
+    private fun withScrubber(
+        layoutDirection: LayoutDirection = LayoutDirection.Ltr,
+        modifier: Modifier = Modifier,
+        test: (MutableList<Long>) -> Unit,
+    ) {
+        val shifts = CopyOnWriteArrayList<Long>()
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            scenario.onActivity {
+                it.setContent {
+                    CompositionLocalProvider(LocalLayoutDirection provides layoutDirection, LocalDensity provides Density(DENSITY)) {
+                        MaterialTheme {
+                            Column(modifier) {
+                                TimePanel(LIVE, false, false, { command -> shifts.add((command as Command.ShiftTime).byMs) }, {})
+                            }
+                        }
+                    }
+                }
+            }
+            test(shifts)
+        }
+    }
+
+    private fun scrubber(): AccessibilityNodeInfo {
+        var found: AccessibilityNodeInfo? = null
+        eventually { root()?.first { it.contentDescription?.toString() == "Time" }.also { found = it } != null }
+        return checkNotNull(found) { "no time scrubber" }
+    }
+
+    private fun drag(
+        steps: Int,
+        stepXPx: Float,
+        stepYPx: Float = 0f,
+    ) {
+        val strip = Rect().also(scrubber()::getBoundsInScreen)
+        val startX = strip.centerX() - stepXPx * steps / 2
+        val startY = strip.bottom - 40f
+        val startMs = SystemClock.uptimeMillis() - steps * STEP_MS
+
+        fun at(step: Int) = 0 to PointF(startX + step * stepXPx, startY + step * stepYPx)
+
+        touch(MotionEvent.ACTION_DOWN, startMs, 0, at(0))
+        for (step in 1..steps) touch(MotionEvent.ACTION_MOVE, startMs, step, at(step))
+        touch(MotionEvent.ACTION_UP, startMs, steps, at(steps))
+    }
+
+    private fun touch(
+        action: Int,
+        startMs: Long,
+        step: Int,
+        vararg fingers: Pair<Int, PointF>,
+    ) {
+        val properties = fingers.map { (id, _) -> MotionEvent.PointerProperties().also { it.id = id } }.toTypedArray()
+        val coords =
+            fingers
+                .map { (_, at) ->
+                    MotionEvent.PointerCoords().apply {
+                        x = at.x
+                        y = at.y
+                        pressure = 1f
+                        size = 1f
+                    }
+                }.toTypedArray()
+        val source = InputDevice.SOURCE_TOUCHSCREEN
+        val event =
+            MotionEvent.obtain(startMs, startMs + step * STEP_MS, action, fingers.size, properties, coords, 0, 0, 1f, 1f, 0, 0, source, 0)
+        assertTrue(InstrumentationRegistry.getInstrumentation().uiAutomation.injectInputEvent(event, true))
+        event.recycle()
+    }
+
+    private fun draggedDp(px: Float): Double {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        return (px - ViewConfiguration.get(context).scaledTouchSlop) / DENSITY.toDouble()
+    }
+
     private fun goBack() {
         assertTrue(InstrumentationRegistry.getInstrumentation().uiAutomation.performGlobalAction(GLOBAL_ACTION_BACK))
     }
@@ -691,6 +890,9 @@ class TimeControlsTest {
         const val MIDNIGHT_SUN = "The Sun doesn't set"
         const val MIDSUMMER_MS = 1_782_043_200_000L
         const val LAST_DAY_MS = 4_133_937_600_000L
+        const val LAST_MS = 4_133_980_799_999L
+        const val DENSITY = 2.7f
+        const val STEP_MS = 25L
         const val GEMINIDS_MS = 1_765_663_200_000L
         const val PLANETS_MS = 1_737_482_400_000L
         val GREENWICH = Place(51.4779, 0.0)
