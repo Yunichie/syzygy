@@ -34,6 +34,8 @@ import java.time.format.DecimalStyle
 import java.time.format.FormatStyle
 import java.time.temporal.ChronoUnit
 import java.util.Locale
+import kotlin.math.ln
+import kotlin.math.pow
 
 private val RATES =
     listOf(
@@ -105,6 +107,22 @@ fun landingTime(
     foundUnixMs: Long,
     zone: ZoneId,
 ): Long = maxOf(foundUnixMs, nearestMinute(foundUnixMs, zone).toInstant().toEpochMilli())
+
+private data class ScrubStop(
+    val speedDpPerS: Double,
+    val msPerDp: Double,
+)
+
+private val SCRUB_STOPS = listOf(ScrubStop(50.0, 30_000.0), ScrubStop(400.0, 300_000.0), ScrubStop(1_500.0, 7_200_000.0))
+
+fun scrubMsPerDp(speedDpPerS: Float): Double {
+    val speed = speedDpPerS.toDouble()
+    if (!(speed > SCRUB_STOPS.first().speedDpPerS)) return SCRUB_STOPS.first().msPerDp
+    val (slower, faster) =
+        SCRUB_STOPS.zipWithNext().firstOrNull { (_, faster) -> speed < faster.speedDpPerS } ?: return SCRUB_STOPS.last().msPerDp
+    val share = ln(speed / slower.speedDpPerS) / ln(faster.speedDpPerS / slower.speedDpPerS)
+    return slower.msPerDp * (faster.msPerDp / slower.msPerDp).pow(share)
+}
 
 @Composable
 fun TimeChip(
