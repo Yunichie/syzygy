@@ -29,6 +29,7 @@ import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.concurrent.thread
 
 object NativeWindows {
     init {
@@ -119,8 +120,8 @@ class SkySurfaceView(
             } else {
                 engine.resize(width.toUInt(), height.toUInt())
             }
+            post(::requestFrame)
         }
-        requestFrame()
     }
 
     fun setPlace(place: Place) {
@@ -211,6 +212,9 @@ class SkySurfaceView(
             val label = labels.rasterize(labelString(resources, request.text))
             engine.addLabel(request.id, label.widthPx.toUInt(), label.heightPx.toUInt(), label.alpha)
         }
+        for (id in outcome.mapRequests) {
+            engine.mapImage(id)?.let { loadMap(id, it) }
+        }
         val nextFrameNs = outcome.nextFrameNs
         if (outcome.animating || outcome.labelRequests.isNotEmpty()) {
             post(::requestFrame)
@@ -218,6 +222,25 @@ class SkySurfaceView(
             val delayMs = ((nextFrameNs.toLong() - System.nanoTime() + 999_999) / 1_000_000).coerceAtLeast(0)
             removeCallbacks(tick)
             postDelayed(tick, delayMs)
+        }
+    }
+
+    private fun loadMap(
+        id: UInt,
+        image: ByteArray,
+    ) {
+        thread {
+            val map = decodeMap(image)
+            if (map == null) {
+                Log.w(TAG, "Couldn't read map $id")
+                return@thread
+            }
+            post {
+                onEngine {
+                    engine?.addMap(id, map.widthPx.toUInt(), map.heightPx.toUInt(), map.rgba)
+                    post(::requestFrame)
+                }
+            }
         }
     }
 

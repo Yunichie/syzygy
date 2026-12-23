@@ -257,6 +257,7 @@ pub struct FrameOutcome {
     pub animating: bool,
     pub next_frame_ns: Option<u64>,
     pub label_requests: Vec<LabelRequest>,
+    pub map_requests: Vec<u32>,
 }
 
 fn to_engine(command: Command) -> Result<engine::Command, SkyError> {
@@ -798,6 +799,7 @@ impl SkyEngine {
                 animating: sky.is_animating(),
                 next_frame_ns: None,
                 label_requests: Vec::new(),
+                map_requests: Vec::new(),
             });
         };
         let mut drew = false;
@@ -825,7 +827,32 @@ impl SkyEngine {
             animating: sky.is_animating(),
             next_frame_ns: sky.next_frame_ns(),
             label_requests,
+            map_requests: if drew {
+                sky.map_requests().to_vec()
+            } else {
+                Vec::new()
+            },
         })
+    }
+
+    pub fn map_image(&self, id: u32) -> Result<Option<Vec<u8>>, SkyError> {
+        Ok(self.sky()?.map_image(id).map(<[u8]>::to_vec))
+    }
+
+    pub fn add_map(
+        &self,
+        id: u32,
+        width_px: u32,
+        height_px: u32,
+        rgba: Vec<u8>,
+    ) -> Result<(), SkyError> {
+        if let Some(attached) = self.surface()?.as_mut() {
+            attached
+                .renderer
+                .upload_map(id as usize, [width_px, height_px], &rgba)?;
+        }
+        self.sky()?.map_loaded(id);
+        Ok(())
     }
 
     pub fn add_label(
@@ -1626,6 +1653,17 @@ mod tests {
         let outcome = engine.frame(0, OPEN_MS).expect("frame");
         assert!(!outcome.drew);
         assert!(outcome.label_requests.is_empty());
+    }
+
+    #[test]
+    fn maps_are_read_from_the_pack() {
+        let engine = golden_engine();
+        assert_eq!(engine.map_image(4), Ok(Some(b"Jupiter".to_vec())));
+        assert_eq!(engine.map_image(1), Ok(None));
+        assert_eq!(engine.map_image(u32::MAX), Ok(None));
+        assert_eq!(engine.add_map(4, 1, 1, vec![0; 4]), Ok(()));
+        let outcome = engine.frame(0, OPEN_MS).expect("frame");
+        assert!(outcome.map_requests.is_empty());
     }
 
     #[test]

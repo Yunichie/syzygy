@@ -1,8 +1,9 @@
 use astro::{Body, cross, dot, separation_rad};
-use render::{DiscInstance, PointInstance, Shading};
+use render::{DiscInstance, PointInstance, RingInstance, Shading};
 
 use crate::bodies::{BODY_COUNT, Bodies, BodyPlace};
 use crate::camera::Camera;
+use crate::maps::Maps;
 use crate::scene::Scene;
 use crate::select::Target;
 use crate::{appearance, to_f32};
@@ -13,7 +14,11 @@ const RING_GAP_DP: f64 = 6.0;
 const EARTHSHINE: f64 = 0.01;
 const GAP_DP: f64 = 1.0;
 const FAINTEST_DISC_MAG: f64 = 6.0;
+const MAP_DISC_DP: f64 = 4.0;
+const RINGS_KM: [f64; 2] = [74_500.0, 136_775.0];
+const RING_MAP: usize = 9;
 const SUN: usize = 0;
+const SATURN: usize = 5;
 const MOON: usize = 8;
 
 #[derive(Clone, Copy, Debug)]
@@ -53,16 +58,23 @@ pub(crate) fn drawn(scene: &Scene, camera: &Camera, body: usize) -> Drawn {
     }
 }
 
+pub(crate) fn reach_px(body: usize, radius_px: f64) -> f64 {
+    if body == SATURN {
+        radius_px * RINGS_KM[1] / astro::radii_km(Body::Saturn)[0]
+    } else {
+        radius_px
+    }
+}
+
 pub(crate) fn radius_px(scene: &Scene, camera: &Camera, target: Target) -> f64 {
     let Target::Body(body) = target else {
         return 0.0;
     };
-    match Body::ALL
-        .iter()
-        .position(|&each| each == body)
-        .map(|index| drawn(scene, camera, index))
-    {
-        Some(Drawn::Disc { radius_px }) => radius_px,
+    let Some(index) = Body::ALL.iter().position(|&each| each == body) else {
+        return 0.0;
+    };
+    match drawn(scene, camera, index) {
+        Drawn::Disc { radius_px } => reach_px(index, radius_px),
         _ => 0.0,
     }
 }
@@ -76,11 +88,13 @@ pub(crate) fn fill(
     scene: &Scene,
     camera: &Camera,
     bodies: &Bodies,
+    maps: &mut Maps,
     dots: &mut Vec<PointInstance>,
     discs: &mut Vec<DiscInstance>,
 ) {
     dots.clear();
     discs.clear();
+    maps.begin_frame();
     let distance_au = |body: usize| scene.places[body].map_or(0.0, |place| place.distance_au);
     let mut order: [usize; BODY_COUNT] = std::array::from_fn(|body| body);
     order.sort_unstable_by(|&a, &b| distance_au(b).total_cmp(&distance_au(a)));
@@ -91,7 +105,19 @@ pub(crate) fn fill(
         match drawn(scene, camera, body) {
             Drawn::Dot => dots.push(bodies.point(body, &place)),
             Drawn::Disc { radius_px } => {
-                discs.extend(disc(scene, camera, bodies, body, &place, radius_px));
+                let Some(disc) = disc(scene, camera, bodies, maps, body, &place, radius_px) else {
+                    continue;
+                };
+                if 2.0 * radius_px >= MAP_DISC_DP * camera.pixels_per_dp
+                    && disc.alpha > 0.0
+                    && in_view(camera, disc.centre_px, reach_px(body, radius_px))
+                {
+                    maps.want(body);
+                    if body == SATURN {
+                        maps.want(RING_MAP);
+                    }
+                }
+                discs.push(disc);
             }
             Drawn::Hidden => {}
         }
@@ -101,14 +127,25 @@ pub(crate) fn fill(
             && let Some(gap_px) = gap_radius_px(scene, camera, body, &place)
         {
             discs.extend(
-                disc(scene, camera, bodies, body, &place, gap_px).map(|gap| DiscInstance {
+                disc(scene, camera, bodies, maps, body, &place, gap_px).map(|gap| DiscInstance {
                     axis_ratio: 1.0,
                     lit_linear: [0.0; 3],
+                    map: None,
+                    ring: None,
                     ..gap
                 }),
             );
         }
     }
+}
+
+fn in_view(camera: &Camera, centre_px: [f32; 2], reach_px: f64) -> bool {
+    centre_px
+        .into_iter()
+        .zip([camera.width_px, camera.height_px])
+        .all(|(at_px, side_px)| {
+            (-reach_px..=f64::from(side_px) + reach_px).contains(&f64::from(at_px))
+        })
 }
 
 fn gap_radius_px(scene: &Scene, camera: &Camera, body: usize, place: &BodyPlace) -> Option<f64> {
@@ -129,6 +166,7 @@ fn disc(
     scene: &Scene,
     camera: &Camera,
     bodies: &Bodies,
+    maps: &Maps,
     body: usize,
     place: &BodyPlace,
     radius_px: f64,
@@ -161,9 +199,9 @@ fn disc(
     let body_from_icrs = astro::body_from_icrs(name, scene.utc, place.distance_au);
     let dimmed_mag = scene.dimmed_mag(place.direction, place.v_mag);
     let dimming = 10.0_f64.powf(-0.4 * (dimmed_mag - place.v_mag.max(6.0)).max(0.0));
-    let lit_linear = bodies
-        .colour_linear(body, place)
-        .map(|channel| channel * dimming);
+    let map = maps.loaded(body);
+    let colour_linear = map.map_or_else(|| bodies.colour_linear(body, place), |_| [1.0; 3]);
+    let lit_linear = colour_linear.map(|channel| channel * dimming);
     let night = if body == MOON { EARTHSHINE } else { 0.0 };
     let crosses_the_sun = scene.places[SUN].is_some_and(|sun| {
         place.distance_au < sun.distance_au
@@ -175,6 +213,7 @@ fn disc(
         (scene.limit_mag - dimmed_mag).clamp(0.0, 1.0)
     };
     let [equator_km, pole_km] = astro::radii_km(name);
+    let [inner, outer] = RINGS_KM.map(|km| to_f32(km / equator_km));
     Some(DiscInstance {
         centre_px: centre_px.map(to_f32),
         right_px: half(east_px, west_px),
@@ -191,8 +230,11 @@ fn disc(
             Body::Moon | Body::Mercury => Shading::Airless,
             _ => Shading::Cloudy,
         },
-        map: None,
-        ring: None,
+        map,
+        ring: maps
+            .loaded(RING_MAP)
+            .filter(|_| body == SATURN)
+            .map(|map| RingInstance { map, inner, outer }),
     })
 }
 
@@ -266,6 +308,16 @@ mod tests {
     }
 
     fn drawing(scene: &Scene, altitude_deg: f64, fov_deg: f64) -> Drawing {
+        drawing_with(&mut maps(), scene, altitude_deg, fov_deg)
+    }
+
+    fn maps() -> Maps {
+        let mut images: [Box<[u8]>; crate::maps::COUNT] = Default::default();
+        images[1..].fill(Box::from(*b"map"));
+        Maps::new(&images)
+    }
+
+    fn drawing_with(maps: &mut Maps, scene: &Scene, altitude_deg: f64, fov_deg: f64) -> Drawing {
         let mut camera = Camera::new(1080, 2400, 2.625);
         camera.altitude_rad = altitude_deg.to_radians();
         camera.fov_rad = fov_deg.to_radians();
@@ -274,6 +326,7 @@ mod tests {
             scene,
             &camera,
             &golden_core().bodies,
+            maps,
             &mut bodies,
             &mut discs,
         );
@@ -363,7 +416,14 @@ mod tests {
             crate::sky::azimuth_altitude_rad(scene.drawn_horizontal(place.direction));
         (camera.azimuth_rad, camera.altitude_rad) = (azimuth_rad, altitude_rad);
         let mut discs = Vec::new();
-        fill(&scene, &camera, &core.bodies, &mut Vec::new(), &mut discs);
+        fill(
+            &scene,
+            &camera,
+            &core.bodies,
+            &mut maps(),
+            &mut Vec::new(),
+            &mut discs,
+        );
         let sun = [0, 1, 2].map(|axis| {
             (0..3)
                 .map(|row| discs[0].body_from_disc[row][axis] * discs[0].sun_body[row])
@@ -409,10 +469,86 @@ mod tests {
                     (length(gap.right_px) / 2.625 - 4.0).abs() <= 0.01,
                     "{gap:?}"
                 );
+                assert_eq!((gap.map, gap.ring), (None, None));
                 assert_eq!([gap.lit_linear, gap.night_linear], [[0.0; 3]; 2]);
                 assert!((gap.alpha - 1.0).abs() <= f32::EPSILON);
             }
         }
+    }
+
+    fn facing(body: usize, radius_arcsec: f64, atmosphere: bool) -> Scene {
+        let mut scene = scene(atmosphere);
+        let direction = icrs_at(&scene, 45.0_f64.to_radians(), 0.0);
+        scene.places[body] = Some(place(direction, radius_arcsec * PI / 648_000.0, -2.0, 9.0));
+        scene
+    }
+
+    #[test]
+    fn maps_are_asked_for_from_four_dp() {
+        let mut scene = facing(JUPITER, 22.5, false);
+        if let Some(place) = &mut scene.places[JUPITER] {
+            place.v_mag = 5.0;
+        }
+        let scale = |fov_deg: f64| {
+            let drawing = drawing(&scene, 45.0, fov_deg);
+            2.0 * length(drawing.discs[0].right_px) / 2.625
+        };
+        let fov_deg = 0.5 * scale(0.5) / 4.0;
+        for (fov_deg, expected) in [(fov_deg * 1.02, &[][..]), (fov_deg * 0.98, &[4])] {
+            let mut maps = maps();
+            drawing_with(&mut maps, &scene, 45.0, fov_deg);
+            assert_eq!(maps.requests(), expected, "{fov_deg}° {}", scale(fov_deg));
+        }
+    }
+
+    #[test]
+    fn only_bodies_in_view_ask_for_maps() {
+        for (body, altitude_deg, atmosphere, expected) in [
+            (SATURN, 45.0, false, &[5, 9][..]),
+            (SUN, 45.0, false, &[]),
+            (JUPITER, 47.0, false, &[]),
+            (JUPITER, 45.0, false, &[4]),
+        ] {
+            let mut maps = maps();
+            let scene = facing(body, 22.5, atmosphere);
+            drawing_with(&mut maps, &scene, altitude_deg, 0.1);
+            assert_eq!(maps.requests(), expected, "{body}");
+        }
+        let mut faded = facing(JUPITER, 22.5, false);
+        faded.limit_mag = -5.0;
+        let mut maps = maps();
+        drawing_with(&mut maps, &faded, 45.0, 0.1);
+        assert!(maps.requests().is_empty(), "{:?}", maps.requests());
+    }
+
+    #[test]
+    fn a_loaded_map_replaces_the_plain_colour() {
+        let scene = facing(SATURN, 9.0, false);
+        let mut maps = maps();
+        let plain = drawing_with(&mut maps, &scene, 45.0, 0.1).discs[0];
+        assert_eq!((plain.map, plain.ring), (None, None));
+        assert!(plain.lit_linear[2] < 0.9, "{plain:?}");
+        maps.load(5);
+        maps.load(9);
+        let mapped = drawing_with(&mut maps, &scene, 45.0, 0.1).discs[0];
+        assert!(maps.requests().is_empty());
+        assert_eq!(mapped.map, Some(5));
+        assert_eq!(mapped.lit_linear, [1.0; 3]);
+        let Some(ring) = mapped.ring else {
+            panic!("no ring");
+        };
+        assert_eq!(ring.map, 9);
+        assert!((ring.inner * 60_268.0 - 74_500.0).abs() < 1.0, "{ring:?}");
+        assert!((ring.outer * 60_268.0 - 136_775.0).abs() < 1.0, "{ring:?}");
+    }
+
+    #[test]
+    fn the_selection_circle_clears_the_rings() {
+        let scene = facing(SATURN, 9.0, false);
+        let drawing = drawing(&scene, 45.0, 0.1);
+        let circle_px = ring_radius_px(&scene, &drawing.camera, Target::Body(Body::Saturn));
+        let rings_px = length(drawing.discs[0].right_px) * 2.269;
+        assert!(circle_px > rings_px, "{circle_px} {rings_px}");
     }
 
     #[test]
@@ -475,6 +611,7 @@ mod tests {
             &scene,
             &camera,
             &golden_core().bodies,
+            &mut maps(),
             &mut Vec::new(),
             &mut discs,
         );

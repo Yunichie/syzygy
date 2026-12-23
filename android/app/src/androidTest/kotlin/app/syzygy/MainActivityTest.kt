@@ -1,5 +1,6 @@
 package app.syzygy
 
+import android.graphics.PixelFormat
 import android.os.SystemClock
 import android.view.InputDevice
 import android.view.MotionEvent
@@ -49,6 +50,22 @@ class MainActivityTest {
                 checkNotNull(activity.window.decorView.sky()).send(Command.SetPlace(Place(latitudeDeg = 999.0, longitudeEastDeg = 0.0)))
             }
             assertTrue("sky never came back after an engine error", FirstFrames.awaitOne())
+        }
+    }
+
+    @Test
+    fun skyDrawsWhenItReturnsBehindAWaitingFrame() {
+        FirstFrames.clear()
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            assertTrue("sky never drew after launch", FirstFrames.awaitOne())
+            scenario.onActivity { activity ->
+                val sky = checkNotNull(activity.window.decorView.sky())
+                sky.surfaceDestroyed(sky.holder)
+                repeat(20) { sky.tonight {} }
+                sky.send(Command.SetGround(true))
+                sky.postDelayed({ sky.surfaceChanged(sky.holder, PixelFormat.RGBA_8888, sky.width, sky.height) }, 100)
+            }
+            assertTrue("sky never came back", FirstFrames.awaitOne())
         }
     }
 

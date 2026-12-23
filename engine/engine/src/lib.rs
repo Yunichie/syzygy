@@ -7,6 +7,7 @@ mod clock;
 mod constellations;
 mod discs;
 mod labels;
+mod maps;
 mod scene;
 mod search;
 mod select;
@@ -47,6 +48,7 @@ pub struct Core {
     shower_names: Vec<Box<str>>,
     showers: Vec<almanac::Shower>,
     sources: Vec<(Box<str>, Box<str>)>,
+    maps: [Box<[u8]>; maps::COUNT],
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -179,6 +181,12 @@ pub fn open_core(
             (shower.name.into(), values)
         })
         .unzip();
+    let mut maps: [Box<[u8]>; maps::COUNT] = Default::default();
+    for &(id, image) in pack.body_maps() {
+        if let Some(map) = usize::try_from(id).ok().and_then(|id| maps.get_mut(id)) {
+            *map = image.into();
+        }
+    }
     let observer = pack.time_zone(time_zone).map(|centre| astro::Observer {
         latitude_rad: centre.latitude_rad,
         longitude_east_rad: centre.longitude_east_rad,
@@ -209,6 +217,7 @@ pub fn open_core(
                 .iter()
                 .map(|source| (source.title.into(), source.credit.into()))
                 .collect(),
+            maps,
         },
         observer,
     ))

@@ -102,7 +102,13 @@ class SkyEngineTest {
             assertTrue(tickNs in 100_000_000_000uL..160_000_000_000uL)
             for (frame in 1uL..100uL) {
                 assertEquals(
-                    FrameOutcome(drew = false, animating = false, nextFrameNs = tickNs, labelRequests = emptyList()),
+                    FrameOutcome(
+                        drew = false,
+                        animating = false,
+                        nextFrameNs = tickNs,
+                        labelRequests = emptyList(),
+                        mapRequests = emptyList(),
+                    ),
                     engine.frameAt(frame * FRAME_NS),
                 )
             }
@@ -345,6 +351,63 @@ class SkyEngineTest {
         }
     }
 
+    private fun SkyEngine.closeUpOf(
+        id: UInt,
+        nowNs: ULong,
+    ): List<UInt> {
+        send(Command.SelectObject(id))
+        send(Command.LookCloser(false))
+        return frameAt(nowNs).mapRequests
+    }
+
+    @Test
+    fun mapsLoadOnTheRealPack() {
+        for (backend in listOf(GraphicsBackend.VULKAN, GraphicsBackend.GLES)) {
+            SkyEngine(corePack(), MOONLIT_EVENING_MS, GREENWICH, "Etc/UTC", 1f).use { engine ->
+                engine.attach(window(), SIZE_PX, SIZE_PX, backend)
+                engine.send(Command.SetAtmosphere(false))
+                var nowNs = 0uL
+                for ((id, maps) in listOf(8u to listOf(8u), 5u to listOf(5u, 9u))) {
+                    assertEquals(maps, engine.closeUpOf(id, nowNs))
+                    for (map in maps) {
+                        val pixels = checkNotNull(decodeMap(checkNotNull(engine.mapImage(map))))
+                        engine.addMap(map, pixels.widthPx.toUInt(), pixels.heightPx.toUInt(), pixels.rgba)
+                    }
+                    nowNs += FRAME_NS
+                    val next = engine.frameAt(nowNs)
+                    assertTrue(next.drew && next.mapRequests.isEmpty())
+                    nowNs += FRAME_NS
+                }
+            }
+        }
+    }
+
+    @Test
+    fun everyMapInTheRealPackDecodes() {
+        SkyEngine(corePack(), OPEN_MS, null, "Etc/UTC", 1f).use { engine ->
+            val sizes =
+                (0u..10u).associateWith { id ->
+                    engine.mapImage(id)?.let(::decodeMap)?.let { it.widthPx to it.heightPx }
+                }
+            val planets = (1u..7u).associateWith { 1024 to 512 }
+            assertEquals(planets + mapOf(0u to null, 8u to (2048 to 1024), 9u to (1024 to 8), 10u to null), sizes)
+        }
+    }
+
+    @Test
+    fun aBrokenMapLeavesThePlainDisc() {
+        SkyEngine(corePack(), MOONLIT_EVENING_MS, GREENWICH, "Etc/UTC", 1f).use { engine ->
+            engine.attach(window(), SIZE_PX, SIZE_PX, GraphicsBackend.AUTO)
+            engine.send(Command.SetAtmosphere(false))
+            assertEquals(listOf(8u), engine.closeUpOf(8u, 0uL))
+            engine.mapImage(8u)
+            assertThrows(SkyException.InvalidArgument::class.java) { engine.addMap(8u, 2u, 2u, ByteArray(15)) }
+            engine.send(Command.Zoom(1.1f))
+            val next = engine.frameAt(FRAME_NS)
+            assertTrue(next.drew && next.mapRequests.isEmpty())
+        }
+    }
+
     @Test
     fun selectionSurvivesReattach() {
         SkyEngine(corePack(), OPEN_MS, SIRIUS_DUE_SOUTH_AT_30_DEG, "Etc/UTC", 1f).use { engine ->
@@ -550,6 +613,23 @@ class SkyEngineTest {
     }
 
     @Test
+    fun mapsReturnAfterReattach() {
+        SkyEngine(corePack(), MOONLIT_EVENING_MS, GREENWICH, "Etc/UTC", 1f).use { engine ->
+            engine.attach(window(), SIZE_PX, SIZE_PX, GraphicsBackend.AUTO)
+            engine.send(Command.SetAtmosphere(false))
+            assertEquals(listOf(8u), engine.closeUpOf(8u, 0uL))
+            val pixels = checkNotNull(decodeMap(checkNotNull(engine.mapImage(8u))))
+            engine.addMap(8u, pixels.widthPx.toUInt(), pixels.heightPx.toUInt(), pixels.rgba)
+            engine.detach()
+            withNewWindow { window ->
+                engine.attach(window, SIZE_PX, SIZE_PX, GraphicsBackend.AUTO)
+                assertEquals(listOf(8u), engine.frameAt(FRAME_NS).mapRequests)
+                engine.detach()
+            }
+        }
+    }
+
+    @Test
     fun survivesManyAttachCycles() {
         SkyEngine(corePack(), OPEN_MS, null, "Etc/UTC", 1f).use { engine ->
             for (cycle in 0uL until 20uL) {
@@ -587,6 +667,7 @@ class SkyEngineTest {
         const val SIZE_PX = 64u
         const val FRAME_NS = 16_700_000uL
         const val OPEN_MS = 1_796_760_000_000L
+        const val MOONLIT_EVENING_MS = 1_797_534_000_000L
         const val MINUTE_MS = 60_000L
         const val DAY_MS = 86_400_000L
         const val JUMP_WINDOW_MS = 95_040_000L

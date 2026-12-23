@@ -9,6 +9,7 @@ use crate::camera::{Camera, azimuth_rad};
 use crate::clock::{Clock, TimeState};
 use crate::discs::{self, Drawn};
 use crate::labels::{self, LabelText, Labels};
+use crate::maps::Maps;
 use crate::scene::{Scene, Switches, apparent_horizontal};
 use crate::search;
 use crate::select::{self, Hit, Selected, Target};
@@ -107,6 +108,7 @@ pub struct Sky {
     core: Core,
     draw: render::DrawList,
     labels: Labels,
+    maps: Maps,
     dirty: bool,
     deadline_ns: Option<u64>,
 }
@@ -140,6 +142,7 @@ impl Sky {
             held: None,
             events: None,
             index: None,
+            maps: Maps::new(&core.maps),
             core,
             draw: render::DrawList {
                 camera: render::Camera {
@@ -210,7 +213,7 @@ impl Sky {
                     .filter_map(|(index, (body, place))| {
                         let place = place?;
                         let reach_px = match discs::drawn(&self.scene, &self.camera, index) {
-                            Drawn::Disc { radius_px } => radius_px,
+                            Drawn::Disc { radius_px } => discs::reach_px(index, radius_px),
                             Drawn::Dot => 0.0,
                             Drawn::Hidden => return None,
                         };
@@ -352,6 +355,7 @@ impl Sky {
             scene,
             &self.camera,
             &self.core.bodies,
+            &mut self.maps,
             &mut self.draw.bodies,
             &mut self.draw.discs,
         );
@@ -494,6 +498,27 @@ impl Sky {
 
     pub fn clear_labels(&mut self) {
         self.labels.clear();
+        self.dirty = true;
+    }
+
+    pub fn map_requests(&self) -> &[u32] {
+        self.maps.requests()
+    }
+
+    pub fn map_image(&mut self, id: u32) -> Option<&[u8]> {
+        let id = usize::try_from(id).ok()?;
+        let image = self.core.maps.get(id).filter(|image| !image.is_empty())?;
+        self.maps.asked(id);
+        Some(image)
+    }
+
+    pub fn map_loaded(&mut self, id: u32) {
+        self.maps.load(id as usize);
+        self.dirty = true;
+    }
+
+    pub fn clear_maps(&mut self) {
+        self.maps.clear();
         self.dirty = true;
     }
 
@@ -1377,6 +1402,30 @@ pub(crate) mod tests {
             frames += 1;
         }
         frames
+    }
+
+    #[test]
+    fn a_map_is_asked_for_once_per_surface() {
+        let (mut sky, now_ns) = sky_with(JUPITER, 0.05);
+        assert_eq!(sky.map_requests(), [4]);
+        sky.dirty = true;
+        assert!(draw_at(&mut sky, now_ns + 1));
+        assert_eq!(sky.map_requests(), [4]);
+        assert_eq!(sky.map_image(4), Some(b"Jupiter".as_slice()));
+        assert_eq!(sky.map_image(3), None);
+        assert_eq!(sky.map_image(u32::MAX), None);
+        sky.dirty = true;
+        assert!(draw_at(&mut sky, now_ns + 2));
+        assert!(sky.map_requests().is_empty());
+
+        sky.map_loaded(4);
+        assert!(draw_at(&mut sky, now_ns + 3), "an arriving map redraws");
+        assert!(sky.draw.discs.iter().any(|disc| disc.map == Some(4)));
+
+        sky.clear_maps();
+        assert!(draw_at(&mut sky, now_ns + 4));
+        assert_eq!(sky.map_requests(), [4]);
+        assert!(sky.draw.discs.iter().all(|disc| disc.map.is_none()));
     }
 
     #[test]
