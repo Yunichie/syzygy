@@ -1,0 +1,10 @@
+name,peak_solar_longitude_deg,radiant_ra_deg,radiant_dec_deg,zenithal_hourly_rate,source
+Lyrids,32.40,272.0,33.4,12.8,"Peak: Jenniskens 1994 (A&A 287, 990), Table 3b, converted from B1950 to J2000; radiant: Jenniskens et al. 2016 (Icarus 266, 331), Table 7; rate: Jenniskens 1994, Table 3b"
+Eta Aquariids,46.50,338.1,-0.8,36.7,"Peak: Jenniskens 1994 (A&A 287, 990), Table 3b, converted from B1950 to J2000; radiant: Jenniskens et al. 2016 (Icarus 266, 331), Table 8; rate: Jenniskens 1994, Table 3b"
+Southern Delta Aquariids,128,341.3,-15.7,11.4,"Peak: Jenniskens et al. 2016 (Icarus 266, 331), Table 13; radiant: Jenniskens et al. 2016, Table 5; rate: Jenniskens 1994 (A&A 287, 990), Table 3b"
+Perseids,140.19,48.2,58.1,84,"Peak: Jenniskens 1994 (A&A 287, 990), Table 3b, converted from B1950 to J2000; radiant: Jenniskens et al. 2016 (Icarus 266, 331), Table 9; rate: Jenniskens 1994, Table 3b"
+Orionids,208.60,95.9,15.7,25,"Peak: Jenniskens 1994 (A&A 287, 990), Table 3b, converted from B1950 to J2000; radiant: Jenniskens et al. 2016 (Icarus 266, 331), Table 8; rate: Jenniskens 1994, Table 3b"
+Leonids,235.10,153.8,21.8,23,"Peak: Jenniskens 1994 (A&A 287, 990), Table 3b, converted from B1950 to J2000; radiant: Jenniskens et al. 2016 (Icarus 266, 331), Table 9; rate: Jenniskens 1994, Table 3b"
+Geminids,262.10,113.5,32.3,88,"Peak: Jenniskens 1994 (A&A 287, 990), Table 3b, converted from B1950 to J2000; radiant: Jenniskens et al. 2016 (Icarus 266, 331), Table 4; rate: Jenniskens 1994, Table 3b"
+Ursids,271.00,219.9,75.4,11.8,"Peak: Jenniskens 1994 (A&A 287, 990), Table 3b, converted from B1950 to J2000; radiant: Jenniskens et al. 2016 (Icarus 266, 331), Table 5; rate: Jenniskens 1994, Table 3b"
+Quadrantids,283.32,230.2,49.5,133,"Peak: Jenniskens 1994 (A&A 287, 990), Table 3b, converted from B1950 to J2000; radiant: Jenniskens et al. 2016 (Icarus 266, 331), Table 5; rate: Jenniskens 1994, Table 3b"

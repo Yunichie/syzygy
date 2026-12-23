@@ -74,6 +74,18 @@ licence_url = "https://creativecommons.org/licenses/by/4.0/"
 terms = "https://www.iau.org/public/themes/constellations/"
 credit = "IAU and Sky & Telescope"
 
+[jenniskens_1994]
+url = "https://articles.adsabs.harvard.edu/pdf/1994A%26A...287..990J"
+licence = "Paper © European Southern Observatory, no open licence; only its measured values are used, with citation"
+licence_url = "https://ui.adsabs.harvard.edu/help/terms/"
+credit = "Jenniskens 1994, A&A 287, 990"
+
+[jenniskens_2016]
+url = "https://cams.seti.org/ICARUS-CAMSI.pdf"
+licence = "Paper © Elsevier Inc., all rights reserved; only its measured values are used, with citation"
+licence_url = "https://doi.org/10.1016/j.icarus.2015.09.013"
+credit = "Jenniskens et al. 2016, Icarus 266, 331"
+
 [references]
 g_to_v = "Riello et al. 2021, A&A 649, A3, Table C.2 (G - V as a cubic in BP - RP)"
 b_v_to_teff = "Ballesteros 2012, New insights into black bodies, EPL 97, 34008 (arXiv:1201.1809), eq. 14: T = 4600 K (1/(0.92 (B - V) + 1.7) + 1/(0.92 (B - V) + 0.62))"
@@ -86,3 +98,4 @@ delta_t = "Espenak & Meeus 2006, NASA Polynomial expressions for Delta T (1900-1
 nutation = "IERS Conventions 2010 (IERS TN 36), Chapter 5: Tables 5.3a and 5.3b (IAU 2000A_R06, https://iers-conventions.obspm.fr/content/chapter5/additional_info/), lunisolar terms of at least 50 uas from the j = 0 and j = 1 blocks; Delaunay arguments eq. 5.43; IAU 2006 mean obliquity eq. 5.40"
 planet_magnitudes = "Mallama & Hilton 2018, Computing apparent planetary magnitudes for The Astronomical Almanac, Astronomy and Computing 25, 10: V(1,0) Mercury -0.613, Venus -4.384, Mars -1.601, Jupiter -9.395, Saturn -8.914, Uranus -7.110, Neptune -7.00, V = V(1,0) + 5 log10(r Delta); Sun -26.74 + 5 log10 Delta; Moon -12.73 + 5 log10(Delta / 0.00256955 au)"
 planet_colours = "Allen's Astrophysical Quantities, 4th ed. (Cox 2000): B - V Sun 0.65, Moon 0.92, Mercury 0.93, Venus 0.82, Mars 1.36, Jupiter 0.83, Saturn 1.04, Uranus 0.56, Neptune 0.41"
+meteor_showers = "reference/meteor-showers.csv: ZHR max of Jenniskens 1994, Table 3b, at least 10, without the Daytime Arietids (54), which pass this cut but peak in daylight and are almost never up in a dark sky; geocentric radiant (J2000) of Jenniskens et al. 2016, Tables 4, 5 and 7-9, as printed; peak solar longitude of Jenniskens 1994, Table 3b, converted from equinox B1950 to J2000 by adding the IAU 2006 general precession in longitude, 5028.796195 arcsec per Julian century over 0.5000 centuries = 0.698 deg, rounded to 0.01 deg; except the Southern Delta Aquariids, whose peak is the 128 deg of Jenniskens et al. 2016, Table 13 (the paper does not state the equinox of its solar longitudes; J2000 is inferred), because the converted 1994 value (125.60 deg) is 2.4 deg earlier, while the other showers agree within 0.5 deg"
