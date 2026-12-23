@@ -1,4 +1,6 @@
-use crate::frames::{Observer, observer_icrs_km};
+use std::f64::consts::TAU;
+
+use crate::frames::{Observer, j2000_ecliptic_from_icrs, observer_icrs_km};
 use crate::time::{Utc, tt_from_utc};
 
 const SPEED_OF_LIGHT_KM_PER_S: f64 = 299_792.458;
@@ -228,10 +230,25 @@ impl Ephemeris {
         utc: Utc,
         observer: Observer,
     ) -> Result<Apparent, EphemerisError> {
+        self.apparent_from(body, utc, observer_icrs_km(utc, observer))
+    }
+
+    pub fn geocentric_longitude_rad(&self, body: Body, utc: Utc) -> Result<f64, EphemerisError> {
+        let [x, y, _] =
+            j2000_ecliptic_from_icrs(self.apparent_from(body, utc, [0.0; 3])?.direction);
+        Ok(y.atan2(x).rem_euclid(TAU))
+    }
+
+    fn apparent_from(
+        &self,
+        body: Body,
+        utc: Utc,
+        earth_to_origin_km: [f64; 3],
+    ) -> Result<Apparent, EphemerisError> {
         let tt = tt_from_utc(utc);
         let tdb_jd = tt.jd_whole + tt.jd_fraction;
         let (earth_km, earth_beta) = self.earth(tdb_jd)?;
-        let origin_km = add(earth_km, observer_icrs_km(utc, observer));
+        let origin_km = add(earth_km, earth_to_origin_km);
         let mut light_time_days = 0.0;
         let mut target_km = self.barycentric_km(body, tdb_jd)?;
         for _ in 0..3 {

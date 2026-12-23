@@ -13,6 +13,7 @@ from astropy.coordinates import (
     TETE,
     AltAz,
     EarthLocation,
+    GeocentricMeanEcliptic,
     HADec,
     SkyCoord,
     get_body,
@@ -180,6 +181,20 @@ def apparent_rows(kernel_path: Path) -> list[list[str]]:
     return output
 
 
+def geocentric_longitude_rows(kernel_path: Path) -> list[list[str]]:
+    output = []
+    with solar_system_ephemeris.set(str(kernel_path)):
+        for case, iso in enumerate(CASES):
+            time = Time(iso, scale="utc")
+            unix_ms = round(float(time.unix) * 1000)
+            for body in ("sun", "moon"):
+                place = get_body(body, time).transform_to(
+                    GeocentricMeanEcliptic(equinox="J2000", obstime=time)
+                )
+                output.append([str(case), str(unix_ms), body, repr(float(place.lon.deg))])
+    return output
+
+
 def sirius() -> SkyCoord:
     with STARS_CSV.open(newline="") as file:
         row = next(row for row in csv.DictReader(file) if row["name"] == "Sirius")
@@ -315,6 +330,7 @@ def main(argv: Sequence[str] | None = None) -> None:
         with SPK.open(str(arguments.kernel)) as kernel:
             series = series_rows(kernel, CASES, MARGIN_DAYS, MARGIN_DAYS)
         apparent = apparent_rows(arguments.kernel)
+        geocentric_longitudes = geocentric_longitude_rows(arguments.kernel)
     write(arguments.out_dir / "nutation.csv", ["tt_jd", "dpsi_rad", "deps_rad"], nutation)
     write(arguments.out_dir / "gast.csv", ["ut1_jd", "tt_jd", "gast_rad"], gast)
     write(arguments.out_dir / "ephemeris-series.csv", SERIES_HEADER, series)
@@ -332,6 +348,11 @@ def main(argv: Sequence[str] | None = None) -> None:
             "phase_angle_deg",
         ],
         apparent,
+    )
+    write(
+        arguments.out_dir / "geocentric-longitude.csv",
+        ["case", "unix_ms", "body", "longitude_deg"],
+        geocentric_longitudes,
     )
 
 

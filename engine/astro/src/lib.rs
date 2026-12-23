@@ -379,6 +379,35 @@ mod tests {
     }
 
     #[test]
+    fn geocentric_longitudes_match_astropy() {
+        let mut largest = (0.0, "");
+        let mut rows = 0;
+        for line in include_str!("../tests/data/geocentric-longitude.csv")
+            .lines()
+            .skip(1)
+        {
+            let cells: Vec<&str> = line.split(',').collect();
+            let unix_ms: i64 = cells[1].parse().unwrap();
+            let expected_deg: f64 = cells[3].parse().unwrap();
+            let computed_rad = case_ephemeris(cells[0].parse().unwrap())
+                .geocentric_longitude_rad(body_named(cells[2]), utc(unix_ms))
+                .unwrap();
+            assert!((0.0..std::f64::consts::TAU).contains(&computed_rad));
+            let difference_rad = (computed_rad - expected_deg.to_radians() + std::f64::consts::PI)
+                .rem_euclid(std::f64::consts::TAU)
+                - std::f64::consts::PI;
+            let difference_arcsec = difference_rad.abs() / ARCSEC_RAD;
+            if difference_arcsec > largest.0 {
+                largest = (difference_arcsec, line);
+            }
+            rows += 1;
+        }
+        println!("{largest:?}");
+        assert_eq!(rows, 8);
+        assert!(largest.0 < 5.0, "{}″ at {}", largest.0, largest.1);
+    }
+
+    #[test]
     fn new_rejects_missing_and_malformed_series() {
         let (ratio, series) = case_series(0);
         let without_moon: Vec<ChebyshevSeries> = series

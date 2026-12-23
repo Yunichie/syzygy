@@ -4,6 +4,7 @@ use crate::nutation::nutation_rad;
 use crate::time::{Tt, Ut1, Utc, tt_from_utc, ut1_from_utc};
 
 const J2000_JD: f64 = 2_451_545.0;
+const J2000_OBLIQUITY_ARCSEC: f64 = 84_381.406;
 const DAYS_PER_JULIAN_CENTURY: f64 = 36_525.0;
 pub(crate) const ARCSEC_RAD: f64 = PI / 648_000.0;
 const WGS84_EQUATORIAL_RADIUS_KM: f64 = 6_378.137;
@@ -86,7 +87,7 @@ pub(crate) fn gast_rad(ut1: Ut1, tt: Tt) -> f64 {
 
 pub(crate) fn mean_obliquity_rad(tt: Tt) -> f64 {
     let t = julian_centuries_since_j2000(tt);
-    let arcsec = 84_381.406
+    let arcsec = J2000_OBLIQUITY_ARCSEC
         + t * (-46.836_769
             + t * (-0.000_183_1
                 + t * (0.002_003_40 + t * (-0.000_000_576 + t * -0.000_000_043_4))));
@@ -152,6 +153,10 @@ fn rotation_x(angle_rad: f64) -> [[f64; 3]; 3] {
 fn rotation_y(angle_rad: f64) -> [[f64; 3]; 3] {
     let (s, c) = angle_rad.sin_cos();
     [[c, 0.0, -s], [0.0, 1.0, 0.0], [s, 0.0, c]]
+}
+
+pub(crate) fn j2000_ecliptic_from_icrs(direction: [f64; 3]) -> [f64; 3] {
+    rotate(rotation_x(J2000_OBLIQUITY_ARCSEC * ARCSEC_RAD), direction)
 }
 
 pub fn b1875_from_icrs(direction: [f64; 3]) -> [f64; 3] {
