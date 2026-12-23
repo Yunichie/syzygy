@@ -1,0 +1,276 @@
+package app.syzygy
+
+import android.content.res.Configuration
+import android.os.Build
+import android.view.accessibility.AccessibilityNodeInfo
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.height
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.test.core.app.ActivityScenario
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import app.syzygy.engine.BodyKind
+import app.syzygy.engine.MoonNight
+import app.syzygy.engine.MoonPhase
+import app.syzygy.engine.PlanetNight
+import app.syzygy.engine.TimeSpan
+import app.syzygy.engine.TonightReport
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.time.Instant
+import java.util.Locale
+import java.util.TimeZone
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+
+@RunWith(AndroidJUnit4::class)
+class TonightPanelTest {
+    private val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
+
+    @Test
+    fun showsDarknessMoonAndPlanets() {
+        withPanel(REPORT) {
+            row("Tonight", "21 Dec 2026")
+            row(joined("Sunset 15:53", "Sunrise 08:04"))
+            row(DARK_TEXT)
+            row("Moon", joined("Waxing gibbous", "93% lit", "Sets 05:21", "Rises 11:58"))
+            row("Venus", joined("05:10 – 07:20"))
+            row("Jupiter", joined("21:40 – 07:15"))
+        }
+    }
+
+    @Test
+    fun thePanelIsAnnouncedByItsTitle() {
+        withPanel(REPORT) {
+            assertTrue("no pane title", eventually { nodes().any { it.paneTitle?.toString() == "Tonight" } })
+        }
+    }
+
+    @Test
+    fun faintPlanetsSayWhatTheyNeed() {
+        withPanel(REPORT) {
+            row("Uranus", joined("17:20 – 03:30", "needs binoculars"))
+            row("Neptune", joined("18:00 – 21:10", "needs a telescope"))
+        }
+    }
+
+    @Test
+    fun midnightSunSaysSo() {
+        withPanel(REPORT.copy(sunDown = null, dark = null, planets = emptyList())) {
+            row("Tonight", "21 Dec 2026")
+            row("The Sun doesn't set")
+            row("It doesn't get fully dark")
+            row("No planets tonight")
+        }
+    }
+
+    @Test
+    fun polarNightSaysSo() {
+        withPanel(REPORT.copy(sunDown = REPORT.window)) { row("The Sun doesn't rise") }
+    }
+
+    @Test
+    fun solarNoonIsNeitherSunsetNorSunrise() {
+        val sunDown = checkNotNull(REPORT.sunDown)
+        withPanel(REPORT.copy(sunDown = sunDown.copy(untilUnixMs = REPORT.window.untilUnixMs))) { row(joined("Sunset 15:53")) }
+        withPanel(REPORT.copy(sunDown = sunDown.copy(fromUnixMs = REPORT.window.fromUnixMs))) { row(joined("Sunrise 08:04")) }
+    }
+
+    @Test
+    fun theLengthAgreesWithTheTimesShown() {
+        val dark = span("2026-12-21T17:57:29Z", "2026-12-22T05:59:31Z")
+        withPanel(REPORT.copy(dark = dark)) { row(DARK_TEXT) }
+    }
+
+    @Test
+    fun theDateIsWhereTheEveningStarts() {
+        withPanel(REPORT, zone = "Asia/Tokyo") { row("Tonight", "22 Dec 2026") }
+    }
+
+    @Test
+    fun pickingReportsIdAndTime() {
+        val picked = CopyOnWriteArrayList<Pair<UInt, Long>>()
+        withPanel(REPORT, onPick = { id, unixMs -> picked.add(id to unixMs) }) {
+            for (title in listOf("Moon", "Jupiter")) assertTrue(title, eventually { press(title) })
+            assertTrue(picked.toString(), eventually { picked.size == 2 })
+            assertEquals(listOf(2u to ms("2026-12-21T15:53:00Z"), 6u to ms("2026-12-22T02:30:00Z")), picked)
+            val clickable = nodes().filter { it.isClickable }.map { row -> withDescendants(row).firstNotNullOf { it.text }.toString() }
+            assertEquals(setOf("Close", "Moon", "Venus", "Jupiter", "Uranus", "Neptune"), clickable.toSet())
+        }
+    }
+
+    @Test
+    fun missingReportSaysSo() {
+        withPanel(null) {
+            row("Tonight isn't available for this date")
+            row("Tonight")
+        }
+    }
+
+    @Test
+    fun aMoonThatStaysDownCannotBePicked() {
+        val byDay = MoonNight(2u, MoonPhase.NEW, 0.01, ms("2026-12-22T08:30:00Z"), ms("2026-12-21T15:20:00Z"), null)
+        withPanel(REPORT.copy(moon = byDay)) {
+            assertFalse(row("Moon", joined("New moon", "1% lit", "Sets 15:20", "Rises 08:30")).isClickable)
+        }
+    }
+
+    @Test
+    fun aMoonWithoutRiseOrSet() {
+        val still = REPORT.moon.copy(riseUnixMs = null, setUnixMs = null)
+        withPanel(REPORT.copy(moon = still)) {
+            assertTrue(row("Moon", joined("Waxing gibbous", "93% lit", "Doesn't set tonight")).isClickable)
+        }
+        val down = still.copy(upUnixMs = null)
+        withPanel(REPORT.copy(moon = down)) {
+            assertFalse(row("Moon", joined("Waxing gibbous", "93% lit", "Doesn't rise tonight")).isClickable)
+        }
+        withPanel(REPORT.copy(moon = down, sunDown = null, dark = null, planets = emptyList())) {
+            assertFalse(row("Moon", joined("Waxing gibbous", "93% lit")).isClickable)
+        }
+    }
+
+    @Test
+    fun numbersFollowTheLocale() {
+        withPanel(REPORT, locale = Locale.forLanguageTag("ar-EG")) {
+            for (number in listOf("(\u2068١٢ h ٣ min\u2069)", "٩٣٪")) {
+                assertTrue(number, eventually { nodes().any { it.text?.contains(number) == true } })
+            }
+        }
+    }
+
+    @Test
+    fun closeStaysWhileTheListScrolls() {
+        val closed = CountDownLatch(1)
+        withPanel(REPORT, height = 280.dp, fontScale = 2f, onClose = closed::countDown) {
+            row("Tonight", "21 Dec 2026")
+            assertTrue(
+                "never reached Neptune",
+                eventually {
+                    val nodes = nodes()
+                    nodes.firstOrNull { it.isScrollable }?.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)
+                    nodes.any { it.text?.toString() == "Neptune" && it.isVisibleToUser }
+                },
+            )
+            assertTrue(nodes().any { it.text?.toString() == "Close" && it.isVisibleToUser })
+            assertTrue(eventually { press("Close") })
+            assertTrue(closed.await(30, TimeUnit.SECONDS))
+        }
+    }
+
+    private fun withPanel(
+        report: TonightReport?,
+        onPick: (UInt, Long) -> Unit = { _, _ -> },
+        onClose: () -> Unit = {},
+        zone: String = "UTC",
+        locale: Locale = Locale.UK,
+        height: Dp = Dp.Unspecified,
+        fontScale: Float = 1f,
+        test: () -> Unit,
+    ) {
+        val before = TimeZone.getDefault()
+        TimeZone.setDefault(TimeZone.getTimeZone(zone))
+        try {
+            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                scenario.onActivity {
+                    it.setContent {
+                        val localized = Configuration(LocalConfiguration.current).apply { setLocale(locale) }
+                        val density = Density(LocalDensity.current.density, fontScale)
+                        CompositionLocalProvider(LocalConfiguration provides localized, LocalDensity provides density) {
+                            MaterialTheme { Box(Modifier.height(height)) { TonightPanel(report, onPick, onClose) } }
+                        }
+                    }
+                }
+                test()
+            }
+        } finally {
+            TimeZone.setDefault(before)
+        }
+    }
+
+    private fun row(vararg texts: String): AccessibilityNodeInfo {
+        var found: AccessibilityNodeInfo? = null
+        eventually {
+            found =
+                nodes().firstOrNull { row ->
+                    row.isScreenReaderFocusable && withDescendants(row).mapNotNull { it.text?.toString() } == texts.toList()
+                }
+            found != null
+        }
+        return checkNotNull(found) { "no row reads ${texts.toList()} in ${nodes().mapNotNull { it.text }}" }
+    }
+
+    private fun joined(vararg parts: String): String = parts.joinToString(" · ") { "\u2068$it\u2069" }
+
+    private fun press(title: String): Boolean =
+        generateSequence(nodes().firstOrNull { it.text?.toString() == title }) { it.parent }
+            .firstOrNull { it.isClickable }
+            ?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true
+
+    private fun eventually(check: () -> Boolean): Boolean =
+        (1..300).any { attempt ->
+            if (attempt > 1) Thread.sleep(100)
+            check()
+        }
+
+    private fun nodes(): List<AccessibilityNodeInfo> {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) automation.clearCache()
+        return automation.rootInActiveWindow?.let(::withDescendants).orEmpty()
+    }
+
+    private fun withDescendants(node: AccessibilityNodeInfo): List<AccessibilityNodeInfo> =
+        listOf(node) + (0 until node.childCount).mapNotNull { node.getChild(it) }.flatMap(::withDescendants)
+
+    private companion object {
+        const val DARK_TEXT = "Fully dark \u206817:57 – 06:00\u2069 (\u206812 h 3 min\u2069)"
+
+        fun ms(time: String): Long = Instant.parse(time).toEpochMilli()
+
+        fun span(
+            from: String,
+            until: String,
+        ) = TimeSpan(ms(from), ms(until))
+
+        val REPORT =
+            TonightReport(
+                window = span("2026-12-21T11:58:00Z", "2026-12-22T11:59:00Z"),
+                sunDown = span("2026-12-21T15:53:00Z", "2026-12-22T08:04:00Z"),
+                dark = span("2026-12-21T17:57:00Z", "2026-12-22T06:00:00Z"),
+                moon =
+                    MoonNight(
+                        2u,
+                        MoonPhase.WAXING_GIBBOUS,
+                        0.93,
+                        ms("2026-12-22T11:58:00Z"),
+                        ms("2026-12-22T05:21:00Z"),
+                        ms("2026-12-21T15:53:00Z"),
+                    ),
+                planets =
+                    listOf(
+                        planet(4u, BodyKind.VENUS, "2026-12-22T05:10:00Z", "2026-12-22T07:20:00Z"),
+                        planet(6u, BodyKind.JUPITER, "2026-12-21T21:40:00Z", "2026-12-22T07:15:00Z"),
+                        planet(8u, BodyKind.URANUS, "2026-12-21T17:20:00Z", "2026-12-22T03:30:00Z"),
+                        planet(9u, BodyKind.NEPTUNE, "2026-12-21T18:00:00Z", "2026-12-21T21:10:00Z"),
+                    ),
+            )
+
+        fun planet(
+            id: UInt,
+            body: BodyKind,
+            from: String,
+            until: String,
+        ) = PlanetNight(id, body, span(from, until), ms("2026-12-22T02:30:00Z"))
+    }
+}
