@@ -541,6 +541,66 @@ pub struct PlanetNight {
     pub best_unix_ms: i64,
 }
 
+#[derive(Clone, Debug, PartialEq, uniffi::Enum)]
+pub enum SkyEvent {
+    Meeting {
+        body: BodyKind,
+        near: BodyKind,
+        separation_deg: f64,
+        covered: bool,
+    },
+    Shower {
+        name: String,
+        constellation: String,
+        moonlit: bool,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, uniffi::Record)]
+pub struct Highlight {
+    pub id: u32,
+    pub best_unix_ms: i64,
+    pub event: SkyEvent,
+}
+
+fn to_highlight(sky: &Sky, highlight: engine::Highlight) -> Option<Highlight> {
+    let (target, best_unix_ms, event) = match highlight {
+        engine::Highlight::Meeting {
+            bodies: [near, body],
+            separation_rad,
+            covered,
+            best_ms,
+        } => {
+            let event = SkyEvent::Meeting {
+                body: body.into(),
+                near: near.into(),
+                separation_deg: separation_rad.to_degrees(),
+                covered,
+            };
+            (engine::Target::Body(near), best_ms, event)
+        }
+        engine::Highlight::Shower {
+            index,
+            hourly_rate: _,
+            moonlit,
+            best_ms,
+        } => {
+            let (name, constellation) = sky.core().shower(index)?;
+            let event = SkyEvent::Shower {
+                name: name.to_owned(),
+                constellation: sky.core().constellation_name(constellation)?.to_owned(),
+                moonlit,
+            };
+            (engine::Target::Constellation(constellation), best_ms, event)
+        }
+    };
+    Some(Highlight {
+        id: sky.object_id(target)?,
+        best_unix_ms,
+        event,
+    })
+}
+
 #[derive(Clone, Debug, PartialEq, uniffi::Record)]
 pub struct TonightReport {
     pub window: TimeSpan,
@@ -548,9 +608,14 @@ pub struct TonightReport {
     pub dark: Option<TimeSpan>,
     pub moon: MoonNight,
     pub planets: Vec<PlanetNight>,
+    pub highlights: Vec<Highlight>,
 }
 
-fn to_tonight(sky: &Sky, night: engine::Night) -> Option<TonightReport> {
+fn to_tonight(
+    sky: &Sky,
+    night: engine::Night,
+    highlights: Vec<engine::Highlight>,
+) -> Option<TonightReport> {
     let id = |body| sky.object_id(engine::Target::Body(body));
     Some(TonightReport {
         window: night.window.into(),
@@ -576,6 +641,10 @@ fn to_tonight(sky: &Sky, night: engine::Night) -> Option<TonightReport> {
                 })
             })
             .collect::<Option<_>>()?,
+        highlights: highlights
+            .into_iter()
+            .filter_map(|highlight| to_highlight(sky, highlight))
+            .collect(),
     })
 }
 
@@ -664,7 +733,10 @@ impl SkyEngine {
 
     pub fn tonight(&self) -> Result<Option<TonightReport>, SkyError> {
         let sky = self.sky()?;
-        Ok(sky.tonight().and_then(|night| to_tonight(&sky, night)))
+        Ok(sky.tonight().and_then(|night| {
+            let highlights = sky.highlights(&night);
+            to_tonight(&sky, night, highlights)
+        }))
     }
 
     pub fn search(&self, text: String, body_names: Vec<String>) -> Result<Vec<Hit>, SkyError> {
@@ -1191,6 +1263,38 @@ mod tests {
                 },
             ],
         };
+        let highlights = vec![
+            engine::Highlight::Meeting {
+                bodies: [astro::Body::Jupiter, astro::Body::Moon],
+                separation_rad: std::f64::consts::FRAC_PI_2,
+                covered: false,
+                best_ms: 16,
+            },
+            engine::Highlight::Meeting {
+                bodies: [astro::Body::Saturn, astro::Body::Moon],
+                separation_rad: 0.0,
+                covered: true,
+                best_ms: 20,
+            },
+            engine::Highlight::Shower {
+                index: 1,
+                hourly_rate: 25.0,
+                moonlit: true,
+                best_ms: 17,
+            },
+            engine::Highlight::Shower {
+                index: 0,
+                hourly_rate: 20.0,
+                moonlit: false,
+                best_ms: 18,
+            },
+            engine::Highlight::Shower {
+                index: 2,
+                hourly_rate: 15.0,
+                moonlit: false,
+                best_ms: 19,
+            },
+        ];
         let time_span = |from_unix_ms, until_unix_ms| TimeSpan {
             from_unix_ms,
             until_unix_ms,
@@ -1221,8 +1325,48 @@ mod tests {
                     best_unix_ms: 15,
                 },
             ],
+            highlights: vec![
+                Highlight {
+                    id: 4,
+                    best_unix_ms: 16,
+                    event: SkyEvent::Meeting {
+                        body: BodyKind::Moon,
+                        near: BodyKind::Jupiter,
+                        separation_deg: 90.0,
+                        covered: false,
+                    },
+                },
+                Highlight {
+                    id: 5,
+                    best_unix_ms: 20,
+                    event: SkyEvent::Meeting {
+                        body: BodyKind::Moon,
+                        near: BodyKind::Saturn,
+                        separation_deg: 0.0,
+                        covered: true,
+                    },
+                },
+                Highlight {
+                    id: 14,
+                    best_unix_ms: 17,
+                    event: SkyEvent::Shower {
+                        name: "Southern Delta Aquariids".to_owned(),
+                        constellation: "Orion".to_owned(),
+                        moonlit: true,
+                    },
+                },
+                Highlight {
+                    id: 13,
+                    best_unix_ms: 18,
+                    event: SkyEvent::Shower {
+                        name: "Lyrids".to_owned(),
+                        constellation: "Boötes".to_owned(),
+                        moonlit: false,
+                    },
+                },
+            ],
         };
-        assert_eq!(to_tonight(&sky, night), Some(expected));
+        assert_eq!(to_tonight(&sky, night, highlights), Some(expected));
     }
 
     #[test]

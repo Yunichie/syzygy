@@ -11,7 +11,7 @@ mod search;
 mod select;
 mod sky;
 
-pub use almanac::{Events, MoonNight, MoonPhase, Night, PlanetNight, Span};
+pub use almanac::{Events, Highlight, MoonNight, MoonPhase, Night, PlanetNight, Span};
 use bodies::{BODY_COUNT, Bodies};
 pub use clock::TimeState;
 use constellations::Constellations;
@@ -43,6 +43,8 @@ pub struct Core {
     names: Vec<(usize, Box<str>)>,
     nicknames: Vec<(usize, Box<str>)>,
     constellations: Constellations,
+    shower_names: Vec<Box<str>>,
+    showers: Vec<almanac::Shower>,
     sources: Vec<(Box<str>, Box<str>)>,
 }
 
@@ -93,6 +95,12 @@ impl Core {
 
     pub fn constellation_name(&self, index: usize) -> Option<&str> {
         self.constellations.name(index)
+    }
+
+    pub fn shower(&self, index: usize) -> Option<(&str, usize)> {
+        let name = self.shower_names.get(index)?;
+        let radiant = self.showers.get(index)?.direction;
+        Some((name, self.constellations.at(radiant)?))
     }
 
     pub fn star_count(&self) -> usize {
@@ -158,6 +166,18 @@ pub fn open_core(
             })
         })
         .collect();
+    let (shower_names, showers) = pack
+        .meteor_showers()
+        .iter()
+        .map(|shower| {
+            let values = almanac::Shower {
+                direction: constellations::direction(shower.radiant_ra_rad, shower.radiant_dec_rad),
+                peak_longitude_rad: shower.peak_solar_longitude_rad,
+                zenithal_hourly_rate: f64::from(shower.zenithal_hourly_rate),
+            };
+            (shower.name.into(), values)
+        })
+        .unzip();
     let observer = pack.time_zone(time_zone).map(|centre| astro::Observer {
         latitude_rad: centre.latitude_rad,
         longitude_east_rad: centre.longitude_east_rad,
@@ -181,6 +201,8 @@ pub fn open_core(
                 .map(|&(object, name)| (object, name.into()))
                 .collect(),
             constellations: Constellations::from_pack(&pack),
+            shower_names,
+            showers,
             sources: pack
                 .sources()
                 .iter()
@@ -275,6 +297,58 @@ mod tests {
             })
         );
         assert_eq!(core.star(4), None);
+    }
+
+    #[test]
+    fn showers_read_the_golden_pack() {
+        let Ok((core, _)) = open_core(GOLDEN, "Etc/UTC") else {
+            panic!("the golden pack did not read");
+        };
+        assert_eq!(
+            [0, 1, 2].map(|index| core.shower(index)),
+            [
+                Some(("Lyrids", 0)),
+                Some(("Southern Delta Aquariids", 1)),
+                None,
+            ]
+        );
+        let expected = [
+            ([0.0, -0.75_f64.sqrt(), 0.5], 45.0_f64, 21.0),
+            ([0.5, -0.5, -0.5_f64.sqrt()], 120.0, 30.0),
+        ];
+        assert_eq!(core.showers.len(), expected.len());
+        for (shower, ([x, y, z], peak_deg, hourly_rate)) in core.showers.iter().zip(expected) {
+            let errors = [
+                shower.direction[0] - x,
+                shower.direction[1] - y,
+                shower.direction[2] - z,
+                shower.peak_longitude_rad - peak_deg.to_radians(),
+                shower.zenithal_hourly_rate - hourly_rate,
+            ];
+            assert!(errors.iter().all(|error| error.abs() <= 1e-9), "{shower:?}");
+        }
+    }
+
+    #[test]
+    fn a_shower_points_at_the_constellation_around_its_radiant() {
+        let Ok((mut core, _)) = open_core(GOLDEN, "Etc/UTC") else {
+            panic!("the golden pack did not read");
+        };
+        (_, core.constellations) = constellations::tests::real();
+        for (ra_deg, dec_deg, expected) in [
+            (113.5, 32.3, "Gemini"),
+            (95.9, 15.7, "Orion"),
+            (219.9, 75.4, "Ursa Minor"),
+            (230.2, 49.5, "Boötes"),
+            (48.2, 58.1, "Cassiopeia"),
+            (272.0, 33.4, "Hercules"),
+        ] {
+            core.showers[0].direction = constellations::tests::direction_at_deg(ra_deg, dec_deg);
+            let found = core
+                .shower(0)
+                .and_then(|(_, constellation)| core.constellation_name(constellation));
+            assert_eq!(found, Some(expected));
+        }
     }
 
     #[test]

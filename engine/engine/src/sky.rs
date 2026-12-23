@@ -395,6 +395,15 @@ impl Sky {
         )
     }
 
+    pub fn highlights(&self, night: &almanac::Night) -> Vec<almanac::Highlight> {
+        almanac::highlights(
+            self.core.bodies.ephemeris(),
+            self.observer,
+            night,
+            &self.core.showers,
+        )
+    }
+
     pub fn object_id(&self, target: Target) -> Option<u32> {
         self.core.id(target)
     }

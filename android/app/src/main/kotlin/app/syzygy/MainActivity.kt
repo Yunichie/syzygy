@@ -156,7 +156,8 @@ fun SkyScreen(
     var hits by remember { mutableStateOf<List<Hit>?>(null) }
     val shownTime = time?.takeUnless { failed }
     var showTonight by rememberSaveable { mutableStateOf(false) }
-    val tonight = remember(place, showTonight, shownTime == null) { mutableStateOf<Optional<TonightReport>?>(null) }
+    val needsTonight = showTonight || searchText != null
+    val tonight = remember(place, needsTonight, shownTime == null) { mutableStateOf<Optional<TonightReport>?>(null) }
     var missedJump by remember(place, selected?.`object`) { mutableStateOf(false) }
     val sky = remember { AtomicReference<SkySurfaceView>() }
 
@@ -184,17 +185,30 @@ fun SkyScreen(
         sky.get()?.centre()
     }
 
+    fun pickTonight(
+        id: UInt,
+        unixMs: Long,
+    ) {
+        showTonight = false
+        searchText = null
+        showTimePanel = false
+        if (shownTime != null && abs(shownTime.rate) > 1) send(Command.SetRate(1.0))
+        send(Command.SetTime(landingTime(unixMs, ZoneId.systemDefault())))
+        send(Command.SelectObject(id))
+        centre()
+    }
+
+    LaunchedEffect(tonight) {
+        if (needsTonight && shownTime != null) sky.get()?.tonight { tonight.value = Optional.ofNullable(it) }
+    }
+
     LaunchedEffect(searchText, shownTime == null) {
         val text = searchText
-        if (text == null) {
+        if (text == null || shownTime == null) {
             hits = null
         } else {
             sky.get()?.search(text) { if (text == searchText) hits = it }
         }
-    }
-
-    LaunchedEffect(tonight) {
-        if (showTonight) sky.get()?.tonight { tonight.value = Optional.ofNullable(it) }
     }
 
     MaterialTheme(colorScheme = darkColorScheme()) {
@@ -217,10 +231,12 @@ fun SkyScreen(
             val panelInsets = Modifier.systemBarsPadding().padding(horizontal = 16.dp, vertical = 8.dp)
             val text = searchText?.takeUnless { failed }
             if (text != null) {
+                val report = tonight.value?.orElse(null)
                 Box(modifier = panelInsets) {
                     SearchPanel(
                         text = text,
                         hits = hits,
+                        highlights = report?.highlights.orEmpty(),
                         onText = { searchText = it },
                         onPick = { hit ->
                             searchText = null
@@ -228,6 +244,7 @@ fun SkyScreen(
                             send(Command.SelectObject(hit.id))
                             centre()
                         },
+                        onPickHighlight = ::pickTonight,
                         onClose = { searchText = null },
                     )
                 }
@@ -239,14 +256,7 @@ fun SkyScreen(
                     Box(modifier = panelInsets) {
                         TonightPanel(
                             report = answer.orElse(null),
-                            onPick = { id, unixMs ->
-                                showTonight = false
-                                showTimePanel = false
-                                send(Command.SetTime(landingTime(unixMs, ZoneId.systemDefault())))
-                                if (shownTime != null && abs(shownTime.rate) > 1) send(Command.SetRate(1.0))
-                                send(Command.SelectObject(id))
-                                centre()
-                            },
+                            onPick = ::pickTonight,
                             onClose = { showTonight = false },
                         )
                     }

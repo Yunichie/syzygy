@@ -36,6 +36,7 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import app.syzygy.engine.BodyKind
 import app.syzygy.engine.Designation
+import app.syzygy.engine.Highlight
 import app.syzygy.engine.Hit
 import app.syzygy.engine.SkyObject
 
@@ -45,8 +46,10 @@ const val MAX_SEARCH_CHARS = 64
 fun SearchPanel(
     text: String,
     hits: List<Hit>?,
+    highlights: List<Highlight>,
     onText: (String) -> Unit,
     onPick: (Hit) -> Unit,
+    onPickHighlight: (id: UInt, unixMs: Long) -> Unit,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -77,12 +80,13 @@ fun SearchPanel(
                 )
             }
             LazyColumn(state = remember(hits) { LazyListState() }) {
+                if (text.isEmpty()) items(highlights) { HighlightRow(it, onPickHighlight) }
                 items(hits.orEmpty()) { hit ->
                     PanelRow(
                         title = objectTitle(LocalResources.current, hit.`object`),
                         details =
                             stringResource(
-                                R.string.search_details,
+                                R.string.joined_texts,
                                 stringResource(kindName(hit.`object`)),
                                 stringResource(if (hit.up) R.string.search_up else R.string.search_down),
                             ),
@@ -120,8 +124,9 @@ fun PanelRow(
 private fun PanelPreview(
     text: String,
     hits: List<Hit>,
+    highlights: List<Highlight> = emptyList(),
 ) {
-    MaterialTheme(colorScheme = darkColorScheme()) { SearchPanel(text, hits, {}, {}, {}) }
+    MaterialTheme(colorScheme = darkColorScheme()) { SearchPanel(text, hits, highlights, {}, {}, { _, _ -> }, {}) }
 }
 
 @Preview
@@ -137,6 +142,14 @@ private fun ResultsPreview() {
             Hit(2u, SkyObject.Star("Markab", Designation.Hipparcos(113963u)), true),
         ),
     )
+}
+
+@Preview
+@Preview(fontScale = 2f)
+@Preview(locale = "ar")
+@Composable
+private fun EmptySearchPreview() {
+    PanelPreview("", listOf(Hit(0u, SkyObject.Body(BodyKind.SUN), false), Hit(8u, SkyObject.Body(BodyKind.MOON), true)), previewHighlights)
 }
 
 @Preview

@@ -58,8 +58,8 @@
     <string name="option_atmosphere">Atmosphere</string>
     <string name="option_ground">Ground</string>
     <string name="option_constellations">Constellations</string>
+    <string name="joined_texts">%1$s · %2$s</string>
     <string name="search">Search</string>
-    <string name="search_details">%1$s · %2$s</string>
     <string name="search_up">Up now</string>
     <string name="search_down">Below the horizon</string>
     <string name="search_none">Nothing found</string>
@@ -80,6 +80,14 @@
     <string name="tonight_needs_binoculars">needs binoculars</string>
     <string name="tonight_needs_telescope">needs a telescope</string>
     <string name="tonight_no_planets">No planets tonight</string>
+    <string name="highlights">Highlights</string>
+    <string name="highlight_meeting">\u2068%1$s\u2069 \u2068%2$s°\u2069 from \u2068%3$s\u2069</string>
+    <string name="highlight_covered">\u2068%1$s\u2069 passes in front of \u2068%2$s\u2069</string>
+    <string name="highlight_shower">Meteor shower peaks tonight</string>
+    <string name="highlight_from">Meteors come from \u2068%1$s\u2069</string>
+    <string name="highlight_moonlit">Moonlight will hide the faint ones</string>
+    <string name="highlight_best">Best at %1$s</string>
+    <string name="highlight_around">Around %1$s</string>
     <string name="moon_new">New moon</string>
     <string name="moon_waxing_crescent">Waxing crescent</string>
     <string name="moon_first_quarter">First quarter</string>

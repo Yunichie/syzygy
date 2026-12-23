@@ -22,11 +22,7 @@ impl Constellations {
             label_directions: pack
                 .constellations()
                 .iter()
-                .map(|each| {
-                    let (sin_ra, cos_ra) = each.ra_rad.sin_cos();
-                    let (sin_dec, cos_dec) = each.dec_rad.sin_cos();
-                    [cos_dec * cos_ra, cos_dec * sin_ra, sin_dec]
-                })
+                .map(|each| direction(each.ra_rad, each.dec_rad))
                 .collect(),
             rows: pack.boundaries().to_vec(),
         }
@@ -50,17 +46,21 @@ impl Constellations {
     }
 }
 
+pub(crate) fn direction(ra_rad: f64, dec_rad: f64) -> [f64; 3] {
+    let (sin_ra, cos_ra) = ra_rad.sin_cos();
+    let (sin_dec, cos_dec) = dec_rad.sin_cos();
+    [cos_dec * cos_ra, cos_dec * sin_ra, sin_dec]
+}
+
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
-    fn direction(ra_deg: f64, dec_deg: f64) -> [f64; 3] {
-        let (sin_ra, cos_ra) = ra_deg.to_radians().sin_cos();
-        let (sin_dec, cos_dec) = dec_deg.to_radians().sin_cos();
-        [cos_dec * cos_ra, cos_dec * sin_ra, sin_dec]
+    pub(crate) fn direction_at_deg(ra_deg: f64, dec_deg: f64) -> [f64; 3] {
+        direction(ra_deg.to_radians(), dec_deg.to_radians())
     }
 
-    fn real() -> (Vec<&'static str>, Constellations) {
+    pub(crate) fn real() -> (Vec<&'static str>, Constellations) {
         let names = include_str!("../../../pipeline/reference/constellations.csv");
         let rows = include_str!("../../../pipeline/reference/constellation-boundaries.csv");
         let (abbreviations, names): (Vec<&str>, Vec<Box<str>>) = names
@@ -105,7 +105,7 @@ mod tests {
             let (Ok(ra_deg), Ok(dec_deg)) = (ra_deg.parse(), dec_deg.parse()) else {
                 panic!("{line}");
             };
-            let found = constellations.at(direction(ra_deg, dec_deg));
+            let found = constellations.at(direction_at_deg(ra_deg, dec_deg));
             assert_eq!(
                 found.map(|index| abbreviations[index]),
                 Some(expected),
@@ -129,7 +129,7 @@ mod tests {
             (0.0, 90.0, "Ursa Minor"),
             (0.0, -90.0, "Octans"),
         ] {
-            let found = constellations.at(direction(ra_deg, dec_deg));
+            let found = constellations.at(direction_at_deg(ra_deg, dec_deg));
             assert_eq!(
                 found.and_then(|index| constellations.name(index)),
                 Some(expected),

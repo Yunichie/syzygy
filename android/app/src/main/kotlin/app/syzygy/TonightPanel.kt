@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -25,9 +26,11 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import app.syzygy.engine.BodyKind
+import app.syzygy.engine.Highlight
 import app.syzygy.engine.MoonNight
 import app.syzygy.engine.MoonPhase
 import app.syzygy.engine.PlanetNight
+import app.syzygy.engine.SkyEvent
 import app.syzygy.engine.TimeSpan
 import app.syzygy.engine.TonightReport
 import java.text.NumberFormat
@@ -64,6 +67,16 @@ fun TonightPanel(
                 if (report == null) {
                     Fact(stringResource(R.string.tonight_unavailable))
                 } else {
+                    if (report.highlights.isNotEmpty()) {
+                        Text(
+                            text = stringResource(R.string.highlights),
+                            modifier = Modifier.padding(8.dp).semantics { heading() },
+                            color = MaterialTheme.colorScheme.primary,
+                            style = MaterialTheme.typography.titleSmall,
+                        )
+                        for (highlight in report.highlights) HighlightRow(highlight, onPick)
+                        HorizontalDivider(modifier = Modifier.padding(8.dp))
+                    }
                     Fact(sunText(report))
                     Fact(darknessText(report.dark))
                     PanelRow(
@@ -83,6 +96,38 @@ fun TonightPanel(
             }
         }
     }
+}
+
+@Composable
+fun HighlightRow(
+    highlight: Highlight,
+    onPick: (id: UInt, unixMs: Long) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val hidden = (highlight.event as? SkyEvent.Meeting)?.covered == true
+    val timeText = if (hidden) R.string.highlight_around else R.string.highlight_best
+    val best = stringResource(timeText, clockTime(highlight.bestUnixMs))
+    val (title, details) =
+        when (val event = highlight.event) {
+            is SkyEvent.Meeting -> {
+                val degrees = oneDecimal(LocalConfiguration.current.locales[0]).format(event.separationDeg)
+                val body = stringResource(bodyName(event.body))
+                val near = stringResource(bodyName(event.near))
+                val meeting =
+                    if (event.covered) {
+                        stringResource(R.string.highlight_covered, body, near)
+                    } else {
+                        stringResource(R.string.highlight_meeting, body, degrees, near)
+                    }
+                joined(listOf(meeting)) to listOf(best)
+            }
+            is SkyEvent.Shower -> {
+                val moonlight = if (event.moonlit) stringResource(R.string.highlight_moonlit) else null
+                val from = stringResource(R.string.highlight_from, event.constellation)
+                event.name to listOfNotNull(stringResource(R.string.highlight_shower), best, from, moonlight)
+            }
+        }
+    PanelRow(title, joined(details), onClick = { onPick(highlight.id, highlight.bestUnixMs) }, modifier)
 }
 
 @Composable
@@ -170,7 +215,7 @@ private fun clockTime(unixMs: Long): String = clockTime(unixMs, LocalConfigurati
 private fun joined(parts: List<String>): String =
     parts
         .map { stringResource(R.string.tonight_part, it) }
-        .reduce { text, part -> stringResource(R.string.search_details, text, part) }
+        .reduce { text, part -> stringResource(R.string.joined_texts, text, part) }
 
 @StringRes
 private fun phaseName(phase: MoonPhase): Int =
@@ -195,6 +240,12 @@ private fun hours(
     until: Int,
 ) = TimeSpan(hour(from), hour(until))
 
+internal val previewHighlights =
+    listOf(
+        Highlight(6u, hour(15), SkyEvent.Meeting(BodyKind.MOON, BodyKind.JUPITER, 2.1, covered = false)),
+        Highlight(7u, hour(16), SkyEvent.Meeting(BodyKind.MOON, BodyKind.SATURN, 0.1, covered = true)),
+        Highlight(50_085u, hour(18), SkyEvent.Shower("Ursids", "Ursa Minor", moonlit = true)),
+    )
 private val winterNight =
     TonightReport(
         window = hours(0, 24),
@@ -207,9 +258,10 @@ private val winterNight =
                 PlanetNight(8u, BodyKind.URANUS, hours(5, 15), hour(10)),
                 PlanetNight(9u, BodyKind.NEPTUNE, hours(6, 9), hour(7)),
             ),
+        highlights = previewHighlights,
     )
 private val midnightSun =
-    TonightReport(hours(0, 24), null, null, MoonNight(2u, MoonPhase.NEW, 0.01, null, null, null), emptyList())
+    TonightReport(hours(0, 24), null, null, MoonNight(2u, MoonPhase.NEW, 0.01, null, null, null), emptyList(), emptyList())
 
 @Composable
 private fun PanelPreview(report: TonightReport?) {

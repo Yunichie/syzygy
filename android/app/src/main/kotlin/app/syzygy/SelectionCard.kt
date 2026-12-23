@@ -90,6 +90,12 @@ fun objectTitle(
         is SkyObject.Constellation -> sky.name
     }
 
+fun oneDecimal(locale: Locale): NumberFormat =
+    NumberFormat.getInstance(locale).apply {
+        minimumFractionDigits = 1
+        maximumFractionDigits = 1
+    }
+
 fun clockTime(
     unixMs: Long,
     locale: Locale,
@@ -141,13 +147,7 @@ fun SelectionCard(
 ) {
     val resources = LocalResources.current
     val locale = LocalConfiguration.current.locales[0]
-    val magnitude =
-        remember(locale) {
-            NumberFormat.getInstance(locale).apply {
-                minimumFractionDigits = 1
-                maximumFractionDigits = 1
-            }
-        }
+    val magnitude = remember(locale) { oneDecimal(locale) }
     val degrees = remember(locale) { NumberFormat.getInstance(locale).apply { maximumFractionDigits = 0 } }
     val sky = selected.`object`
     val kind = stringResource(kindName(sky))

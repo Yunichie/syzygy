@@ -8,14 +8,20 @@ import android.os.ParcelFileDescriptor
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.activity.compose.setContent
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import app.syzygy.engine.BodyKind
+import app.syzygy.engine.Highlight
 import app.syzygy.engine.Hit
+import app.syzygy.engine.SkyEvent
 import app.syzygy.engine.SkyObject
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -42,6 +48,39 @@ class SearchPanelTest {
         withPanel("m", listOf(MARS, ORION), picked::set) {
             press("Orion")
             assertTrue(eventually { picked.get() == ORION })
+        }
+    }
+
+    @Test
+    fun emptySearchShowsHighlights() {
+        val picked = AtomicReference<Pair<UInt, Long>>()
+        withPanel("", listOf(MARS), highlights = listOf(GEMINIDS), onPickHighlight = { id, unixMs -> picked.set(id to unixMs) }) {
+            row("Mars", "Planet · Up now")
+            row("Geminids", null)
+            assertTrue(texts().any { "Meteor shower peaks tonight" in it && "Best at" in it })
+            assertEquals(listOf("Geminids", "Mars"), texts().filter { it == "Geminids" || it == "Mars" })
+            press("Geminids")
+            assertTrue(eventually { picked.get() == GEMINIDS.id to GEMINIDS.bestUnixMs })
+        }
+    }
+
+    @Test
+    fun typingHidesHighlights() {
+        var text by mutableStateOf("")
+        var highlights by mutableStateOf(listOf(GEMINIDS))
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            scenario.onActivity {
+                it.setContent { MaterialTheme { SearchPanel(text, listOf(MARS), highlights, { text = it }, {}, { _, _ -> }, {}) } }
+            }
+            row("Geminids", null)
+            type("m")
+            assertTrue(eventually { "Mars" in texts() && "Geminids" !in texts() })
+            scenario.onActivity { highlights = listOf(LEONIDS) }
+            InstrumentationRegistry.getInstrumentation().waitForIdleSync()
+            assertTrue(texts().toString(), "Leonids" !in texts())
+            type("")
+            row("Leonids", null)
+            row("Mars", null)
         }
     }
 
@@ -201,10 +240,12 @@ class SearchPanelTest {
         text: String,
         hits: List<Hit>?,
         onPick: (Hit) -> Unit = {},
+        highlights: List<Highlight> = emptyList(),
+        onPickHighlight: (UInt, Long) -> Unit = { _, _ -> },
         test: () -> Unit,
     ) {
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
-            scenario.onActivity { it.setContent { MaterialTheme { SearchPanel(text, hits, {}, onPick, {}) } } }
+            scenario.onActivity { it.setContent { MaterialTheme { SearchPanel(text, hits, highlights, {}, onPick, onPickHighlight, {}) } } }
             test()
         }
     }
@@ -278,6 +319,8 @@ class SearchPanelTest {
     private companion object {
         const val KEYBOARD_SETTING = "show_ime_with_hard_keyboard"
         val MARS = Hit(3u, SkyObject.Body(BodyKind.MARS), true)
+        val GEMINIDS = Highlight(50_037u, 1_765_677_600_000L, SkyEvent.Shower("Geminids", "Gemini", moonlit = false))
+        val LEONIDS = Highlight(50_045u, 1_763_443_524_022L, SkyEvent.Shower("Leonids", "Leo", moonlit = false))
         val ORION = Hit(50_000u, SkyObject.Constellation("Orion"), false)
     }
 }

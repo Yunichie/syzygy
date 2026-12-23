@@ -27,10 +27,12 @@ import androidx.test.platform.app.InstrumentationRegistry
 import app.syzygy.engine.BodyKind
 import app.syzygy.engine.Command
 import app.syzygy.engine.GraphicsBackend
+import app.syzygy.engine.Highlight
 import app.syzygy.engine.MoonNight
 import app.syzygy.engine.MoonPhase
 import app.syzygy.engine.Place
 import app.syzygy.engine.PlanetNight
+import app.syzygy.engine.SkyEvent
 import app.syzygy.engine.TimeSpan
 import app.syzygy.engine.TimeState
 import app.syzygy.engine.TonightReport
@@ -59,6 +61,39 @@ class TonightPanelTest {
             row("Moon", joined("Waxing gibbous", "93% lit", "Sets 05:21", "Rises 11:58"))
             row("Venus", joined("05:10 – 07:20"))
             row("Jupiter", joined("21:40 – 07:15"))
+        }
+    }
+
+    @Test
+    fun highlightsComeFirst() {
+        val picked = CopyOnWriteArrayList<Pair<UInt, Long>>()
+        withPanel(REPORT.copy(highlights = HIGHLIGHTS), onPick = { id, unixMs -> picked.add(id to unixMs) }) {
+            row(MEETING_TITLE, joined("Best at 21:20"))
+            row("Geminids", joined("Meteor shower peaks tonight", "Best at 02:00", "Meteors come from \u2068Gemini\u2069"))
+            val ursids = listOf("Best at 06:00", "Meteors come from \u2068Ursa Minor\u2069", "Moonlight will hide the faint ones")
+            row("Ursids", joined("Meteor shower peaks tonight", *ursids.toTypedArray()))
+            assertTrue(checkNotNull(node("Highlights")).isHeading)
+            val inOrder = listOf("Highlights", MEETING_TITLE, "Geminids", "Ursids", DARK_TEXT, "Moon")
+            assertEquals(inOrder, nodes().mapNotNull { it.text?.toString() }.filter { it in inOrder })
+            for (title in listOf(MEETING_TITLE, "Geminids")) assertTrue(title, eventually { press(title) })
+            assertTrue(picked.toString(), eventually { picked.size == 2 })
+            assertEquals(HIGHLIGHTS.take(2).map { it.id to it.bestUnixMs }, picked)
+        }
+    }
+
+    @Test
+    fun aCoveredPlanetIsBehindTheMoon() {
+        val covered = Highlight(6u, ms("2026-12-21T21:20:00Z"), SkyEvent.Meeting(BodyKind.MOON, BodyKind.JUPITER, 0.02, covered = true))
+        withPanel(REPORT.copy(highlights = listOf(covered))) {
+            row(joined("\u2068Moon\u2069 passes in front of \u2068Jupiter\u2069"), joined("Around 21:20"))
+        }
+    }
+
+    @Test
+    fun noHighlightsNoHeading() {
+        withPanel(REPORT) {
+            row("Tonight", "21 Dec 2026")
+            assertEquals(null, node("Highlights"))
         }
     }
 
@@ -155,8 +190,8 @@ class TonightPanelTest {
 
     @Test
     fun numbersFollowTheLocale() {
-        withPanel(REPORT, locale = Locale.forLanguageTag("ar-EG")) {
-            for (number in listOf("(\u2068١٢ h ٣ min\u2069)", "٩٣٪")) {
+        withPanel(REPORT.copy(highlights = HIGHLIGHTS), locale = Locale.forLanguageTag("ar-EG")) {
+            for (number in listOf("\u2068٢٫١°\u2069", "(\u2068١٢ h ٣ min\u2069)", "٩٣٪")) {
                 assertTrue(number, eventually { nodes().any { it.text?.contains(number) == true } })
             }
         }
@@ -342,6 +377,8 @@ class TonightPanelTest {
     private companion object {
         const val DARK_TEXT = "Fully dark \u206817:57 – 06:00\u2069 (\u206812 h 3 min\u2069)"
 
+        const val MEETING_TITLE = "\u2068\u2068Moon\u2069 \u20682.1°\u2069 from \u2068Jupiter\u2069\u2069"
+
         val GREENWICH = Place(51.4779, 0.0)
 
         fun ms(time: String): Long = Instant.parse(time).toEpochMilli()
@@ -350,6 +387,13 @@ class TonightPanelTest {
             from: String,
             until: String,
         ) = TimeSpan(ms(from), ms(until))
+
+        val HIGHLIGHTS =
+            listOf(
+                Highlight(6u, ms("2026-12-21T21:20:00Z"), SkyEvent.Meeting(BodyKind.MOON, BodyKind.JUPITER, 2.06, covered = false)),
+                Highlight(50_037u, ms("2026-12-22T02:00:00Z"), SkyEvent.Shower("Geminids", "Gemini", moonlit = false)),
+                Highlight(50_085u, ms("2026-12-22T06:00:00Z"), SkyEvent.Shower("Ursids", "Ursa Minor", moonlit = true)),
+            )
 
         val REPORT =
             TonightReport(
@@ -372,6 +416,7 @@ class TonightPanelTest {
                         planet(8u, BodyKind.URANUS, "2026-12-21T17:20:00Z", "2026-12-22T03:30:00Z"),
                         planet(9u, BodyKind.NEPTUNE, "2026-12-21T18:00:00Z", "2026-12-21T21:10:00Z"),
                     ),
+                highlights = emptyList(),
             )
 
         fun planet(

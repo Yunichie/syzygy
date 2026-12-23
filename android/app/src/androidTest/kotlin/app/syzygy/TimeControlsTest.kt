@@ -4,6 +4,7 @@ import android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK
 import android.animation.ValueAnimator
 import android.os.Build
 import android.os.ParcelFileDescriptor
+import android.view.Choreographer
 import android.view.View
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.activity.compose.setContent
@@ -23,6 +24,7 @@ import app.syzygy.engine.GraphicsBackend
 import app.syzygy.engine.Place
 import app.syzygy.engine.Selected
 import app.syzygy.engine.SkyEngine
+import app.syzygy.engine.SkyEvent
 import app.syzygy.engine.SkyObject
 import app.syzygy.engine.TimeJump
 import app.syzygy.engine.TimeState
@@ -36,10 +38,12 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 import java.util.Locale
+import java.util.concurrent.BlockingQueue
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutorService
+import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 
 @RunWith(AndroidJUnit4::class)
@@ -299,6 +303,66 @@ class TimeControlsTest {
     }
 
     @Test
+    fun pickingAShowerTurnsToItsConstellation() {
+        withoutAnimations {
+            withPausedSky(GREENWICH, GEMINIDS_MS, { selected = it }) { sky ->
+                assertTrue(eventually { !ValueAnimator.areAnimatorsEnabled() })
+                val report = CompletableFuture<TonightReport?>()
+                sky.tonight(report::complete)
+                val night = checkNotNull(report.get(30, TimeUnit.SECONDS))
+                val bestMs = night.highlights.first { it.event == SkyEvent.Shower("Geminids", "Gemini", moonlit = false) }.bestUnixMs
+                for (open in listOf(::openTonight, ::openSearch)) {
+                    sky.post {
+                        sky.send(Command.SetTime(GEMINIDS_MS))
+                        sky.send(Command.SelectObject(night.moon.id))
+                        sky.centre()
+                    }
+                    node("Centre")
+                    chipShows(GEMINIDS_MS)
+                    open()
+                    click("Geminids")
+                    chipShows(bestMs)
+                    node("Gemini")
+                    assertEquals(null, find("Pause"))
+                    assertTrue(eventually { queued(sky).isEmpty() })
+                    assertEquals("Gemini", selectedAt(sky, 0)?.constellation)
+                }
+            }
+        }
+    }
+
+    @Test
+    fun highlightsArriveBeforeTheFirstResults() {
+        withPausedSky(GREENWICH, GEMINIDS_MS) { sky ->
+            val shown = checkNotNull(time)
+            val jobs = LinkedBlockingQueue<Runnable>()
+            withJobsKept(sky, jobs) { engineThread ->
+                val resultsComeAfterHighlights = {
+                    while (find("Sun") == null) {
+                        val job = checkNotNull(jobs.poll(30, TimeUnit.SECONDS)) { "no results" }
+                        engineThread.submit(job).get(30, TimeUnit.SECONDS)
+                        awaitFrames()
+                    }
+                    assertTrue("the results came first", find("Geminids") != null)
+                }
+                repeat(2) {
+                    openSearch()
+                    resultsComeAfterHighlights()
+                    click("Close")
+                    assertTrue(eventually { chipText() != null })
+                }
+                openSearch()
+                resultsComeAfterHighlights()
+                time = null
+                awaitFrames()
+                assertEquals("results stayed without a time", null, find("Sun"))
+                time = shown
+                resultsComeAfterHighlights()
+            }
+        }
+    }
+
+    @Test
     fun aPickFromTonightStopsFastForward() {
         withPausedSky(GREENWICH, PLANETS_MS) { sky ->
             val report = CompletableFuture<TonightReport?>()
@@ -307,9 +371,20 @@ class TimeControlsTest {
             click("1 h/s")
             assertTrue(eventually { time?.rate == 3600.0 })
             openTonight()
+            node("Jupiter")
+            val held = hold(sky)
             click("Jupiter")
+            val jupiter = night.planets.first { it.body == BodyKind.JUPITER }
+            val picked =
+                listOf(
+                    Command.SetRate(1.0),
+                    Command.SetTime(landingTime(jupiter.bestUnixMs, ZoneId.systemDefault())),
+                    Command.SelectObject(jupiter.id),
+                )
+            assertTrue("${queued(sky)}", eventually { queued(sky).filter { it !is Command.Centre } == picked })
+            held.countDown()
             assertTrue("still at ${time?.rate}", eventually { time?.rate == 1.0 })
-            chipShows(night.planets.first { it.body == BodyKind.JUPITER }.bestUnixMs)
+            chipShows(jupiter.bestUnixMs)
         }
     }
 
@@ -395,12 +470,16 @@ class TimeControlsTest {
         assertEquals(landed, chipText())
     }
 
-    private fun openTonight() {
+    private fun openTonight() = open("Tonight")
+
+    private fun openSearch() = open("Search")
+
+    private fun open(panel: String) {
         val press = {
-            val button = root()?.first { it.contentDescription?.toString() == "Tonight" }
+            val button = root()?.first { it.contentDescription?.toString() == panel }
             button?.let(::clickable)?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true
         }
-        assertTrue("no Tonight button", eventually(press))
+        assertTrue("no $panel button", eventually(press))
         assertTrue("the time stayed", eventually { root() != null && chipText() == null })
     }
 
@@ -430,12 +509,17 @@ class TimeControlsTest {
     private fun objectAt(
         sky: SkySurfaceView,
         belowCentreDp: Int,
-    ): SkyObject? {
+    ): SkyObject? = selectedAt(sky, belowCentreDp)?.`object`
+
+    private fun selectedAt(
+        sky: SkySurfaceView,
+        belowCentreDp: Int,
+    ): Selected? {
         val engine = field(sky, "engine") as SkyEngine
         val tapped =
-            engineThread(sky).submit<SkyObject?> {
+            engineThread(sky).submit<Selected?> {
                 engine.send(Command.Select(sky.width / 2f, below(sky, belowCentreDp)))
-                engine.selected()?.`object`
+                engine.selected()
             }
         return tapped.get(30, TimeUnit.SECONDS)
     }
@@ -505,6 +589,41 @@ class TimeControlsTest {
         return held
     }
 
+    private fun withJobsKept(
+        sky: SkySurfaceView,
+        jobs: BlockingQueue<Runnable>,
+        test: (ExecutorService) -> Unit,
+    ) {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val field = SkySurfaceView::class.java.getDeclaredField("engineThread").apply { isAccessible = true }
+        val real = engineThread(sky)
+        val keeping =
+            object : ExecutorService by real {
+                override fun execute(job: Runnable) {
+                    jobs.add(job)
+                }
+            }
+        instrumentation.runOnMainSync { field.set(sky, keeping) }
+        try {
+            test(real)
+        } finally {
+            instrumentation.runOnMainSync {
+                field.set(sky, real)
+                jobs.forEach(real::execute)
+            }
+        }
+    }
+
+    private fun awaitFrames() {
+        repeat(3) {
+            val drawn = CountDownLatch(1)
+            InstrumentationRegistry.getInstrumentation().runOnMainSync {
+                Choreographer.getInstance().postFrameCallback { drawn.countDown() }
+            }
+            assertTrue(drawn.await(30, TimeUnit.SECONDS))
+        }
+    }
+
     private fun engineThread(sky: SkySurfaceView): ExecutorService = field(sky, "engineThread") as ExecutorService
 
     private fun field(
@@ -572,6 +691,7 @@ class TimeControlsTest {
         const val MIDNIGHT_SUN = "The Sun doesn't set"
         const val MIDSUMMER_MS = 1_782_043_200_000L
         const val LAST_DAY_MS = 4_133_937_600_000L
+        const val GEMINIDS_MS = 1_765_663_200_000L
         const val PLANETS_MS = 1_737_482_400_000L
         val GREENWICH = Place(51.4779, 0.0)
         val TROMSO = Place(69.6, 18.9)

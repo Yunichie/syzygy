@@ -16,6 +16,7 @@ import app.syzygy.engine.LabelText
 import app.syzygy.engine.MoonPhase
 import app.syzygy.engine.Place
 import app.syzygy.engine.SkyEngine
+import app.syzygy.engine.SkyEvent
 import app.syzygy.engine.SkyException
 import app.syzygy.engine.SkyObject
 import app.syzygy.engine.TimeJump
@@ -440,6 +441,36 @@ class SkyEngineTest {
                 engine.send(Command.SelectObject(id))
                 assertEquals(SkyObject.Body(body), engine.selected()?.`object`)
             }
+        }
+    }
+
+    @Test
+    fun highlightsOnTheRealPack() {
+        val meetingMs = Instant.parse("2027-01-23T18:00:00Z").toEpochMilli()
+        SkyEngine(corePack(), meetingMs, GREENWICH, "Etc/UTC", 1f).use { engine ->
+            val meeting = checkNotNull(engine.tonight()).highlights.single()
+            val event = meeting.event as SkyEvent.Meeting
+            assertEquals(BodyKind.MOON to BodyKind.JUPITER, event.body to event.near)
+            assertEquals(1.771, event.separationDeg, 0.005)
+            assertFalse(event.covered)
+            assertEquals(1_800_741_955_400.0, meeting.bestUnixMs.toDouble(), 5.0 * MINUTE_MS)
+            engine.send(Command.SelectObject(meeting.id))
+            assertEquals(SkyObject.Body(BodyKind.JUPITER), engine.selected()?.`object`)
+        }
+        val coveredMs = Instant.parse("2027-03-19T09:00:00Z").toEpochMilli()
+        SkyEngine(corePack(), coveredMs, Place(-33.8568, 151.2153), "Etc/UTC", 1f).use { engine ->
+            val event = checkNotNull(engine.tonight()).highlights.first().event as SkyEvent.Meeting
+            assertEquals(BodyKind.MOON to BodyKind.JUPITER, event.body to event.near)
+            assertEquals(0.018, event.separationDeg, 0.005)
+            assertTrue(event.covered)
+        }
+        val ursidsMs = Instant.parse("2026-12-22T20:00:00Z").toEpochMilli()
+        SkyEngine(corePack(), ursidsMs, GREENWICH, "Etc/UTC", 1f).use { engine ->
+            val shower = checkNotNull(engine.tonight()).highlights.single()
+            assertEquals(SkyEvent.Shower("Ursids", "Ursa Minor", moonlit = true), shower.event)
+            assertEquals(1_798_005_586_900.0, shower.bestUnixMs.toDouble(), 5.0 * MINUTE_MS)
+            engine.send(Command.SelectObject(shower.id))
+            assertEquals(SkyObject.Constellation("Ursa Minor"), engine.selected()?.`object`)
         }
     }
 
