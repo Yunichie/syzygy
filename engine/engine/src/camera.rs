@@ -4,11 +4,13 @@ use astro::{multiply, rotate};
 
 use crate::to_f32;
 
-const MIN_FOV_RAD: f64 = PI / 180.0;
+const MIN_FOV_RAD: f64 = PI / 3600.0;
 const MAX_FOV_RAD: f64 = PI;
 pub(crate) const GLIDE_DECAY_S: f64 = 0.35;
 pub(crate) const GLIDE_STOP_DP_PER_S: f64 = 20.0;
 const TURN_S: f64 = 0.8;
+const ZOOM_S: f64 = 1.2;
+const HOLD_FOV_RAD: f64 = PI / 18.0;
 
 #[derive(Clone, Copy, Debug)]
 enum Motion {
@@ -25,6 +27,13 @@ enum Motion {
         start_ns: Option<u64>,
         eased: f64,
         animated: bool,
+        then_fov_rad: Option<f64>,
+    },
+    Zoom {
+        start_ns: Option<u64>,
+        eased: f64,
+        animated: bool,
+        to_fov_rad: f64,
     },
 }
 
@@ -37,6 +46,7 @@ pub(crate) struct Camera {
     pub altitude_rad: f64,
     pub fov_rad: f64,
     motion: Motion,
+    pub held_px: Option<[f64; 2]>,
 }
 
 impl Camera {
@@ -49,12 +59,14 @@ impl Camera {
             altitude_rad: PI / 6.0,
             fov_rad: FRAC_PI_2,
             motion: Motion::Still,
+            held_px: None,
         }
     }
 
     pub(crate) fn drag_start(&mut self, finger_px: [f64; 2]) {
         if let Some(anchor) = self.unproject(finger_px) {
             self.motion = Motion::Drag { anchor, finger_px };
+            self.held_px = None;
         }
     }
 
@@ -84,6 +96,7 @@ impl Camera {
             return false;
         }
         self.fov_rad = (self.fov_rad / scale).clamp(MIN_FOV_RAD, MAX_FOV_RAD);
+        self.held_px = None;
         if let Motion::Drag { anchor, finger_px } = self.motion {
             self.solve(anchor, finger_px);
         }
@@ -138,16 +151,61 @@ impl Camera {
         true
     }
 
-    pub(crate) fn start_turn(&mut self, animated: bool) {
+    pub(crate) fn start_turn(&mut self, animated: bool, then_fov_rad: Option<f64>) {
         self.motion = Motion::Turn {
             start_ns: None,
             eased: 0.0,
             animated,
+            then_fov_rad,
         };
     }
 
-    pub(crate) fn is_turning(&self) -> bool {
-        matches!(self.motion, Motion::Turn { .. })
+    pub(crate) fn start_zoom(&mut self, animated: bool, to_fov_rad: f64) {
+        self.motion = Motion::Zoom {
+            start_ns: None,
+            eased: 0.0,
+            animated,
+            to_fov_rad: to_fov_rad.clamp(MIN_FOV_RAD, MAX_FOV_RAD),
+        };
+        self.held_px = None;
+    }
+
+    pub(crate) fn is_travelling(&self) -> bool {
+        matches!(self.motion, Motion::Turn { .. } | Motion::Zoom { .. })
+    }
+
+    pub(crate) fn is_close(&self) -> bool {
+        self.fov_rad < HOLD_FOV_RAD
+    }
+
+    pub(crate) fn hold(&mut self, object: Option<([f64; 3], f64)>) {
+        let holds = match self.motion {
+            Motion::Still => self.is_close(),
+            Motion::Zoom { to_fov_rad, .. } => to_fov_rad < HOLD_FOV_RAD,
+            _ => false,
+        };
+        let Some((object, radius_px)) = object.filter(|_| holds) else {
+            self.held_px = None;
+            return;
+        };
+        if let Some(held_px) = self.held_px {
+            self.solve(object, held_px);
+        } else {
+            let sides_px = [self.width_px, self.height_px].map(f64::from);
+            self.held_px = self.project(object).filter(|px| {
+                px.iter()
+                    .zip(sides_px)
+                    .all(|(at_px, side_px)| (-radius_px..=side_px + radius_px).contains(at_px))
+            });
+        }
+    }
+
+    pub(crate) fn follow(&mut self, [azimuth_rad, altitude_rad]: [f64; 2]) {
+        self.azimuth_rad = (self.azimuth_rad + azimuth_rad).rem_euclid(TAU);
+        self.altitude_rad = (self.altitude_rad + altitude_rad).clamp(-FRAC_PI_2, FRAC_PI_2);
+        if let Motion::Drag { finger_px, .. } = self.motion {
+            self.drag_start(finger_px);
+        }
     }
 
     pub(crate) fn step_turn(&mut self, now_ns: u64, target_rad: Option<[f64; 2]>) {
@@ -155,6 +213,7 @@ impl Camera {
             start_ns,
             eased: eased_before,
             animated,
+            then_fov_rad,
         } = self.motion
         else {
             return;
@@ -164,12 +223,14 @@ impl Camera {
             return;
         };
         let start_ns = start_ns.unwrap_or(now_ns);
-        let s = (now_ns.saturating_sub(start_ns) as f64 / 1e9 / TURN_S).min(1.0);
-        let eased = s * s * (3.0 - 2.0 * s);
+        let eased = eased(start_ns, now_ns, TURN_S);
         if eased >= 1.0 || !animated {
             self.azimuth_rad = azimuth_rad;
             self.altitude_rad = altitude_rad;
             self.motion = Motion::Still;
+            if let Some(to_fov_rad) = then_fov_rad {
+                self.start_zoom(animated, to_fov_rad);
+            }
             return;
         }
         let share = (eased - eased_before) / (1.0 - eased_before);
@@ -180,7 +241,35 @@ impl Camera {
             start_ns: Some(start_ns),
             eased,
             animated,
+            then_fov_rad,
         };
+    }
+
+    pub(crate) fn step_zoom(&mut self, now_ns: u64) {
+        let Motion::Zoom {
+            start_ns,
+            eased: eased_before,
+            animated,
+            to_fov_rad,
+        } = self.motion
+        else {
+            return;
+        };
+        let start_ns = start_ns.unwrap_or(now_ns);
+        let eased = eased(start_ns, now_ns, ZOOM_S);
+        if eased >= 1.0 || !animated {
+            self.fov_rad = to_fov_rad;
+            self.motion = Motion::Still;
+        } else {
+            let share = (eased - eased_before) / (1.0 - eased_before);
+            self.fov_rad *= (to_fov_rad / self.fov_rad).powf(share);
+            self.motion = Motion::Zoom {
+                start_ns: Some(start_ns),
+                eased,
+                animated,
+                to_fov_rad,
+            };
+        }
     }
 
     fn solve(&mut self, anchor: [f64; 3], finger_px: [f64; 2]) -> bool {
@@ -219,6 +308,19 @@ impl Camera {
 
     pub(crate) fn fastest_px_per_rad(&self) -> Option<f64> {
         self.px_per_rad_at([0.0, 0.0])
+    }
+
+    pub(crate) fn held_px_per_s(&self, sky_rad_per_s: f64, own_rad_per_s: f64) -> Option<f64> {
+        self.held_px?;
+        let corner_px = f64::from(self.width_px).hypot(f64::from(self.height_px)) / 2.0;
+        let corner_rad = 2.0 * (corner_px / self.pixels_per_unit()?).atan();
+        if self.altitude_rad.abs() < corner_rad {
+            return None;
+        }
+        Some(
+            corner_px * sky_rad_per_s / self.altitude_rad.cos().max(0.01)
+                + self.fastest_px_per_rad()? * own_rad_per_s,
+        )
     }
 
     pub(crate) fn px_per_rad_at(&self, screen_px: [f64; 2]) -> Option<f64> {
@@ -268,6 +370,11 @@ impl Camera {
             (radius_squared - 1.0) / denominator,
         ])
     }
+}
+
+fn eased(start_ns: u64, now_ns: u64, length_s: f64) -> f64 {
+    let s = (now_ns.saturating_sub(start_ns) as f64 / 1e9 / length_s).min(1.0);
+    s * s * (3.0 - 2.0 * s)
 }
 
 pub(crate) fn view_from_horizontal(azimuth_rad: f64, altitude_rad: f64) -> [[f64; 3]; 3] {

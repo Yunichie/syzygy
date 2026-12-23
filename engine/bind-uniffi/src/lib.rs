@@ -1092,6 +1092,7 @@ mod tests {
                     },
                     up: true,
                     constellation,
+                    close: true,
                 },
             )
         };

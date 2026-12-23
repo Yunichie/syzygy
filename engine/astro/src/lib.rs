@@ -13,7 +13,7 @@ pub use atmosphere::{
 };
 pub use ephemeris::{
     AU_KM, Apparent, Body, CatalogueStar, ChebyshevSeries, Ephemeris, EphemerisError, StarVectors,
-    cross, dot, julian_years_since, moved_direction,
+    cross, dot, julian_years_since, moved_direction, separation_rad,
 };
 pub use frames::{Observer, b1875_from_icrs, horizontal_from_icrs, multiply, rotate};
 pub use magnitude::magnitude;

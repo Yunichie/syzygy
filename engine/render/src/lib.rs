@@ -1398,6 +1398,91 @@ mod tests {
     const LINE_LINEAR: [f32; 3] = [0.16, 0.30, 0.20];
 
     #[test]
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "the renderer takes f32 unit vectors"
+    )]
+    fn stars_land_within_a_pixel_at_the_closest_zoom() {
+        let unit = |v: [f64; 3]| v.map(|value| value / astro::dot(v, v).sqrt());
+        let zenith = unit([0.3, -0.5, 0.8]);
+        let [earth_beta, motion] = [[6e-5, -7e-5, 3e-5], [2e-6, -3e-6, 1e-6]];
+        let (years, fov_rad) = (75.0, std::f64::consts::PI / 3600.0);
+        let apparent = |position: [f64; 3]| {
+            let star = astro::StarVectors {
+                position,
+                motion_rad_per_year: motion,
+            };
+            let moved = unit(astro::moved_direction(&star, years, earth_beta));
+            let sin_alt = astro::dot(moved, zenith);
+            let (sin_r, cos_r) = astro::refraction_rad(sin_alt.asin()).sin_cos();
+            let cos_alt = (1.0 - sin_alt * sin_alt).sqrt();
+            [0, 1, 2].map(|axis| {
+                moved[axis] * cos_r + (zenith[axis] - sin_alt * moved[axis]) / cos_alt * sin_r
+            })
+        };
+        for middle in [[0.6, 0.3, 0.5], [0.9, 0.2, -0.1]].map(unit) {
+            let forward = apparent(middle);
+            let right = unit(astro::cross(forward, zenith));
+            let up = astro::cross(right, forward);
+            let view_from_icrs = [right, up, forward.map(|value| -value)];
+            let camera = Camera {
+                view_from_icrs: view_from_icrs.map(|row| row.map(|value| value as f32)),
+                fov_rad: fov_rad as f32,
+                zenith_view: view_from_icrs.map(|row| astro::dot(row, zenith) as f32),
+            };
+            let positions: Vec<[f64; 3]> = (0..20)
+                .map(|index| {
+                    let [x, y] =
+                        [index % 5 - 2, index / 5 - 2].map(|step| f64::from(step) * 1.6e-4);
+                    unit([0, 1, 2].map(|axis| middle[axis] + x * right[axis] + y * up[axis]))
+                })
+                .collect();
+            let points: Vec<PointInstance> = positions
+                .iter()
+                .map(|position| PointInstance {
+                    motion_rad_per_year: motion.map(|value| value as f32),
+                    moves: true,
+                    v_mag: -20.0,
+                    ..point(position.map(|value| value as f32), 12.0)
+                })
+                .collect();
+            let draw = DrawList {
+                star_motion: StarMotion {
+                    earth_beta: earth_beta.map(|value| value as f32),
+                    years: years as f32,
+                },
+                ground: false,
+                ..list(camera, &[])
+            };
+            for backend in BOTH_BACKENDS {
+                let image = render_offscreen(backend, 1080, 1080, 1.0, &points, &draw).unwrap();
+                for &position in &positions {
+                    let [x, y, z] = view_from_icrs.map(|row| astro::dot(row, apparent(position)));
+                    let scale_px = 540.0 / (fov_rad / 4.0).tan() / (1.0 - z);
+                    let expected = [540.0 + scale_px * x, 540.0 - scale_px * y];
+                    let mut sums = [0.0; 3];
+                    for row in 0..1080_u32 {
+                        for column in 0..1080_u32 {
+                            let at = [f64::from(column) + 0.5, f64::from(row) + 0.5];
+                            if (at[0] - expected[0]).hypot(at[1] - expected[1]) < 20.0 {
+                                let red = f64::from(pixel(&image, 1080, column, row)[0]);
+                                sums =
+                                    [sums[0] + red, sums[1] + red * at[0], sums[2] + red * at[1]];
+                            }
+                        }
+                    }
+                    let off_px =
+                        (sums[1] / sums[0] - expected[0]).hypot(sums[2] / sums[0] - expected[1]);
+                    assert!(
+                        off_px <= 1.0,
+                        "{backend:?}: {off_px} px off at {expected:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
     fn line_joins_its_two_stars() {
         let (sin, cos) = 20.0_f32.to_radians().sin_cos();
         let figure = line([-sin, 0.0, -cos], [sin, 0.0, -cos]);

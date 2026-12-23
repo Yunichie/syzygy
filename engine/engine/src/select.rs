@@ -21,6 +21,7 @@ pub struct Selected {
     pub events: almanac::Events,
     pub up: bool,
     pub constellation: Option<usize>,
+    pub close: bool,
 }
 
 pub(crate) fn pick(

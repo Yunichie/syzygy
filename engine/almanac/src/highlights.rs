@@ -1,6 +1,6 @@
 use std::f64::consts::{PI, TAU};
 
-use astro::{Body, Ephemeris, Observer, Utc, radius_rad};
+use astro::{Body, Ephemeris, Observer, Utc, radius_rad, separation_rad};
 
 use crate::tonight::{
     DAY_MS, MIN_ALTITUDE_RAD, MIN_SPELL_MS, Sighting, sighting_at, sightings_and_spells, skies,
@@ -162,11 +162,6 @@ fn shared_spells(first: &[Span], second: &[Span]) -> Vec<Span> {
         })
         .filter(|spell| spell.until_ms - spell.from_ms >= MIN_SPELL_MS)
         .collect()
-}
-
-fn separation_rad(a: [f64; 3], b: [f64; 3]) -> f64 {
-    let chord_squared: f64 = a.iter().zip(b).map(|(a, b)| (a - b).powi(2)).sum();
-    2.0 * (chord_squared.sqrt() / 2.0).min(1.0).asin()
 }
 
 fn peak(

@@ -1,4 +1,4 @@
-use astro::{Body, cross, dot};
+use astro::{Body, cross, dot, separation_rad};
 use render::{DiscInstance, PointInstance, Shading};
 
 use crate::bodies::{BODY_COUNT, Bodies, BodyPlace};
@@ -11,6 +11,8 @@ const MIN_RADIUS_DP: f64 = 6.0;
 const RING_RADIUS_DP: f64 = 16.0;
 const RING_GAP_DP: f64 = 6.0;
 const EARTHSHINE: f64 = 0.01;
+const GAP_DP: f64 = 1.0;
+const FAINTEST_DISC_MAG: f64 = 6.0;
 const SUN: usize = 0;
 const MOON: usize = 8;
 
@@ -39,7 +41,8 @@ pub(crate) fn drawn(scene: &Scene, camera: &Camera, body: usize) -> Drawn {
         .filter_map(|cover| scene.places[cover])
         .any(|cover| {
             cover.distance_au < place.distance_au
-                && apart_rad(&cover, &place) + place.radius_rad < cover.radius_rad
+                && separation_rad(cover.direction, place.direction) + place.radius_rad
+                    < cover.radius_rad
         });
     if covered {
         Drawn::Hidden
@@ -93,6 +96,33 @@ pub(crate) fn fill(
             Drawn::Hidden => {}
         }
     }
+    for body in 0..BODY_COUNT {
+        if let Some(place) = scene.places[body]
+            && let Some(gap_px) = gap_radius_px(scene, camera, body, &place)
+        {
+            discs.extend(
+                disc(scene, camera, bodies, body, &place, gap_px).map(|gap| DiscInstance {
+                    axis_ratio: 1.0,
+                    lit_linear: [0.0; 3],
+                    ..gap
+                }),
+            );
+        }
+    }
+}
+
+fn gap_radius_px(scene: &Scene, camera: &Camera, body: usize, place: &BodyPlace) -> Option<f64> {
+    let (Drawn::Dot, Drawn::Disc { radius_px }) =
+        (drawn(scene, camera, body), drawn(scene, camera, MOON))
+    else {
+        return None;
+    };
+    let screen_px = |place: &BodyPlace| camera.project(scene.drawn_horizontal(place.direction));
+    let [moon_x_px, moon_y_px] = screen_px(&scene.places[MOON]?)?;
+    let [x_px, y_px] = screen_px(place)?;
+    let dot_px = f64::from(appearance(place.v_mag).0) / 2.0 * camera.pixels_per_dp;
+    let overlaps = (x_px - moon_x_px).hypot(y_px - moon_y_px) < radius_px + dot_px;
+    (overlaps && place.v_mag < FAINTEST_DISC_MAG).then_some(dot_px + GAP_DP * camera.pixels_per_dp)
 }
 
 fn disc(
@@ -123,6 +153,10 @@ fn disc(
     let half = |from: [f64; 2], to: [f64; 2]| {
         [0, 1].map(|axis| to_f32((to[axis] - from[axis]) / 2.0 * enlarged))
     };
+    let place = &BodyPlace {
+        v_mag: place.v_mag.min(FAINTEST_DISC_MAG),
+        ..*place
+    };
     let name = Body::ALL[body];
     let body_from_icrs = astro::body_from_icrs(name, scene.utc, place.distance_au);
     let dimmed_mag = scene.dimmed_mag(place.direction, place.v_mag);
@@ -133,7 +167,7 @@ fn disc(
     let night = if body == MOON { EARTHSHINE } else { 0.0 };
     let crosses_the_sun = scene.places[SUN].is_some_and(|sun| {
         place.distance_au < sun.distance_au
-            && apart_rad(&sun, place) < sun.radius_rad + place.radius_rad
+            && separation_rad(sun.direction, place.direction) < sun.radius_rad + place.radius_rad
     });
     let alpha = if crosses_the_sun {
         1.0
@@ -158,13 +192,6 @@ fn disc(
             _ => Shading::Cloudy,
         },
     })
-}
-
-fn apart_rad(a: &BodyPlace, b: &BodyPlace) -> f64 {
-    let across = cross(a.direction, b.direction);
-    dot(across, across)
-        .sqrt()
-        .atan2(dot(a.direction, b.direction))
 }
 
 fn unit(vector: [f64; 3]) -> [f64; 3] {
@@ -362,7 +389,7 @@ mod tests {
 
     #[test]
     fn planet_beside_an_enlarged_moon_is_seen() {
-        for (apart_deg, seen) in [(1.0_f64, 1), (0.1, 0)] {
+        for (apart_deg, dots, gaps) in [(3.0_f64, 1, 0), (1.0, 1, 1), (0.1, 0, 0)] {
             let mut scene = scene(false);
             let altitude_rad = 45.0_f64.to_radians();
             scene.places[MOON] = Some(moon(icrs_at(&scene, altitude_rad, 0.0)));
@@ -372,9 +399,31 @@ mod tests {
                 0.0,
             )));
             let drawing = drawing(&scene, 45.0, 90.0);
-            assert_eq!(drawing.bodies.len(), seen, "{apart_deg}° apart");
-            assert_eq!(drawing.discs.len(), 1);
+            assert_eq!(drawing.bodies.len(), dots, "{apart_deg}° apart");
+            assert_eq!(drawing.discs.len(), 1 + gaps, "{apart_deg}° apart");
+            if gaps == 1 {
+                let gap = drawing.discs[1];
+                assert!(
+                    (length(gap.right_px) / 2.625 - 4.0).abs() <= 0.01,
+                    "{gap:?}"
+                );
+                assert_eq!([gap.lit_linear, gap.night_linear], [[0.0; 3]; 2]);
+                assert!((gap.alpha - 1.0).abs() <= f32::EPSILON);
+            }
         }
+    }
+
+    #[test]
+    fn neptune_can_be_seen_up_close() {
+        let mut scene = scene(true);
+        let direction = icrs_at(&scene, 30.0_f64.to_radians(), 0.0);
+        scene.places[7] = Some(place(direction, 1.1 * PI / 648_000.0, 7.8, 30.0));
+        let disc = drawing(&scene, 30.0, 0.05).discs[0];
+        assert!((disc.alpha - 1.0).abs() <= f32::EPSILON, "{disc:?}");
+        assert!(
+            disc.lit_linear.iter().any(|&channel| channel > 0.5),
+            "{disc:?}"
+        );
     }
 
     #[test]

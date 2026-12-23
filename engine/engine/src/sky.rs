@@ -1,9 +1,10 @@
-use std::f64::consts::TAU;
+use std::f64::consts::{FRAC_PI_2, TAU};
 
 use almanac::{Crossing, Events, Sight};
 use astro::rotate;
 use render::{AtlasRect, MAX_LABELS};
 
+use crate::bodies::BodyPlace;
 use crate::camera::{Camera, azimuth_rad};
 use crate::clock::{Clock, TimeState};
 use crate::discs::{self, Drawn};
@@ -19,6 +20,9 @@ const SELECT_RADIUS_DP: f64 = 24.0;
 pub(crate) const RING_LINEAR: [f64; 3] = [0.75; 3];
 const EVENTS_MAX_AGE_MS: i64 = almanac::WINDOW_MS - 86_400_000;
 const REVERSE_EVENTS_INTERVAL_MS: f64 = 250.0;
+const CLOSE_SHARE: f64 = 0.4;
+const MOON_RAD_PER_S: f64 = 4e-6;
+const PLANET_RAD_PER_S: f64 = 5e-7;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Command {
@@ -74,6 +78,12 @@ pub enum Command {
     SelectObject {
         id: u32,
     },
+    LookCloser {
+        animated: bool,
+    },
+    LookWide {
+        animated: bool,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -91,6 +101,7 @@ pub struct Sky {
     observer: astro::Observer,
     scene: Scene,
     selection: Option<Target>,
+    held: Option<(Target, [f64; 2])>,
     events: Option<(Target, i64, Events)>,
     index: Option<search::Index>,
     core: Core,
@@ -126,6 +137,7 @@ impl Sky {
             observer,
             scene,
             selection: None,
+            held: None,
             events: None,
             index: None,
             core,
@@ -166,6 +178,7 @@ impl Sky {
                 self.camera.width_px = width_px;
                 self.camera.height_px = height_px;
                 self.camera.pixels_per_dp = pixels_per_dp;
+                self.camera.hold(None);
                 self.dirty = true;
             }
             Command::DragStart { x_px, y_px } => self.camera.drag_start([x_px, y_px]),
@@ -225,6 +238,7 @@ impl Sky {
                         Some((target, px, v_mag, reach_px))
                     });
                 self.selection = select::pick(candidates, [x_px, y_px], radius_px);
+                self.camera.hold(None);
                 self.events = None;
                 self.dirty = true;
             }
@@ -259,21 +273,39 @@ impl Sky {
             Command::SelectObject { id } => {
                 if let Some(target) = self.core.target(id) {
                     self.selection = Some(target);
+                    self.camera.hold(None);
                     self.events = None;
                     self.dirty = true;
                 }
             }
             Command::Centre { animated } => {
                 if self.selection.is_some() {
-                    self.camera.start_turn(animated);
+                    self.camera.start_turn(animated, None);
                     self.dirty = true;
                 }
+            }
+            Command::LookCloser { animated } => {
+                if self.dirty {
+                    self.refresh_scene();
+                }
+                let Some(Target::Body(body)) = self.selection else {
+                    return;
+                };
+                if let Some(place) = self.body_place(body) {
+                    let fov_rad = 4.0 * (2.0 * place.radius_rad / (4.0 * CLOSE_SHARE)).atan();
+                    self.camera.start_turn(animated, Some(fov_rad));
+                    self.dirty = true;
+                }
+            }
+            Command::LookWide { animated } => {
+                self.camera.start_zoom(animated, FRAC_PI_2);
+                self.dirty = true;
             }
         }
     }
 
     pub fn frame(&mut self, now_ns: u64, wall_unix_ms: i64) -> Option<&render::DrawList> {
-        self.dirty |= self.camera.step_glide(now_ns) || self.camera.is_turning();
+        self.dirty |= self.camera.step_glide(now_ns) || self.camera.is_travelling();
         let shown_ms = self.clock.advance(wall_unix_ms);
         let due = self
             .deadline_ns
@@ -284,13 +316,29 @@ impl Sky {
         self.dirty = false;
         self.refresh_scene();
         self.refresh_events(shown_ms);
+        if let Some((target, before_rad)) = self.held
+            && let Some((icrs, _)) = self.place(target)
+        {
+            let now_rad = azimuth_altitude_rad(self.scene.drawn_horizontal(icrs));
+            self.camera
+                .follow([0, 1].map(|axis| now_rad[axis] - before_rad[axis]));
+        }
         let selected = self
             .selection
             .and_then(|target| self.place(target))
             .map(|(icrs, _)| icrs);
-        let target_rad =
-            selected.map(|icrs| azimuth_altitude_rad(self.scene.drawn_horizontal(icrs)));
-        self.camera.step_turn(now_ns, target_rad);
+        let selected_horizontal = selected.map(|icrs| self.scene.drawn_horizontal(icrs));
+        self.camera
+            .step_turn(now_ns, selected_horizontal.map(azimuth_altitude_rad));
+        self.camera.step_zoom(now_ns);
+        let object = selected_horizontal.zip(self.selection);
+        self.camera.hold(object.map(|(horizontal, target)| {
+            let radius_px = discs::radius_px(&self.scene, &self.camera, target);
+            (horizontal, radius_px)
+        }));
+        self.held = object
+            .filter(|_| self.camera.held_px.is_some())
+            .map(|(horizontal, target)| (target, azimuth_altitude_rad(horizontal)));
         self.deadline_ns = self
             .tick_interval_ns()
             .and_then(|interval_ns| now_ns.checked_add(interval_ns));
@@ -356,6 +404,7 @@ impl Sky {
                 Target::Constellation(_) => None,
                 _ => self.core.constellations.at(icrs),
             },
+            close: self.camera.is_close(),
         })
     }
 
@@ -475,14 +524,13 @@ impl Sky {
     }
 
     pub fn is_animating(&self) -> bool {
-        self.camera.is_gliding() || self.camera.is_turning()
+        self.camera.is_gliding() || self.camera.is_travelling()
     }
 
     fn place(&self, target: Target) -> Option<([f64; 3], Option<f64>)> {
         match target {
             Target::Body(body) => {
-                let index = astro::Body::ALL.iter().position(|&each| each == body)?;
-                let place = self.scene.places[index]?;
+                let place = self.body_place(body)?;
                 Some((place.direction, Some(place.v_mag)))
             }
             Target::Star(index) => Some((
@@ -494,6 +542,11 @@ impl Sky {
                 Some((*directions.get(index)?, None))
             }
         }
+    }
+
+    fn body_place(&self, body: astro::Body) -> Option<BodyPlace> {
+        let index = astro::Body::ALL.iter().position(|&each| each == body)?;
+        self.scene.places[index]
     }
 
     fn is_up(&self, target: Target, icrs: [f64; 3]) -> Option<bool> {
@@ -557,9 +610,16 @@ impl Sky {
     }
 
     fn tick_interval_ns(&self) -> Option<u64> {
-        let fastest_px_per_rad = self.camera.fastest_px_per_rad()?;
-        let interval_s = TICK_PX
-            / (EARTH_ROTATION_RAD_PER_S * fastest_px_per_rad * self.clock.state().rate.abs());
+        let own_rad_per_s = match self.selection {
+            Some(Target::Body(astro::Body::Moon)) => MOON_RAD_PER_S,
+            Some(Target::Body(_)) => PLANET_RAD_PER_S,
+            _ => 0.0,
+        };
+        let px_per_s = self
+            .camera
+            .held_px_per_s(EARTH_ROTATION_RAD_PER_S, own_rad_per_s)
+            .or_else(|| Some(EARTH_ROTATION_RAD_PER_S * self.camera.fastest_px_per_rad()?))?;
+        let interval_s = TICK_PX / (px_per_s * self.clock.state().rate.abs());
         let interval = std::time::Duration::try_from_secs_f64(interval_s).ok()?;
         u64::try_from(interval.as_nanos()).ok()
     }
@@ -574,7 +634,7 @@ pub(crate) fn azimuth_altitude_rad(horizontal: [f64; 3]) -> [f64; 2] {
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use std::f64::consts::{FRAC_PI_2, PI};
+    use std::f64::consts::PI;
 
     use super::*;
     use crate::camera::{GLIDE_DECAY_S, GLIDE_STOP_DP_PER_S, rotate_back, view_from_horizontal};
@@ -1024,7 +1084,7 @@ pub(crate) mod tests {
     fn zoom_clamps_field_of_view() {
         let mut sky = phone();
         sky.handle(Command::Zoom { scale: 1e6 });
-        assert!((sky.camera.fov_rad - 1.0_f64.to_radians()).abs() < 1e-12);
+        assert!((sky.camera.fov_rad - 0.05_f64.to_radians()).abs() < 1e-12);
         sky.handle(Command::Zoom { scale: 1e-6 });
         assert!((sky.camera.fov_rad - PI).abs() < 1e-12);
     }
@@ -1284,6 +1344,438 @@ pub(crate) mod tests {
         assert_near([sky.camera.azimuth_rad, sky.camera.altitude_rad], at, 0.0);
     }
 
+    const JUPITER: u32 = 4;
+    const MOON: u32 = 8;
+    const MIDDLE_PX: [f64; 2] = [540.0, 1200.0];
+
+    fn sky_with(id: u32, fov_deg: f64) -> (Sky, u64) {
+        let mut sky = sky_at_the_tap();
+        sky.handle(Command::SelectObject { id });
+        let now_ns = turn_until_settled(&mut sky, false);
+        sky.camera.fov_rad = fov_deg.to_radians();
+        sky.dirty = true;
+        assert!(draw_at(&mut sky, now_ns));
+        (sky, now_ns)
+    }
+
+    fn selected_px(sky: &Sky) -> [f64; 2] {
+        let Some((icrs, _)) = sky.selection.and_then(|target| sky.place(target)) else {
+            panic!("nothing is selected");
+        };
+        let Some(px) = sky.camera.project(sky.scene.drawn_horizontal(icrs)) else {
+            panic!("the selection is behind the viewer");
+        };
+        px
+    }
+
+    fn run(sky: &mut Sky, from_ns: u64, for_ns: u64, mut check: impl FnMut(&Sky)) -> usize {
+        let mut frames = 0;
+        while let Some(next_ns) = sky.next_frame_ns().filter(|&next| next < from_ns + for_ns) {
+            let next_ns = next_ns.max(from_ns);
+            assert!(draw_at(sky, next_ns));
+            check(sky);
+            frames += 1;
+        }
+        frames
+    }
+
+    #[test]
+    fn held_planet_stays_put_for_an_hour() {
+        let (mut sky, now_ns) = sky_with(JUPITER, 0.05);
+        let frames = run(&mut sky, now_ns, 3_600_000_000_000, |sky| {
+            assert_near(selected_px(sky), MIDDLE_PX, 0.5);
+        });
+        assert!((1_000..=10_000).contains(&frames), "{frames} frames");
+    }
+
+    #[test]
+    fn holding_survives_fast_time() {
+        let (mut sky, now_ns) = sky_with(JUPITER, 0.05);
+        sky.handle(Command::SetRate { rate: 3600.0 });
+        for frame in 1..=600 {
+            assert!(draw_at(&mut sky, now_ns + frame * FRAME_NS));
+            assert_near(selected_px(&sky), MIDDLE_PX, 0.5);
+        }
+    }
+
+    #[test]
+    fn wide_views_are_not_held() {
+        let (mut sky, now_ns) = sky_with(JUPITER, 10.0);
+        assert!(draw_at(&mut sky, now_ns + 600_000_000_000));
+        let [x_px, y_px] = selected_px(&sky);
+        assert!((x_px - 540.0).hypot(y_px - 1200.0) > 100.0, "{x_px} {y_px}");
+    }
+
+    #[test]
+    fn dragging_moves_the_held_object() {
+        let (mut sky, now_ns) = sky_with(JUPITER, 0.05);
+        drag(&mut sky, MIDDLE_PX, [640.0, 1200.0]);
+        sky.handle(Command::DragEnd {
+            velocity_x_px_per_s: 0.0,
+            velocity_y_px_per_s: 0.0,
+        });
+        assert!(draw_at(&mut sky, now_ns + 1_000_000));
+        let left_px = selected_px(&sky);
+        assert_near(left_px, [640.0, 1200.0], 2.0);
+        assert!(draw_at(&mut sky, now_ns + 600_000_000_000));
+        assert_near(selected_px(&sky), left_px, 0.5);
+    }
+
+    #[test]
+    fn pinching_keeps_the_held_object() {
+        let (mut sky, now_ns) = sky_with(JUPITER, 1.0);
+        sky.handle(Command::DragStart {
+            x_px: 340.0,
+            y_px: 1200.0,
+        });
+        sky.handle(Command::Zoom { scale: 2.0 });
+        sky.handle(Command::DragEnd {
+            velocity_x_px_per_s: 0.0,
+            velocity_y_px_per_s: 0.0,
+        });
+        assert!(draw_at(&mut sky, now_ns + 1_000_000));
+        let left_px = selected_px(&sky);
+        assert_near(left_px, [740.0, 1200.0], 2.0);
+        assert!(draw_at(&mut sky, now_ns + 600_000_000_000));
+        assert_near(selected_px(&sky), left_px, 0.5);
+    }
+
+    #[test]
+    fn an_object_dragged_off_screen_is_let_go() {
+        let (mut sky, now_ns) = sky_with(JUPITER, 1.0);
+        drag(&mut sky, MIDDLE_PX, [1200.0, 1200.0]);
+        sky.handle(Command::DragEnd {
+            velocity_x_px_per_s: 0.0,
+            velocity_y_px_per_s: 0.0,
+        });
+        assert!(draw_at(&mut sky, now_ns + 1_000_000));
+        let view = [sky.camera.azimuth_rad, sky.camera.altitude_rad];
+        assert!(draw_at(&mut sky, now_ns + 600_000_000_000));
+        assert_near(
+            [sky.camera.azimuth_rad, sky.camera.altitude_rad],
+            view,
+            1e-12,
+        );
+    }
+
+    #[test]
+    fn a_new_selection_is_held_instead() {
+        let (mut sky, now_ns) = sky_with(MOON, 1.0);
+        assert!(sky.camera.held_px.is_some());
+        sky.handle(Command::SelectObject { id: JUPITER });
+        assert!(draw_at(&mut sky, now_ns + FRAME_NS));
+        assert!(!sky.camera.held_px.is_some());
+        let now_ns = now_ns + FRAME_NS;
+        sky.handle(Command::Centre { animated: false });
+        assert!(draw_at(&mut sky, now_ns + FRAME_NS));
+        assert!(draw_at(&mut sky, now_ns + 600_000_000_000));
+        assert_near(selected_px(&sky), MIDDLE_PX, 0.5);
+    }
+
+    #[test]
+    fn holding_continues_below_the_horizon() {
+        let (mut sky, now_ns) = sky_with(JUPITER, 1.0);
+        let mut altitudes_deg = Vec::new();
+        for step in 1..=24 * 6 {
+            assert!(draw_at(&mut sky, now_ns + step * 600_000_000_000));
+            assert_near(selected_px(&sky), MIDDLE_PX, 0.5);
+            altitudes_deg.push(sky.camera.altitude_rad.to_degrees());
+        }
+        assert!(
+            altitudes_deg.iter().any(|&deg| deg < -5.0)
+                && altitudes_deg.iter().any(|&deg| deg > 5.0),
+            "{altitudes_deg:?}"
+        );
+    }
+
+    #[test]
+    fn held_view_ticks_slowly() {
+        for (id, expected_s) in [(9, 3.68), (JUPITER, 0.66), (MOON, 0.098)] {
+            let (mut sky, _) = sky_with(id, 0.05);
+            sky.camera.altitude_rad = 45.0_f64.to_radians();
+            let Some(interval_ns) = sky.tick_interval_ns() else {
+                panic!("no interval for {id}");
+            };
+            let ratio = interval_ns as f64 / 1e9 / expected_s;
+            assert!((ratio - 1.0).abs() <= 0.02, "{interval_ns} ns for {id}");
+        }
+    }
+
+    #[test]
+    fn a_held_object_near_the_horizon_sets_smoothly() {
+        let (mut sky, _) = sky_with(MOON, 1.3);
+        let held_s = sky.tick_interval_ns();
+        sky.camera.altitude_rad = 0.01;
+        let near_s = sky.tick_interval_ns();
+        sky.camera.hold(None);
+        assert_eq!(near_s, sky.tick_interval_ns());
+        assert!(near_s < held_s, "{near_s:?} {held_s:?}");
+    }
+
+    #[test]
+    fn held_ticks_move_nothing_more_than_half_a_pixel() {
+        for (id, fov_deg, centre) in [
+            (9, 0.05, MIDDLE_PX),
+            (JUPITER, 0.05, MIDDLE_PX),
+            (MOON, 0.05, MIDDLE_PX),
+            (JUPITER, 5.0, [100.0, 300.0]),
+        ] {
+            let (mut sky, now_ns) = sky_with(id, fov_deg);
+            drag(&mut sky, MIDDLE_PX, centre);
+            sky.handle(Command::DragEnd {
+                velocity_x_px_per_s: 0.0,
+                velocity_y_px_per_s: 0.0,
+            });
+            assert!(draw_at(&mut sky, now_ns + 1_000_000));
+            assert!(sky.camera.held_px.is_some());
+            let pixels: Vec<[f64; 2]> = (0..25)
+                .map(|index| [f64::from(index % 5) * 270.0, f64::from(index / 5) * 600.0])
+                .collect();
+            let places: Vec<[f64; 3]> = pixels
+                .iter()
+                .map(|&px| {
+                    let Some(horizontal) = sky.camera.unproject(px) else {
+                        panic!("{px:?} did not unproject");
+                    };
+                    rotate_back(&sky.scene.horizontal_from_icrs, horizontal)
+                })
+                .collect();
+            let seen_px = |sky: &Sky| {
+                places
+                    .iter()
+                    .filter_map(|&icrs| sky.camera.project(sky.scene.drawn_horizontal(icrs)))
+                    .collect::<Vec<_>>()
+            };
+            let before = seen_px(&sky);
+            let Some(tick_ns) = sky.next_frame_ns() else {
+                panic!("no deadline");
+            };
+            assert!(draw_at(&mut sky, tick_ns));
+            let after = seen_px(&sky);
+            assert_eq!([before.len(), after.len()], [25, 25]);
+            for (from, to) in before.iter().zip(&after) {
+                let moved_by_px = (to[0] - from[0]).hypot(to[1] - from[1]);
+                assert!(moved_by_px <= 0.51, "{moved_by_px} px for {id} at {from:?}");
+            }
+        }
+    }
+
+    fn settle(sky: &mut Sky, command: Command) -> u64 {
+        sky.handle(command);
+        for step in 1..=400 {
+            let now_ns = TAP_NS + step * TURN_STEP_NS;
+            assert!(draw_at(sky, now_ns), "step {step} did not draw");
+            if !sky.is_animating() {
+                return now_ns;
+            }
+        }
+        panic!("the zoom never ended");
+    }
+
+    fn sky_with_moon_selected() -> Sky {
+        let mut sky = sky_at_the_tap();
+        sky.handle(Command::SelectObject { id: MOON });
+        assert!(draw_at(&mut sky, TAP_NS + 1));
+        sky
+    }
+
+    #[test]
+    fn look_closer_frames_the_moon() {
+        let mut sky = sky_with_moon_selected();
+        let ended_ns = settle(&mut sky, Command::LookCloser { animated: true });
+        assert!((1.9..=2.2).contains(&((ended_ns - TAP_NS) as f64 / 1e9)));
+        let Some(moon) = sky.scene.places[8] else {
+            panic!("the Moon has no place");
+        };
+        let expected_rad = 4.0 * (2.0 * moon.radius_rad / 1.6).atan();
+        assert!(
+            (sky.camera.fov_rad - expected_rad).abs() <= 1e-5,
+            "{}°",
+            sky.camera.fov_rad.to_degrees()
+        );
+        assert_near(selected_px(&sky), MIDDLE_PX, 1.0);
+        let Some(disc) = sky.draw.discs.last() else {
+            panic!("no Moon was drawn");
+        };
+        let across = 2.0 * f64::from(disc.right_px[0]).hypot(f64::from(disc.right_px[1])) / 1080.0;
+        assert!((across - 0.4).abs() <= 0.005, "{across}");
+    }
+
+    #[test]
+    fn look_closer_keeps_the_moon_in_the_middle() {
+        let mut sky = sky_with_moon_selected();
+        sky.handle(Command::LookCloser { animated: true });
+        let mut widths = Vec::new();
+        for step in 1..=130 {
+            assert!(draw_at(&mut sky, TAP_NS + step * TURN_STEP_NS) || !sky.is_animating());
+            if step > 51 {
+                assert_near(selected_px(&sky), MIDDLE_PX, 1.0);
+                widths.push(sky.camera.fov_rad);
+            }
+        }
+        assert!(widths.iter().zip(&widths[1..]).all(|(a, b)| b <= a));
+    }
+
+    #[test]
+    fn look_closer_stops_at_the_limit() {
+        let mut sky = sky_at_the_tap();
+        sky.handle(Command::SelectObject { id: 7 });
+        settle(&mut sky, Command::LookCloser { animated: true });
+        assert!((sky.camera.fov_rad - 0.05_f64.to_radians()).abs() <= 1e-12);
+    }
+
+    #[test]
+    fn look_closer_needs_a_body() {
+        for id in [Some(9), None] {
+            let mut sky = sky_at_the_tap();
+            if let Some(id) = id {
+                sky.handle(Command::SelectObject { id });
+            }
+            assert_eq!(draw_at(&mut sky, TAP_NS + 1), id.is_some());
+            sky.handle(Command::LookCloser { animated: true });
+            assert!(!sky.is_animating());
+            assert!(!draw_at(&mut sky, TAP_NS + 2));
+        }
+    }
+
+    #[test]
+    fn look_wide_returns_to_ninety_degrees() {
+        for selected in [true, false] {
+            let (mut sky, _) = sky_with(JUPITER, 0.05);
+            if !selected {
+                sky.selection = None;
+            }
+            let view = [sky.camera.azimuth_rad, sky.camera.altitude_rad];
+            settle(&mut sky, Command::LookWide { animated: true });
+            assert!((sky.camera.fov_rad - FRAC_PI_2).abs() <= 1e-12);
+            assert_near(
+                [sky.camera.azimuth_rad, sky.camera.altitude_rad],
+                view,
+                1e-2,
+            );
+        }
+    }
+
+    #[test]
+    fn look_wide_keeps_the_view_where_it_is() {
+        for (to, animated) in [
+            ([740.0, 700.0], true),
+            ([740.0, 700.0], false),
+            ([540.0, -2100.0], true),
+        ] {
+            let (mut sky, now_ns) = sky_with(JUPITER, 1.0);
+            let_go_at(&mut sky, to);
+            assert!(draw_at(&mut sky, now_ns));
+            let view = [sky.camera.azimuth_rad, sky.camera.altitude_rad];
+            settle(&mut sky, Command::LookWide { animated });
+            assert_near(
+                [sky.camera.azimuth_rad, sky.camera.altitude_rad],
+                view,
+                1e-3,
+            );
+        }
+    }
+
+    fn let_go_at(sky: &mut Sky, to: [f64; 2]) {
+        drag(sky, MIDDLE_PX, to);
+        sky.handle(Command::DragEnd {
+            velocity_x_px_per_s: 0.0,
+            velocity_y_px_per_s: 0.0,
+        });
+    }
+
+    #[test]
+    fn the_moon_is_held_while_any_of_it_is_on_screen() {
+        let (mut sky, now_ns) = sky_with(MOON, 0.1);
+        let_go_at(&mut sky, [2540.0, 1200.0]);
+        assert!(draw_at(&mut sky, now_ns + 1_000_000));
+        let left_px = selected_px(&sky);
+        assert!(left_px[0] > 2500.0, "{left_px:?}");
+        assert!(draw_at(&mut sky, now_ns + 60_000_000_000));
+        assert_near(selected_px(&sky), left_px, 0.5);
+    }
+
+    #[test]
+    fn a_touch_between_ticks_does_not_jump() {
+        let late_ns = 600_000_000;
+        let touches: [&dyn Fn(&mut Sky); 4] = [
+            &|sky| {
+                sky.handle(Command::DragStart {
+                    x_px: 300.0,
+                    y_px: 900.0,
+                });
+            },
+            &|sky| drag(sky, [300.0, 900.0], [300.0, 900.0]),
+            &|sky| {
+                sky.handle(Command::Select {
+                    x_px: 540.0,
+                    y_px: 1200.0,
+                });
+            },
+            &|sky| sky.handle(Command::Zoom { scale: 1.0 }),
+        ];
+        for (index, touch) in touches.iter().enumerate() {
+            let (mut sky, now_ns) = sky_with(JUPITER, 0.05);
+            assert!(draw_at(&mut sky, now_ns + FRAME_NS) || sky.camera.held_px.is_some());
+            touch(&mut sky);
+            sky.dirty = true;
+            assert!(draw_at(&mut sky, now_ns + late_ns));
+            let [x_px, y_px] = selected_px(&sky);
+            assert!(
+                (x_px - 540.0).hypot(y_px - 1200.0) <= 3.0,
+                "touch {index}: {x_px} {y_px}"
+            );
+        }
+    }
+
+    #[test]
+    fn touch_cancels_look_closer() {
+        let mut sky = sky_with_moon_selected();
+        sky.handle(Command::LookCloser { animated: true });
+        for step in 1..=80 {
+            assert!(draw_at(&mut sky, TAP_NS + step * TURN_STEP_NS));
+        }
+        assert!(sky.is_animating());
+        let fov_rad = sky.camera.fov_rad;
+        assert!(fov_rad < FRAC_PI_2);
+        sky.handle(Command::DragStart {
+            x_px: 540.0,
+            y_px: 1200.0,
+        });
+        assert!(!sky.is_animating());
+        draw_at(&mut sky, TAP_NS + 81 * TURN_STEP_NS);
+        assert!((sky.camera.fov_rad - fov_rad).abs() <= f64::EPSILON);
+    }
+
+    #[test]
+    fn look_closer_without_animation_jumps() {
+        let mut sky = sky_with_moon_selected();
+        let ended_ns = settle(&mut sky, Command::LookCloser { animated: false });
+        assert_eq!(ended_ns, TAP_NS + TURN_STEP_NS);
+        assert!(sky.camera.fov_rad < 2.0_f64.to_radians());
+        assert_near(selected_px(&sky), MIDDLE_PX, 1.0);
+    }
+
+    #[test]
+    fn idle_returns_after_look_closer() {
+        let mut sky = sky_with_moon_selected();
+        let ended_ns = settle(&mut sky, Command::LookCloser { animated: true });
+        assert!(!draw_at(&mut sky, ended_ns + 1));
+        assert!(deadline_after(&sky, ended_ns) > 0.5);
+    }
+
+    #[test]
+    fn selected_says_when_the_view_is_close() {
+        for (fov_deg, close) in [(9.9, true), (10.0, false)] {
+            let (sky, _) = sky_with(JUPITER, fov_deg);
+            assert_eq!(
+                sky.selected().map(|selected| selected.close),
+                Some(close),
+                "{fov_deg}"
+            );
+        }
+    }
+
     #[test]
     fn idle_returns_after_a_turn() {
         let mut sky = sky_with_sirius_selected();
@@ -1297,7 +1789,7 @@ pub(crate) mod tests {
     fn turn_path(from_rad: [f64; 2], target_at: impl Fn(u64) -> [f64; 2]) -> Vec<[f64; 2]> {
         let mut camera = Camera::new(1080, 2400, 2.625);
         [camera.azimuth_rad, camera.altitude_rad] = from_rad;
-        camera.start_turn(true);
+        camera.start_turn(true, None);
         let mut path = Vec::new();
         for step in 0..200 {
             camera.step_turn(step * TURN_STEP_NS, Some(target_at(step)));
@@ -1310,7 +1802,7 @@ pub(crate) mod tests {
                     .all(|value| value.is_finite())
             );
             path.push([camera.azimuth_rad, camera.altitude_rad]);
-            if !camera.is_turning() {
+            if !camera.is_travelling() {
                 return path;
             }
         }
@@ -1359,12 +1851,12 @@ pub(crate) mod tests {
     #[test]
     fn repeated_frame_at_the_end_of_a_turn_is_finite() {
         let mut camera = Camera::new(1080, 2400, 2.625);
-        camera.start_turn(true);
+        camera.start_turn(true, None);
         for now_ns in [0, 799_999_999, 799_999_999, 800_000_000] {
             camera.step_turn(now_ns, Some([1.0, 0.5]));
             assert!(camera.azimuth_rad.is_finite(), "at {now_ns} ns");
         }
-        assert!(!camera.is_turning());
+        assert!(!camera.is_travelling());
         assert_near([camera.azimuth_rad, camera.altitude_rad], [1.0, 0.5], 1e-12);
     }
 
