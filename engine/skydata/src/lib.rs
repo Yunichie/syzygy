@@ -1,8 +1,10 @@
 #![forbid(unsafe_code)]
 
+mod cities;
 mod crc32;
 mod deep_sky;
 
+pub use cities::{CitiesPack, City};
 pub use crc32::crc32;
 pub use deep_sky::{DeepSkyKind, DeepSkyObject, DeepSkyPack, Magnitude};
 use std::collections::BTreeMap;
@@ -67,6 +69,10 @@ const DEEP_SKY_DESIGNATIONS: u32 = 15;
 const STAR_FACTS: u32 = 16;
 const SPECTRAL_TYPES: u32 = 17;
 const STAR_DESIGNATIONS: u32 = 18;
+const CITIES: u32 = 19;
+const CITY_NAMES: u32 = 20;
+const CITY_REGIONS: u32 = 21;
+const CITY_ZONES: u32 = 22;
 const UNKNOWN_B_V: i16 = i16::MIN;
 const SUN_B_V_MAG: f64 = 0.65;
 const RAD_PER_UNIT: f64 = TAU / 4_294_967_296.0;

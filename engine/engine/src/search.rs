@@ -31,18 +31,41 @@ const GREEK: [(char, &str); 24] = [
     ('ω', "omega"),
 ];
 
+const ACCENTED: [(&str, &str); 20] = [
+    ("àáâãäåāăąạảấầẩẫậắằẵẳặ", "a"),
+    ("æ", "ae"),
+    ("çćċč", "c"),
+    ("ðďđḍḏḑ", "d"),
+    ("èéêëēĕėęěǝəɛẹẻẽếềểễệ", "e"),
+    ("ğģġ", "g"),
+    ("ħḥḩẖ", "h"),
+    ("ìíîïĩīĭįıḯỉị", "i"),
+    ("ķ", "k"),
+    ("ĺļľł", "l"),
+    ("ñńņňṅ", "n"),
+    ("òóôõöøōŏőơọỏốồổỗộớờởỡợ", "o"),
+    ("œ", "oe"),
+    ("ŕřṟ", "r"),
+    ("śŝşšșṣ", "s"),
+    ("ß", "ss"),
+    ("ţťțṭ", "t"),
+    ("ùúûüũūŭůűųưṳụủứừửữự", "u"),
+    ("ýÿỳỵỷỹ", "y"),
+    ("źżžẕƶ", "z"),
+];
+
 #[derive(Debug)]
-struct Name {
-    id: u32,
+pub(crate) struct Name {
+    pub(crate) id: u32,
     letters: String,
-    word_starts: Vec<usize>,
+    pub(crate) word_starts: Vec<usize>,
     greek: bool,
     numbered: bool,
     star_designation: bool,
 }
 
 impl Name {
-    fn new(id: u32, text: &str) -> Self {
+    pub(crate) fn new(id: u32, text: &str) -> Self {
         let mut letters = String::new();
         let mut word_starts = Vec::new();
         let folded = fold(text);
@@ -72,6 +95,11 @@ impl Name {
     }
 
     fn rank(&self, query: &str) -> Option<usize> {
+        self.start_rank(query)
+            .or_else(|| self.letters.contains(query).then_some(3))
+    }
+
+    pub(crate) fn start_rank(&self, query: &str) -> Option<usize> {
         if self.letters == query {
             Some(0)
         } else if self.letters.starts_with(query) {
@@ -83,7 +111,7 @@ impl Name {
         {
             Some(2)
         } else {
-            self.letters.contains(query).then_some(3)
+            None
         }
     }
 }
@@ -246,15 +274,13 @@ pub(crate) fn fold(text: &str) -> String {
     let mut folded = String::with_capacity(text.len());
     for letter in text.chars().flat_map(char::to_lowercase) {
         match letter {
-            'á' | 'à' | 'â' | 'ã' | 'ä' | 'å' | 'ā' => folded.push('a'),
-            'é' | 'è' | 'ê' | 'ë' | 'ē' => folded.push('e'),
-            'í' | 'ì' | 'î' | 'ï' | 'ī' => folded.push('i'),
-            'ó' | 'ò' | 'ô' | 'õ' | 'ö' | 'ō' => folded.push('o'),
-            'ú' | 'ù' | 'û' | 'ü' | 'ū' => folded.push('u'),
-            'ñ' => folded.push('n'),
-            'ç' => folded.push('c'),
-            'ś' | 'š' => folded.push('s'),
-            'ž' => folded.push('z'),
+            _ if !letter.is_ascii()
+                && let Some(&(_, plain)) = ACCENTED
+                    .iter()
+                    .find(|(letters, _)| letters.contains(letter)) =>
+            {
+                folded.push_str(plain);
+            }
             '¹' => folded.push('1'),
             '²' => folded.push('2'),
             '³' => folded.push('3'),

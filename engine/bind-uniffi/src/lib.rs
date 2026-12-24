@@ -77,21 +77,25 @@ fn sky_time(utc_unix_ms: i64) -> Result<astro::Utc, SkyError> {
     })
 }
 
+fn check_size(pack: &[u8]) -> Result<(), SkyError> {
+    if pack.len() > MAX_PACK_BYTES {
+        return Err(SkyError::InvalidArgument {
+            reason: format!(
+                "a pack is {} bytes, over the {MAX_PACK_BYTES}-byte limit",
+                pack.len()
+            ),
+        });
+    }
+    Ok(())
+}
+
 fn open_core(
     core_pack: &[u8],
     deep_sky_pack: &[u8],
     time_zone: &str,
 ) -> Result<(engine::Core, Option<astro::Observer>), SkyError> {
-    for pack in [core_pack, deep_sky_pack] {
-        if pack.len() > MAX_PACK_BYTES {
-            return Err(SkyError::InvalidArgument {
-                reason: format!(
-                    "a pack is {} bytes, over the {MAX_PACK_BYTES}-byte limit",
-                    pack.len()
-                ),
-            });
-        }
-    }
+    check_size(core_pack)?;
+    check_size(deep_sky_pack)?;
     let (mut core, zone) = engine::open_core(core_pack, time_zone)?;
     core.add_deep_sky(deep_sky_pack)?;
     Ok((core, zone))
@@ -1239,6 +1243,60 @@ impl SkyEngine {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, uniffi::Record)]
+pub struct City {
+    pub name: String,
+    pub region: Option<String>,
+    pub country_code: String,
+    pub place: Place,
+    pub time_zone: String,
+    pub population: u32,
+}
+
+impl From<&engine::City> for City {
+    fn from(city: &engine::City) -> Self {
+        Self {
+            name: city.name.to_string(),
+            region: city.region.as_deref().map(str::to_owned),
+            country_code: city.country_code.to_string(),
+            place: Place {
+                latitude_deg: city.latitude_deg,
+                longitude_east_deg: city.longitude_east_deg,
+            },
+            time_zone: city.time_zone.to_string(),
+            population: city.population,
+        }
+    }
+}
+
+#[derive(Debug, uniffi::Object)]
+pub struct Cities(engine::Cities);
+
+#[uniffi::export]
+impl Cities {
+    #[uniffi::constructor]
+    pub fn open(pack: Vec<u8>) -> Result<Arc<Self>, SkyError> {
+        check_size(&pack)?;
+        Ok(Arc::new(Self(engine::Cities::open(&pack)?)))
+    }
+
+    pub fn search(&self, text: String) -> Vec<City> {
+        self.0.search(&text).into_iter().map(City::from).collect()
+    }
+
+    pub fn near(&self, place: Place) -> Option<City> {
+        let near = self.0.near(place.latitude_deg, place.longitude_east_deg);
+        near.map(City::from)
+    }
+
+    pub fn time_zone(&self, place: Place) -> Option<String> {
+        let zone = self
+            .0
+            .time_zone(place.latitude_deg, place.longitude_east_deg);
+        zone.map(str::to_owned)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2157,6 +2215,39 @@ mod tests {
 
     fn golden_engine() -> Arc<SkyEngine> {
         open_packs(GOLDEN, GOLDEN_DEEP_SKY).expect("golden packs open")
+    }
+
+    #[test]
+    fn cities_cross_the_binding() -> Result<(), SkyError> {
+        const PACK: &[u8] = include_bytes!("../../skydata/tests/data/golden-cities.syzp");
+        let cities = Cities::open(PACK.to_vec())?;
+        let koln = City {
+            name: "Köln".to_owned(),
+            region: Some("Rhine".to_owned()),
+            country_code: "DE".to_owned(),
+            place: Place {
+                latitude_deg: 50.93,
+                longitude_east_deg: 6.95,
+            },
+            time_zone: "Europe/Berlin".to_owned(),
+            population: 1_000_000,
+        };
+        assert_eq!(
+            cities.search("cologne".to_owned()),
+            std::slice::from_ref(&koln)
+        );
+        assert_eq!(cities.near(koln.place), Some(koln.clone()));
+        assert_eq!(cities.time_zone(koln.place), Some(koln.time_zone));
+        let nowhere = Place {
+            latitude_deg: f64::NAN,
+            longitude_east_deg: 0.0,
+        };
+        assert_eq!(cities.near(nowhere), None);
+        assert!(matches!(
+            Cities::open(GOLDEN.to_vec()),
+            Err(SkyError::CorruptPack { .. })
+        ));
+        Ok(())
     }
 
     #[test]

@@ -3,6 +3,7 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 mod atmosphere;
 mod bodies;
 mod camera;
+mod cities;
 mod clock;
 mod constellations;
 mod deep_sky;
@@ -19,6 +20,7 @@ mod sky;
 
 pub use almanac::{Curve, Events, Highlight, MoonNight, MoonPhase, Night, PlanetNight, Span};
 use bodies::{BODY_COUNT, Bodies};
+pub use cities::{Cities, City};
 pub use clock::TimeState;
 use constellations::Constellations;
 use deep_sky::DeepSky;
