@@ -66,6 +66,7 @@ import app.syzygy.engine.Source
 import app.syzygy.engine.TimeJump
 import app.syzygy.engine.TimeState
 import app.syzygy.engine.TonightReport
+import app.syzygy.engine.VisibleObject
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import java.time.ZoneId
@@ -150,6 +151,8 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+private const val WHATS_UP_MAX_AGE_MS = 600_000
+
 enum class SkyPanel { TIME, LAYERS }
 
 @Composable
@@ -182,6 +185,7 @@ fun SkyScreen(
     var sources by remember { mutableStateOf(emptyList<Source>()) }
     var searchText by rememberSaveable { mutableStateOf<String?>(null) }
     var hits by remember { mutableStateOf<List<Hit>?>(null) }
+    var whatsUp by remember { mutableStateOf<List<VisibleObject>?>(null) }
     val shownTime = time?.takeUnless { failed }
     var showTonight by rememberSaveable { mutableStateOf(false) }
     val needsTonight = showTonight || searchText != null
@@ -243,11 +247,16 @@ fun SkyScreen(
 
     LaunchedEffect(searchText, shownTime == null) {
         val text = searchText
-        if (text == null || shownTime == null) {
+        if (text.isNullOrEmpty() || shownTime == null) {
             hits = null
         } else {
             sky.get()?.search(text) { if (text == searchText) hits = it }
         }
+    }
+
+    val listsWhatsUp = searchText?.isEmpty() == true && shownTime != null
+    LaunchedEffect(listsWhatsUp, place, shownTime?.unixMs?.div(WHATS_UP_MAX_AGE_MS)) {
+        if (listsWhatsUp) sky.get()?.whatsUp { if (searchText == "") whatsUp = it } else whatsUp = null
     }
 
     val fadeAfterMs = LocalAccessibilityManager.current?.calculateRecommendedTimeoutMillis(4_000, containsControls = true) ?: 4_000
@@ -299,11 +308,12 @@ fun SkyScreen(
                         text = text,
                         hits = hits,
                         highlights = report?.highlights.orEmpty(),
+                        whatsUp = whatsUp,
                         onText = { searchText = it },
-                        onPick = { hit ->
+                        onPick = { id ->
                             searchText = null
                             panel = null
-                            send(Command.SelectObject(hit.id))
+                            send(Command.SelectObject(id))
                             centre()
                         },
                         onPickHighlight = ::pickTonight,

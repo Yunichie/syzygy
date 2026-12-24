@@ -23,6 +23,7 @@ import app.syzygy.engine.Source
 import app.syzygy.engine.TimeJump
 import app.syzygy.engine.TimeState
 import app.syzygy.engine.TonightReport
+import app.syzygy.engine.VisibleObject
 import app.syzygy.engine.engineVersion
 import java.util.TimeZone
 import java.util.concurrent.ConcurrentLinkedQueue
@@ -201,6 +202,15 @@ class SkySurfaceView(
             sendQueued(engine)
             val hits = engine.search(wellFormed, bodyNames)
             post { onResult(hits) }
+        }
+    }
+
+    fun whatsUp(onResult: (List<VisibleObject>) -> Unit) {
+        onEngine {
+            val engine = engine ?: return@onEngine
+            sendQueued(engine)
+            val seen = engine.whatsUp()
+            post { onResult(seen) }
         }
     }
 

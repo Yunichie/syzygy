@@ -521,7 +521,7 @@ class TimeControlsTest {
             val jobs = LinkedBlockingQueue<Runnable>()
             withJobsKept(sky, jobs) { engineThread ->
                 val resultsComeAfterHighlights = {
-                    while (find("Sun") == null) {
+                    while (find("What's up") == null) {
                         val job = checkNotNull(jobs.poll(30, TimeUnit.SECONDS)) { "no results" }
                         engineThread.submit(job).get(30, TimeUnit.SECONDS)
                         awaitFrames()
@@ -538,7 +538,7 @@ class TimeControlsTest {
                 resultsComeAfterHighlights()
                 time = null
                 awaitFrames()
-                assertEquals("results stayed without a time", null, find("Sun"))
+                assertEquals("results stayed without a time", null, find("What's up"))
                 time = shown
                 resultsComeAfterHighlights()
             }

@@ -29,6 +29,12 @@
         <item>west</item>
         <item>north-west</item>
     </string-array>
+    <string name="whats_up">What\'s up</string>
+    <string name="whats_up_none">Nothing bright is up at this time</string>
+    <string name="height_low">Low in the %1$s</string>
+    <string name="height_middle">In the %1$s</string>
+    <string name="height_high">High in the %1$s</string>
+    <string name="height_overhead">Almost overhead</string>
     <string name="body_sun">Sun</string>
     <string name="body_moon">Moon</string>
     <string name="body_mercury">Mercury</string>

@@ -47,6 +47,18 @@ class PlainFunctionsTest {
     }
 
     @Test
+    fun heightsHaveWords() {
+        val words =
+            mapOf(
+                R.string.height_low to listOf(0.0, 19.9),
+                R.string.height_middle to listOf(20.0, 49.9),
+                R.string.height_high to listOf(50.0, 74.9),
+                R.string.height_overhead to listOf(75.0, 90.0),
+            )
+        for ((text, heights) in words) for (height in heights) assertEquals("$height", text, heightText(height))
+    }
+
+    @Test
     fun nightColoursAreRedOnly() {
         val roles =
             ColorScheme::class.java.declaredFields

@@ -19,10 +19,15 @@ import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import app.syzygy.engine.BodyKind
+import app.syzygy.engine.Command
+import app.syzygy.engine.GraphicsBackend
 import app.syzygy.engine.Highlight
 import app.syzygy.engine.Hit
+import app.syzygy.engine.Place
 import app.syzygy.engine.SkyEvent
 import app.syzygy.engine.SkyObject
+import app.syzygy.engine.TimeState
+import app.syzygy.engine.VisibleObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -48,23 +53,104 @@ class SearchPanelTest {
 
     @Test
     fun pickingReportsTheHit() {
-        val picked = AtomicReference<Hit>()
+        val picked = AtomicReference<UInt>()
         withPanel("m", listOf(MARS, ORION), picked::set) {
             press("Orion")
-            assertTrue(eventually { picked.get() == ORION })
+            assertTrue(eventually { picked.get() == ORION.id })
         }
     }
 
     @Test
     fun emptySearchShowsHighlights() {
         val picked = AtomicReference<Pair<UInt, Long>>()
-        withPanel("", listOf(MARS), highlights = listOf(GEMINIDS), onPickHighlight = { id, unixMs -> picked.set(id to unixMs) }) {
-            row("Mars", "Planet · Up now")
+        withPanel("", highlights = listOf(GEMINIDS), whatsUp = listOf(JUPITER), onPickHighlight = {
+            id,
+            unixMs,
+            ->
+            picked.set(id to unixMs)
+        }) {
+            row("Jupiter", "Planet · High in the south-west")
             row("Geminids", null)
             assertTrue(texts().any { "Meteor shower peaks tonight" in it && "Best at" in it })
-            assertEquals(listOf("Geminids", "Mars"), texts().filter { it == "Geminids" || it == "Mars" })
+            val shown = listOf("Geminids", "What's up", "Jupiter")
+            assertEquals(shown, texts().filter { it in shown })
             press("Geminids")
             assertTrue(eventually { picked.get() == GEMINIDS.id to GEMINIDS.bestUnixMs })
+        }
+    }
+
+    @Test
+    fun nothingUpSaysSo() {
+        withPanel("", whatsUp = emptyList()) {
+            assertTrue(eventually { "Nothing bright is up at this time" in texts() })
+            assertTrue("What's up" !in texts())
+        }
+        withPanel("", whatsUp = null) {
+            assertTrue(eventually { field() != null })
+            assertTrue(texts().none { it == "Nothing bright is up at this time" || it == "What's up" || it == "Nothing found" })
+        }
+    }
+
+    @Test
+    fun pickingWhatsUpSelectsAndCentres() {
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            show(scenario, FULL_MOON)
+            openSearch()
+            assertTrue(eventually { whatsUp().isNotEmpty() })
+            val brightest = whatsUp().first()
+            press(brightest)
+            assertTrue(eventually { field() == null && "Centre" in texts() && brightest in texts() })
+        }
+    }
+
+    @Test
+    fun clearingTheTextBringsTheListBack() {
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            val sky = sky(scenario)
+            show(scenario, FULL_MOON)
+            openSearch()
+            assertTrue(eventually { whatsUp().isNotEmpty() })
+            val before = whatsUp()
+            val held = hold(sky)
+            type("ma")
+            assertTrue(eventually { field()?.text?.toString() == "ma" && "What's up" !in texts() })
+            Thread.sleep(500)
+            type("")
+            held.countDown()
+            assertTrue(eventually { whatsUp() == before })
+            Thread.sleep(1_000)
+            assertEquals(before, whatsUp())
+        }
+    }
+
+    @Test
+    fun whatsUpFollowsTheTime() {
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            show(scenario, FULL_MOON)
+            openSearch()
+            assertTrue(eventually { whatsUp().isNotEmpty() })
+            val before = whatsUp()
+            show(scenario, Command.SetTime(FULL_MOON.unixMs + 43_200_000))
+            assertTrue(eventually { whatsUp().isNotEmpty() && whatsUp() != before })
+        }
+    }
+
+    @Test
+    fun whatsUpFollowsThePlace() {
+        var place by mutableStateOf(Place(51.4769, -0.0005))
+        var time by mutableStateOf<TimeState?>(null)
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            scenario.onActivity {
+                it.setContent {
+                    SkyScreen(false, GraphicsBackend.AUTO, place, false, null, time, {}, {}, {}, {}, { shown -> time = shown })
+                }
+            }
+            assertTrue(eventually { time != null })
+            show(scenario, FULL_MOON)
+            openSearch()
+            assertTrue(eventually { "Capella" in whatsUp() })
+            place = Place(-33.867, 151.217)
+            assertTrue(eventually { "What's up" in texts() && "Capella" !in whatsUp() })
         }
     }
 
@@ -74,17 +160,31 @@ class SearchPanelTest {
         var highlights by mutableStateOf(listOf(GEMINIDS))
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             scenario.onActivity {
-                it.setContent { MaterialTheme { SearchPanel(text, listOf(MARS), highlights, { text = it }, {}, { _, _ -> }, {}) } }
+                it.setContent {
+                    MaterialTheme {
+                        SearchPanel(
+                            text,
+                            listOf(MARS),
+                            highlights,
+                            listOf(JUPITER),
+                            { text = it },
+                            {},
+                            { _, _ -> },
+                            {},
+                        )
+                    }
+                }
             }
             row("Geminids", null)
             type("m")
-            assertTrue(eventually { "Mars" in texts() && "Geminids" !in texts() })
+            assertTrue(eventually { "Mars" in texts() && "Geminids" !in texts() && "Jupiter" !in texts() })
             scenario.onActivity { highlights = listOf(LEONIDS) }
             InstrumentationRegistry.getInstrumentation().waitForIdleSync()
             assertTrue(texts().toString(), "Leonids" !in texts())
             type("")
             row("Leonids", null)
-            row("Mars", null)
+            row("Jupiter", null)
+            assertTrue(texts().toString(), "Mars" !in texts())
         }
     }
 
@@ -148,9 +248,9 @@ class SearchPanelTest {
     fun lateResultsAreDropped() {
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             openSearch()
+            type("jupiter")
             row("Jupiter", null)
-            lateinit var sky: SkySurfaceView
-            scenario.onActivity { sky = checkNotNull(it.window.decorView.sky()) }
+            val sky = sky(scenario)
             val first = hold(sky)
             type("orion")
             assertTrue(eventually { field()?.text?.toString() == "orion" })
@@ -262,17 +362,49 @@ class SearchPanelTest {
 
     private fun withPanel(
         text: String,
-        hits: List<Hit>?,
-        onPick: (Hit) -> Unit = {},
+        hits: List<Hit>? = null,
+        onPick: (UInt) -> Unit = {},
         highlights: List<Highlight> = emptyList(),
+        whatsUp: List<VisibleObject>? = null,
         onPickHighlight: (UInt, Long) -> Unit = { _, _ -> },
         test: () -> Unit,
     ) {
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
-            scenario.onActivity { it.setContent { MaterialTheme { SearchPanel(text, hits, highlights, {}, onPick, onPickHighlight, {}) } } }
+            scenario.onActivity {
+                it.setContent {
+                    MaterialTheme {
+                        SearchPanel(
+                            text,
+                            hits,
+                            highlights,
+                            whatsUp,
+                            {},
+                            onPick,
+                            onPickHighlight,
+                            {},
+                        )
+                    }
+                }
+            }
             test()
         }
     }
+
+    private fun sky(scenario: ActivityScenario<MainActivity>): SkySurfaceView {
+        lateinit var sky: SkySurfaceView
+        scenario.onActivity { sky = checkNotNull(it.window.decorView.sky()) }
+        return sky
+    }
+
+    private fun show(
+        scenario: ActivityScenario<MainActivity>,
+        time: Command,
+    ) {
+        val sky = sky(scenario)
+        scenario.onActivity { sky.send(time) }
+    }
+
+    private fun whatsUp(): List<String> = texts().dropWhile { it != "What's up" }.drop(1)
 
     private fun openSearch() {
         assertTrue("no search button", eventually { described("Search")?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true })
@@ -343,6 +475,8 @@ class SearchPanelTest {
     private companion object {
         const val KEYBOARD_SETTING = "show_ime_with_hard_keyboard"
         val MARS = Hit(3u, SkyObject.Body(BodyKind.MARS), true)
+        val JUPITER = VisibleObject(5u, SkyObject.Body(BodyKind.JUPITER), 60.0, 225.0)
+        val FULL_MOON = Command.SetTime(1_767_477_600_000L)
         val GEMINIDS = Highlight(50_037u, 1_765_677_600_000L, SkyEvent.Shower("Geminids", "Gemini", moonlit = false))
         val LEONIDS = Highlight(50_045u, 1_763_443_524_022L, SkyEvent.Shower("Leonids", "Leo", moonlit = false))
         val ORION = Hit(50_000u, SkyObject.Constellation("Orion"), false)

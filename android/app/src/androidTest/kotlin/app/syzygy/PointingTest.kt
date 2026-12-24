@@ -5,6 +5,7 @@ import android.content.pm.ActivityInfo.SCREEN_ORIENTATION_LOCKED
 import android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
 import android.hardware.SensorManager
 import android.os.Build
+import android.os.Bundle
 import android.os.ParcelFileDescriptor
 import android.view.KeyEvent
 import android.view.accessibility.AccessibilityNodeInfo
@@ -113,6 +114,15 @@ class PointingTest {
             press(POINT)
             assertTrue(eventually { isListening() })
             press("Search")
+            val moon = Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, "moon") }
+            assertTrue(
+                eventually {
+                    automation.rootInActiveWindow
+                        ?.let(::withDescendants)
+                        ?.firstOrNull { it.isEditable }
+                        ?.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, moon) == true
+                },
+            )
             press("Moon")
             assertTrue("a search result", eventually { node("Centre") != null && !isPointing() && !isListening() })
             for (button in listOf("Centre", "Look closer")) {
