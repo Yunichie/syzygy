@@ -21,7 +21,7 @@ pub use clock::TimeState;
 use constellations::Constellations;
 use deep_sky::DeepSky;
 pub use deep_sky::DeepSkyIdentity;
-pub use labels::LabelText;
+pub use labels::{LabelStyle, LabelText};
 pub use select::{Hit, Selected, Target, Visible};
 pub use sky::{Command, Sky, TimeJump};
 pub use skydata::{DeepSkyKind, Designation, Magnitude, PackError};
@@ -179,13 +179,15 @@ pub fn open_core(
     let lines = pack
         .lines()
         .iter()
-        .filter_map(|&[from, to]| {
+        .filter_map(|line| {
+            let [from, to] = line.stars;
             let (from, to) = (star_points.get(from)?, star_points.get(to)?);
             Some(LineInstance {
                 from: from.direction,
                 from_motion_rad_per_year: from.motion_rad_per_year,
                 to: to.direction,
                 to_motion_rad_per_year: to.motion_rad_per_year,
+                constellation: u32::try_from(line.constellation).ok()?,
             })
         })
         .collect();
@@ -407,16 +409,17 @@ mod tests {
         let Ok((core, _)) = open_core(GOLDEN, "Etc/UTC") else {
             panic!("the golden pack did not read");
         };
-        let ends = |from: usize, to: usize| {
+        let ends = |from: usize, to: usize, constellation| {
             let (from, to) = (core.star_points[from], core.star_points[to]);
             LineInstance {
                 from: from.direction,
                 from_motion_rad_per_year: from.motion_rad_per_year,
                 to: to.direction,
                 to_motion_rad_per_year: to.motion_rad_per_year,
+                constellation,
             }
         };
-        assert_eq!(core.lines, [ends(0, 1), ends(1, 2)]);
+        assert_eq!(core.lines, [ends(0, 1, 1), ends(1, 2, 0)]);
     }
 
     #[test]

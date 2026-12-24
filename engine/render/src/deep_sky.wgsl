@@ -1,6 +1,7 @@
 const SMALLEST_GLOW_DP: f32 = 2.5;
 const SMALLEST_SYMBOL_DP: f32 = 7.0;
-const DASH_DP: f32 = 4.0;
+const DOT_SPACING_DP: f32 = 4.0;
+const DOT_RADIUS_DP: f32 = 0.65;
 const OPEN_CLUSTER: f32 = 1.0;
 const TAU: f32 = 6.2831853;
 
@@ -57,17 +58,18 @@ fn fragment_main(in: Varyings) -> @location(0) vec4<f32> {
     let r = length(in.from_centre);
     var coverage = pow(max(1.0 - r * r, 0.0), 2.0);
     if in.shape > 0.5 {
-        let half_line_px = 0.5 * view.pixels_per_dp;
+        var half_line_px = 0.5 * view.pixels_per_dp;
         var from_line_px = abs(r - 1.0) * in.radius_px;
         if in.shape > OPEN_CLUSTER + 0.5 {
             let from_axis = min(abs(in.from_centre.x), abs(in.from_centre.y)) * in.radius_px;
             from_line_px = min(from_line_px, select(from_axis, in.radius_px, r > 1.0));
         } else {
-            let dashes = exp2(floor(log2(TAU * in.radius_px / (DASH_DP * view.pixels_per_dp))));
+            let around_px = TAU * in.radius_px;
+            let dots = exp2(floor(log2(around_px / (DOT_SPACING_DP * view.pixels_per_dp))));
             let turn = atan2(in.from_centre.y, in.from_centre.x) / TAU + 0.5;
-            if fract(turn * dashes) > 0.5 {
-                from_line_px = in.radius_px;
-            }
+            let from_dot_px = (fract(turn * dots) - 0.5) * around_px / dots;
+            from_line_px = length(vec2<f32>(from_line_px, from_dot_px));
+            half_line_px = DOT_RADIUS_DP * view.pixels_per_dp;
         }
         coverage = clamp(0.5 + half_line_px - from_line_px, 0.0, 1.0);
     }

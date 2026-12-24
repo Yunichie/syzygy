@@ -9,8 +9,8 @@ use crate::select::Target;
 use crate::{Core, appearance, to_f32};
 
 const MIN_RADIUS_DP: f64 = 6.0;
-const RING_RADIUS_DP: f64 = 16.0;
-const RING_GAP_DP: f64 = 6.0;
+const RING_RADIUS_DP: f64 = 23.0;
+const RING_GAP_DP: f64 = 12.0;
 const EARTHSHINE: f64 = 0.01;
 const GAP_DP: f64 = 1.0;
 const FAINTEST_DISC_MAG: f64 = 6.0;

@@ -1,15 +1,19 @@
+const HALO: f32 = 0.85;
+
 struct Instance {
     @location(0) direction: vec3<f32>,
     @location(1) offset_px: vec2<f32>,
     @location(2) size_px: vec2<f32>,
     @location(3) atlas_px: vec2<f32>,
-    @location(4) color_linear: vec3<f32>,
+    @location(4) ink_linear: f32,
+    @location(5) alpha: f32,
 }
 
 struct Varyings {
     @builtin(position) position: vec4<f32>,
     @location(0) atlas_px: vec2<f32>,
-    @location(1) color_linear: vec3<f32>,
+    @location(1) @interpolate(flat) ink_linear: f32,
+    @location(2) @interpolate(flat) alpha: f32,
 }
 
 @group(1) @binding(0) var atlas: texture_2d<f32>;
@@ -26,13 +30,14 @@ fn vertex_main(@builtin(vertex_index) vertex_index: u32, instance: Instance) -> 
     let corner_px = top_left_px + corner * instance.size_px;
     out.position = vec4<f32>((corner_px / half_viewport_px - 1.0) * flip_y, anchor.zw);
     out.atlas_px = instance.atlas_px + corner * instance.size_px;
-    out.color_linear = instance.color_linear;
+    out.ink_linear = instance.ink_linear;
+    out.alpha = instance.alpha;
     return out;
 }
 
 @fragment
 fn fragment_main(in: Varyings) -> @location(0) vec4<f32> {
-    let alpha = textureSample(atlas, atlas_sampler, in.atlas_px / vec2<f32>(textureDimensions(atlas))).r;
-    let color = in.color_linear * alpha;
-    return vec4<f32>(color, alpha);
+    let texel = textureSample(atlas, atlas_sampler, in.atlas_px / vec2<f32>(textureDimensions(atlas)));
+    let halo = HALO * texel.g * in.ink_linear * (1.0 - texel.r);
+    return vec4<f32>(vec3<f32>(in.ink_linear * texel.r), texel.r + halo) * in.alpha;
 }

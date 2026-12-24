@@ -26,7 +26,7 @@ const DESIGNATION_LEN: usize = 12;
 const NAMES_HEADER_LEN: usize = 8;
 const NAME_ENTRY_LEN: usize = 12;
 const MAX_NAME_LEN: usize = 64;
-const LINE_LEN: usize = 8;
+const LINE_LEN: usize = 12;
 const MAX_LINES: usize = 4_096;
 const CONSTELLATION_LEN: usize = 36;
 const CONSTELLATION_NAME_LEN: usize = 24;
@@ -146,6 +146,12 @@ pub struct Constellation<'a> {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Line {
+    pub stars: [usize; 2],
+    pub constellation: usize,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BoundaryRow {
     pub ra_from_s: u32,
     pub ra_to_s: u32,
@@ -174,7 +180,7 @@ pub struct Pack<'a> {
     zones: &'a [[u8; ZONE_LEN]],
     designations: &'a [[u8; DESIGNATION_LEN]],
     names: Vec<(usize, &'a str)>,
-    lines: Vec<[usize; 2]>,
+    lines: Vec<Line>,
     constellations: Vec<Constellation<'a>>,
     boundaries: Vec<BoundaryRow>,
     nicknames: Vec<(usize, &'a str)>,
@@ -223,8 +229,12 @@ impl<'a> Pack<'a> {
         if names.windows(2).any(|pair| pair[0].0 == pair[1].0) {
             return Err(bad_section(NAMES, "a star has two names"));
         }
-        let lines = read_lines(section(CONSTELLATION_LINES)?, stars.len())?;
         let constellations = read_constellations(section(CONSTELLATIONS)?)?;
+        let lines = read_lines(
+            section(CONSTELLATION_LINES)?,
+            stars.len(),
+            constellations.len(),
+        )?;
         let boundaries = read_boundaries(section(CONSTELLATION_BOUNDARIES)?, constellations.len())?;
         let nicknames = read_names(
             NICKNAMES,
@@ -281,7 +291,7 @@ impl<'a> Pack<'a> {
         &self.body_maps
     }
 
-    pub fn lines(&self) -> &[[usize; 2]] {
+    pub fn lines(&self) -> &[Line] {
         &self.lines
     }
 
@@ -850,7 +860,11 @@ fn read_names(
     Ok(names)
 }
 
-fn read_lines(section: &[u8], star_count: usize) -> Result<Vec<[usize; 2]>, PackError> {
+fn read_lines(
+    section: &[u8],
+    star_count: usize,
+    constellation_count: usize,
+) -> Result<Vec<Line>, PackError> {
     let bad = |reason| bad_section(CONSTELLATION_LINES, reason);
     let (records, remainder) = section.as_chunks::<LINE_LEN>();
     if !remainder.is_empty() {
@@ -859,20 +873,30 @@ fn read_lines(section: &[u8], star_count: usize) -> Result<Vec<[usize; 2]>, Pack
     if records.len() > MAX_LINES {
         return Err(bad("too many lines"));
     }
-    let mut lines = Vec::with_capacity(records.len());
+    let mut lines: Vec<Line> = Vec::with_capacity(records.len());
     for record in records {
         let read = |at| -> Result<usize, PackError> {
             usize::try_from(u32::from_le_bytes(field(record, at)?))
                 .map_err(|_| bad("a star index does not fit in memory"))
         };
-        let line = [read(0)?, read(4)?];
-        if line[0] >= line[1] || line[1] >= star_count {
+        let stars = [read(0)?, read(4)?];
+        if stars[0] >= stars[1] || stars[1] >= star_count {
             return Err(bad("a line does not join two stars in order"));
         }
-        if lines.last().is_some_and(|previous| *previous >= line) {
+        if lines.last().is_some_and(|previous| previous.stars >= stars) {
             return Err(bad("lines are not strictly ascending"));
         }
-        lines.push(line);
+        let [constellation, 0, 0, 0] = field(record, 8)? else {
+            return Err(bad("a line has padding that is not zero"));
+        };
+        let constellation = usize::from(constellation);
+        if constellation >= constellation_count {
+            return Err(bad("a line belongs to no constellation"));
+        }
+        lines.push(Line {
+            stars,
+            constellation,
+        });
     }
     Ok(lines)
 }
@@ -901,15 +925,15 @@ mod tests {
     const NAMES_ENTRY_KIND: usize = 32 + 7 * 24;
     const LINES_SECTION: usize = 1320;
     const LINES_ENTRY_KIND: usize = 32 + 8 * 24;
-    const CONSTELLATIONS_SECTION: usize = 1336;
+    const CONSTELLATIONS_SECTION: usize = 1344;
     const CONSTELLATIONS_ENTRY_KIND: usize = 32 + 9 * 24;
-    const BOUNDARIES_SECTION: usize = 1408;
+    const BOUNDARIES_SECTION: usize = 1416;
     const BOUNDARIES_ENTRY_KIND: usize = 32 + 10 * 24;
-    const NICKNAMES_SECTION: usize = 1432;
+    const NICKNAMES_SECTION: usize = 1440;
     const NICKNAMES_ENTRY_KIND: usize = 32 + 11 * 24;
-    const METEOR_SHOWERS_SECTION: usize = 1480;
+    const METEOR_SHOWERS_SECTION: usize = 1488;
     const METEOR_SHOWERS_ENTRY_KIND: usize = 32 + 12 * 24;
-    const BODY_MAPS_SECTION: usize = 1560;
+    const BODY_MAPS_SECTION: usize = 1568;
     const BODY_MAPS_ENTRY_KIND: usize = 32 + 13 * 24;
     const SERIES_LEN: usize = 44;
 
@@ -1042,7 +1066,8 @@ mod tests {
                 assert!(!map.is_empty());
             }
             for line in pack.lines() {
-                assert!(line[0] < line[1] && line[1] < pack.stars().len());
+                assert!(line.stars[0] < line.stars[1] && line.stars[1] < pack.stars().len());
+                assert!(line.constellation < pack.constellations().len());
             }
             for b_v_mag in [None, Some(-1e9), Some(0.0), Some(1e9)] {
                 let colour = pack.star_colour(b_v_mag);
@@ -1464,19 +1489,28 @@ mod tests {
 
     #[test]
     fn reads_golden_lines() {
-        assert_eq!(Pack::open(GOLDEN).unwrap().lines(), [[0, 1], [1, 2]]);
+        let line = |stars, constellation| Line {
+            stars,
+            constellation,
+        };
+        assert_eq!(
+            Pack::open(GOLDEN).unwrap().lines(),
+            [line([0, 1], 1), line([1, 2], 0)]
+        );
     }
 
     #[test]
     fn rejects_invalid_lines() {
-        let second = LINES_SECTION + 8;
+        let second = LINES_SECTION + LINE_LEN;
         let cases = [
-            patched(LINES_ENTRY_KIND + 16, &15_u64.to_le_bytes()),
+            patched(LINES_ENTRY_KIND + 16, &23_u64.to_le_bytes()),
+            patched(second + 8, &[2]),
+            patched(second + 9, &[1]),
             patched(second + 4, &4_u32.to_le_bytes()),
             patched(second + 4, &1_u32.to_le_bytes()),
             patched(second + 4, &0_u32.to_le_bytes()),
             patched(LINES_SECTION, &[0; 8]),
-            patched(second, &GOLDEN[LINES_SECTION..second]),
+            patched(second, &GOLDEN[LINES_SECTION..second - 4]),
             patched(LINES_SECTION, &[1, 0, 0, 0, 3, 0, 0, 0]),
         ];
         for (index, pack) in cases.into_iter().enumerate() {
@@ -1492,7 +1526,7 @@ mod tests {
     fn rejects_too_many_lines() {
         let section = [0; (MAX_LINES + 1) * LINE_LEN];
         assert_eq!(
-            read_lines(&section, 4).err(),
+            read_lines(&section, 4, 1).err(),
             Some(bad_section(CONSTELLATION_LINES, "too many lines"))
         );
     }

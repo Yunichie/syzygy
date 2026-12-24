@@ -699,10 +699,10 @@ class SkyEngineTest {
 
     private fun SkyEngine.answer(outcome: FrameOutcome) {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
-        val rasterizer = LabelRasterizer(LABEL_TEXT_PX)
+        val rasterizer = LabelRasterizer(context.resources.displayMetrics)
         for (request in outcome.labelRequests) {
-            val label = rasterizer.rasterize(labelString(context.resources, request.text))
-            addLabel(request.id, label.widthPx.toUInt(), label.heightPx.toUInt(), label.alpha)
+            val label = rasterizer.rasterize(labelString(context.resources, request.text), request.style)
+            addLabel(request.id, label.widthPx.toUInt(), label.heightPx.toUInt(), label.inkAndHalo)
         }
     }
 
@@ -823,7 +823,6 @@ class SkyEngineTest {
         const val EPHEMERIS_KIND_OFFSET = 104
         const val TIME_ZONES_KIND_OFFSET = 128
         const val DESIGNATIONS_KIND_OFFSET = 152
-        const val LABEL_TEXT_PX = 14f
         const val LABEL_ROUNDS = 10
         val GREENWICH = Place(51.4769, -0.0005)
         val TROMSO = Place(69.65, 18.96)

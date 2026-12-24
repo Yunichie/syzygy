@@ -4,7 +4,6 @@ mod glass;
 mod ground;
 mod labels;
 mod lines;
-mod marker;
 mod milky_way;
 mod points;
 mod view;
@@ -15,7 +14,6 @@ use glass::{GlassPipeline, SKY_FORMAT};
 use ground::GroundPipeline;
 use labels::LabelsPipeline;
 use lines::LinesPipeline;
-use marker::MarkerPipeline;
 use milky_way::MilkyWayPipeline;
 use points::PointsPipeline;
 use raw_window_handle::{RawDisplayHandle, RawWindowHandle};
@@ -72,13 +70,13 @@ pub struct DrawList {
     pub ground_linear: [f32; 3],
     pub limit_mag: f32,
     pub line_alpha: f32,
+    pub figure: Option<u32>,
     pub milky_way_alpha: f32,
     pub deep_sky_count: u32,
     pub deep_sky_alpha: f32,
     pub deep_sky_limit_mag: f32,
     pub atmosphere: bool,
     pub ground: bool,
-    pub marker: Option<MarkerInstance>,
     pub night: bool,
     pub lenses: Vec<LensInstance>,
     pub glass_shade: f32,
@@ -117,6 +115,7 @@ pub struct LineInstance {
     pub from_motion_rad_per_year: [f32; 3],
     pub to: [f32; 3],
     pub to_motion_rad_per_year: [f32; 3],
+    pub constellation: u32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -163,14 +162,8 @@ pub struct LabelInstance {
     pub offset_px: [f32; 2],
     pub size_px: [f32; 2],
     pub atlas_px: [f32; 2],
-    pub color_linear: [f32; 3],
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct MarkerInstance {
-    pub direction: [f32; 3],
-    pub radius_dp: f32,
-    pub color_linear: [f32; 3],
+    pub ink_linear: f32,
+    pub alpha: f32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -340,8 +333,14 @@ impl SurfaceRenderer {
         })
     }
 
-    pub fn upload_label(&mut self, rect: AtlasRect, alpha: &[u8]) -> Result<(), RenderError> {
-        self.pipelines.labels.upload(&self.gpu.queue, rect, alpha)
+    pub fn upload_label(
+        &mut self,
+        rect: AtlasRect,
+        ink_and_halo: &[u8],
+    ) -> Result<(), RenderError> {
+        self.pipelines
+            .labels
+            .upload(&self.gpu.queue, rect, ink_and_halo)
     }
 
     pub fn upload_map(
@@ -392,7 +391,6 @@ struct Pipelines {
     points: PointsPipeline,
     discs: DiscsPipeline,
     ground: GroundPipeline,
-    marker: MarkerPipeline,
     labels: LabelsPipeline,
     glass: GlassPipeline,
 }
@@ -414,7 +412,6 @@ impl Pipelines {
             points: PointsPipeline::new(device, SKY_FORMAT, view.layout(), geometry.points)?,
             discs,
             ground: GroundPipeline::new(device, SKY_FORMAT, view.layout()),
-            marker: MarkerPipeline::new(device, SKY_FORMAT, view.layout()),
             labels: LabelsPipeline::new(device, SKY_FORMAT, view.layout()),
             glass: GlassPipeline::new(device, format, size_px),
             view,
@@ -430,9 +427,6 @@ impl Pipelines {
         self.deep_sky.check(draw.deep_sky_count)?;
         self.points.write_bodies(queue, &draw.bodies)?;
         self.discs.write(queue, &draw.discs, draw.sky_linear)?;
-        if let Some(marker) = &draw.marker {
-            self.marker.write(queue, marker);
-        }
         self.glass.write(queue, pixels_per_dp, draw)?;
         self.labels.write_labels(queue, &draw.labels)
     }
@@ -528,7 +522,6 @@ fn draw_frame(
         points,
         discs,
         ground,
-        marker,
         labels,
         glass,
     } = pipelines;
@@ -557,9 +550,6 @@ fn draw_frame(
         points.draw_bodies(&mut pass, view.bind_group());
         if draw.ground {
             ground.draw(&mut pass, view.bind_group());
-        }
-        if draw.marker.is_some() {
-            marker.draw(&mut pass, view.bind_group());
         }
         labels.draw(&mut pass, view.bind_group());
     }
@@ -755,13 +745,13 @@ mod tests {
             ground_linear: [0.0; 3],
             limit_mag: 8.0,
             line_alpha: 0.0,
+            figure: None,
             milky_way_alpha: 0.0,
             deep_sky_count: 0,
             deep_sky_alpha: 1.0,
             deep_sky_limit_mag: 10.0,
             atmosphere: true,
             ground: true,
-            marker: None,
             night: false,
             lenses: Vec::new(),
             glass_shade: 0.0,
@@ -776,13 +766,14 @@ mod tests {
         height_px: 4,
     };
 
-    fn label(direction: [f32; 3], color_linear: [f32; 3]) -> LabelInstance {
+    fn label(direction: [f32; 3], ink_linear: f32) -> LabelInstance {
         LabelInstance {
             direction,
             offset_px: [0.0, 0.0],
             size_px: [8.0, 4.0],
             atlas_px: [0.0, 0.0],
-            color_linear,
+            ink_linear,
+            alpha: 1.0,
         }
     }
 
@@ -840,12 +831,14 @@ mod tests {
             from_motion_rad_per_year: [0.0; 3],
             to,
             to_motion_rad_per_year: [0.0; 3],
+            constellation: 0,
         }
     }
 
     fn lined(fov_deg: f32) -> DrawList {
         DrawList {
             line_alpha: 1.0,
+            figure: Some(0),
             atmosphere: false,
             ground: false,
             ..list(
@@ -1648,8 +1641,6 @@ mod tests {
         }
     }
 
-    const LINE_LINEAR: [f32; 3] = [0.16, 0.30, 0.20];
-
     #[test]
     #[expect(
         clippy::cast_possible_truncation,
@@ -1736,16 +1727,19 @@ mod tests {
     }
 
     #[test]
-    fn line_joins_its_two_stars() {
+    fn lines_stop_short_of_their_stars() {
         let (sin, cos) = 20.0_f32.to_radians().sin_cos();
         let figure = line([-sin, 0.0, -cos], [sin, 0.0, -cos]);
         for backend in BOTH_BACKENDS {
             let image = render_line(backend, 128, figure, &lined(90.0));
-            for x in [38, 64, 89] {
+            for x in [51, 64, 77] {
                 let [red, green, blue, _] = pixel(&image, 128, x, 64);
-                assert!(green > 140 && green > blue && blue > red, "{backend:?} {x}");
+                assert!(
+                    red > 140 && red == green && green == blue,
+                    "{backend:?} {x}"
+                );
             }
-            for (x, y) in [(64, 58), (64, 70), (31, 64), (97, 64)] {
+            for (x, y) in [(64, 58), (64, 70), (46, 64), (82, 64)] {
                 assert_eq!(
                     pixel(&image, 128, x, y),
                     [0, 0, 0, 255],
@@ -1756,11 +1750,60 @@ mod tests {
     }
 
     #[test]
+    fn a_short_line_does_not_turn_around() {
+        let (sin, cos) = 3.0_f32.to_radians().sin_cos();
+        let figure = line([-sin, 0.0, -cos], [sin, 0.0, -cos]);
+        for backend in BOTH_BACKENDS {
+            let image = render_line(backend, 128, figure, &lined(90.0));
+            assert!(pixel(&image, 128, 64, 64)[0] > 140, "{backend:?}");
+            for x in [60, 67] {
+                assert_eq!(pixel(&image, 128, x, 64), [0, 0, 0, 255], "{backend:?} {x}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_selected_figure_stands_out() {
+        let figure = line([-0.5, 0.0, -0.866], [0.5, 0.0, -0.866]);
+        for backend in BOTH_BACKENDS {
+            for (selected, expected) in [(None, 0.24_f32), (Some(0), 0.62), (Some(1), 0.13)] {
+                let draw = DrawList {
+                    figure: selected,
+                    ..lined(90.0)
+                };
+                let [red, ..] = pixel(&render_line(backend, 64, figure, &draw), 64, 32, 32);
+                assert!(
+                    (f32::from(red) - expected * 255.0).abs() <= 6.0,
+                    "{backend:?} {selected:?}: {red}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn lines_fade_behind_a_panel() {
+        let figure = line([-0.6, 0.0, -0.8], [0.6, 0.0, -0.8]);
+        for backend in BOTH_BACKENDS {
+            let seen = |kind| {
+                let bare = DrawList {
+                    lenses: vec![lens(kind, [96.0, 40.0, 176.0, 176.0])],
+                    ..lined(90.0)
+                };
+                let empty = DrawList {
+                    line_alpha: 0.0,
+                    ..bare.clone()
+                };
+                let [with, without] =
+                    [bare, empty].map(|draw| render_line(backend, 256, figure, &draw));
+                [70, 180].map(|x| pixel(&with, 256, x, 128) != pixel(&without, 256, x, 128))
+            };
+            assert_eq!(seen(LensKind::Panel), [true, false], "{backend:?}");
+            assert_eq!(seen(LensKind::Bar), [true, true], "{backend:?}");
+        }
+    }
+
+    #[test]
     fn line_colour_is_the_same_on_srgb_and_linear_targets() {
-        let expected = LINE_LINEAR.map(|channel| {
-            let encoded = 1.055 * channel.powf(1.0 / 2.4) - 0.055;
-            encoded * 255.0
-        });
         for backend in BOTH_BACKENDS {
             for format in [
                 wgpu::TextureFormat::Rgba8UnormSrgb,
@@ -1781,12 +1824,10 @@ mod tests {
                 )
                 .unwrap();
                 let lit = pixel(&image, 64, 32, 32);
-                for (channel, expected) in lit.into_iter().zip(expected) {
-                    assert!(
-                        (f32::from(channel) - expected).abs() <= 1.5,
-                        "{backend:?} {format:?}: {lit:?}"
-                    );
-                }
+                assert!(
+                    lit[..3].iter().all(|channel| (154..=162).contains(channel)),
+                    "{backend:?} {format:?}: {lit:?}"
+                );
             }
         }
     }
@@ -1922,7 +1963,7 @@ mod tests {
 
     #[test]
     fn label_draws_its_atlas_rect() {
-        let draw = labelled(label([0.0, 0.0, -1.0], WHITE));
+        let draw = labelled(label([0.0, 0.0, -1.0], 1.0));
         for backend in BOTH_BACKENDS {
             let image = render_offscreen_as(
                 backend,
@@ -1930,7 +1971,7 @@ mod tests {
                 [64, 64],
                 1.0,
                 stars(&[]),
-                &[Upload::Label(LABEL_RECT, &[255; 32])],
+                &[Upload::Label(LABEL_RECT, &[255; 64])],
                 &draw,
             )
             .unwrap();
@@ -1951,7 +1992,10 @@ mod tests {
             moves: false,
             v_mag: 0.0,
         };
-        let draw = labelled(label([0.0, 0.0, -1.0], [0.0, 0.0, 1.0]));
+        let draw = labelled(LabelInstance {
+            alpha: 0.5,
+            ..label([0.0, 0.0, -1.0], 1.0)
+        });
         for backend in BOTH_BACKENDS {
             let image = render_offscreen_as(
                 backend,
@@ -1959,103 +2003,46 @@ mod tests {
                 [64, 64],
                 1.0,
                 stars(&[red]),
-                &[Upload::Label(LABEL_RECT, &[128; 32])],
+                &[Upload::Label(LABEL_RECT, &[255, 0].repeat(32))],
                 &draw,
             )
             .unwrap();
             let [red, _, blue, _] = pixel(&image, 64, 32, 32);
-            assert!((180..=196).contains(&red), "{backend:?}: {red}");
+            assert!(red >= 250, "{backend:?}: {red}");
             assert!((180..=196).contains(&blue), "{backend:?}: {blue}");
         }
     }
 
-    fn ringed(direction: [f32; 3]) -> DrawList {
-        DrawList {
-            marker: Some(MarkerInstance {
-                direction,
-                radius_dp: 16.0,
-                color_linear: WHITE,
-            }),
-            ..list(IDENTITY, &[])
-        }
-    }
-
-    fn ring_pixels(backend: Backend, format: wgpu::TextureFormat, draw: &DrawList) -> Vec<u8> {
-        render_offscreen_as(backend, format, [64, 64], 1.0, stars(&[]), &[], draw).unwrap()
-    }
-
     #[test]
-    fn marker_draws_a_ring() {
+    fn a_halo_darkens_the_sky_behind_white_ink_only() {
         for backend in BOTH_BACKENDS {
-            for format in [
-                wgpu::TextureFormat::Rgba8UnormSrgb,
-                wgpu::TextureFormat::Rgba8Unorm,
-            ] {
-                let image = ring_pixels(backend, format, &ringed([0.0, 0.0, -1.0]));
-                for [x, y] in [[48, 32], [15, 32], [32, 48], [32, 15]] {
-                    let [red, ..] = pixel(&image, 64, x, y);
-                    assert!(red > 150, "{backend:?} {format:?} ({x}, {y}) is {red}");
-                }
-                for [x, y] in [[32, 32], [52, 32], [11, 32], [32, 52], [32, 11], [42, 32]] {
-                    assert_eq!(
-                        pixel(&image, 64, x, y),
-                        [0, 0, 0, 255],
-                        "{backend:?} {format:?} ({x}, {y})"
-                    );
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn marker_grows_with_the_density() {
-        for backend in BOTH_BACKENDS {
-            let image =
-                render_offscreen(backend, 128, 128, 2.0, &[], &ringed([0.0, 0.0, -1.0])).unwrap();
-            assert!(pixel(&image, 128, 96, 64)[0] > 150, "{backend:?}");
-            assert_eq!(pixel(&image, 128, 80, 64)[0], 0, "{backend:?}");
-        }
-    }
-
-    #[test]
-    fn marker_shows_over_the_ground() {
-        for backend in BOTH_BACKENDS {
-            let draw = DrawList {
-                camera: Camera {
-                    zenith_view: [0.0, 0.0, 1.0],
-                    ..IDENTITY
-                },
-                ground_linear: [0.0, 0.0, 0.2],
-                atmosphere: false,
-                ..ringed([0.0, 0.0, -1.0])
+            let behind = |ink_linear| {
+                let draw = DrawList {
+                    sky_linear: [0.5; 3],
+                    ground: false,
+                    ..labelled(label([0.0, 0.0, -1.0], ink_linear))
+                };
+                let halo = [0, 255].repeat(32);
+                let image = render_offscreen_as(
+                    backend,
+                    wgpu::TextureFormat::Rgba8UnormSrgb,
+                    [64, 64],
+                    1.0,
+                    stars(&[]),
+                    &[Upload::Label(LABEL_RECT, &halo)],
+                    &draw,
+                )
+                .unwrap();
+                pixel(&image, 64, 35, 33)[0]
             };
-            let image = ring_pixels(backend, wgpu::TextureFormat::Rgba8UnormSrgb, &draw);
-            assert!(pixel(&image, 64, 48, 32)[0] > 150, "{backend:?}");
-            let [red, _, blue, _] = pixel(&image, 64, 32, 32);
-            assert!(red == 0 && blue > 100, "{backend:?} ({red}, {blue})");
-        }
-    }
-
-    #[test]
-    fn marker_behind_the_viewer_is_not_drawn() {
-        for backend in BOTH_BACKENDS {
-            let format = wgpu::TextureFormat::Rgba8UnormSrgb;
-            assert!(is_black(&ring_pixels(
-                backend,
-                format,
-                &ringed([0.0, 0.0, 1.0])
-            )));
-            assert!(is_black(&ring_pixels(
-                backend,
-                format,
-                &list(IDENTITY, &[])
-            )));
+            assert!((70..=84).contains(&behind(1.0)), "{backend:?}");
+            assert!((186..=190).contains(&behind(0.0)), "{backend:?}");
         }
     }
 
     #[test]
     fn label_behind_the_camera_is_hidden() {
-        let draw = labelled(label([0.0, 0.0, 1.0], WHITE));
+        let draw = labelled(label([0.0, 0.0, 1.0], 1.0));
         for backend in BOTH_BACKENDS {
             let image = render_offscreen_as(
                 backend,
@@ -2063,7 +2050,7 @@ mod tests {
                 [64, 64],
                 1.0,
                 stars(&[]),
-                &[Upload::Label(LABEL_RECT, &[255; 32])],
+                &[Upload::Label(LABEL_RECT, &[255; 64])],
                 &draw,
             )
             .unwrap();
@@ -2089,8 +2076,8 @@ mod tests {
             ..LABEL_RECT
         };
         for (rect, alpha) in [
-            (LABEL_RECT, &[255; 31][..]),
-            (past_the_edge, &[255; 32][..]),
+            (LABEL_RECT, &[255; 63][..]),
+            (past_the_edge, &[255; 64][..]),
             (empty, &[][..]),
         ] {
             assert!(
@@ -2101,12 +2088,12 @@ mod tests {
                 "{rect:?}"
             );
         }
-        assert!(labels::check_upload(LABEL_RECT, &[255; 32]).is_ok());
+        assert!(labels::check_upload(LABEL_RECT, &[255; 64]).is_ok());
     }
 
     #[test]
     fn too_many_labels_are_rejected() {
-        let labels = [label([0.0, 0.0, -1.0], WHITE); MAX_LABELS + 1];
+        let labels = [label([0.0, 0.0, -1.0], 1.0); MAX_LABELS + 1];
         assert!(matches!(
             labels::label_bytes(&labels),
             Err(RenderError::InvalidArgument { .. })
@@ -2129,11 +2116,11 @@ mod tests {
             height_px: 4,
         };
         let alpha: Vec<u8> = (0..28)
-            .map(|i| if i % 7 % 2 == 0 { 255 } else { 0 })
+            .flat_map(|i| [if i % 7 % 2 == 0 { 255 } else { 0 }, 0])
             .collect();
         let draw = labelled(LabelInstance {
             size_px: [7.0, 4.0],
-            ..label(direction, WHITE)
+            ..label(direction, 1.0)
         });
         for backend in BOTH_BACKENDS {
             let image = render_offscreen_as(
@@ -2982,7 +2969,7 @@ mod tests {
             ..point(ahead, 8.0)
         }];
         let lines = [line([-0.5, 0.0, -0.866], [0.5, 0.0, -0.866])];
-        let label_upload = [Upload::Label(LABEL_RECT, &[255; 32])];
+        let label_upload = [Upload::Label(LABEL_RECT, &[255; 64])];
         let glow_upload = [Upload::Map(MILKY_WAY_MAP, MAP_PX, &map)];
         let galaxy = [ellipse(0.0, 0.0, [10.0, 5.0], 30.0)];
         let cluster = [symbol(DeepSkyShape::GlobularCluster, 1.0)];
@@ -2994,7 +2981,7 @@ mod tests {
             ],
             ..day.clone()
         };
-        let parts: [(&str, Geometry<'_>, &[Upload<'_>], DrawList); 10] = [
+        let parts: [(&str, Geometry<'_>, &[Upload<'_>], DrawList); 9] = [
             ("sky and ground", stars(&[]), &[], day),
             ("glass", stars(&[]), &[], glass),
             ("star", stars(&star), &[], list(IDENTITY, &[])),
@@ -3012,9 +2999,8 @@ mod tests {
                 "label",
                 stars(&[]),
                 &label_upload,
-                labelled(label(ahead, [0.3, 0.36, 0.48])),
+                labelled(label(ahead, 1.0)),
             ),
-            ("marker", stars(&[]), &[], ringed(ahead)),
             ("disc", stars(&[]), &[], with_discs(&[full_disc()])),
             ("Milky Way", stars(&[]), &glow_upload, glowing(0.0, 0.0)),
             ("glow", objects(&galaxy), &[], deep(0.0, 0.0, 1)),
@@ -3255,11 +3241,11 @@ mod tests {
     }
 
     #[test]
-    fn the_symbols_differ() {
+    fn an_open_cluster_is_a_ring_of_dots() {
         for backend in BOTH_BACKENDS {
             for (shape, share_lit, centre_lit) in [
                 (DeepSkyShape::GlobularCluster, 1.0..=1.0, true),
-                (DeepSkyShape::OpenCluster, 0.4..=0.8, false),
+                (DeepSkyShape::OpenCluster, 0.1..=0.35, false),
             ] {
                 let draw = with_fov(deep(0.0, 0.0, 1), 10.0);
                 let image = draw_deep(backend, 4.0, &[symbol(shape, 0.1)], &draw);
@@ -3277,10 +3263,10 @@ mod tests {
     }
 
     #[test]
-    fn dashes_hold_still_while_zooming() {
+    fn dots_hold_still_while_zooming() {
         let cluster = [symbol(DeepSkyShape::OpenCluster, 2.0)];
         for backend in BOTH_BACKENDS {
-            let dashes = |radius_px: f32| {
+            let dots = |radius_px: f32| {
                 let draw = with_fov(deep(0.0, 0.0, 1), 128.0 / radius_px);
                 let image = draw_deep(backend, 4.0, &cluster, &draw);
                 (0_u16..360)
@@ -3290,7 +3276,7 @@ mod tests {
                     })
                     .collect::<Vec<_>>()
             };
-            let (before, after) = (dashes(44.0), dashes(50.0));
+            let (before, after) = (dots(44.0), dots(50.0));
             let moved = before.iter().zip(&after).filter(|(a, b)| a != b).count();
             assert!(before.contains(&true), "{backend:?}");
             assert!(moved <= 36, "{backend:?}: {moved} of 360 changed");

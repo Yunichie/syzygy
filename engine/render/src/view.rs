@@ -1,6 +1,6 @@
-use crate::{DrawList, uniform_layout, write_f32s};
+use crate::{DrawList, LensKind, uniform_layout, write_f32s};
 
-const UNIFORM_BYTES: usize = 144;
+const UNIFORM_BYTES: usize = 160;
 
 pub(crate) struct ViewUniforms {
     buffer: wgpu::Buffer,
@@ -54,7 +54,7 @@ pub(crate) fn uniform_values(
     height_px: u32,
     pixels_per_dp: f32,
     draw: &DrawList,
-) -> [f32; 36] {
+) -> [f32; 40] {
     let (width, height) = (width_px as f32, height_px as f32);
     let camera = &draw.camera;
     let scale = 1.0 / (camera.fov_rad / 4.0).tan();
@@ -66,6 +66,8 @@ pub(crate) fn uniform_values(
     let z = &camera.zenith_view;
     let beta = &draw.star_motion.earth_beta;
     let ground = &draw.ground_linear;
+    let panel = draw.lenses.iter().find(|lens| lens.kind == LensKind::Panel);
+    let (panel_px, panel_alpha) = panel.map_or(([0.0; 4], 0.0), |lens| (lens.rect_px, lens.alpha));
     [
         width,
         height,
@@ -101,7 +103,11 @@ pub(crate) fn uniform_values(
         draw.limit_mag,
         draw.deep_sky_alpha,
         draw.deep_sky_limit_mag,
-        0.0,
-        0.0,
+        draw.figure.map_or(-1.0, |figure| figure as f32),
+        panel_alpha,
+        panel_px[0],
+        panel_px[1],
+        panel_px[2],
+        panel_px[3],
     ]
 }

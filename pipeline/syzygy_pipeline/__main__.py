@@ -65,9 +65,12 @@ def read_stars(path: Path) -> list[pack.StarRecord]:
         ]
 
 
-def read_lines(path: Path) -> list[tuple[int, int]]:
+def read_lines(path: Path) -> list[tuple[str, int, int]]:
     with path.open(newline="") as file:
-        return [(int(row["hip_a"]), int(row["hip_b"])) for row in csv.DictReader(file)]
+        return [
+            (row["constellation"], int(row["hip_a"]), int(row["hip_b"]))
+            for row in csv.DictReader(file)
+        ]
 
 
 def _golden_series() -> list[pack.SeriesRecord]:
@@ -121,7 +124,7 @@ def golden(stars: Path, out: Path) -> None:
             ),
             (pack.DESIGNATIONS, pack.encode_designations(records)),
             (pack.NAMES, pack.encode_names(records, {87937: "Barnard’s Star", 32349: "Sirius"})),
-            (pack.CONSTELLATION_LINES, pack.LINE.pack(0, 1) + pack.LINE.pack(1, 2)),
+            (pack.CONSTELLATION_LINES, pack.LINE.pack(0, 1, 1) + pack.LINE.pack(1, 2, 0)),
             (
                 pack.CONSTELLATIONS,
                 pack.encode_constellations([("Boo", "Boötes", 0, 0), ("Ori", "Orion", 90, 0)]),
@@ -355,7 +358,7 @@ def build_core(cache: Path, out: Path) -> None:
             (pack.TIME_ZONES, pack.encode_zones(time_zones)),
             (pack.DESIGNATIONS, pack.encode_designations(core)),
             (pack.NAMES, pack.encode_names(core, star_names)),
-            (pack.CONSTELLATION_LINES, pack.encode_lines(core, lines)),
+            (pack.CONSTELLATION_LINES, pack.encode_lines(core, abbreviations, lines)),
             (pack.CONSTELLATIONS, pack.encode_constellations(sky_names)),
             (pack.CONSTELLATION_BOUNDARIES, pack.encode_boundaries(rows_1875, abbreviations)),
             (pack.NICKNAMES, pack.encode_nicknames(core, abbreviations, nicknames)),

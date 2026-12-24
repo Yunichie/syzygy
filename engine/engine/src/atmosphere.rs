@@ -6,7 +6,6 @@ const SKY_DAY_LINEAR: [f64; 3] = [0.16, 0.32, 0.75];
 const BLACK_LABEL_SKY_LUMINANCE: f64 = 0.18;
 const WHITE_LABEL_DAYLIGHT: f64 = 0.2;
 pub(crate) const NIGHT_LIMIT_MAG: f64 = 8.0;
-const LINE_ALPHA: f64 = 0.6;
 const LINES_FROM_LIMIT_MAG: f64 = 4.0;
 const MILKY_WAY_ALPHA: f64 = 0.16;
 const DARK_FROM_LIMIT_MAG: f64 = 6.0;
@@ -21,7 +20,7 @@ pub(crate) fn display_limit(sun_altitude_rad: f64) -> f64 {
 }
 
 pub(crate) fn line_alpha(limit_mag: f64) -> f64 {
-    LINE_ALPHA * ((limit_mag - LINES_FROM_LIMIT_MAG) / 2.0).clamp(0.0, 1.0)
+    ((limit_mag - LINES_FROM_LIMIT_MAG) / 2.0).clamp(0.0, 1.0)
 }
 
 pub(crate) fn darkness(limit_mag: f64) -> f64 {
@@ -96,19 +95,19 @@ fn luminance([r, g, b]: [f64; 3]) -> f64 {
     0.2126 * r + 0.7152 * g + 0.0722 * b
 }
 
-pub(crate) fn label_linear(night_linear: [f64; 3], sun_altitude_rad: f64) -> [f64; 3] {
+pub(crate) fn label_ink(night_strength: f64, sun_altitude_rad: f64) -> (f64, f64) {
     if luminance(sky_linear(sun_altitude_rad)) > BLACK_LABEL_SKY_LUMINANCE {
-        return [0.0; 3];
+        return (0.0, 1.0);
     }
     let share = (daylight(sun_altitude_rad) / WHITE_LABEL_DAYLIGHT).min(1.0);
-    night_linear.map(|channel| channel + (1.0 - channel) * share)
+    let alpha = srgb_to_linear(night_strength);
+    (1.0, alpha + (1.0 - alpha) * share)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::labels::{BODY_LABEL_LINEAR, STAR_LABEL_LINEAR};
-    use crate::sky::RING_LINEAR;
+    use crate::labels::{FAINTEST_NAME, star_strength};
 
     fn sun(degrees: f64) -> f64 {
         degrees.to_radians()
@@ -187,12 +186,13 @@ mod tests {
         for quarter in -72..=60 {
             let altitude = sun(f64::from(quarter) / 4.0);
             let sky = luminance(sky_linear(altitude));
-            for night_linear in [BODY_LABEL_LINEAR, STAR_LABEL_LINEAR, RING_LINEAR] {
-                let label = luminance(label_linear(night_linear, altitude));
+            for strength in [1.0, FAINTEST_NAME] {
+                let (ink, alpha) = label_ink(strength, altitude);
+                let label = sky + (ink - sky) * alpha;
                 let contrast = (label.max(sky) + 0.05) / (label.min(sky) + 0.05);
                 assert!(
                     contrast >= 4.5,
-                    "{night_linear:?} has {contrast}:1 at {}°",
+                    "{strength} has {contrast}:1 at {}°",
                     altitude.to_degrees()
                 );
             }
@@ -249,7 +249,7 @@ mod tests {
 
     #[test]
     fn line_alpha_follows_the_limit() {
-        for (limit_mag, expected) in [(8.0, 0.6), (6.0, 0.6), (5.0, 0.3), (4.0, 0.0), (-8.09, 0.0)]
+        for (limit_mag, expected) in [(8.0, 1.0), (6.0, 1.0), (5.0, 0.5), (4.0, 0.0), (-8.09, 0.0)]
         {
             let actual = line_alpha(limit_mag);
             assert!((actual - expected).abs() <= 1e-9, "{limit_mag}: {actual}");
@@ -257,18 +257,11 @@ mod tests {
     }
 
     #[test]
-    fn night_labels_keep_their_colours() {
-        for degrees in [-18.0, -30.0, -90.0] {
-            for night_linear in [BODY_LABEL_LINEAR, STAR_LABEL_LINEAR] {
-                let label = label_linear(night_linear, sun(degrees));
-                assert!(
-                    label
-                        .iter()
-                        .zip(night_linear)
-                        .all(|(actual, expected)| (actual - expected).abs() <= 1e-6),
-                    "{night_linear:?} became {label:?} at {degrees}°"
-                );
-            }
+    fn night_names_keep_their_strength() {
+        for (v_mag, strength) in [(-4.0, 0.92), (0.6, 0.92), (1.6, 0.7), (6.0, FAINTEST_NAME)] {
+            assert!((star_strength(v_mag) - strength).abs() <= 1e-9, "{v_mag}");
+            let (ink, alpha) = label_ink(strength, sun(-30.0));
+            assert!((ink - 1.0).abs() <= 1e-9 && (linear_to_srgb(alpha) - strength).abs() <= 1e-3);
         }
     }
 }

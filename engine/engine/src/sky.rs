@@ -2,7 +2,7 @@ use std::f64::consts::{FRAC_PI_2, TAU};
 
 use almanac::{Crossing, Events, Sight};
 use astro::rotate;
-use render::{AtlasRect, MAX_LABELS};
+use render::{AtlasRect, LensInstance, LensKind, MAX_LABELS, MAX_LENSES};
 use skydata::Magnitude;
 
 use crate::bodies::BodyPlace;
@@ -10,7 +10,7 @@ use crate::camera::{Camera, azimuth_rad};
 use crate::clock::{Clock, TimeState};
 use crate::deep_sky;
 use crate::discs::{self, Drawn};
-use crate::labels::{self, LabelText, Labels};
+use crate::labels::{self, LabelStyle, LabelText, Labels, Surroundings};
 use crate::maps::Maps;
 use crate::pointing::view_from_phone;
 use crate::scene::{Scene, Switches, apparent_horizontal};
@@ -24,7 +24,7 @@ const SELECT_RADIUS_DP: f64 = 24.0;
 const MAX_LISTED: usize = 20;
 const FAINTEST_LISTED_BODY_MAG: f64 = 5.0;
 const FAINTEST_LISTED_STAR_MAG: f64 = 1.5;
-pub(crate) const RING_LINEAR: [f64; 3] = [0.75; 3];
+const RING_EDGE_DP: f32 = 9.0;
 const EVENTS_MAX_AGE_MS: i64 = almanac::WINDOW_MS - 86_400_000;
 const REVERSE_EVENTS_INTERVAL_MS: f64 = 250.0;
 const CLOSE_SHARE: f64 = 0.4;
@@ -135,6 +135,7 @@ pub struct Sky {
     index: Option<search::Index>,
     core: Core,
     draw: render::DrawList,
+    glass: Vec<LensInstance>,
     labels: Labels,
     maps: Maps,
     dirty: bool,
@@ -192,18 +193,19 @@ impl Sky {
                 ground_linear: atmosphere::GROUND_NIGHT_LINEAR.map(to_f32),
                 limit_mag: to_f32(atmosphere::NIGHT_LIMIT_MAG),
                 line_alpha: 0.0,
+                figure: None,
                 milky_way_alpha: 0.0,
                 deep_sky_count: 0,
                 deep_sky_alpha: 0.0,
                 deep_sky_limit_mag: 0.0,
                 atmosphere: true,
                 ground: true,
-                marker: None,
                 night: false,
-                lenses: Vec::new(),
+                lenses: Vec::with_capacity(MAX_LENSES),
                 glass_shade: 0.0,
                 glass_solid: false,
             },
+            glass: Vec::new(),
             labels: Labels::new(),
             dirty: true,
             deadline_ns: None,
@@ -381,9 +383,9 @@ impl Sky {
         }
     }
 
-    pub fn set_glass(&mut self, lenses: Vec<render::LensInstance>, solid: bool) {
-        if self.draw.lenses != lenses || self.draw.glass_solid != solid {
-            self.draw.lenses = lenses;
+    pub fn set_glass(&mut self, lenses: Vec<LensInstance>, solid: bool) {
+        if self.glass != lenses || self.draw.glass_solid != solid {
+            self.glass = lenses;
             self.draw.glass_solid = solid;
             self.dirty = true;
         }
@@ -471,23 +473,51 @@ impl Sky {
         self.draw.line_alpha = to_f32(scene.line_alpha());
         self.draw.atmosphere = scene.switches.atmosphere;
         self.draw.ground = scene.switches.ground;
-        self.draw.marker =
-            selected
-                .zip(self.selection)
-                .map(|(icrs, target)| render::MarkerInstance {
-                    direction: icrs.map(to_f32),
-                    radius_dp: to_f32(
-                        discs::ring_radius_px(&self.core, scene, &self.camera, target)
-                            / self.camera.pixels_per_dp,
-                    ),
-                    color_linear: atmosphere::label_linear(RING_LINEAR, scene.sun_altitude_rad)
-                        .map(to_f32),
-                });
+        let figure = self
+            .selection
+            .zip(selected)
+            .and_then(|(target, icrs)| match target {
+                Target::Constellation(index) => Some(index),
+                _ => self.core.constellations.at(icrs),
+            });
+        self.draw.figure = figure.and_then(|index| u32::try_from(index).ok());
+        self.draw.lenses.clear();
+        self.draw
+            .lenses
+            .extend(object.and_then(|(horizontal, target)| {
+                let is_lit = matches!(target, Target::Constellation(_))
+                    && scene.line_alpha() > 0.0
+                    && (!scene.switches.ground || horizontal[2] >= 0.0)
+                    && self
+                        .core
+                        .lines
+                        .iter()
+                        .any(|line| Some(line.constellation) == self.draw.figure);
+                if is_lit {
+                    return None;
+                }
+                let centre_px = self.camera.project(horizontal)?;
+                let radius_px = discs::ring_radius_px(&self.core, scene, &self.camera, target);
+                let [left_px, top_px] = centre_px.map(|centre_px| to_f32(centre_px - radius_px));
+                let side_px = to_f32(2.0 * radius_px);
+                Some(LensInstance {
+                    rect_px: [left_px, top_px, side_px, side_px],
+                    radius_px: to_f32(radius_px),
+                    edge_dp: RING_EDGE_DP,
+                    alpha: 1.0,
+                    kind: LensKind::Ring,
+                })
+            }));
+        self.draw.lenses.extend_from_slice(&self.glass);
         self.labels.place(
             &self.core,
             scene,
             &self.camera,
-            self.selection,
+            &Surroundings {
+                selection: self.selection,
+                figure,
+                lenses: &self.glass,
+            },
             &mut self.draw.labels,
         );
         Some(&self.draw)
@@ -631,6 +661,10 @@ impl Sky {
 
     pub fn label_text(&self, id: u32) -> Option<LabelText<'_>> {
         labels::text(&self.core, id)
+    }
+
+    pub fn label_style(&self, id: u32) -> Option<LabelStyle> {
+        labels::style(&self.core, id)
     }
 
     pub fn add_label(&mut self, id: u32, width_px: u32, height_px: u32) -> Option<AtlasRect> {
@@ -903,7 +937,9 @@ pub(crate) mod tests {
     }
 
     fn phone() -> Sky {
-        sky(1080, 2400, 2.625)
+        let mut sky = sky(1080, 2400, 2.625);
+        sky.core.lines.clear();
+        sky
     }
 
     fn assert_near(actual: [f64; 2], expected: [f64; 2], tolerance: f64) {
@@ -965,6 +1001,7 @@ pub(crate) mod tests {
             [
                 [draw.bodies.as_ptr() as usize, draw.bodies.capacity()],
                 [draw.discs.as_ptr() as usize, draw.discs.capacity()],
+                [draw.lenses.as_ptr() as usize, draw.lenses.capacity()],
             ]
         };
         let before = buffers(draw);
@@ -1803,7 +1840,7 @@ pub(crate) mod tests {
         assert_eq!(selected.v_mag, Some(2.0));
         assert!(selected.constellation.is_some());
         assert!(selected.events.rise_ms.is_some() && selected.events.set_ms.is_some());
-        assert!(sky.draw.marker.is_some());
+        assert!(ring(&sky).is_some());
     }
 
     #[test]
@@ -1857,17 +1894,9 @@ pub(crate) mod tests {
             assert!(sky.add_label(9, 60, 20).is_some());
             assert!(sky.add_label(CLUSTER, 90, 20).is_some());
             switch(&mut sky, Command::SetDeepSky { on: true });
-            let widths_px: Vec<f32> = sky
-                .draw
-                .labels
-                .iter()
-                .map(|label| label.size_px[0])
-                .collect();
-            assert!(widths_px.contains(&width_px), "{star_mag}: {widths_px:?}");
-            assert!(
-                !widths_px.contains(&(150.0 - width_px)),
-                "{star_mag}: {widths_px:?}"
-            );
+            let mut labels = sky.draw.labels.iter();
+            let right = labels.find(|label| label.offset_px[0] > 0.0);
+            assert_eq!(right.map(|label| label.size_px[0]), Some(width_px));
         }
     }
 
@@ -2947,6 +2976,13 @@ pub(crate) mod tests {
         assert_near(anchor_px, [700.0, 1100.0], 1e-6);
     }
 
+    fn ring(sky: &Sky) -> Option<render::LensInstance> {
+        let mut rings = sky.draw.lenses.iter();
+        rings
+            .find(|lens| lens.kind == render::LensKind::Ring)
+            .copied()
+    }
+
     fn sirius(sky: &Sky) -> [f64; 3] {
         let Some(direction) = sky.core().star_direction(0, &sky.scene.epoch) else {
             panic!("core index 0 has no direction");
@@ -3084,20 +3120,20 @@ pub(crate) mod tests {
         let (mut sky, _, radius_px) = sky_with_a_close_moon();
         assert!(sky.add_label(8, 60, 20).is_some());
         for (selection, expected_px) in [
-            (None, radius_px + 4.0 * 2.625),
+            (None, radius_px),
             (
                 Some(Target::Body(astro::Body::Moon)),
-                radius_px + 10.0 * 2.625,
+                radius_px + 12.0 * 2.625,
             ),
         ] {
             sky.selection = selection;
             sky.dirty = true;
             assert!(draw_at(&mut sky, TAP_NS + 2 * FRAME_NS));
-            assert_eq!(sky.draw.marker.is_some(), selection.is_some());
-            if let Some(marker) = sky.draw.marker {
-                let ring_px = f64::from(marker.radius_dp) * 2.625;
+            assert_eq!(ring(&sky).is_some(), selection.is_some());
+            if let Some(ring) = ring(&sky) {
+                let ring_px = f64::from(ring.radius_px);
                 assert!(
-                    (ring_px - radius_px - 6.0 * 2.625).abs() <= 1.0,
+                    (ring_px - radius_px - 12.0 * 2.625).abs() <= 1.0,
                     "{ring_px}"
                 );
             }
@@ -3230,11 +3266,13 @@ pub(crate) mod tests {
         (sky, now_ns)
     }
 
+    fn points_at(label: &render::LabelInstance, icrs: [f64; 3]) -> bool {
+        (0..3).all(|axis| (f64::from(label.direction[axis]) - icrs[axis]).abs() <= 1e-7)
+    }
+
     fn sirius_label(sky: &Sky) -> render::LabelInstance {
-        let direction = sirius(sky);
-        let Some(label) = sky.draw.labels.iter().find(|label| {
-            (0..3).all(|axis| (f64::from(label.direction[axis]) - direction[axis]).abs() <= 1e-7)
-        }) else {
+        let mut labels = sky.draw.labels.iter();
+        let Some(label) = labels.find(|label| points_at(label, sirius(sky))) else {
             panic!("Sirius has no label in {:?}", sky.draw.labels);
         };
         *label
@@ -3248,7 +3286,7 @@ pub(crate) mod tests {
         assert_eq!(sky.label_text(12), None);
         assert_eq!(sky.add_label(12, 60, 20), None);
         let label = sirius_label(&sky);
-        let expected_px = [(5.5719 / 2.0 + 4.0) * 2.625, -10.0];
+        let expected_px = [5.5719 / 2.0 * 2.625, -10.0];
         assert_near(label.offset_px.map(f64::from), expected_px, 1e-3);
         assert_near(label.size_px.map(f64::from), [60.0, 20.0], 1e-9);
         assert!(
@@ -3417,9 +3455,11 @@ pub(crate) mod tests {
     }
 
     fn name_labels(sky: &Sky) -> Vec<render::LabelInstance> {
+        let names = &sky.core.constellations.label_directions;
         let labels = sky.draw.labels.iter();
         labels
-            .filter(|label| label.offset_px[0] < 0.0)
+            .filter(|label| (label.offset_px[0] + label.size_px[0] / 2.0).abs() <= 1e-3)
+            .filter(|label| names.iter().any(|&name| points_at(label, name)))
             .copied()
             .collect()
     }
@@ -3479,15 +3519,229 @@ pub(crate) mod tests {
         assert_eq!(name_labels(&sky).len(), 1);
     }
 
+    fn side_px(sky: &Sky) -> [f32; 2] {
+        sirius_label(sky).offset_px
+    }
+
+    fn line_beside_sirius(sky: &Sky, from: [f64; 2], to: [f64; 2]) -> render::LineInstance {
+        let Some([x, y]) = sky.scene.screen_px(&sky.camera, sirius(sky)) else {
+            panic!("Sirius is not on screen");
+        };
+        let [from, to] = [from, to].map(|[dx, dy]| icrs_at(sky, [x + dx, y + dy]).map(to_f32));
+        render::LineInstance {
+            from,
+            from_motion_rad_per_year: [0.0; 3],
+            to,
+            to_motion_rad_per_year: [0.0; 3],
+            constellation: 0,
+        }
+    }
+
+    fn choose_sides_again(sky: &mut Sky, now_ns: u64) {
+        for on in [false, true] {
+            sky.handle(Command::SetNames { on });
+            assert!(draw_at(sky, now_ns));
+        }
+    }
+
+    #[test]
+    fn a_name_avoids_lines() {
+        let (mut sky, now_ns) = labelled_sky();
+        assert!(side_px(&sky)[0] > 0.0);
+        let right = line_beside_sirius(&sky, [40.0, -300.0], [40.0, 300.0]);
+        let left = line_beside_sirius(&sky, [-40.0, -300.0], [-40.0, 300.0]);
+        let below = line_beside_sirius(&sky, [-300.0, 16.0], [300.0, 16.0]);
+        for (lines, expected) in [
+            (vec![right], [-1.0, 0.0]),
+            (vec![right, left], [0.0, 1.0]),
+            (vec![right, left, below], [0.0, -1.0]),
+        ] {
+            sky.core.lines = lines;
+            choose_sides_again(&mut sky, now_ns);
+            let [dx, dy] = [side_px(&sky)[0] + 30.0, side_px(&sky)[1] + 10.0];
+            let side = [dx, dy].map(|off_px| {
+                if off_px.abs() < 1.0 {
+                    0.0
+                } else {
+                    off_px.signum()
+                }
+            });
+            assert_eq!(side, expected, "{:?}", side_px(&sky));
+        }
+    }
+
+    #[test]
+    fn a_name_keeps_its_side() {
+        let (mut sky, now_ns) = labelled_sky();
+        sky.core.lines = vec![line_beside_sirius(&sky, [40.0, -300.0], [40.0, 300.0])];
+        sky.handle(Command::DragStart {
+            x_px: 540.0,
+            y_px: 1200.0,
+        });
+        for step in 1..=60_u32 {
+            sky.handle(Command::DragTo {
+                x_px: 540.0 + f64::from(step),
+                y_px: 1200.0,
+            });
+            assert!(draw_at(&mut sky, now_ns + u64::from(step) * FRAME_NS));
+            assert!(side_px(&sky)[0] > 0.0, "moved at step {step}");
+        }
+    }
+
+    #[test]
+    fn no_name_is_cut_off_by_the_screen() {
+        for width_px in [400, 100] {
+            let (mut sky, now_ns) = labelled_sky();
+            let Some([x_px, _]) = sky.scene.screen_px(&sky.camera, sirius(&sky)) else {
+                panic!("Sirius is not on screen");
+            };
+            assert!(sky.add_label(9, width_px, 20).is_some());
+            sky.handle(Command::DragStart { x_px, y_px: 1200.0 });
+            let mut seen = [false; 2];
+            for step in 0..=50_u32 {
+                let to_px = 1070.0 - 20.0 * f64::from(step);
+                sky.handle(Command::DragTo {
+                    x_px: to_px,
+                    y_px: 1200.0,
+                });
+                assert!(draw_at(&mut sky, now_ns + u64::from(step + 1) * FRAME_NS));
+                let at_px = sky.scene.screen_px(&sky.camera, sirius(&sky));
+                let mut labels = sky.draw.labels.iter();
+                let label = labels.find(|label| points_at(label, sirius(&sky)));
+                let Some((label, at_px)) = label.zip(at_px) else {
+                    continue;
+                };
+                let left_px = at_px[0] + f64::from(label.offset_px[0]);
+                assert!(
+                    left_px >= 0.0 && left_px + f64::from(width_px) <= 1080.0,
+                    "{left_px}"
+                );
+                seen[usize::from(label.offset_px[0] > 0.0)] = true;
+            }
+            assert_eq!(seen, [true; 2], "{width_px}");
+        }
+    }
+
+    fn panel_from(left_px: f32) -> render::LensInstance {
+        render::LensInstance {
+            rect_px: [left_px, 0.0, 900.0, 2400.0],
+            radius_px: 99.0,
+            edge_dp: 26.0,
+            alpha: 1.0,
+            kind: render::LensKind::Panel,
+        }
+    }
+
+    fn beside_a_panel(gap_dp: f32) -> (render::LabelInstance, bool) {
+        let (mut sky, now_ns) = labelled_sky();
+        let Some([x_px, _]) = sky.scene.screen_px(&sky.camera, sirius(&sky)) else {
+            panic!("Sirius is not on screen");
+        };
+        let right_px = to_f32(x_px) + side_px(&sky)[0] + 60.0;
+        sky.set_glass(vec![panel_from(right_px + gap_dp * 2.625)], false);
+        assert!(draw_at(&mut sky, now_ns + FRAME_NS));
+        let label = sirius_label(&sky);
+        (label, label.offset_px[0] > 0.0)
+    }
+
+    #[test]
+    fn names_fade_before_glass() {
+        let alphas = [20.0, 14.0, 7.0].map(|gap_dp| beside_a_panel(gap_dp).0.alpha);
+        let [far, near, nearer] = alphas;
+        assert!((far - near).abs() <= 1e-4, "{alphas:?}");
+        assert!((nearer / far - 0.5).abs() <= 1e-3, "{alphas:?}");
+    }
+
+    #[test]
+    fn no_name_is_behind_a_panel() {
+        for gap_dp in [-1.0, -10.0] {
+            let (label, right) = beside_a_panel(gap_dp);
+            assert!(!right && label.alpha > 0.8, "{gap_dp}: {label:?}");
+        }
+    }
+
+    #[test]
+    fn a_new_name_takes_a_side_it_is_fully_seen_on() {
+        let (mut sky, now_ns) = labelled_sky();
+        let Some([x_px, _]) = sky.scene.screen_px(&sky.camera, sirius(&sky)) else {
+            panic!("Sirius is not on screen");
+        };
+        let panel = panel_from(to_f32(x_px) + side_px(&sky)[0] + 62.0);
+        sky.set_glass(vec![panel], false);
+        choose_sides_again(&mut sky, now_ns);
+        assert!(sirius_label(&sky).alpha > 0.8, "{:?}", sirius_label(&sky));
+    }
+
+    #[test]
+    fn names_leave_lines_that_are_switched_on() {
+        let (mut sky, now_ns) = labelled_sky();
+        sky.core.lines = vec![line_beside_sirius(&sky, [40.0, -300.0], [40.0, 300.0])];
+        for (on, right) in [(false, true), (true, false)] {
+            sky.handle(Command::SetConstellations { on });
+            assert!(draw_at(&mut sky, now_ns));
+            assert_eq!(side_px(&sky)[0] > 0.0, right, "{on}");
+        }
+    }
+
+    #[test]
+    fn a_name_avoids_a_line_between_unseen_stars() {
+        let (mut sky, now_ns) = labelled_sky();
+        sky.core.lines = vec![line_beside_sirius(&sky, [40.0, -9000.0], [40.0, 9000.0])];
+        choose_sides_again(&mut sky, now_ns);
+        assert!(side_px(&sky)[0] < 0.0);
+    }
+
+    #[test]
+    fn names_too_large_for_the_atlas_are_not_asked_for_again() {
+        let mut sky = sky_at_the_tap();
+        for step in 1..=20 {
+            let requests = sky.label_requests().to_vec();
+            for id in requests {
+                let _ = sky.add_label(id, 1000, 1000);
+            }
+            sky.dirty = true;
+            assert!(draw_at(&mut sky, TAP_NS + step * FRAME_NS));
+        }
+        assert_eq!(sky.label_requests(), []);
+    }
+
+    #[test]
+    fn brighter_names_are_stronger() {
+        let (mut sky, now_ns) = labelled_sky();
+        assert_eq!(sky.label_style(0), Some(LabelStyle::Planet));
+        assert_eq!(sky.label_style(9), Some(LabelStyle::BrightStar));
+        assert_eq!(sky.label_style(ORION), Some(LabelStyle::Constellation));
+        assert_eq!(sky.label_style(u32::MAX), None);
+        let quiet = sirius_label(&sky).alpha;
+        assert!((0.8..0.9).contains(&quiet), "{quiet}");
+        sky.handle(Command::SelectObject { id: 9 });
+        assert!(draw_at(&mut sky, now_ns + FRAME_NS));
+        assert!((sirius_label(&sky).alpha - 1.0).abs() <= f32::EPSILON);
+    }
+
+    #[test]
+    fn the_selected_figures_name_stands_out() {
+        let mut sky = sky_with_orion_in_the_middle(sky_at_the_tap(), TAP_NS);
+        let mut alpha_with = |id| {
+            sky.handle(id);
+            assert!(draw_at(&mut sky, TAP_NS));
+            name_labels(&sky)[0].alpha
+        };
+        let quiet = alpha_with(Command::Deselect);
+        let chosen = alpha_with(Command::SelectObject { id: ORION });
+        let other = alpha_with(Command::SelectObject { id: ORION - 1 });
+        assert!(other < quiet && quiet < chosen, "{other} {quiet} {chosen}");
+    }
+
     #[test]
     fn deselecting_closes_the_selection() {
         let (mut sky, now_ns) = labelled_sky();
         sky.handle(Command::SelectObject { id: 9 });
         assert!(draw_at(&mut sky, now_ns));
-        assert!(sky.selected().is_some() && sky.draw.marker.is_some());
+        assert!(sky.selected().is_some() && ring(&sky).is_some());
         sky.handle(Command::Deselect);
         assert!(draw_at(&mut sky, now_ns));
-        assert!(sky.selected().is_none() && sky.draw.marker.is_none());
+        assert!(sky.selected().is_none() && ring(&sky).is_none());
     }
 
     fn set_names(sky: &mut Sky, now_ns: u64, on: bool) -> usize {
@@ -3557,6 +3811,9 @@ pub(crate) mod tests {
         assert_eq!(name_labels(&sky).len(), 2);
         assert!(lowest_px(&sky) < 0.0, "{}", lowest_px(&sky));
         switch(&mut sky, Command::SetGround { on: false });
+        assert!(lowest_px(&sky) < 0.0, "{}", lowest_px(&sky));
+        set_names(&mut sky, TAP_NS, false);
+        set_names(&mut sky, TAP_NS, true);
         assert!(lowest_px(&sky) > 0.0, "{}", lowest_px(&sky));
     }
 
@@ -3619,13 +3876,14 @@ pub(crate) mod tests {
                     return;
                 }
                 for id in requests {
-                    let _ = sky.add_label(id, 1100, 135);
+                    let width_px = if id < 13 { 60 } else { 1030 };
+                    let _ = sky.add_label(id, width_px, 135);
                 }
             }
             panic!("still asking for {:?}", sky.label_requests());
         };
         answer(&mut sky);
-        assert!(sirius_label(&sky).size_px[0] > 1099.0);
+        assert!(sirius_label(&sky).size_px[0] > 59.0);
         let names = name_labels(&sky).len();
         assert!(names > 0);
         sky.clear_labels();
@@ -3997,18 +4255,17 @@ pub(crate) mod tests {
         let labels = &sky.draw.labels;
         assert!(
             !labels.is_empty()
-                && labels.iter().all(|label| label
-                    .color_linear
+                && labels
                     .iter()
-                    .all(|channel| channel.abs() <= 1e-6)),
+                    .all(|label| label.ink_linear.abs() <= 1e-6 && label.alpha >= 1.0),
             "{labels:?}"
         );
     }
 
     #[test]
-    fn ring_follows_the_selection() {
+    fn the_selection_is_a_lens() {
         let mut sky = sky_at_the_tap();
-        assert_eq!(sky.draw.marker, None);
+        assert_eq!(ring(&sky), None);
         tap_beside_sirius(&mut sky, 10.0);
         sky.handle(Command::DragStart {
             x_px: 540.0,
@@ -4020,16 +4277,83 @@ pub(crate) mod tests {
                 y_px: 1200.0,
             });
             assert!(draw_at(&mut sky, TAP_NS + u64::from(step) * FRAME_NS));
-            let Some(marker) = sky.draw.marker else {
+            let (Some(ring), Some(at_px)) =
+                (ring(&sky), sky.scene.screen_px(&sky.camera, sirius(&sky)))
+            else {
                 panic!("no ring at step {step}");
             };
-            assert_eq!(marker.direction, sirius(&sky).map(to_f32));
-            assert!((marker.radius_dp - 16.0).abs() <= f32::EPSILON);
+            let [left, top, width, height] = ring.rect_px.map(f64::from);
+            assert_near([left + width / 2.0, top + height / 2.0], at_px, 0.01);
+            assert_near([width, height], [2.0 * 23.0 * 2.625; 2], 0.01);
         }
         sky.selection = None;
         sky.dirty = true;
         assert!(draw_at(&mut sky, TAP_NS + 11 * FRAME_NS));
-        assert_eq!(sky.draw.marker, None);
+        assert_eq!(ring(&sky), None);
+    }
+
+    #[test]
+    fn panels_cover_the_ring() {
+        let mut sky = sky_with_sirius_selected();
+        let panel = render::LensInstance {
+            rect_px: [0.0, 1000.0, 1080.0, 1400.0],
+            radius_px: 99.0,
+            edge_dp: 26.0,
+            alpha: 1.0,
+            kind: render::LensKind::Panel,
+        };
+        sky.set_glass(vec![panel; MAX_LENSES - 1], false);
+        assert!(draw_at(&mut sky, TAP_NS + FRAME_NS));
+        assert_eq!(sky.draw.lenses.len(), MAX_LENSES);
+        assert_eq!(sky.draw.lenses[0].kind, render::LensKind::Ring);
+    }
+
+    #[test]
+    fn the_selection_lifts_its_figure() {
+        let mut sky = sky_with_sirius_selected();
+        assert!(sky.draw.figure.is_some());
+        assert_eq!(
+            sky.draw.figure,
+            figure_of(selected_star(&sky).constellation)
+        );
+        sky.core.lines = vec![line_beside_sirius(&sky, [40.0, -300.0], [40.0, 300.0])];
+        sky.core.lines[0].constellation = 1;
+        sky.handle(Command::SelectObject { id: ORION });
+        assert!(draw_at(&mut sky, TAP_NS + 2 * FRAME_NS));
+        assert_eq!(sky.draw.figure, Some(1));
+        assert_eq!(ring(&sky), None);
+        let lines = std::mem::take(&mut sky.core.lines);
+        sky.dirty = true;
+        assert!(draw_at(&mut sky, TAP_NS + 3 * FRAME_NS));
+        assert!(ring(&sky).is_some(), "a figure without lines");
+        sky.core.lines = lines;
+        switch(&mut sky, Command::SetConstellations { on: false });
+        assert!(ring(&sky).is_some());
+        sky.handle(Command::Deselect);
+        assert!(draw_at(&mut sky, TAP_NS + 9 * FRAME_NS));
+        assert_eq!(sky.draw.figure, None);
+    }
+
+    #[test]
+    fn a_figure_under_the_ground_gets_a_ring() {
+        let mut sky = sky_at_the_tap();
+        sky.core.constellations.label_directions[1] = sirius(&sky).map(|part| -part);
+        sky.core.lines = vec![line_beside_sirius(&sky, [40.0, -300.0], [40.0, 300.0])];
+        sky.core.lines[0].constellation = 1;
+        sky.handle(Command::SelectObject { id: ORION });
+        assert!(draw_at(&mut sky, TAP_NS + FRAME_NS));
+        assert!(
+            sky.selected()
+                .is_some_and(|selected| selected.altitude_rad < 0.0)
+        );
+        switch(&mut sky, Command::SetGround { on: true });
+        assert!(ring(&sky).is_some());
+        switch(&mut sky, Command::SetGround { on: false });
+        assert_eq!(ring(&sky), None);
+    }
+
+    fn figure_of(constellation: Option<usize>) -> Option<u32> {
+        constellation.and_then(|index| u32::try_from(index).ok())
     }
 
     #[test]
@@ -4042,24 +4366,6 @@ pub(crate) mod tests {
         sky.dirty = true;
         assert!(draw_at(&mut sky, TAP_NS + 2 * FRAME_NS));
         assert!(sirius_label(&sky).offset_px[0] < 12.0 * 2.625);
-    }
-
-    #[test]
-    fn ring_turns_black_by_day() {
-        let (mut sky, now_ns) = sky_when(|sun_z, _| sun_z > 10.0_f64.to_radians().sin());
-        sky.selection = Some(Target::Star(0));
-        sky.dirty = true;
-        assert!(draw_at(&mut sky, now_ns + FRAME_NS));
-        let Some(marker) = sky.draw.marker else {
-            panic!("daylight hid the ring");
-        };
-        assert!(
-            marker
-                .color_linear
-                .iter()
-                .all(|channel| channel.abs() <= 1e-6),
-            "{marker:?}"
-        );
     }
 
     fn shell_names() -> Vec<String> {
@@ -4128,7 +4434,7 @@ pub(crate) mod tests {
         sky.handle(Command::SelectObject { id: 9 });
         assert!(draw_at(&mut sky, TAP_NS + FRAME_NS));
         assert!(!selected_star(&sky).up);
-        assert!(sky.draw.marker.is_some());
+        assert!(ring(&sky).is_some());
     }
 
     #[test]
@@ -4152,7 +4458,7 @@ pub(crate) mod tests {
         assert!(draw_at(&mut sky, ended_ns + FRAME_NS));
         let names = name_labels(&sky);
         assert_eq!(names.len(), 1);
-        assert!(names[0].offset_px[1] >= 17.0 * 2.625, "{:?}", names[0]);
+        assert!((names[0].offset_px[1] + 10.0).abs() <= 1e-3);
         assert!((names[0].offset_px[0] + 30.0).abs() <= 1e-3);
     }
 
@@ -4209,18 +4515,18 @@ pub(crate) mod tests {
         let mut sky = noon();
         assert!(sky.draw.line_alpha.abs() <= 1e-9, "{}", sky.draw.line_alpha);
         switch(&mut sky, Command::SetAtmosphere { on: false });
-        assert!((sky.draw.line_alpha - 0.6).abs() <= 1e-6);
+        assert!((sky.draw.line_alpha - 1.0).abs() <= 1e-6);
     }
 
     #[test]
     fn constellations_switch_off_and_on() {
         let (mut sky, _) = sky_when(|sun_z, _| sun_z < (-18.0_f64).to_radians().sin());
-        assert!((sky.draw.line_alpha - 0.6).abs() <= 1e-6);
+        assert!((sky.draw.line_alpha - 1.0).abs() <= 1e-6);
         switch(&mut sky, Command::SetConstellations { on: false });
         assert!(sky.draw.line_alpha.abs() <= 1e-9);
         assert!(sky.draw.atmosphere && sky.draw.ground);
         switch(&mut sky, Command::SetConstellations { on: true });
-        assert!((sky.draw.line_alpha - 0.6).abs() <= 1e-6);
+        assert!((sky.draw.line_alpha - 1.0).abs() <= 1e-6);
     }
 
     #[test]

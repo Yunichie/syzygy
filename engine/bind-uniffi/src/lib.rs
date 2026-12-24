@@ -446,10 +446,30 @@ impl From<engine::LabelText<'_>> for LabelText {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum LabelStyle {
+    Planet,
+    BrightStar,
+    FaintStar,
+    Constellation,
+}
+
+impl From<engine::LabelStyle> for LabelStyle {
+    fn from(style: engine::LabelStyle) -> Self {
+        match style {
+            engine::LabelStyle::Planet => Self::Planet,
+            engine::LabelStyle::BrightStar => Self::BrightStar,
+            engine::LabelStyle::FaintStar => Self::FaintStar,
+            engine::LabelStyle::Constellation => Self::Constellation,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, uniffi::Record)]
 pub struct LabelRequest {
     pub id: u32,
     pub text: LabelText,
+    pub style: LabelStyle,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
@@ -1029,6 +1049,7 @@ impl SkyEngine {
                     Some(LabelRequest {
                         id,
                         text: sky.label_text(id)?.into(),
+                        style: sky.label_style(id)?.into(),
                     })
                 })
                 .collect()
@@ -1073,16 +1094,16 @@ impl SkyEngine {
         id: u32,
         width_px: u32,
         height_px: u32,
-        alpha: Vec<u8>,
+        ink_and_halo: Vec<u8>,
     ) -> Result<(), SkyError> {
         let expected = width_px
             .checked_mul(height_px)
-            .and_then(|count| usize::try_from(count).ok());
-        if expected != Some(alpha.len()) {
+            .and_then(|count| usize::try_from(count).ok()?.checked_mul(2));
+        if expected != Some(ink_and_halo.len()) {
             return Err(SkyError::InvalidArgument {
                 reason: format!(
-                    "{} alpha bytes for a {width_px}×{height_px} label",
-                    alpha.len()
+                    "{} ink and halo bytes for a {width_px}×{height_px} label",
+                    ink_and_halo.len()
                 ),
             });
         }
@@ -1093,7 +1114,7 @@ impl SkyEngine {
             return Ok(());
         };
         if let Some(attached) = self.surface()?.as_mut() {
-            attached.renderer.upload_label(rect, &alpha)?;
+            attached.renderer.upload_label(rect, &ink_and_halo)?;
         }
         Ok(())
     }
@@ -2040,20 +2061,20 @@ mod tests {
     fn add_label_checks_its_input() {
         let engine = golden_engine();
         assert!(matches!(
-            engine.add_label(9, 8, 4, vec![0; 31]),
+            engine.add_label(9, 8, 4, vec![0; 63]),
             Err(SkyError::InvalidArgument { .. })
         ));
         assert!(matches!(
             engine.add_label(9, u32::MAX, 2, Vec::new()),
             Err(SkyError::InvalidArgument { .. })
         ));
-        assert_eq!(engine.add_label(u32::MAX, 8, 4, vec![0; 32]), Ok(()));
+        assert_eq!(engine.add_label(u32::MAX, 8, 4, vec![0; 64]), Ok(()));
     }
 
     #[test]
     fn add_label_without_a_surface_is_ignored() {
         let engine = golden_engine();
-        assert_eq!(engine.add_label(9, 8, 4, vec![0; 32]), Ok(()));
+        assert_eq!(engine.add_label(9, 8, 4, vec![0; 64]), Ok(()));
         let outcome = engine.frame(0, OPEN_MS).expect("frame");
         assert!(!outcome.drew);
         assert!(outcome.label_requests.is_empty());

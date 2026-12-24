@@ -93,7 +93,7 @@ class NicknamesTest(unittest.TestCase):
 
 class ConstellationLinesTest(unittest.TestCase):
     def test_core_reads_the_reference_lines(self) -> None:
-        self.assertIn((24436, 25281), read_lines(CONSTELLATION_LINES))
+        self.assertIn(("ORI", 24436, 25281), read_lines(CONSTELLATION_LINES))
 
 
 if __name__ == "__main__":

@@ -9,6 +9,7 @@ import numpy as np
 
 from syzygy_pipeline import pack
 from syzygy_pipeline.__main__ import main, read_stars
+from syzygy_pipeline.constellations import read_constellations
 from syzygy_pipeline.deep_sky import DeepSkyObject
 from syzygy_pipeline.showers import MeteorShower
 
@@ -302,15 +303,31 @@ class LinesSectionTest(unittest.TestCase):
             for hip, v_mag in ((10, 5.0), (20, 1.0), (30, 3.0))
         ]
         self.assertEqual(
-            pack.encode_lines(stars, [(10, 30), (10, 20), (30, 20)]),
-            struct.pack("<6I", 0, 1, 0, 2, 1, 2),
+            pack.encode_lines(
+                stars, ["Pup", "Vel"], [("PUP", 10, 30), ("VEL", 10, 20), ("PUP", 30, 20)]
+            ),
+            struct.pack("<IIB3xIIB3xIIB3x", 0, 1, 0, 0, 2, 1, 1, 2, 0),
         )
+
+    def test_lines_carry_their_constellation(self) -> None:
+        abbreviations = [abbreviation for abbreviation, *_ in read_constellations()]
+        stars = [
+            pack.StarRecord(hip, 0.0, 0.0, None, None, 1.0, None, hip=hip) for hip in (39429, 39757)
+        ]
+        data = pack.encode_lines(stars, abbreviations, [("PUP", 39429, 39757)])
+        self.assertEqual(abbreviations[pack.LINE.unpack(data)[2]], "Pup")
 
     def test_lines_reject_bad_pairs(self) -> None:
         stars = read_stars(GOLDEN_STARS)
-        for pairs in ([(1, 32349)], [(32349, 32349)], [(32349, 87937), (87937, 32349)]):
-            with self.subTest(pairs), self.assertRaises(ValueError):
-                pack.encode_lines(stars, pairs)
+        for lines in (
+            [("ORI", 1, 32349)],
+            [("ORI", 32349, 32349)],
+            [("ORI", 32349, 87937), ("ORI", 87937, 32349)],
+            [("ORI", 32349, 87937), ("CMA", 87937, 32349)],
+            [("XYZ", 32349, 87937)],
+        ):
+            with self.subTest(lines), self.assertRaises(ValueError):
+                pack.encode_lines(stars, ["CMa", "Ori"], lines)
 
 
 class EphemerisSectionTest(unittest.TestCase):

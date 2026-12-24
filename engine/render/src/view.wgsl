@@ -11,6 +11,9 @@ struct View {
     daylight: vec4<f32>,
     deep_sky_alpha: f32,
     deep_sky_limit_mag: f32,
+    figure: f32,
+    panel_alpha: f32,
+    panel_px: vec4<f32>,
 }
 
 @group(0) @binding(0) var<uniform> view: View;

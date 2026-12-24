@@ -32,7 +32,7 @@ ZONE = struct.Struct("<32sii")
 DESIGNATION = struct.Struct("<B3xQ")
 NAMES_HEADER = struct.Struct("<I4x")
 NAME_ENTRY = struct.Struct("<III")
-LINE = struct.Struct("<II")
+LINE = struct.Struct("<IIB3x")
 CONSTELLATION = struct.Struct("<4s24sIi")
 BOUNDARY = struct.Struct("<IIhBx")
 METEOR_SHOWER = struct.Struct("<24sIiIH2x")
@@ -176,17 +176,21 @@ def encode_nicknames(
     )
 
 
-def encode_lines(stars: Iterable[StarRecord], pairs: Iterable[tuple[int, int]]) -> bytes:
+def encode_lines(
+    stars: Iterable[StarRecord], abbreviations: Sequence[str], rows: Iterable[tuple[str, int, int]]
+) -> bytes:
     index_of = {star.hip: index for index, star in enumerate(core_order(stars)) if star.hip}
-    lines = []
-    for pair in pairs:
+    figures = [abbreviation.upper() for abbreviation in abbreviations]
+    lines = {}
+    for figure, *pair in rows:
         missing = [hip for hip in pair if hip not in index_of]
         if missing:
             raise ValueError(f"constellation line {pair} needs HIP {missing}, not in the pack")
-        lines.append(tuple(sorted(index_of[hip] for hip in pair)))
-    if len(set(lines)) != len(lines) or any(first == second for first, second in lines):
-        raise ValueError("constellation lines must be unique and join two different stars")
-    return b"".join(LINE.pack(*line) for line in sorted(lines))
+        first, second = sorted(index_of[hip] for hip in pair)
+        if first == second or (first, second) in lines:
+            raise ValueError("constellation lines must be unique and join two different stars")
+        lines[first, second] = figures.index(figure)
+    return b"".join(LINE.pack(*ends, figure) for ends, figure in sorted(lines.items()))
 
 
 def encode_constellations(rows: Sequence[tuple[str, str, float, float]]) -> bytes:

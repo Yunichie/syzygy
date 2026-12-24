@@ -12,7 +12,7 @@ use crate::{StarEpoch, to_f32};
 const LIMIT_MAG_AT_90_DEG: f64 = 6.0;
 const GALAXY_LINEAR: [f64; 3] = [1.0, 0.88, 0.72];
 const NEBULA_LINEAR: [f64; 3] = [0.72, 1.0, 0.90];
-const SYMBOL_LINEAR: [f64; 3] = [0.30, 0.36, 0.48];
+const SYMBOL_LINEAR: [f64; 3] = [0.22; 3];
 const UNKNOWN_SIZE_RAD: f64 = 1e-6;
 const UNKNOWN_SIZE_STRENGTH: f64 = 0.06;
 const SMALLEST_RADIUS_DP: f64 = 7.0;

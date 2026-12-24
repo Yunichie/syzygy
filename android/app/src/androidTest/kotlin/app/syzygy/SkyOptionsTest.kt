@@ -168,9 +168,10 @@ class SkyOptionsTest {
             assertTrue(eventually { chip("Centre") != null })
             click("Layers")
             assertTrue(eventually { chip("Atmosphere") != null })
+            assertTrue("two panels are open", eventually { root() != null && chip("Centre") == null })
             assertTrue(instrumentation.uiAutomation.performGlobalAction(GLOBAL_ACTION_BACK))
             assertTrue("Layers stayed", eventually { root() != null && chip("Atmosphere") == null })
-            assertTrue("the card left", chip("Centre") != null)
+            assertTrue("the card left", eventually { chip("Centre") != null })
             assertTrue(instrumentation.uiAutomation.performGlobalAction(GLOBAL_ACTION_BACK))
             assertTrue("the card stayed", eventually { root() != null && chip("Centre") == null })
         }

@@ -2,7 +2,7 @@ use wgpu::util::DeviceExt;
 
 use crate::{LineInstance, RenderError, create_pipeline, write_f32s};
 
-const INSTANCE_BYTES: usize = 48;
+const INSTANCE_BYTES: usize = 52;
 const VERTICES: u32 = 34;
 
 fn instance_bytes(line: &LineInstance) -> [u8; INSTANCE_BYTES] {
@@ -16,7 +16,8 @@ fn instance_bytes(line: &LineInstance) -> [u8; INSTANCE_BYTES] {
             line.to_motion_rad_per_year,
         ]
         .into_iter()
-        .flatten(),
+        .flatten()
+        .chain([line.constellation as f32]),
     );
     bytes
 }
@@ -57,6 +58,7 @@ impl LinesPipeline {
                     1 => Float32x3,
                     2 => Float32x3,
                     3 => Float32x3,
+                    4 => Float32,
                 ],
             })],
             wgpu::ColorTargetState {

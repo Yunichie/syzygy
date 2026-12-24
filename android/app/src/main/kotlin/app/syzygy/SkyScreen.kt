@@ -251,6 +251,7 @@ fun SkyScreen(
             val sheet =
                 when {
                     shownTime == null || panel == SkyPanel.TONIGHT && tonight.value == null -> null
+                    panel == SkyPanel.LAYERS -> null
                     panel == SkyPanel.TIME -> SheetKind.TIME
                     panel == SkyPanel.SEARCH -> SheetKind.SEARCH
                     panel == SkyPanel.TONIGHT -> SheetKind.TONIGHT

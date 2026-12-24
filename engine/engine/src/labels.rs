@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::f64::consts::{FRAC_PI_2, PI};
 
-use render::{AtlasRect, LabelInstance, MAX_LABELS};
+use render::{AtlasRect, LabelInstance, LensInstance, MAX_LABELS};
 
 use crate::camera::{Camera, rotate_back};
 use crate::discs::{self, Drawn};
@@ -12,13 +12,37 @@ use crate::{BODY_COUNT, Core, atmosphere, deep_sky, to_f32};
 const MAX_LABEL_REQUESTS: usize = 8;
 pub(crate) const MAX_OBJECT_LABELS: usize = 48;
 const MIN_NAME_FOV_RAD: f64 = PI / 12.0;
-const NAME_SHIFTS: [f64; 4] = [1.1, -1.1, 2.2, -2.2];
-const LABEL_GAP_DP: f64 = 4.0;
-pub(crate) const BODY_LABEL_LINEAR: [f64; 3] = [0.60, 0.48, 0.30];
-pub(crate) const STAR_LABEL_LINEAR: [f64; 3] = [0.30, 0.36, 0.48];
-const CONSTELLATION_LABEL_LINEAR: [f64; 3] = [0.20, 0.34, 0.24];
-const DEEP_SKY_LABEL_LINEAR: [f64; 3] = [0.24, 0.36, 0.36];
+const OBJECT_SPOTS: [Spot; 4] = [
+    [[0.0, 1.0], [-0.5, 0.0]],
+    [[-1.0, -1.0], [-0.5, 0.0]],
+    [[-0.5, 0.0], [0.0, 1.0]],
+    [[-0.5, 0.0], [-1.0, -1.0]],
+];
+const CONSTELLATION_SPOTS: [Spot; 5] = [
+    [[-0.5, 0.0], [-0.5, 0.0]],
+    [[-0.5, 0.0], [0.6, 0.0]],
+    [[-0.5, 0.0], [-1.6, 0.0]],
+    [[-0.5, 0.0], [1.7, 0.0]],
+    [[-0.5, 0.0], [-2.7, 0.0]],
+];
+const BODY_NAME: f64 = 1.0;
+const DEEP_SKY_NAME: f64 = 0.62;
+const CONSTELLATION_NAME: f64 = 0.5;
+const CHOSEN_CONSTELLATION_NAME: f64 = 0.95;
+const OTHER_CONSTELLATION_NAME: f64 = 0.28;
+const BRIGHTEST_STAR_NAME: f64 = 0.92;
+pub(crate) const FAINTEST_NAME: f64 = 0.46;
+const BRIGHT_STAR_MAG: f64 = 1.6;
+const NAME_FADE_DP: f64 = 14.0;
 const LABELLED_ABOVE_LIMIT_MAG: f64 = 1.5;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LabelStyle {
+    Planet,
+    BrightStar,
+    FaintStar,
+    Constellation,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LabelText<'a> {
@@ -42,13 +66,35 @@ pub(crate) fn text(core: &Core, id: u32) -> Option<LabelText<'_>> {
     }
 }
 
+pub(crate) fn style(core: &Core, id: u32) -> Option<LabelStyle> {
+    Some(match core.target(id)? {
+        Target::Body(_) => LabelStyle::Planet,
+        Target::Star(index) if core.star_v_mag(index)? < BRIGHT_STAR_MAG => LabelStyle::BrightStar,
+        Target::Star(_) | Target::DeepSky(_) => LabelStyle::FaintStar,
+        Target::Constellation(_) => LabelStyle::Constellation,
+    })
+}
+
+pub(crate) fn star_strength(v_mag: f64) -> f64 {
+    (BRIGHTEST_STAR_NAME - 0.22 * (v_mag - 0.6)).clamp(FAINTEST_NAME, BRIGHTEST_STAR_NAME)
+}
+
+type Spot = [[f64; 2]; 2];
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Surroundings<'a> {
+    pub(crate) selection: Option<Target>,
+    pub(crate) figure: Option<usize>,
+    pub(crate) lenses: &'a [LensInstance],
+}
+
 #[derive(Clone, Copy, Debug)]
 struct Candidate {
     id: u32,
     icrs: [f64; 3],
     anchor_px: [f64; 2],
-    below_px: Option<f64>,
-    color_linear: [f32; 3],
+    gap_px: f64,
+    strength: f64,
 }
 
 #[derive(Debug)]
@@ -57,6 +103,11 @@ pub(crate) struct Labels {
     rejected: BTreeSet<u32>,
     requests: Vec<u32>,
     placed_px: Vec<[f64; 4]>,
+    lines_px: Vec<[[f64; 2]; 2]>,
+    had_lines: bool,
+    wanted: Vec<u32>,
+    spots: Vec<(u32, usize)>,
+    last_spots: Vec<(u32, usize)>,
     names: Vec<(f64, usize, Candidate)>,
 }
 
@@ -67,6 +118,11 @@ impl Labels {
             rejected: BTreeSet::new(),
             requests: Vec::with_capacity(MAX_LABEL_REQUESTS),
             placed_px: Vec::with_capacity(MAX_LABELS),
+            lines_px: Vec::new(),
+            had_lines: false,
+            wanted: Vec::with_capacity(MAX_OBJECT_LABELS),
+            spots: Vec::with_capacity(MAX_LABELS),
+            last_spots: Vec::with_capacity(MAX_LABELS),
             names: Vec::with_capacity(usize::from(u8::MAX)),
         }
     }
@@ -82,7 +138,10 @@ impl Labels {
         height_px: u32,
         may_clear: bool,
     ) -> Option<AtlasRect> {
-        let rect = self.atlas.insert(id, width_px, height_px, may_clear);
+        let has_stale = self.atlas.rects.keys().any(|id| !self.wanted.contains(id));
+        let rect = self
+            .atlas
+            .insert(id, width_px, height_px, may_clear && has_stale);
         if rect.is_none() && !self.atlas.crowded_out.contains(&id) {
             self.rejected.insert(id);
         }
@@ -98,26 +157,14 @@ impl Labels {
         core: &Core,
         scene: &Scene,
         camera: &Camera,
-        selection: Option<Target>,
+        around: &Surroundings<'_>,
         placed: &mut Vec<LabelInstance>,
     ) {
         placed.clear();
         self.requests.clear();
         self.placed_px.clear();
-        let [
-            body_label_linear,
-            star_label_linear,
-            name_linear,
-            deep_sky_linear,
-        ] = [
-            BODY_LABEL_LINEAR,
-            STAR_LABEL_LINEAR,
-            CONSTELLATION_LABEL_LINEAR,
-            DEEP_SKY_LABEL_LINEAR,
-        ]
-        .map(|night_linear| {
-            atmosphere::label_linear(night_linear, scene.sun_altitude_rad).map(to_f32)
-        });
+        std::mem::swap(&mut self.spots, &mut self.last_spots);
+        self.spots.clear();
         let body_v_mag =
             |index: usize| scene.places[index].map_or(f64::INFINITY, |place| place.v_mag);
         let mut order: [usize; BODY_COUNT] = std::array::from_fn(|index| index);
@@ -131,7 +178,7 @@ impl Labels {
                     u32::try_from(index).ok()?,
                     place.direction,
                     place.v_mag,
-                    body_label_linear,
+                    BODY_NAME,
                 ))
             })
             .filter(|&(_, icrs, v_mag, _)| scene.visible(icrs, v_mag))
@@ -139,6 +186,23 @@ impl Labels {
         let limit_mag = label_limit_mag(camera.fov_rad).min(scene.limit_mag);
         let centre_px = [camera.width_px, camera.height_px].map(|side_px| f64::from(side_px) / 2.0);
         let near = scene.near(camera, centre_px, centre_px[0].hypot(centre_px[1]));
+        self.lines_px.clear();
+        let has_lines = scene.line_alpha() > 0.0;
+        if has_lines {
+            let screen_px = [0.0, 0.0, centre_px[0] * 2.0, centre_px[1] * 2.0];
+            let lines = core.lines.iter().filter_map(|line| {
+                let [from, to] = [line.from, line.to]
+                    .map(|end| camera.project(scene.drawn_horizontal(end.map(f64::from))));
+                Some([from?, to?])
+            });
+            self.lines_px
+                .extend(lines.filter(|&line_px| crosses(line_px, screen_px)));
+            if !self.had_lines {
+                self.last_spots.clear();
+            }
+        }
+        self.had_lines = has_lines;
+        self.wanted.clear();
         let mut stars = core
             .names
             .iter()
@@ -156,7 +220,7 @@ impl Labels {
                     u32::try_from(BODY_COUNT + index).ok()?,
                     core.star_direction(index, &scene.epoch)?,
                     v_mag,
-                    star_label_linear,
+                    star_strength(v_mag),
                 ))
             })
             .filter(|&(_, icrs, v_mag, _)| scene.visible(icrs, v_mag))
@@ -166,11 +230,11 @@ impl Labels {
             .deep_sky
             .visible(scene, deep_sky_limit_mag, &near)
             .filter_map(|(index, icrs, mag)| {
-                Some((core.id(Target::DeepSky(index))?, icrs, mag, deep_sky_linear))
+                Some((core.id(Target::DeepSky(index))?, icrs, mag, DEEP_SKY_NAME))
             })
             .peekable();
         let candidates = std::iter::from_fn(|| {
-            let mag = |next: Option<&(u32, [f64; 3], f64, [f32; 3])>| {
+            let mag = |next: Option<&(u32, [f64; 3], f64, f64)>| {
                 next.map_or(f64::INFINITY, |candidate| candidate.2)
             };
             let [body, star, object] = [mag(bodies.peek()), mag(stars.peek()), mag(objects.peek())];
@@ -182,22 +246,23 @@ impl Labels {
                 bodies.next()
             }
         });
+        let selection = around.selection;
         let ringed = selection.and_then(|target| core.id(target));
         let ring_clear_px = selection.map_or(0.0, |target| {
-            discs::ring_radius_px(core, scene, camera, target) + LABEL_GAP_DP * camera.pixels_per_dp
+            discs::ring_radius_px(core, scene, camera, target)
         });
         let is_named = |id: u32| scene.switches.names || ringed == Some(id);
         let named = candidates.filter(|candidate| is_named(candidate.0));
-        let shown = named.filter_map(|(id, icrs, v_mag, color_linear)| {
-            Some((
-                id,
-                icrs,
-                on_screen(scene, camera, icrs)?,
-                v_mag,
-                color_linear,
-            ))
+        let shown = named.filter_map(|(id, icrs, v_mag, strength)| {
+            Some((id, icrs, on_screen(scene, camera, icrs)?, v_mag, strength))
         });
-        for (id, icrs, anchor_px, v_mag, color_linear) in shown.take(MAX_OBJECT_LABELS) {
+        let context = Context {
+            camera,
+            lenses: around.lenses,
+            sun_altitude_rad: scene.sun_altitude_rad,
+        };
+        for (id, icrs, anchor_px, v_mag, strength) in shown.take(MAX_OBJECT_LABELS) {
+            self.wanted.push(id);
             let gap_px = if ringed == Some(id) {
                 ring_clear_px
             } else {
@@ -205,16 +270,16 @@ impl Labels {
                 let disc_px = core
                     .target(id)
                     .map_or(0.0, |target| discs::radius_px(core, scene, camera, target));
-                dot_px.max(disc_px) + LABEL_GAP_DP * camera.pixels_per_dp
+                dot_px.max(disc_px)
             };
             let candidate = Candidate {
                 id,
                 icrs,
                 anchor_px,
-                below_px: None,
-                color_linear,
+                gap_px,
+                strength: if ringed == Some(id) { 1.0 } else { strength },
             };
-            self.add(candidate, |_| gap_px, &[], |_| false, placed);
+            self.add(candidate, &OBJECT_SPOTS, |_| true, &context, placed);
         }
         if camera.fov_rad < MIN_NAME_FOV_RAD || scene.line_alpha() <= 0.0 {
             return;
@@ -237,8 +302,12 @@ impl Labels {
                         id,
                         icrs,
                         anchor_px,
-                        below_px: (ringed == Some(id)).then_some(ring_clear_px),
-                        color_linear: name_linear,
+                        gap_px: 0.0,
+                        strength: match around.figure {
+                            None => CONSTELLATION_NAME,
+                            Some(figure) if figure == index => CHOSEN_CONSTELLATION_NAME,
+                            Some(_) => OTHER_CONSTELLATION_NAME,
+                        },
                     };
                     Some((from_centre_px, index, candidate))
                 }),
@@ -258,13 +327,7 @@ impl Labels {
                     core.constellations.at(icrs) == Some(index)
                 })
             };
-            self.add(
-                candidate,
-                |width_px| -width_px / 2.0,
-                &NAME_SHIFTS,
-                inside,
-                placed,
-            );
+            self.add(candidate, &CONSTELLATION_SPOTS, inside, &context, placed);
         }
         self.names = names;
     }
@@ -272,17 +335,17 @@ impl Labels {
     fn add(
         &mut self,
         candidate: Candidate,
-        left_of: impl Fn(f64) -> f64,
-        shifts: &[f64],
-        may_shift_to: impl Fn([f64; 2]) -> bool,
+        spots: &[Spot],
+        may_move_to: impl Fn([f64; 2]) -> bool,
+        context: &Context<'_>,
         placed: &mut Vec<LabelInstance>,
     ) {
         let Candidate {
             id,
             icrs,
             anchor_px,
-            below_px,
-            color_linear,
+            gap_px,
+            strength,
         } = candidate;
         let Some(rect) = self.atlas.get(id) else {
             if self.requests.len() < MAX_LABEL_REQUESTS
@@ -294,36 +357,95 @@ impl Labels {
             return;
         };
         let size_px = [f64::from(rect.width_px), f64::from(rect.height_px)];
-        let shifts = shifts
-            .iter()
-            .copied()
-            .filter(|shift| may_shift_to([anchor_px[0], anchor_px[1] + shift * size_px[1]]));
-        let free = std::iter::once(0.0).chain(shifts).find_map(|shift| {
-            let offset_px = [
-                left_of(size_px[0]),
-                below_px.unwrap_or((shift - 0.5) * size_px[1]),
-            ];
-            let left_px = anchor_px[0] + offset_px[0];
-            let top_px = anchor_px[1] + offset_px[1];
-            let label_px = [left_px, top_px, left_px + size_px[0], top_px + size_px[1]];
-            let blocked = self
-                .placed_px
-                .iter()
-                .any(|&placed_px| overlaps(placed_px, label_px));
-            (!blocked).then_some((offset_px, label_px))
-        });
-        let Some((offset_px, label_px)) = free else {
+        let offset_px = |spot: usize| {
+            [0, 1].map(|axis| {
+                let [sizes, gaps] = spots[spot][axis];
+                sizes * size_px[axis] + gaps * gap_px
+            })
+        };
+        let label_px = |spot| {
+            let [left_px, top_px] = [0, 1].map(|axis| anchor_px[axis] + offset_px(spot)[axis]);
+            [left_px, top_px, left_px + size_px[0], top_px + size_px[1]]
+        };
+        let is_free = |&spot: &usize| {
+            let label_px = label_px(spot);
+            let centre_px = [0, 1].map(|axis| (label_px[axis] + label_px[axis + 2]) / 2.0);
+            let mut placed_px = self.placed_px.iter();
+            !placed_px.any(|&placed_px| overlaps(placed_px, label_px))
+                && (spot == 0 || may_move_to(centre_px))
+                && context.visibility(label_px) > 0.0
+        };
+        let is_clear = |&spot: &usize| {
+            let label_px = label_px(spot);
+            let mut lines_px = self.lines_px.iter();
+            context.visibility(label_px) >= 1.0
+                && !lines_px.any(|&line_px| crosses(line_px, label_px))
+        };
+        let last = self.last_spots.iter().find(|&&(of, _)| of == id);
+        let Some(spot) = last
+            .map(|&(_, spot)| spot)
+            .filter(is_free)
+            .or_else(|| (0..spots.len()).find(|spot| is_free(spot) && is_clear(spot)))
+            .or_else(|| (0..spots.len()).find(is_free))
+        else {
             return;
         };
+        let (offset_px, label_px) = (offset_px(spot), label_px(spot));
+        let (ink, alpha) = atmosphere::label_ink(strength, context.sun_altitude_rad);
+        let alpha = alpha * context.visibility(label_px);
+        self.spots.push((id, spot));
         self.placed_px.push(label_px);
         placed.push(LabelInstance {
             direction: icrs.map(to_f32),
             offset_px: offset_px.map(to_f32),
             size_px: size_px.map(to_f32),
             atlas_px: [rect.x_px, rect.y_px].map(|corner_px| to_f32(f64::from(corner_px))),
-            color_linear,
+            ink_linear: to_f32(ink),
+            alpha: to_f32(alpha),
         });
     }
+}
+
+struct Context<'a> {
+    camera: &'a Camera,
+    lenses: &'a [LensInstance],
+    sun_altitude_rad: f64,
+}
+
+impl Context<'_> {
+    fn screen_margin_px(&self, [left, top, right, bottom]: [f64; 4]) -> f64 {
+        let [width, height] = [self.camera.width_px, self.camera.height_px].map(f64::from);
+        left.min(top).min(width - right).min(height - bottom)
+    }
+
+    fn visibility(&self, label_px: [f64; 4]) -> f64 {
+        let [left, top, right, bottom] = label_px;
+        let fade_px = NAME_FADE_DP * self.camera.pixels_per_dp;
+        let inside = (self.screen_margin_px(label_px) / fade_px).min(1.0);
+        self.lenses.iter().fold(inside, |clear, lens| {
+            let [x, y, width, height] = lens.rect_px.map(f64::from);
+            let aside_px = (x - right).max(left - x - width).max(0.0);
+            let above_px = (y - bottom).max(top - y - height).max(0.0);
+            let share = (aside_px.hypot(above_px) / fade_px).min(1.0);
+            clear.min(1.0 - f64::from(lens.alpha) * (1.0 - share))
+        })
+    }
+}
+
+fn crosses([from, to]: [[f64; 2]; 2], rect: [f64; 4]) -> bool {
+    let mut span = [0.0_f64, 1.0_f64];
+    for axis in 0..2 {
+        let run = to[axis] - from[axis];
+        if run.abs() < 1e-9 {
+            if from[axis] <= rect[axis] || from[axis] >= rect[axis + 2] {
+                return false;
+            }
+            continue;
+        }
+        let [a, b] = [rect[axis], rect[axis + 2]].map(|edge| (edge - from[axis]) / run);
+        span = [span[0].max(a.min(b)), span[1].min(a.max(b))];
+    }
+    span[0] < span[1]
 }
 
 fn on_screen(scene: &Scene, camera: &Camera, icrs: [f64; 3]) -> Option<[f64; 2]> {
@@ -479,7 +601,7 @@ mod tests {
         let mut atlas = Atlas::new(render::ATLAS_SIZE_PX);
         for id in (0..).take(render::MAX_LABELS) {
             assert!(
-                atlas.insert(id, 290, 90, true).is_some(),
+                atlas.insert(id, 400, 120, true).is_some(),
                 "{id} was refused"
             );
         }
@@ -491,6 +613,22 @@ mod tests {
         let mut atlas = Atlas::new(1024);
         assert_eq!(atlas.insert(1, 1025, 10, true), None);
         assert_eq!(atlas.insert(1, 10, 0, true), None);
+    }
+
+    #[test]
+    fn lines_cross_a_box_only_when_they_enter_it() {
+        let rect = [10.0, 10.0, 30.0, 20.0];
+        for (line, expected) in [
+            ([[0.0, 15.0], [40.0, 15.0]], true),
+            ([[20.0, 0.0], [20.0, 40.0]], true),
+            ([[15.0, 12.0], [18.0, 14.0]], true),
+            ([[0.0, 5.0], [40.0, 5.0]], false),
+            ([[0.0, 15.0], [9.0, 15.0]], false),
+            ([[0.0, 0.0], [40.0, 90.0]], false),
+            ([[5.0, 5.0], [35.0, 25.0]], true),
+        ] {
+            assert_eq!(crosses(line, rect), expected, "{line:?}");
+        }
     }
 
     #[test]

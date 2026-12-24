@@ -4,7 +4,6 @@ import android.animation.ValueAnimator
 import android.content.Context
 import android.content.res.Resources
 import android.util.Log
-import android.util.TypedValue
 import android.view.Choreographer
 import android.view.MotionEvent
 import android.view.Surface
@@ -77,8 +76,7 @@ class SkySurfaceView(
     private val framePending = AtomicBoolean(false)
     private val commands = ConcurrentLinkedQueue<Command>()
     private val tick = Runnable { requestFrame() }
-    private val labels =
-        LabelRasterizer(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, LABEL_TEXT_SP, resources.displayMetrics))
+    private val labels = LabelRasterizer(resources.displayMetrics)
 
     @Volatile private var place: Place? = initialPlace
 
@@ -266,8 +264,8 @@ class SkySurfaceView(
             engine.time().let { if (it.toMinute() != shownMinute) publishTime(it) }
         }
         for (request in outcome.labelRequests) {
-            val label = labels.rasterize(labelString(resources, request.text))
-            engine.addLabel(request.id, label.widthPx.toUInt(), label.heightPx.toUInt(), label.alpha)
+            val label = labels.rasterize(labelString(resources, request.text), request.style)
+            engine.addLabel(request.id, label.widthPx.toUInt(), label.heightPx.toUInt(), label.inkAndHalo)
         }
         for (id in outcome.mapRequests) {
             engine.mapImage(id)?.let { loadMap(id, it) }
@@ -379,7 +377,6 @@ class SkySurfaceView(
         const val TAG = "Syzygy"
         const val CORE_PACK = "core.syzp"
         const val DEEP_SKY_PACK = "deep-sky.syzp"
-        const val LABEL_TEXT_SP = 14f
         const val MINUTE_MS = 60_000L
     }
 }
