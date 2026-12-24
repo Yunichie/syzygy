@@ -7,7 +7,23 @@
     <string name="kind_planet">Planet</string>
     <string name="kind_moon">Moon</string>
     <string name="kind_constellation">Constellation</string>
+    <string name="kind_galaxy">Galaxy</string>
+    <string name="kind_galaxy_group">Galaxy group</string>
+    <string name="kind_open_cluster">Open cluster</string>
+    <string name="kind_globular_cluster">Globular cluster</string>
+    <string name="kind_cluster_with_nebula">Cluster with nebula</string>
+    <string name="kind_nebula">Nebula</string>
+    <string name="kind_planetary_nebula">Planetary nebula</string>
+    <string name="kind_supernova_remnant">Supernova remnant</string>
+    <string name="kind_dark_nebula">Dark nebula</string>
+    <string name="kind_star_group">Star group</string>
     <string name="card_kind_magnitude">%1$s · magnitude %2$s</string>
+    <string name="card_kind_blue_magnitude">%1$s · blue magnitude %2$s</string>
+    <string name="card_size">%1$s across</string>
+    <string name="card_size_two">%1$s × %2$s across</string>
+    <string name="size_degrees" translatable="false">%1$s°</string>
+    <string name="size_minutes" translatable="false">%1$s′</string>
+    <string name="size_seconds" translatable="false">%1$s″</string>
     <string name="card_in_constellation">In %1$s</string>
     <string name="card_above">%1$s° above the horizon in the %2$s</string>
     <string name="card_below">Below the horizon in the %1$s</string>

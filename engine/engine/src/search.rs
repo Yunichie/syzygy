@@ -37,6 +37,7 @@ struct Name {
     letters: String,
     word_starts: Vec<usize>,
     greek: bool,
+    numbered: bool,
 }
 
 impl Name {
@@ -53,6 +54,7 @@ impl Name {
             letters,
             word_starts,
             greek: is_greek(&folded),
+            numbered: folded.contains(char::is_numeric),
         }
     }
 
@@ -92,7 +94,14 @@ impl Index {
             .iter()
             .chain(&core.nicknames)
             .filter_map(|(index, name)| Some((id(*index)?, &**name)));
-        Self::of(constellations.chain(others))
+        let deep_sky = core
+            .deep_sky
+            .names
+            .iter()
+            .chain(&core.deep_sky.designations);
+        let first = core.star_count() + core.constellations.names.len();
+        let deep_sky = deep_sky.filter_map(|(index, name)| Some((id(first + index)?, &**name)));
+        Self::of(constellations.chain(others).chain(deep_sky))
     }
 
     fn of<'a>(names: impl Iterator<Item = (u32, &'a str)>) -> Self {
@@ -120,7 +129,7 @@ impl Index {
             return u32::try_from(BODY_COUNT + star).into_iter().collect();
         }
         let greek = is_greek(folded);
-        let query: String = folded.split(' ').collect();
+        let query = catalogue_spelling(folded.split(' ').collect());
         if query.is_empty() {
             return Vec::new();
         }
@@ -148,7 +157,9 @@ impl Index {
         if !hits.is_empty() || typos == 0 || greek || query.chars().any(char::is_numeric) {
             return hits;
         }
-        best(&|name| distance(&query, &name.letters, typos).filter(|_| !name.greek))
+        best(&|name| {
+            distance(&query, &name.letters, typos).filter(|_| !name.greek && !name.numbered)
+        })
     }
 }
 
@@ -168,6 +179,26 @@ fn designation(folded: &str) -> Option<Designation> {
     let number = folded.strip_prefix("gaia")?.trim();
     let number = number.strip_prefix("dr3").unwrap_or(number).trim();
     Some(Designation::GaiaDr3(number.parse().ok()?))
+}
+
+fn catalogue_spelling(mut query: String) -> String {
+    if let Some(number) = query.strip_prefix("messier")
+        && number.starts_with(char::is_numeric)
+    {
+        query = format!("m{number}");
+    }
+    let mut spelled = String::with_capacity(query.len());
+    let mut letters = query.chars().peekable();
+    while let Some(letter) = letters.next() {
+        let leading_zero = letter == '0'
+            && !spelled.is_empty()
+            && !spelled.contains(char::is_numeric)
+            && letters.peek().is_some_and(|next| next.is_numeric());
+        if !leading_zero {
+            spelled.push(letter);
+        }
+    }
+    spelled
 }
 
 fn is_greek(folded: &str) -> bool {
@@ -245,12 +276,8 @@ mod tests {
     use super::*;
 
     fn golden() -> Core {
-        let Ok((core, _)) = crate::open_core(
-            include_bytes!("../../skydata/tests/data/golden.syzp"),
-            "Etc/UTC",
-        ) else {
-            panic!("the golden pack did not read");
-        };
+        let mut core = crate::sky::tests::golden_core();
+        assert_eq!(core.add_deep_sky(crate::tests::GOLDEN_DEEP_SKY), Ok(()));
         core
     }
 
@@ -320,7 +347,12 @@ mod tests {
         let ties = Index::of([(100, "Marsa"), (9, "Marsb"), (12, "Marsc")].into_iter());
         assert_eq!(ties.find(&core, "mars", &body_names()), [3, 100, 9, 12]);
         let ids: Vec<u32> = Index::new(&core).names.iter().map(|name| name.id).collect();
-        assert_eq!(ids, [13, 14, 9, 10, 9, 14]);
+        assert_eq!(
+            ids,
+            [
+                13, 14, 9, 10, 9, 14, 15, 16, 18, 15, 15, 16, 16, 16, 17, 18, 19
+            ]
+        );
     }
 
     #[test]
@@ -334,6 +366,54 @@ mod tests {
         for text in ["gaia dr3 3", "Gaia 3", "GaiaDR3 3"] {
             assert_eq!(find(text), [12], "{text}");
         }
+    }
+
+    #[test]
+    fn every_way_to_write_a_messier_number() {
+        for text in [
+            "m202",
+            "M 202",
+            "messier 202",
+            "Messier202",
+            "ngc9002",
+            "NGC 09002",
+            "Test Galaxy",
+            "m203",
+        ] {
+            assert_eq!(find(text).first(), Some(&16), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_zero_inside_a_name_is_kept() {
+        let index = Index::of([(10, "NGC 4656 NED01")].into_iter());
+        for text in ["NGC 4656 NED01", "ngc 04656 ned01"] {
+            assert_eq!(index.find(&golden(), text, &[]), [10], "{text}");
+        }
+    }
+
+    #[test]
+    fn an_exact_number_comes_first() {
+        assert_eq!(find("m 20"), [15, 16]);
+        assert_eq!(find("NGC 9001"), [15]);
+        let index = Index::of([(20, "NGC 2240"), (10, "NGC 224")].into_iter());
+        assert_eq!(index.find(&golden(), "ngc 224", &[]), [10, 20]);
+    }
+
+    #[test]
+    fn typos_ignore_catalogue_numbers() {
+        assert_eq!(find("tset galaxy"), [16]);
+        assert_eq!(find("ngz 9002"), [0_u32; 0]);
+        let index = Index::of([(20, "NGC 1"), (10, "Nora")].into_iter());
+        assert_eq!(index.find(&golden(), "ngca", &[]), [0_u32; 0]);
+        assert_eq!(index.find(&golden(), "nora", &[]), [10]);
+    }
+
+    #[test]
+    fn constellations_come_before_their_nebulae() {
+        let mut core = golden();
+        core.deep_sky.names[0].1 = "Orion Nebula".into();
+        assert_eq!(Index::new(&core).find(&core, "ori", &[]), [14, 15]);
     }
 
     #[test]

@@ -7,7 +7,7 @@ use crate::camera::{Camera, rotate_back};
 use crate::discs::{self, Drawn};
 use crate::scene::Scene;
 use crate::select::Target;
-use crate::{BODY_COUNT, Core, atmosphere, to_f32};
+use crate::{BODY_COUNT, Core, atmosphere, deep_sky, to_f32};
 
 const MAX_LABEL_REQUESTS: usize = 8;
 pub(crate) const MAX_OBJECT_LABELS: usize = 48;
@@ -17,6 +17,8 @@ const LABEL_GAP_DP: f64 = 4.0;
 pub(crate) const BODY_LABEL_LINEAR: [f64; 3] = [0.60, 0.48, 0.30];
 pub(crate) const STAR_LABEL_LINEAR: [f64; 3] = [0.30, 0.36, 0.48];
 const CONSTELLATION_LABEL_LINEAR: [f64; 3] = [0.20, 0.34, 0.24];
+const DEEP_SKY_LABEL_LINEAR: [f64; 3] = [0.24, 0.36, 0.36];
+const LABELLED_ABOVE_LIMIT_MAG: f64 = 1.5;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LabelText<'a> {
@@ -36,6 +38,7 @@ pub(crate) fn text(core: &Core, id: u32) -> Option<LabelText<'_>> {
         Target::Constellation(index) => {
             core.constellation_name(index).map(LabelText::Constellation)
         }
+        Target::DeepSky(index) => core.deep_sky.title(index).map(LabelText::Name),
     }
 }
 
@@ -101,10 +104,16 @@ impl Labels {
         placed.clear();
         self.requests.clear();
         self.placed_px.clear();
-        let [body_label_linear, star_label_linear, name_linear] = [
+        let [
+            body_label_linear,
+            star_label_linear,
+            name_linear,
+            deep_sky_linear,
+        ] = [
             BODY_LABEL_LINEAR,
             STAR_LABEL_LINEAR,
             CONSTELLATION_LABEL_LINEAR,
+            DEEP_SKY_LABEL_LINEAR,
         ]
         .map(|night_linear| {
             atmosphere::label_linear(night_linear, scene.sun_altitude_rad).map(to_f32)
@@ -125,6 +134,7 @@ impl Labels {
                     body_label_linear,
                 ))
             })
+            .filter(|&(_, icrs, v_mag, _)| scene.visible(icrs, v_mag))
             .peekable();
         let limit_mag = label_limit_mag(camera.fov_rad).min(scene.limit_mag);
         let centre_px = [camera.width_px, camera.height_px].map(|side_px| f64::from(side_px) / 2.0);
@@ -149,42 +159,60 @@ impl Labels {
                     star_label_linear,
                 ))
             })
+            .filter(|&(_, icrs, v_mag, _)| scene.visible(icrs, v_mag))
             .peekable();
-        let candidates = std::iter::from_fn(|| match (bodies.peek(), stars.peek()) {
-            (Some(body), Some(star)) if star.2 < body.2 => stars.next(),
-            (Some(_), _) => bodies.next(),
-            (None, _) => stars.next(),
+        let deep_sky_limit_mag = deep_sky::limit_mag(camera.fov_rad) - LABELLED_ABOVE_LIMIT_MAG;
+        let mut objects = core
+            .deep_sky
+            .visible(scene, deep_sky_limit_mag, &near)
+            .filter_map(|(index, icrs, mag)| {
+                Some((core.id(Target::DeepSky(index))?, icrs, mag, deep_sky_linear))
+            })
+            .peekable();
+        let candidates = std::iter::from_fn(|| {
+            let mag = |next: Option<&(u32, [f64; 3], f64, [f32; 3])>| {
+                next.map_or(f64::INFINITY, |candidate| candidate.2)
+            };
+            let [body, star, object] = [mag(bodies.peek()), mag(stars.peek()), mag(objects.peek())];
+            if object < star.min(body) {
+                objects.next()
+            } else if star < body {
+                stars.next()
+            } else {
+                bodies.next()
+            }
         });
         let ringed = selection.and_then(|target| core.id(target));
         let ring_clear_px = selection.map_or(0.0, |target| {
-            discs::ring_radius_px(scene, camera, target) + LABEL_GAP_DP * camera.pixels_per_dp
+            discs::ring_radius_px(core, scene, camera, target) + LABEL_GAP_DP * camera.pixels_per_dp
         });
-        for (id, icrs, v_mag, color_linear) in candidates {
-            if placed.len() == MAX_OBJECT_LABELS {
-                break;
-            }
-            if !scene.visible(icrs, v_mag) {
-                continue;
-            }
+        let shown = candidates.filter_map(|(id, icrs, v_mag, color_linear)| {
+            Some((
+                id,
+                icrs,
+                on_screen(scene, camera, icrs)?,
+                v_mag,
+                color_linear,
+            ))
+        });
+        for (id, icrs, anchor_px, v_mag, color_linear) in shown.take(MAX_OBJECT_LABELS) {
             let gap_px = if ringed == Some(id) {
                 ring_clear_px
             } else {
                 let dot_px = f64::from(crate::appearance(v_mag).0) / 2.0 * camera.pixels_per_dp;
                 let disc_px = core
                     .target(id)
-                    .map_or(0.0, |target| discs::radius_px(scene, camera, target));
+                    .map_or(0.0, |target| discs::radius_px(core, scene, camera, target));
                 dot_px.max(disc_px) + LABEL_GAP_DP * camera.pixels_per_dp
             };
-            if let Some(anchor_px) = on_screen(scene, camera, icrs) {
-                let candidate = Candidate {
-                    id,
-                    icrs,
-                    anchor_px,
-                    below_px: None,
-                    color_linear,
-                };
-                self.add(candidate, |_| gap_px, &[], |_| false, placed);
-            }
+            let candidate = Candidate {
+                id,
+                icrs,
+                anchor_px,
+                below_px: None,
+                color_linear,
+            };
+            self.add(candidate, |_| gap_px, &[], |_| false, placed);
         }
         if camera.fov_rad < MIN_NAME_FOV_RAD || scene.line_alpha() <= 0.0 {
             return;

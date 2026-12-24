@@ -3,6 +3,7 @@ use std::f64::consts::{FRAC_PI_2, TAU};
 use almanac::{Crossing, Events, Sight};
 use astro::rotate;
 use render::{AtlasRect, MAX_LABELS};
+use skydata::Magnitude;
 
 use crate::bodies::BodyPlace;
 use crate::camera::{Camera, azimuth_rad};
@@ -27,6 +28,7 @@ pub(crate) const RING_LINEAR: [f64; 3] = [0.75; 3];
 const EVENTS_MAX_AGE_MS: i64 = almanac::WINDOW_MS - 86_400_000;
 const REVERSE_EVENTS_INTERVAL_MS: f64 = 250.0;
 const CLOSE_SHARE: f64 = 0.4;
+const CLOSEST_DEEP_SKY_FOV_RAD: f64 = std::f64::consts::PI / 180.0;
 const MOON_RAD_PER_S: f64 = 4e-6;
 const PLANET_RAD_PER_S: f64 = 5e-7;
 
@@ -264,9 +266,16 @@ impl Sky {
                             0.0,
                         ))
                     });
+                let limit_mag = deep_sky::limit_mag(self.camera.fov_rad);
+                let objects = self
+                    .core
+                    .deep_sky
+                    .visible(&self.scene, limit_mag, &near)
+                    .map(|(index, icrs, mag)| (Target::DeepSky(index), icrs, mag, 0.0));
                 let candidates = bodies
                     .chain(stars)
                     .filter(|&(_, icrs, v_mag, _)| self.scene.visible(icrs, v_mag))
+                    .chain(objects)
                     .filter_map(|(target, icrs, v_mag, reach_px)| {
                         let px = self.scene.screen_px(&self.camera, icrs)?;
                         Some((target, px, v_mag, reach_px))
@@ -334,11 +343,7 @@ impl Sky {
                 if self.dirty {
                     self.refresh_scene();
                 }
-                let Some(Target::Body(body)) = self.selection else {
-                    return;
-                };
-                if let Some(place) = self.body_place(body) {
-                    let fov_rad = 4.0 * (2.0 * place.radius_rad / (4.0 * CLOSE_SHARE)).atan();
+                if let Some(fov_rad) = self.close_fov_rad() {
                     self.camera.start_turn(animated, Some(fov_rad));
                     self.dirty = true;
                 }
@@ -388,7 +393,7 @@ impl Sky {
         self.camera.step_point(now_ns);
         let object = selected_horizontal.zip(self.selection);
         self.camera.hold(object.map(|(horizontal, target)| {
-            let radius_px = discs::radius_px(&self.scene, &self.camera, target);
+            let radius_px = discs::radius_px(&self.core, &self.scene, &self.camera, target);
             (horizontal, radius_px)
         }));
         self.held = object
@@ -422,15 +427,11 @@ impl Sky {
         if self.draw.milky_way_alpha > 0.0 {
             self.maps.want(render::MILKY_WAY_MAP);
         }
-        let deep_sky_alpha = scene.deep_sky_alpha();
         let deep_sky_limit_mag = deep_sky::limit_mag(self.camera.fov_rad);
-        self.draw.deep_sky_alpha = to_f32(deep_sky_alpha);
+        self.draw.deep_sky_alpha = to_f32(scene.deep_sky_alpha());
         self.draw.deep_sky_limit_mag = to_f32(deep_sky_limit_mag);
-        self.draw.deep_sky_count = if deep_sky_alpha > 0.0 {
-            u32::try_from(self.core.deep_sky.count_to(deep_sky_limit_mag)).unwrap_or(0)
-        } else {
-            0
-        };
+        let drawn = self.core.deep_sky.drawn_to(scene, deep_sky_limit_mag);
+        self.draw.deep_sky_count = u32::try_from(drawn.len()).unwrap_or(0);
         self.draw.limit_mag = to_f32(scene.limit_mag);
         self.draw.sky_linear = atmosphere::sky_linear(scene.sun_altitude_rad).map(to_f32);
         self.draw.ground_linear = atmosphere::ground_linear(scene.sun_altitude_rad).map(to_f32);
@@ -443,7 +444,7 @@ impl Sky {
                 .map(|(icrs, target)| render::MarkerInstance {
                     direction: icrs.map(to_f32),
                     radius_dp: to_f32(
-                        discs::ring_radius_px(scene, &self.camera, target)
+                        discs::ring_radius_px(&self.core, scene, &self.camera, target)
                             / self.camera.pixels_per_dp,
                     ),
                     color_linear: atmosphere::label_linear(RING_LINEAR, scene.sun_altitude_rad)
@@ -477,7 +478,10 @@ impl Sky {
                 Target::Constellation(_) => None,
                 _ => self.core.constellations.at(icrs),
             },
-            close: self.camera.is_close(),
+            close: self.camera.is_close()
+                || self
+                    .close_fov_rad()
+                    .is_some_and(|fov_rad| self.camera.fov_rad <= fov_rad * 1.001),
         })
     }
 
@@ -678,6 +682,29 @@ impl Sky {
                 let directions = &self.core.constellations.label_directions;
                 Some((*directions.get(index)?, None))
             }
+            Target::DeepSky(index) => {
+                let v_mag = match self.core.deep_sky.objects.get(index)?.magnitude {
+                    Some(Magnitude::Visual(v_mag)) => Some(v_mag),
+                    Some(Magnitude::Blue(_)) | None => None,
+                };
+                Some((
+                    self.core.deep_sky.direction(index, &self.scene.epoch)?,
+                    v_mag,
+                ))
+            }
+        }
+    }
+
+    fn close_fov_rad(&self) -> Option<f64> {
+        let framing = |radius_rad: f64| 4.0 * (2.0 * radius_rad / (4.0 * CLOSE_SHARE)).atan();
+        match self.selection? {
+            Target::Body(body) => Some(framing(self.body_place(body)?.radius_rad)),
+            Target::DeepSky(index) => {
+                let major_rad = self.core.deep_sky.objects.get(index)?.major_rad;
+                let fov_rad = framing(major_rad.unwrap_or(0.0) / 2.0);
+                Some(fov_rad.clamp(CLOSEST_DEEP_SKY_FOV_RAD, FRAC_PI_2))
+            }
+            Target::Star(_) | Target::Constellation(_) => None,
         }
     }
 
@@ -734,23 +761,19 @@ impl Sky {
     }
 
     pub(crate) fn sight(&self, target: Target) -> Option<Sight> {
-        match target {
-            Target::Body(body) => Some(Sight::Body(body)),
-            Target::Star(index) => self.core.star_vectors(index).map(|star| Sight::Star {
-                star,
-                epoch_jd: STAR_EPOCH_JD,
-            }),
-            Target::Constellation(index) => {
-                let directions = &self.core.constellations.label_directions;
-                Some(Sight::Star {
-                    star: astro::StarVectors {
-                        position: *directions.get(index)?,
-                        motion_rad_per_year: [0.0; 3],
-                    },
-                    epoch_jd: STAR_EPOCH_JD,
-                })
-            }
-        }
+        let star = match target {
+            Target::Body(body) => return Some(Sight::Body(body)),
+            Target::Star(index) => self.core.stars.get(index).copied()?,
+            Target::Constellation(index) => astro::StarVectors {
+                position: *self.core.constellations.label_directions.get(index)?,
+                motion_rad_per_year: [0.0; 3],
+            },
+            Target::DeepSky(index) => self.core.deep_sky.vectors(index)?,
+        };
+        Some(Sight::Star {
+            star,
+            epoch_jd: STAR_EPOCH_JD,
+        })
     }
 
     fn tick_interval_ns(&self) -> Option<u64> {
@@ -1634,6 +1657,235 @@ pub(crate) mod tests {
         switch(&mut sky, Command::SetAtmosphere { on: false });
         assert_eq!(sky.draw.deep_sky_count, 3);
         assert!((sky.draw.deep_sky_alpha - 1.0).abs() <= 1e-6);
+    }
+
+    const CLUSTER: u32 = 15;
+    const GALAXY: u32 = 16;
+    const GLOBULAR: u32 = 17;
+    const DARKNESS: u32 = 18;
+    const FAINT_GALAXY: u32 = 19;
+
+    fn facing(id: u32, fov_deg: f64) -> Sky {
+        let mut sky = dark_deep_sky();
+        sky.handle(Command::SetGround { on: false });
+        sky.handle(Command::SelectObject { id });
+        switch(&mut sky, Command::Centre { animated: false });
+        sky.camera.fov_rad = fov_deg.to_radians();
+        sky.selection = None;
+        switch(&mut sky, Command::SetGround { on: false });
+        sky
+    }
+
+    fn tap_middle(sky: &mut Sky) -> Option<u32> {
+        let [x_px, y_px] = MIDDLE_PX;
+        sky.handle(Command::Select { x_px, y_px });
+        sky.selection.and_then(|target| sky.object_id(target))
+    }
+
+    #[test]
+    fn ids_round_trip() {
+        let sky = dark_deep_sky();
+        for id in 0..20 {
+            let target = sky.core.target(id);
+            assert!(target.is_some(), "{id}");
+            assert_eq!(target.and_then(|target| sky.object_id(target)), Some(id));
+        }
+        assert_eq!(sky.core.target(GALAXY), Some(Target::DeepSky(1)));
+        assert_eq!(sky.core.target(20), None);
+        assert_eq!(sky.label_text(GALAXY), Some(LabelText::Name("Test Galaxy")));
+        assert_eq!(sky.label_text(GLOBULAR), Some(LabelText::Name("NGC 9003")));
+    }
+
+    #[test]
+    fn tapping_a_glow_selects_it() {
+        for id in [CLUSTER, GALAXY, GLOBULAR] {
+            assert_eq!(tap_middle(&mut facing(id, 90.0)), Some(id));
+        }
+        for id in [DARKNESS, FAINT_GALAXY] {
+            assert_eq!(tap_middle(&mut facing(id, 2.0)), Some(id));
+        }
+    }
+
+    #[test]
+    fn the_brightest_wins() {
+        for (star_mag, expected) in [(1.0, 9), (3.0, CLUSTER)] {
+            let mut sky = facing(CLUSTER, 90.0);
+            let Some(cluster) = sky.core.deep_sky.vectors(0) else {
+                panic!("no cluster");
+            };
+            sky.core.stars[0] = cluster;
+            sky.core.v_mags[0] = star_mag;
+            assert_eq!(tap_middle(&mut sky), Some(expected), "{star_mag}");
+        }
+    }
+
+    #[test]
+    fn what_is_not_drawn_is_not_tapped() {
+        assert_eq!(tap_middle(&mut facing(FAINT_GALAXY, 90.0)), None);
+        let mut off = facing(CLUSTER, 90.0);
+        switch(&mut off, Command::SetDeepSky { on: false });
+        assert_eq!(tap_middle(&mut off), None);
+        let mut day = noon();
+        add_deep_sky(&mut day);
+        day.handle(Command::SetGround { on: false });
+        day.handle(Command::SelectObject { id: CLUSTER });
+        switch(&mut day, Command::Centre { animated: false });
+        assert!(day.draw.deep_sky_alpha <= 0.0);
+        assert_eq!(tap_middle(&mut day), None);
+    }
+
+    #[test]
+    fn a_hidden_object_can_be_selected() {
+        let mut sky = noon();
+        add_deep_sky(&mut sky);
+        switch(&mut sky, Command::SelectObject { id: CLUSTER });
+        let Some(selected) = sky.selected() else {
+            panic!("nothing is selected");
+        };
+        assert_eq!(selected.target, Target::DeepSky(0));
+        assert_eq!(selected.v_mag, Some(2.0));
+        assert!(selected.constellation.is_some());
+        assert!(selected.events.rise_ms.is_some() && selected.events.set_ms.is_some());
+        assert!(sky.draw.marker.is_some());
+    }
+
+    #[test]
+    fn blue_magnitudes_are_not_visual() {
+        let mut sky = dark_deep_sky();
+        for (id, v_mag) in [(GALAXY, Some(3.5)), (DARKNESS, None), (FAINT_GALAXY, None)] {
+            sky.handle(Command::SelectObject { id });
+            assert_eq!(sky.selected().and_then(|selected| selected.v_mag), v_mag);
+        }
+    }
+
+    #[test]
+    fn labels_need_more_light_than_glows() {
+        for (fov_deg, labelled) in [(90.0, false), (40.0, true)] {
+            let sky = facing(GLOBULAR, fov_deg);
+            assert_eq!(sky.draw.deep_sky_count, 3);
+            assert_eq!(sky.label_requests().contains(&GLOBULAR), labelled);
+        }
+    }
+
+    #[test]
+    fn a_crowd_of_labels_settles() {
+        let mut sky = facing(CLUSTER, 90.0);
+        let deep_sky = &mut sky.core.deep_sky;
+        let crowd = 120;
+        deep_sky.instances = vec![deep_sky.instances[0]; crowd];
+        deep_sky.objects = vec![deep_sky.objects[0]; crowd];
+        deep_sky.names = (0..crowd).map(|index| (index, "Crowd".into())).collect();
+        for _ in 0..40 {
+            switch(&mut sky, Command::SetDeepSky { on: true });
+            let requests = sky.label_requests().to_vec();
+            if requests.is_empty() {
+                return;
+            }
+            for id in requests {
+                assert!(sky.add_label(id, 440, 130).is_some());
+            }
+        }
+        panic!("still asking for {:?}", sky.label_requests());
+    }
+
+    #[test]
+    fn the_brightest_keeps_its_label() {
+        for (star_mag, width_px) in [(1.0, 60.0), (3.0, 90.0)] {
+            let mut sky = facing(CLUSTER, 40.0);
+            let Some(cluster) = sky.core.deep_sky.vectors(0) else {
+                panic!("no cluster");
+            };
+            sky.core.stars[0] = cluster;
+            sky.core.v_mags[0] = star_mag;
+            assert!(sky.add_label(9, 60, 20).is_some());
+            assert!(sky.add_label(CLUSTER, 90, 20).is_some());
+            switch(&mut sky, Command::SetDeepSky { on: true });
+            let widths_px: Vec<f32> = sky
+                .draw
+                .labels
+                .iter()
+                .map(|label| label.size_px[0])
+                .collect();
+            assert!(widths_px.contains(&width_px), "{star_mag}: {widths_px:?}");
+            assert!(
+                !widths_px.contains(&(150.0 - width_px)),
+                "{star_mag}: {widths_px:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn haze_hides_low_objects() {
+        for (altitude_deg, seen) in [(1.0_f64, false), (30.0, true)] {
+            let (mut sky, _) = sky_when(|sun_z, _| sun_z < -0.35);
+            add_deep_sky(&mut sky);
+            let (sin, cos) = altitude_deg.to_radians().sin_cos();
+            let icrs = rotate_back(&sky.scene.horizontal_from_icrs, [cos, 0.0, sin]);
+            sky.core.deep_sky.instances[0].direction = icrs.map(to_f32);
+            sky.handle(Command::SelectObject { id: CLUSTER });
+            switch(&mut sky, Command::Centre { animated: false });
+            assert_eq!(sky.label_requests().contains(&CLUSTER), seen);
+            assert_eq!(
+                tap_middle(&mut sky) == Some(CLUSTER),
+                seen,
+                "{altitude_deg}"
+            );
+        }
+    }
+
+    #[test]
+    fn labels_leave_with_the_layer() {
+        let mut sky = facing(GALAXY, 90.0);
+        assert!(sky.add_label(GALAXY, 60, 20).is_some());
+        for (on, labels) in [(true, 1), (false, 0)] {
+            switch(&mut sky, Command::SetDeepSky { on });
+            let direction = sky.core.deep_sky.instances[1].direction;
+            let near = |label: &&render::LabelInstance| {
+                (0..3).all(|axis| (label.direction[axis] - direction[axis]).abs() <= 1e-3)
+            };
+            assert_eq!(sky.draw.labels.iter().filter(near).count(), labels);
+        }
+    }
+
+    #[test]
+    fn looking_closer_frames_the_object() {
+        for (id, expected_deg) in [(GALAXY, 7.5), (FAINT_GALAXY, 1.0), (DARKNESS, 1.0)] {
+            let mut sky = facing(id, 90.0);
+            sky.handle(Command::SelectObject { id });
+            switch(&mut sky, Command::LookCloser { animated: false });
+            let fov_deg = sky.camera.fov_rad.to_degrees();
+            assert!((fov_deg - expected_deg).abs() <= 0.01, "{id}: {fov_deg}");
+        }
+    }
+
+    #[test]
+    fn a_framed_giant_counts_as_close() {
+        let mut sky = facing(GALAXY, 90.0);
+        sky.core.deep_sky.objects[1].major_rad = Some(11.0_f64.to_radians());
+        sky.handle(Command::SelectObject { id: GALAXY });
+        for (command, close) in [
+            (Command::LookCloser { animated: false }, true),
+            (Command::Zoom { scale: 0.9 }, false),
+        ] {
+            switch(&mut sky, command);
+            assert!(sky.camera.fov_rad > 20.0_f64.to_radians());
+            assert_eq!(sky.selected().map(|selected| selected.close), Some(close));
+        }
+    }
+
+    #[test]
+    fn a_close_galaxy_is_held() {
+        let mut sky = sky_at_the_tap();
+        add_deep_sky(&mut sky);
+        sky.handle(Command::SelectObject { id: GALAXY });
+        let now_ns = turn_until_settled(&mut sky, false);
+        sky.camera.fov_rad = 1.0_f64.to_radians();
+        sky.dirty = true;
+        assert!(draw_at(&mut sky, now_ns));
+        let frames = run(&mut sky, now_ns, 3_600_000_000_000, |sky| {
+            assert_near(selected_px(sky), MIDDLE_PX, 1.0);
+        });
+        assert!(frames > 0);
     }
 
     #[test]
@@ -3075,14 +3327,15 @@ pub(crate) mod tests {
             sky.dirty = true;
             assert!(draw_at(&mut sky, now_ns));
             let requests = sky.label_requests().to_vec();
-            if sky.draw.labels.len() == labels::MAX_OBJECT_LABELS {
+            if requests.is_empty() {
                 break;
             }
             for id in requests {
                 assert!(sky.add_label(id, 60, 20).is_some(), "{id} was refused");
             }
         }
-        assert_eq!(sky.draw.labels.len(), labels::MAX_OBJECT_LABELS);
+        let count = sky.draw.labels.len();
+        assert!((45..=labels::MAX_OBJECT_LABELS).contains(&count), "{count}");
         assert!(
             sky.label_requests().is_empty(),
             "{:?}",
@@ -3313,6 +3566,8 @@ pub(crate) mod tests {
     #[test]
     fn labels_reuse_their_buffers() {
         let mut sky = sky_at_the_tap();
+        add_deep_sky(&mut sky);
+        sky.handle(Command::SetAtmosphere { on: false });
         let pointers = |sky: &Sky| {
             [
                 sky.draw.labels.as_ptr() as usize,

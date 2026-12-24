@@ -479,6 +479,37 @@ impl From<engine::Designation> for Designation {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum DeepSkyKind {
+    Galaxy,
+    GalaxyGroup,
+    OpenCluster,
+    GlobularCluster,
+    ClusterWithNebula,
+    Nebula,
+    PlanetaryNebula,
+    SupernovaRemnant,
+    DarkNebula,
+    StarGroup,
+}
+
+impl From<engine::DeepSkyKind> for DeepSkyKind {
+    fn from(kind: engine::DeepSkyKind) -> Self {
+        match kind {
+            engine::DeepSkyKind::Galaxy => Self::Galaxy,
+            engine::DeepSkyKind::GalaxyGroup => Self::GalaxyGroup,
+            engine::DeepSkyKind::OpenCluster => Self::OpenCluster,
+            engine::DeepSkyKind::GlobularCluster => Self::GlobularCluster,
+            engine::DeepSkyKind::ClusterWithNebula => Self::ClusterWithNebula,
+            engine::DeepSkyKind::Nebula => Self::Nebula,
+            engine::DeepSkyKind::PlanetaryNebula => Self::PlanetaryNebula,
+            engine::DeepSkyKind::SupernovaRemnant => Self::SupernovaRemnant,
+            engine::DeepSkyKind::DarkNebula => Self::DarkNebula,
+            engine::DeepSkyKind::StarGroup => Self::StarGroup,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, uniffi::Enum)]
 pub enum SkyObject {
     Body {
@@ -490,6 +521,14 @@ pub enum SkyObject {
     },
     Constellation {
         name: String,
+    },
+    DeepSky {
+        kind: DeepSkyKind,
+        name: Option<String>,
+        designations: Vec<String>,
+        major_arcmin: Option<f64>,
+        minor_arcmin: Option<f64>,
+        blue_mag: Option<f64>,
     },
 }
 
@@ -535,6 +574,25 @@ fn to_object(core: &engine::Core, target: engine::Target) -> Option<SkyObject> {
         engine::Target::Constellation(index) => SkyObject::Constellation {
             name: core.constellation_name(index)?.to_owned(),
         },
+        engine::Target::DeepSky(index) => {
+            let engine::DeepSkyIdentity {
+                object,
+                name,
+                designations,
+            } = core.deep_sky(index)?;
+            let arcmin = |size_rad: f64| (size_rad.to_degrees() * 6_000.0).round() / 100.0;
+            SkyObject::DeepSky {
+                kind: object.kind.into(),
+                name: name.map(str::to_owned),
+                designations: designations.into_iter().map(str::to_owned).collect(),
+                major_arcmin: object.major_rad.map(arcmin),
+                minor_arcmin: object.minor_rad.map(arcmin),
+                blue_mag: match object.magnitude {
+                    Some(engine::Magnitude::Blue(mag)) => Some(mag),
+                    Some(engine::Magnitude::Visual(_)) | None => None,
+                },
+            }
+        }
     })
 }
 
@@ -1350,6 +1408,60 @@ mod tests {
         );
         assert_eq!(convert(engine::Target::Star(99)), None);
         assert_eq!(convert(engine::Target::Constellation(2)), None);
+    }
+
+    #[test]
+    fn deep_sky_objects_cross_whole() {
+        let engine = golden_engine();
+        let sky = engine.sky.lock().expect("sky");
+        let expected = [
+            (
+                DeepSkyKind::OpenCluster,
+                Some("Test Cluster"),
+                &["M 201", "NGC 9001"][..],
+                [Some(100.0), None, None],
+            ),
+            (
+                DeepSkyKind::Galaxy,
+                Some("Test Galaxy"),
+                &["M 202", "NGC 9002", "M 203"],
+                [Some(180.0), Some(60.0), None],
+            ),
+            (
+                DeepSkyKind::GlobularCluster,
+                None,
+                &["NGC 9003"],
+                [Some(20.0), Some(20.0), None],
+            ),
+            (
+                DeepSkyKind::DarkNebula,
+                Some("Test Darkness"),
+                &["B 901"],
+                [None, None, None],
+            ),
+            (
+                DeepSkyKind::Galaxy,
+                None,
+                &["NGC 9004"],
+                [Some(2.0), Some(1.0), Some(12.76)],
+            ),
+        ];
+        for (index, (kind, name, designations, [major_arcmin, minor_arcmin, blue_mag])) in
+            expected.into_iter().enumerate()
+        {
+            assert_eq!(
+                to_object(sky.core(), engine::Target::DeepSky(index)),
+                Some(SkyObject::DeepSky {
+                    kind,
+                    name: name.map(str::to_owned),
+                    designations: designations.iter().map(ToString::to_string).collect(),
+                    major_arcmin,
+                    minor_arcmin,
+                    blue_mag,
+                })
+            );
+        }
+        assert_eq!(to_object(sky.core(), engine::Target::DeepSky(5)), None);
     }
 
     const BODY_KINDS: [BodyKind; 9] = [

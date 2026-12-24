@@ -13,13 +13,16 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import app.syzygy.engine.BodyKind
 import app.syzygy.engine.Command
+import app.syzygy.engine.DeepSkyKind
 import app.syzygy.engine.Designation
 import app.syzygy.engine.Selected
 import app.syzygy.engine.SkyObject
@@ -45,6 +48,22 @@ class SelectionCardTest {
         assertEquals("TYC 4628-237-1", designationText(resources, Designation.Tycho2(4628u, 237u, 1u)))
         assertEquals("Gaia DR3 3", designationText(resources, Designation.GaiaDr3(3uL)))
         assertEquals("HIP 32349", designationText(arabic, Designation.Hipparcos(32349u)))
+    }
+
+    @Test
+    fun sizesReadWell() {
+        val sizes =
+            listOf(
+                Triple(177.83, 69.66, "3.0° × 1.2° across"),
+                Triple(8.0, 4.0, "8.0′ × 4.0′ across"),
+                Triple(0.75, null, "45″ across"),
+                Triple(9.99, null, "10.0′ across"),
+                Triple(10.0, 9.0, "10′ × 9′ across"),
+                Triple(60.0, null, "1.0° across"),
+                Triple(20.0, 20.0, "20′ across"),
+            )
+        for ((major, minor, text) in sizes) assertEquals(text, sizeText(resources, major, minor, Locale.UK))
+        assertEquals("3,0° × 1,2° across", sizeText(resources, 177.83, 69.66, Locale.GERMANY))
     }
 
     @Test
@@ -142,6 +161,59 @@ class SelectionCardTest {
             scenario.onActivity { it.setContent { BritishCard(orion) } }
             assertTrue(appears("Orion"))
             assertTrue(shownTexts().toString(), "Constellation" in shownTexts() && shownTexts().none { "magnitude" in it })
+        }
+    }
+
+    @Test
+    fun aGalaxyCard() {
+        cardShowsAll(
+            deepSky(GALAXY).copy(vMag = 3.44),
+            listOf("Andromeda Galaxy", "Galaxy · magnitude 3.4", "3.0° × 1.2° across", "M 31 · NGC 224", "Look closer"),
+        )
+    }
+
+    @Test
+    fun aBlueMagnitudeSaysSo() {
+        cardShowsAll(deepSky(GALAXY.copy(blueMag = 12.76)), listOf("Galaxy · blue magnitude 12.8"))
+    }
+
+    @Test
+    fun noMagnitudeShowsOnlyTheKind() {
+        cardShowsAll(deepSky(GALAXY.copy(kind = DeepSkyKind.DARK_NEBULA, majorArcmin = null)), listOf("Dark nebula"))
+    }
+
+    @Test
+    fun anUnnamedObjectUsesItsNumber() {
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            scenario.onActivity { it.setContent { BritishCard(deepSky(GALAXY.copy(name = null, designations = listOf("NGC 891")))) } }
+            assertTrue(appears("NGC 891"))
+            assertEquals(1, shownTexts().count { "NGC 891" in it })
+        }
+    }
+
+    @Test
+    fun aLongCardFits() {
+        val long = deepSky(GALAXY.copy(designations = listOf("M 31", "NGC 224", "IC 9001", "C 99", "UGC 454")))
+        for (direction in LayoutDirection.entries) {
+            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                scenario.onActivity {
+                    it.setContent {
+                        CompositionLocalProvider(
+                            LocalDensity provides Density(LocalDensity.current.density, 2f),
+                            LocalLayoutDirection provides direction,
+                        ) {
+                            Box(Modifier.width(260.dp)) { BritishCard(long) }
+                        }
+                    }
+                }
+                val numbers = "M 31 · NGC 224 · IC 9001 · C 99 · UGC 454"
+                assertTrue(appears(numbers))
+                val density = resources.displayMetrics.density
+                for (text in listOf("Andromeda Galaxy", "Galaxy", "3.0° × 1.2° across", numbers, "Centre", "Look closer")) {
+                    val bounds = Rect().also(checkNotNull(shown()?.first { it.text?.toString() == text }, { text })::getBoundsInScreen)
+                    assertTrue("$direction $text $bounds", bounds.height() > 0 && bounds.width() in 1..(260 * density).toInt())
+                }
+            }
         }
     }
 
@@ -247,6 +319,18 @@ class SelectionCardTest {
         false,
     )
 
+    private fun deepSky(sky: SkyObject.DeepSky) = star(20.0, null, null).copy(`object` = sky, vMag = null)
+
+    private fun cardShowsAll(
+        selected: Selected,
+        texts: List<String>,
+    ) {
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            scenario.onActivity { it.setContent { BritishCard(selected) } }
+            for (text in texts) assertTrue("$text not in ${shownTexts()}", appears(text))
+        }
+    }
+
     private fun jupiter(close: Boolean) = star(20.0, null, null).copy(`object` = SkyObject.Body(BodyKind.JUPITER), close = close)
 
     private fun cardShows(vararg cases: Pair<String, Selected>) {
@@ -298,6 +382,8 @@ class SelectionCardTest {
 
     private companion object {
         const val JUPITER_ID = 4u
+        val GALAXY =
+            SkyObject.DeepSky(DeepSkyKind.GALAXY, "Andromeda Galaxy", listOf("M 31", "NGC 224"), 177.83, 69.66, null)
         const val SHOWN_MS = 1_797_854_400_000L
         val UTC: ZoneId = ZoneId.of("UTC")
     }

@@ -3,8 +3,10 @@ use std::f64::consts::{FRAC_PI_2, FRAC_PI_4};
 use render::{DeepSkyInstance, DeepSkyShape};
 use skydata::{DeepSkyKind, DeepSkyObject, DeepSkyPack};
 
+use crate::camera::Camera;
 use crate::constellations::direction;
-use crate::to_f32;
+use crate::scene::Scene;
+use crate::{StarEpoch, to_f32};
 
 const LIMIT_MAG_AT_90_DEG: f64 = 6.0;
 const GALAXY_LINEAR: [f64; 3] = [1.0, 0.88, 0.72];
@@ -12,23 +14,113 @@ const NEBULA_LINEAR: [f64; 3] = [0.72, 1.0, 0.90];
 const SYMBOL_LINEAR: [f64; 3] = [0.30, 0.36, 0.48];
 const UNKNOWN_SIZE_RAD: f64 = 1e-6;
 const UNKNOWN_SIZE_STRENGTH: f64 = 0.06;
+const SMALLEST_RADIUS_DP: f64 = 7.0;
 
 #[derive(Debug, Default)]
 pub(crate) struct DeepSky {
     pub instances: Vec<DeepSkyInstance>,
+    pub objects: Vec<DeepSkyObject>,
+    pub names: Vec<(usize, Box<str>)>,
+    pub designations: Vec<(usize, Box<str>)>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct DeepSkyIdentity<'a> {
+    pub object: &'a DeepSkyObject,
+    pub name: Option<&'a str>,
+    pub designations: Vec<&'a str>,
 }
 
 impl DeepSky {
     pub(crate) fn from_pack(pack: &DeepSkyPack<'_>) -> Self {
+        let owned = |texts: &[(usize, &str)]| {
+            texts
+                .iter()
+                .map(|&(object, text)| (object, text.into()))
+                .collect()
+        };
         Self {
             instances: pack.objects().iter().map(instance).collect(),
+            objects: pack.objects().to_vec(),
+            names: owned(pack.names()),
+            designations: owned(pack.designations()),
         }
     }
 
-    pub(crate) fn count_to(&self, limit_mag: f64) -> usize {
-        self.instances
-            .partition_point(|object| f64::from(object.display_mag) <= limit_mag)
+    pub(crate) fn drawn_to(&self, scene: &Scene, limit_mag: f64) -> &[DeepSkyObject] {
+        if scene.deep_sky_alpha() <= 0.0 {
+            return &[];
+        }
+        let count = self
+            .objects
+            .partition_point(|object| object.display_mag <= limit_mag);
+        &self.objects[..count]
     }
+
+    pub(crate) fn visible(
+        &self,
+        scene: &Scene,
+        limit_mag: f64,
+        near: impl Fn([f64; 3]) -> bool,
+    ) -> impl Iterator<Item = (usize, [f64; 3], f64)> {
+        (0..)
+            .zip(self.drawn_to(scene, limit_mag))
+            .filter_map(move |(index, object)| {
+                self.vectors(index).filter(|star| near(star.position))?;
+                let icrs = self.direction(index, &scene.epoch)?;
+                Some((index, icrs, object.display_mag))
+            })
+            .filter(move |&(_, icrs, mag)| scene.dimmed_mag(icrs, mag) <= limit_mag)
+    }
+
+    pub(crate) fn identity(&self, index: usize) -> Option<DeepSkyIdentity<'_>> {
+        Some(DeepSkyIdentity {
+            object: self.objects.get(index)?,
+            name: texts_of(&self.names, index).next(),
+            designations: texts_of(&self.designations, index).collect(),
+        })
+    }
+
+    pub(crate) fn title(&self, index: usize) -> Option<&str> {
+        texts_of(&self.names, index)
+            .chain(texts_of(&self.designations, index))
+            .next()
+    }
+
+    pub(crate) fn vectors(&self, index: usize) -> Option<astro::StarVectors> {
+        Some(astro::StarVectors {
+            position: self.instances.get(index)?.direction.map(f64::from),
+            motion_rad_per_year: [0.0; 3],
+        })
+    }
+
+    pub(crate) fn direction(&self, index: usize, epoch: &StarEpoch) -> Option<[f64; 3]> {
+        let star = self.vectors(index)?;
+        Some(astro::moved_direction(&star, epoch.years, epoch.earth_beta))
+    }
+
+    pub(crate) fn radius_px(&self, scene: &Scene, camera: &Camera, index: usize) -> f64 {
+        let true_px = self
+            .objects
+            .get(index)
+            .and_then(|object| object.major_rad)
+            .zip(self.vectors(index))
+            .and_then(|(major_rad, star)| {
+                let centre_px = camera.project(scene.drawn_horizontal(star.position))?;
+                Some(major_rad / 2.0 * camera.px_per_rad_at(centre_px)?)
+            });
+        true_px
+            .unwrap_or(0.0)
+            .max(SMALLEST_RADIUS_DP * camera.pixels_per_dp)
+    }
+}
+
+fn texts_of(texts: &[(usize, Box<str>)], index: usize) -> impl Iterator<Item = &str> {
+    let first = texts.partition_point(|&(object, _)| object < index);
+    texts[first..]
+        .iter()
+        .take_while(move |&&(object, _)| object == index)
+        .map(|(_, text)| &**text)
 }
 
 pub(crate) fn limit_mag(fov_rad: f64) -> f64 {

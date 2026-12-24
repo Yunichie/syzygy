@@ -20,6 +20,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import app.syzygy.engine.BodyKind
 import app.syzygy.engine.Command
+import app.syzygy.engine.DeepSkyKind
 import app.syzygy.engine.GraphicsBackend
 import app.syzygy.engine.Highlight
 import app.syzygy.engine.Hit
@@ -48,6 +49,22 @@ class SearchPanelTest {
         withPanel("m", listOf(MARS, ORION)) {
             row("Mars", "Planet · Up now")
             row("Orion", "Constellation · Below the horizon")
+        }
+    }
+
+    @Test
+    fun aGalaxyRow() {
+        withPanel("m", listOf(ANDROMEDA)) { row("Andromeda Galaxy", "Galaxy · Up now") }
+    }
+
+    @Test
+    fun typingM31FindsAndromeda() {
+        ActivityScenario.launch(MainActivity::class.java).use {
+            openSearch()
+            type("m31")
+            row("Andromeda Galaxy", null)
+            press("Andromeda Galaxy")
+            assertTrue(eventually { field() == null && "Look closer" in texts() && "Galaxy · magnitude 3.4" in texts() })
         }
     }
 
@@ -479,6 +496,12 @@ class SearchPanelTest {
         val FULL_MOON = Command.SetTime(1_767_477_600_000L)
         val GEMINIDS = Highlight(50_037u, 1_765_677_600_000L, SkyEvent.Shower("Geminids", "Gemini", moonlit = false))
         val LEONIDS = Highlight(50_045u, 1_763_443_524_022L, SkyEvent.Shower("Leonids", "Leo", moonlit = false))
+        val ANDROMEDA =
+            Hit(
+                60_000u,
+                SkyObject.DeepSky(DeepSkyKind.GALAXY, "Andromeda Galaxy", listOf("M 31", "NGC 224"), 177.8, 69.7, null),
+                true,
+            )
         val ORION = Hit(50_000u, SkyObject.Constellation("Orion"), false)
     }
 }

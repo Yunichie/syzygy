@@ -6,7 +6,7 @@ use crate::camera::Camera;
 use crate::maps::Maps;
 use crate::scene::Scene;
 use crate::select::Target;
-use crate::{appearance, to_f32};
+use crate::{Core, appearance, to_f32};
 
 const MIN_RADIUS_DP: f64 = 6.0;
 const RING_RADIUS_DP: f64 = 16.0;
@@ -69,9 +69,11 @@ pub(crate) fn reach_px(body: usize, radius_px: f64) -> f64 {
     }
 }
 
-pub(crate) fn radius_px(scene: &Scene, camera: &Camera, target: Target) -> f64 {
-    let Target::Body(body) = target else {
-        return 0.0;
+pub(crate) fn radius_px(core: &Core, scene: &Scene, camera: &Camera, target: Target) -> f64 {
+    let body = match target {
+        Target::Body(body) => body,
+        Target::DeepSky(index) => return core.deep_sky.radius_px(scene, camera, index),
+        Target::Star(_) | Target::Constellation(_) => return 0.0,
     };
     let Some(index) = Body::ALL.iter().position(|&each| each == body) else {
         return 0.0;
@@ -82,8 +84,8 @@ pub(crate) fn radius_px(scene: &Scene, camera: &Camera, target: Target) -> f64 {
     }
 }
 
-pub(crate) fn ring_radius_px(scene: &Scene, camera: &Camera, target: Target) -> f64 {
-    (radius_px(scene, camera, target) + RING_GAP_DP * camera.pixels_per_dp)
+pub(crate) fn ring_radius_px(core: &Core, scene: &Scene, camera: &Camera, target: Target) -> f64 {
+    (radius_px(core, scene, camera, target) + RING_GAP_DP * camera.pixels_per_dp)
         .max(RING_RADIUS_DP * camera.pixels_per_dp)
 }
 
@@ -551,7 +553,8 @@ mod tests {
     fn the_selection_circle_clears_the_rings() {
         let scene = facing(SATURN, 9.0, false);
         let drawing = drawing(&scene, 45.0, 0.1);
-        let circle_px = ring_radius_px(&scene, &drawing.camera, Target::Body(Body::Saturn));
+        let saturn = Target::Body(Body::Saturn);
+        let circle_px = ring_radius_px(&golden_core(), &scene, &drawing.camera, saturn);
         let rings_px = length(drawing.discs[0].right_px) * 2.269;
         assert!(circle_px > rings_px, "{circle_px} {rings_px}");
     }

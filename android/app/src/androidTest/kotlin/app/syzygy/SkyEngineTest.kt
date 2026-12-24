@@ -358,6 +358,17 @@ class SkyEngineTest {
     }
 
     @Test
+    fun realMessierObjectsAreFound() {
+        SkyEngine(corePack(), deepSkyPack(), OPEN_MS, null, "Etc/UTC", 1f).use { engine ->
+            val bodies = BodyKind.entries.map { it.name }
+            for (number in 1..110) {
+                val first = engine.search("m$number", bodies).firstOrNull()?.`object`
+                assertTrue("M $number: $first", first is SkyObject.DeepSky && "M $number" in first.designations)
+            }
+        }
+    }
+
+    @Test
     fun whatsUpOnTheRealPack() {
         val wanted =
             mapOf(

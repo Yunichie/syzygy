@@ -3,6 +3,7 @@ pub enum Target {
     Body(astro::Body),
     Star(usize),
     Constellation(usize),
+    DeepSky(usize),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

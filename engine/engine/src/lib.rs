@@ -20,10 +20,11 @@ use bodies::{BODY_COUNT, Bodies};
 pub use clock::TimeState;
 use constellations::Constellations;
 use deep_sky::DeepSky;
+pub use deep_sky::DeepSkyIdentity;
 pub use labels::LabelText;
 pub use select::{Hit, Selected, Target, Visible};
 pub use sky::{Command, Sky, TimeJump};
-pub use skydata::{Designation, PackError};
+pub use skydata::{DeepSkyKind, Designation, Magnitude, PackError};
 
 use render::{LineInstance, PointInstance};
 use skydata::{DeepSkyPack, Pack, Source};
@@ -90,11 +91,12 @@ impl Core {
         let Some(star) = index.checked_sub(BODY_COUNT) else {
             return astro::Body::ALL.get(index).copied().map(Target::Body);
         };
-        match star.checked_sub(self.star_count()) {
-            None => Some(Target::Star(star)),
-            Some(index) => {
-                (index < self.constellations.names.len()).then_some(Target::Constellation(index))
-            }
+        let Some(constellation) = star.checked_sub(self.star_count()) else {
+            return Some(Target::Star(star));
+        };
+        match constellation.checked_sub(self.constellations.names.len()) {
+            None => Some(Target::Constellation(constellation)),
+            Some(index) => (index < self.deep_sky.objects.len()).then_some(Target::DeepSky(index)),
         }
     }
 
@@ -103,12 +105,19 @@ impl Core {
             Target::Body(body) => astro::Body::ALL.iter().position(|&each| each == body)?,
             Target::Star(index) => BODY_COUNT + index,
             Target::Constellation(index) => BODY_COUNT + self.star_count() + index,
+            Target::DeepSky(index) => {
+                BODY_COUNT + self.star_count() + self.constellations.names.len() + index
+            }
         };
         u32::try_from(index).ok()
     }
 
     pub fn constellation_name(&self, index: usize) -> Option<&str> {
         self.constellations.name(index)
+    }
+
+    pub fn deep_sky(&self, index: usize) -> Option<DeepSkyIdentity<'_>> {
+        self.deep_sky.identity(index)
     }
 
     pub fn shower(&self, index: usize) -> Option<(&str, usize)> {
@@ -124,10 +133,6 @@ impl Core {
     pub(crate) fn star_direction(&self, index: usize, epoch: &StarEpoch) -> Option<[f64; 3]> {
         let star = self.stars.get(index)?;
         Some(astro::moved_direction(star, epoch.years, epoch.earth_beta))
-    }
-
-    pub(crate) fn star_vectors(&self, index: usize) -> Option<astro::StarVectors> {
-        self.stars.get(index).copied()
     }
 
     pub(crate) fn star_v_mag(&self, index: usize) -> Option<f64> {
