@@ -1,3 +1,4 @@
+mod deep_sky;
 mod discs;
 mod ground;
 mod labels;
@@ -7,6 +8,7 @@ mod milky_way;
 mod points;
 mod view;
 
+use deep_sky::DeepSkyPipeline;
 use discs::DiscsPipeline;
 use ground::GroundPipeline;
 use labels::LabelsPipeline;
@@ -68,6 +70,9 @@ pub struct DrawList {
     pub limit_mag: f32,
     pub line_alpha: f32,
     pub milky_way_alpha: f32,
+    pub deep_sky_count: u32,
+    pub deep_sky_alpha: f32,
+    pub deep_sky_limit_mag: f32,
     pub atmosphere: bool,
     pub ground: bool,
     pub marker: Option<MarkerInstance>,
@@ -92,10 +97,28 @@ pub struct LineInstance {
     pub to_motion_rad_per_year: [f32; 3],
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DeepSkyShape {
+    Glow,
+    OpenCluster,
+    GlobularCluster,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DeepSkyInstance {
+    pub direction: [f32; 3],
+    pub major: [f32; 3],
+    pub minor: [f32; 3],
+    pub color_linear: [f32; 3],
+    pub display_mag: f32,
+    pub shape: DeepSkyShape,
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct Geometry<'a> {
     pub points: &'a [PointInstance],
     pub lines: &'a [LineInstance],
+    pub deep_sky: &'a [DeepSkyInstance],
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -338,6 +361,7 @@ impl SurfaceRenderer {
 struct Pipelines {
     view: ViewUniforms,
     milky_way: MilkyWayPipeline,
+    deep_sky: DeepSkyPipeline,
     lines: LinesPipeline,
     points: PointsPipeline,
     discs: DiscsPipeline,
@@ -357,6 +381,7 @@ impl Pipelines {
         let discs = DiscsPipeline::new(device, queue, format, view.layout());
         Ok(Self {
             milky_way: MilkyWayPipeline::new(device, format, view.layout(), discs.map_layout()),
+            deep_sky: DeepSkyPipeline::new(device, format, view.layout(), geometry.deep_sky),
             lines: LinesPipeline::new(device, format, view.layout(), geometry.lines)?,
             points: PointsPipeline::new(device, format, view.layout(), geometry.points)?,
             discs,
@@ -368,6 +393,7 @@ impl Pipelines {
     }
 
     fn write(&mut self, queue: &wgpu::Queue, draw: &DrawList) -> Result<(), RenderError> {
+        self.deep_sky.check(draw.deep_sky_count)?;
         self.points.write_bodies(queue, &draw.bodies)?;
         self.discs.write(queue, &draw.discs, draw.sky_linear)?;
         if let Some(marker) = &draw.marker {
@@ -462,6 +488,7 @@ fn draw_frame(
     let Pipelines {
         view,
         milky_way,
+        deep_sky,
         lines,
         points,
         discs,
@@ -491,6 +518,9 @@ fn draw_frame(
             && let Some(map) = discs.map(MILKY_WAY_MAP)
         {
             milky_way.draw(&mut pass, view.bind_group(), map);
+        }
+        if draw.deep_sky_count > 0 {
+            deep_sky.draw(&mut pass, view.bind_group(), draw.deep_sky_count);
         }
         if draw.line_alpha > 0.0 {
             lines.draw(&mut pass, view.bind_group());
@@ -650,6 +680,9 @@ mod tests {
             limit_mag: 8.0,
             line_alpha: 0.0,
             milky_way_alpha: 0.0,
+            deep_sky_count: 0,
+            deep_sky_alpha: 1.0,
+            deep_sky_limit_mag: 10.0,
             atmosphere: true,
             ground: true,
             marker: None,
@@ -714,6 +747,7 @@ mod tests {
             Geometry {
                 points: &[],
                 lines: &[line],
+                deep_sky: &[],
             },
             &[],
             draw,
@@ -746,7 +780,11 @@ mod tests {
     }
 
     fn stars(points: &[PointInstance]) -> Geometry<'_> {
-        Geometry { points, lines: &[] }
+        Geometry {
+            points,
+            lines: &[],
+            deep_sky: &[],
+        }
     }
 
     fn is_black(image: &[u8]) -> bool {
@@ -1649,6 +1687,7 @@ mod tests {
                     Geometry {
                         points: &[],
                         lines: &[line([-0.5, 0.0, -0.866], [0.5, 0.0, -0.866])],
+                        deep_sky: &[],
                     },
                     &[],
                     &lined(90.0),
@@ -2070,15 +2109,17 @@ mod tests {
         clippy::cast_sign_loss,
         reason = "the tests stay inside the 128 px target"
     )]
+    fn red_px(image: &[u8], x: f32, y: f32) -> u8 {
+        pixel(image, 128, x as u32, y as u32)[0]
+    }
+
     fn red_around(
         backend: Backend,
         points: &[PointInstance],
         draw: &DrawList,
     ) -> impl Fn(f32, f32) -> u8 + use<> {
         let image = render_offscreen(backend, 128, 128, 1.0, points, draw).unwrap();
-        move |right_px, up_px| {
-            pixel(&image, 128, (64.0 + right_px) as u32, (64.0 - up_px) as u32)[0]
-        }
+        move |right_px, up_px| red_px(&image, 64.0 + right_px, 64.0 - up_px)
     }
 
     #[test]
@@ -2875,7 +2916,9 @@ mod tests {
         let lines = [line([-0.5, 0.0, -0.866], [0.5, 0.0, -0.866])];
         let label_upload = [Upload::Label(LABEL_RECT, &[255; 32])];
         let glow_upload = [Upload::Map(MILKY_WAY_MAP, MAP_PX, &map)];
-        let parts: [(&str, Geometry<'_>, &[Upload<'_>], DrawList); 7] = [
+        let galaxy = [ellipse(0.0, 0.0, [10.0, 5.0], 30.0)];
+        let cluster = [symbol(DeepSkyShape::GlobularCluster, 1.0)];
+        let parts: [(&str, Geometry<'_>, &[Upload<'_>], DrawList); 9] = [
             ("sky and ground", stars(&[]), &[], day),
             ("star", stars(&star), &[], list(IDENTITY, &[])),
             (
@@ -2883,6 +2926,7 @@ mod tests {
                 Geometry {
                     points: &[],
                     lines: &lines,
+                    deep_sky: &[],
                 },
                 &[],
                 lined(90.0),
@@ -2896,6 +2940,8 @@ mod tests {
             ("marker", stars(&[]), &[], ringed(ahead)),
             ("disc", stars(&[]), &[], with_discs(&[full_disc()])),
             ("Milky Way", stars(&[]), &glow_upload, glowing(0.0, 0.0)),
+            ("glow", objects(&galaxy), &[], deep(0.0, 0.0, 1)),
+            ("cluster symbol", objects(&cluster), &[], deep(0.0, 0.0, 1)),
         ];
         for backend in BOTH_BACKENDS {
             for format in [
@@ -2929,6 +2975,354 @@ mod tests {
                 }
             }
         }
+    }
+
+    fn along(ra_deg: f32, dec_deg: f32, angle_deg: f32) -> [f32; 3] {
+        let (sin_ra, cos_ra) = ra_deg.to_radians().sin_cos();
+        let (sin_dec, cos_dec) = dec_deg.to_radians().sin_cos();
+        let (sin_angle, cos_angle) = angle_deg.to_radians().sin_cos();
+        let north = [-sin_dec * cos_ra, -sin_dec * sin_ra, cos_dec];
+        let east = [-sin_ra, cos_ra, 0.0];
+        [0, 1, 2].map(|axis| north[axis] * cos_angle + east[axis] * sin_angle)
+    }
+
+    fn ellipse(
+        ra_deg: f32,
+        dec_deg: f32,
+        [length_deg, width_deg]: [f32; 2],
+        angle_deg: f32,
+    ) -> DeepSkyInstance {
+        let half = |size_deg: f32| (size_deg / 2.0).to_radians();
+        DeepSkyInstance {
+            direction: direction(ra_deg, dec_deg),
+            major: along(ra_deg, dec_deg, angle_deg).map(|axis| axis * half(length_deg)),
+            minor: along(ra_deg, dec_deg, angle_deg + 90.0).map(|axis| axis * half(width_deg)),
+            color_linear: WHITE,
+            display_mag: 5.0,
+            shape: DeepSkyShape::Glow,
+        }
+    }
+
+    fn symbol(shape: DeepSkyShape, size_deg: f32) -> DeepSkyInstance {
+        DeepSkyInstance {
+            shape,
+            ..ellipse(0.0, 0.0, [size_deg; 2], 0.0)
+        }
+    }
+
+    fn objects(deep_sky: &[DeepSkyInstance]) -> Geometry<'_> {
+        Geometry {
+            points: &[],
+            lines: &[],
+            deep_sky,
+        }
+    }
+
+    fn deep(ra_deg: f32, dec_deg: f32, count: u32) -> DrawList {
+        DrawList {
+            milky_way_alpha: 0.0,
+            deep_sky_count: count,
+            ..glowing(ra_deg, dec_deg)
+        }
+    }
+
+    fn with_fov(draw: DrawList, fov_deg: f32) -> DrawList {
+        DrawList {
+            camera: Camera {
+                fov_rad: fov_deg.to_radians(),
+                ..draw.camera
+            },
+            ..draw
+        }
+    }
+
+    fn draw_deep(
+        backend: Backend,
+        pixels_per_dp: f32,
+        deep_sky: &[DeepSkyInstance],
+        draw: &DrawList,
+    ) -> Vec<u8> {
+        render_offscreen_as(
+            backend,
+            wgpu::TextureFormat::Rgba8UnormSrgb,
+            [128, 128],
+            pixels_per_dp,
+            objects(deep_sky),
+            &[],
+            draw,
+        )
+        .unwrap()
+    }
+
+    fn lit(image: &[u8]) -> Vec<[f32; 2]> {
+        (0_u16..)
+            .zip(image.as_chunks::<4>().0)
+            .filter(|(_, texel)| texel[0] > 0)
+            .map(|(index, _)| [f32::from(index % 128) - 63.5, f32::from(index / 128) - 63.5])
+            .collect()
+    }
+
+    fn farthest_px(image: &[u8]) -> f32 {
+        lit(image)
+            .into_iter()
+            .map(|[x, y]| x.hypot(y))
+            .fold(0.0, f32::max)
+    }
+
+    fn brightest(image: &[u8]) -> u8 {
+        image.as_chunks::<4>().0.iter().map(|p| p[0]).max().unwrap()
+    }
+
+    #[test]
+    fn the_long_axis_points_the_right_way() {
+        let galaxy = [ellipse(10.0, 40.0, [20.0, 4.0], 35.0)];
+        let rolled = {
+            let draw = deep(10.0, 40.0, 1);
+            let [x, y, z] = draw.camera.view_from_icrs;
+            DrawList {
+                camera: Camera {
+                    view_from_icrs: [y, x.map(|axis| -axis), z],
+                    ..draw.camera
+                },
+                ..draw
+            }
+        };
+        for draw in [deep(10.0, 40.0, 1), deep(35.0, 25.0, 1), rolled] {
+            for backend in BOTH_BACKENDS {
+                let image = draw_deep(backend, 1.0, &galaxy, &draw);
+                for (angle_deg, is_lit) in
+                    [(35.0, true), (215.0, true), (125.0, false), (305.0, false)]
+                {
+                    let (sin, cos) = 8.0_f32.to_radians().sin_cos();
+                    let (centre, away) = (direction(10.0, 40.0), along(10.0, 40.0, angle_deg));
+                    let spot = [0, 1, 2].map(|axis| centre[axis] * cos + away[axis] * sin);
+                    let star = DrawList {
+                        deep_sky_count: 0,
+                        bodies: vec![point(spot, 3.0)],
+                        ..draw.clone()
+                    };
+                    let star = render_offscreen(backend, 128, 128, 1.0, &[], &star).unwrap();
+                    let [x, y] = centre_of_light(&star).map(f32::round);
+                    assert_eq!(red_px(&image, x, y) > 40, is_lit, "{backend:?} {angle_deg}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn glows_have_their_true_size() {
+        let draw = with_fov(deep(0.0, 0.0, 1), 60.0);
+        for backend in BOTH_BACKENDS {
+            let image = draw_deep(backend, 1.0, &[ellipse(0.0, 0.0, [10.0; 2], 0.0)], &draw);
+            let radius_px = farthest_px(&image);
+            assert!((radius_px - 10.4).abs() <= 2.0, "{backend:?}: {radius_px}");
+        }
+    }
+
+    #[test]
+    fn small_objects_keep_a_smallest_size() {
+        let tiny = [ellipse(0.0, 0.0, [0.02 / 60.0; 2], 0.0)];
+        for backend in BOTH_BACKENDS {
+            let radius_px = farthest_px(&draw_deep(backend, 2.0, &tiny, &deep(0.0, 0.0, 1)));
+            assert!((3.0..=6.0).contains(&radius_px), "{backend:?}: {radius_px}");
+        }
+    }
+
+    #[test]
+    fn objects_fade_in_over_a_magnitude() {
+        let faint = [DeepSkyInstance {
+            color_linear: [0.5; 3],
+            display_mag: 8.0,
+            ..ellipse(0.0, 0.0, [20.0; 2], 0.0)
+        }];
+        for (limit_mag, alpha, expected) in [
+            (7.9, 1.0, 0),
+            (8.5, 1.0, 137),
+            (9.0, 1.0, 188),
+            (12.0, 0.5, 137),
+        ] {
+            let draw = DrawList {
+                deep_sky_limit_mag: limit_mag,
+                deep_sky_alpha: alpha,
+                ..deep(0.0, 0.0, 1)
+            };
+            for backend in BOTH_BACKENDS {
+                let red = brightest(&draw_deep(backend, 1.0, &faint, &draw));
+                assert!(
+                    red.abs_diff(expected) <= 2,
+                    "{backend:?} {limit_mag} {alpha}: {red}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn only_the_first_ones_are_drawn() {
+        let pair = [
+            ellipse(15.0, 0.0, [5.0; 2], 0.0),
+            ellipse(345.0, 0.0, [5.0; 2], 0.0),
+        ];
+        for backend in BOTH_BACKENDS {
+            let image = draw_deep(backend, 1.0, &pair, &deep(0.0, 0.0, 1));
+            assert!(
+                !lit(&image).is_empty() && lit(&image).iter().all(|[x, _]| *x < 0.0),
+                "{backend:?}"
+            );
+            assert!(is_black(&draw_deep(
+                backend,
+                1.0,
+                &pair,
+                &deep(0.0, 0.0, 0)
+            )));
+        }
+    }
+
+    #[test]
+    fn the_symbols_differ() {
+        for backend in BOTH_BACKENDS {
+            for (shape, share_lit, centre_lit) in [
+                (DeepSkyShape::GlobularCluster, 1.0..=1.0, true),
+                (DeepSkyShape::OpenCluster, 0.4..=0.8, false),
+            ] {
+                let draw = with_fov(deep(0.0, 0.0, 1), 10.0);
+                let image = draw_deep(backend, 4.0, &[symbol(shape, 0.1)], &draw);
+                let at = |angle_deg: f32, radius_px: f32| {
+                    let (sin, cos) = angle_deg.to_radians().sin_cos();
+                    red_px(&image, 64.0 + radius_px * cos, 64.0 + radius_px * sin) > 100
+                };
+                let around = (0_u16..360).filter(|&step| at(f32::from(step), 28.0));
+                let share = around.count() as f32 / 360.0;
+                assert!(share_lit.contains(&share), "{backend:?} {shape:?}: {share}");
+                assert_eq!(at(0.0, 0.0), centre_lit, "{backend:?} {shape:?}");
+                assert!(!at(45.0, 14.0), "{backend:?} {shape:?} is filled");
+            }
+        }
+    }
+
+    #[test]
+    fn dashes_hold_still_while_zooming() {
+        let cluster = [symbol(DeepSkyShape::OpenCluster, 2.0)];
+        for backend in BOTH_BACKENDS {
+            let dashes = |radius_px: f32| {
+                let draw = with_fov(deep(0.0, 0.0, 1), 128.0 / radius_px);
+                let image = draw_deep(backend, 4.0, &cluster, &draw);
+                (0_u16..360)
+                    .map(|step| {
+                        let (sin, cos) = f32::from(step).to_radians().sin_cos();
+                        red_px(&image, 64.0 + radius_px * cos, 64.0 + radius_px * sin) > 100
+                    })
+                    .collect::<Vec<_>>()
+            };
+            let (before, after) = (dashes(44.0), dashes(50.0));
+            let moved = before.iter().zip(&after).filter(|(a, b)| a != b).count();
+            assert!(before.contains(&true), "{backend:?}");
+            assert!(moved <= 36, "{backend:?}: {moved} of 360 changed");
+        }
+    }
+
+    #[test]
+    fn a_symbol_grows_with_its_cluster() {
+        let cluster = [symbol(DeepSkyShape::GlobularCluster, 2.0)];
+        let draw = with_fov(deep(0.0, 0.0, 1), 4.0);
+        for backend in BOTH_BACKENDS {
+            let radius_px = farthest_px(&draw_deep(backend, 1.0, &cluster, &draw));
+            assert!((radius_px - 32.0).abs() <= 2.0, "{backend:?}: {radius_px}");
+        }
+    }
+
+    #[test]
+    fn a_huge_object_survives_the_edge() {
+        let draw = with_fov(deep(0.0, 0.0, 1), 180.0);
+        for backend in BOTH_BACKENDS {
+            let cloud = [ellipse(80.0, 0.0, [11.0; 2], 0.0)];
+            let image = draw_deep(backend, 1.0, &cloud, &draw);
+            let spots = lit(&image);
+            assert!(!spots.is_empty(), "{backend:?}");
+            for [x, y] in spots {
+                let [x, y] = [x / 64.0, y / 64.0];
+                let r2 = x * x + y * y;
+                let ahead = (1.0 - r2) / (1.0 + r2);
+                let east = -2.0 * x / (1.0 + r2);
+                let (sin, cos) = 80.0_f32.to_radians().sin_cos();
+                let away_deg = (ahead * cos + east * sin).acos().to_degrees();
+                assert!(away_deg <= 5.5 + 1.8, "{backend:?} {x} {y}: {away_deg}");
+            }
+            let behind = [ellipse(174.0, 0.0, [11.0; 2], 0.0)];
+            assert!(is_black(&draw_deep(backend, 1.0, &behind, &draw)));
+        }
+    }
+
+    #[test]
+    fn the_ground_covers_deep_sky() {
+        let sunk = [ellipse(0.0, -20.0, [10.0; 2], 0.0)];
+        let draw = DrawList {
+            ground: true,
+            ..deep(0.0, 0.0, 1)
+        };
+        for backend in BOTH_BACKENDS {
+            assert!(
+                is_black(&draw_deep(backend, 1.0, &sunk, &draw)),
+                "{backend:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn deep_sky_is_dimmer_near_the_horizon() {
+        let low = [DeepSkyInstance {
+            color_linear: [0.5; 3],
+            ..ellipse(0.0, 5.0, [3.0, 20.0], 0.0)
+        }];
+        let clear = deep(0.0, 0.0, 1);
+        let hazy = DrawList {
+            atmosphere: true,
+            ..clear.clone()
+        };
+        for backend in BOTH_BACKENDS {
+            let [clear, hazy] =
+                [&clear, &hazy].map(|draw| brightest(&draw_deep(backend, 1.0, &low, draw)));
+            assert!(clear.abs_diff(186) <= 4, "{backend:?}: {clear}");
+            assert!(hazy.abs_diff(68) <= 8, "{backend:?}: {hazy}");
+        }
+    }
+
+    #[test]
+    fn stars_show_through_a_glow() {
+        let quarter = [DeepSkyInstance {
+            color_linear: [0.25; 3],
+            ..ellipse(0.0, 0.0, [20.0; 2], 0.0)
+        }];
+        let draw = DrawList {
+            bodies: vec![PointInstance {
+                color_linear: [0.25; 3],
+                ..point(direction(0.0, 0.0), 8.0)
+            }],
+            ..deep(0.0, 0.0, 1)
+        };
+        for backend in BOTH_BACKENDS {
+            let red = brightest(&draw_deep(backend, 1.0, &quarter, &draw));
+            assert!(red.abs_diff(188) <= 2, "{backend:?}: {red}");
+        }
+    }
+
+    #[test]
+    fn too_many_deep_sky_objects_are_refused() {
+        let result = render_offscreen(Backend::Vulkan, 64, 64, 1.0, &[], &deep(0.0, 0.0, 1));
+        assert!(matches!(result, Err(RenderError::InvalidArgument { .. })));
+    }
+
+    #[test]
+    fn uniforms_carry_the_deep_sky_values() {
+        let draw = DrawList {
+            deep_sky_alpha: 0.25,
+            deep_sky_limit_mag: 8.5,
+            ..drifting()
+        };
+        let values = view::uniform_values(200, 100, 2.0, true, &draw);
+        assert!(
+            (values[33] - 0.25).abs() + (values[34] - 8.5).abs() < f32::EPSILON,
+            "{values:?}"
+        );
     }
 
     #[test]

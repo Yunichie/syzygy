@@ -185,6 +185,9 @@ impl Sky {
                 ground: true,
                 marker: None,
                 night: false,
+                deep_sky_count: 0,
+                deep_sky_alpha: 0.0,
+                deep_sky_limit_mag: 0.0,
             },
             labels: Labels::new(),
             dirty: true,
@@ -623,6 +626,7 @@ impl Sky {
         render::Geometry {
             points: &self.core.star_points,
             lines: &self.core.lines,
+            deep_sky: &[],
         }
     }
 

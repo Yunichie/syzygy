@@ -11,6 +11,8 @@ struct View {
     star_motion: vec4<f32>,
     daylight: vec4<f32>,
     night: f32,
+    deep_sky_alpha: f32,
+    deep_sky_limit_mag: f32,
 }
 
 @group(0) @binding(0) var<uniform> view: View;
@@ -57,6 +59,12 @@ fn view_ray(clip: vec2<f32>) -> vec3<f32> {
     let q = clip / view.projection_scale;
     let r2 = dot(q, q);
     return vec3<f32>(2.0 * q, r2 - 1.0) / (r2 + 1.0);
+}
+
+fn haze(ray: vec3<f32>) -> f32 {
+    let sin_altitude = abs(dot(ray, view.zenith_view));
+    let airmass = 1.0 / (sin_altitude + 0.025 * exp(-11.0 * sin_altitude));
+    return exp(-0.2303 * view.atmosphere * (airmass - 1.0));
 }
 
 fn project(icrs_direction: vec3<f32>) -> vec4<f32> {

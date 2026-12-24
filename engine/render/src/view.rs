@@ -128,8 +128,8 @@ pub(crate) fn uniform_values(
         ground[2],
         draw.limit_mag,
         if draw.night { 1.0 } else { 0.0 },
-        0.0,
-        0.0,
+        draw.deep_sky_alpha,
+        draw.deep_sky_limit_mag,
         0.0,
     ]
 }

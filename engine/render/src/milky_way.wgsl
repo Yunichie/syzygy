@@ -22,9 +22,7 @@ fn fragment_main(in: Varyings) -> @location(0) vec4<f32> {
         atan2(icrs.y, icrs.x) / radians(360.0) + 0.5,
         0.5 - asin(clamp(icrs.z, -1.0, 1.0)) / radians(180.0),
     );
-    let sin_altitude = abs(dot(ray, view.zenith_view));
-    let airmass = 1.0 / (sin_altitude + 0.025 * exp(-11.0 * sin_altitude));
-    let strength = view.milky_way_alpha * exp(-0.2303 * view.atmosphere * (airmass - 1.0));
+    let strength = view.milky_way_alpha * haze(ray);
     let color = textureSampleLevel(map, map_sampler, at, 0.0).rgb * strength;
     return vec4<f32>(shown(color), 1.0);
 }
