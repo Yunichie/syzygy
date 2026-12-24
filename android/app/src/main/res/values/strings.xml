@@ -90,6 +90,21 @@
     <string name="option_ground">Ground</string>
     <string name="option_names">Names</string>
     <string name="option_lines">Lines</string>
+    <string name="option_azimuthal">Azimuthal</string>
+    <string name="option_equatorial">Equatorial</string>
+    <string name="grid_degrees">%1$s%2$s°</string>
+    <string name="grid_hours">%1$dh</string>
+    <string name="grid_hours_minutes">%1$dh %2$dm</string>
+    <string-array name="compass_letters">
+        <item>N</item>
+        <item>NE</item>
+        <item>E</item>
+        <item>SE</item>
+        <item>S</item>
+        <item>SW</item>
+        <item>W</item>
+        <item>NW</item>
+    </string-array>
     <string name="option_clusters">Clusters</string>
     <string name="option_milky_way">Milky Way</string>
     <string name="joined_texts">%1$s · %2$s</string>

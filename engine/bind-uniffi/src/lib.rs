@@ -222,6 +222,12 @@ pub enum Command {
     SetDeepSky {
         on: bool,
     },
+    SetAzimuthalGrid {
+        on: bool,
+    },
+    SetEquatorialGrid {
+        on: bool,
+    },
     SetNight {
         on: bool,
     },
@@ -327,6 +333,8 @@ fn to_engine(command: Command) -> Result<engine::Command, SkyError> {
         Command::SetNames { on } => return Ok(engine::Command::SetNames { on }),
         Command::SetMilkyWay { on } => return Ok(engine::Command::SetMilkyWay { on }),
         Command::SetDeepSky { on } => return Ok(engine::Command::SetDeepSky { on }),
+        Command::SetAzimuthalGrid { on } => return Ok(engine::Command::SetAzimuthalGrid { on }),
+        Command::SetEquatorialGrid { on } => return Ok(engine::Command::SetEquatorialGrid { on }),
         Command::SetNight { on } => return Ok(engine::Command::SetNight { on }),
         Command::SetConstellations { on } => {
             return Ok(engine::Command::SetConstellations { on });
@@ -430,6 +438,26 @@ pub enum LabelText {
     Body { body: BodyKind },
     Name { text: String },
     Constellation { name: String },
+    Grid { mark: GridMark, arcmin: i32 },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum GridMark {
+    Azimuth,
+    Height,
+    Hour,
+    Declination,
+}
+
+impl From<engine::GridMark> for GridMark {
+    fn from(mark: engine::GridMark) -> Self {
+        match mark {
+            engine::GridMark::Azimuth => Self::Azimuth,
+            engine::GridMark::Height => Self::Height,
+            engine::GridMark::Hour => Self::Hour,
+            engine::GridMark::Declination => Self::Declination,
+        }
+    }
 }
 
 impl From<engine::LabelText<'_>> for LabelText {
@@ -442,6 +470,10 @@ impl From<engine::LabelText<'_>> for LabelText {
             engine::LabelText::Constellation(name) => Self::Constellation {
                 name: name.to_owned(),
             },
+            engine::LabelText::Grid { mark, arcmin } => Self::Grid {
+                mark: mark.into(),
+                arcmin,
+            },
         }
     }
 }
@@ -452,6 +484,8 @@ pub enum LabelStyle {
     BrightStar,
     FaintStar,
     Constellation,
+    Grid,
+    Direction,
 }
 
 impl From<engine::LabelStyle> for LabelStyle {
@@ -461,6 +495,8 @@ impl From<engine::LabelStyle> for LabelStyle {
             engine::LabelStyle::BrightStar => Self::BrightStar,
             engine::LabelStyle::FaintStar => Self::FaintStar,
             engine::LabelStyle::Constellation => Self::Constellation,
+            engine::LabelStyle::Grid => Self::Grid,
+            engine::LabelStyle::Direction => Self::Direction,
         }
     }
 }
@@ -1295,6 +1331,14 @@ mod tests {
             assert_eq!(
                 to_engine(Command::SetDeepSky { on }),
                 Ok(engine::Command::SetDeepSky { on })
+            );
+            assert_eq!(
+                to_engine(Command::SetAzimuthalGrid { on }),
+                Ok(engine::Command::SetAzimuthalGrid { on })
+            );
+            assert_eq!(
+                to_engine(Command::SetEquatorialGrid { on }),
+                Ok(engine::Command::SetEquatorialGrid { on })
             );
             assert_eq!(
                 to_engine(Command::SetNight { on }),

@@ -11,6 +11,8 @@ data class SkyOptions(
     val milkyWay: Boolean = true,
     val deepSky: Boolean = true,
     val night: Boolean = false,
+    val azimuthalGrid: Boolean = false,
+    val equatorialGrid: Boolean = false,
 )
 
 fun SharedPreferences.skyOptions(): SkyOptions =
@@ -22,6 +24,8 @@ fun SharedPreferences.skyOptions(): SkyOptions =
         getBoolean(MILKY_WAY, true),
         getBoolean(DEEP_SKY, true),
         getBoolean(NIGHT, false),
+        getBoolean(AZIMUTHAL_GRID, false),
+        getBoolean(EQUATORIAL_GRID, false),
     )
 
 fun SharedPreferences.save(options: SkyOptions) =
@@ -33,6 +37,8 @@ fun SharedPreferences.save(options: SkyOptions) =
         putBoolean(MILKY_WAY, options.milkyWay)
         putBoolean(DEEP_SKY, options.deepSky)
         putBoolean(NIGHT, options.night)
+        putBoolean(AZIMUTHAL_GRID, options.azimuthalGrid)
+        putBoolean(EQUATORIAL_GRID, options.equatorialGrid)
     }
 
 private const val NAMES = "names"
@@ -42,3 +48,5 @@ private const val CONSTELLATIONS = "constellations"
 private const val MILKY_WAY = "milky_way"
 private const val DEEP_SKY = "deep_sky"
 private const val NIGHT = "night"
+private const val AZIMUTHAL_GRID = "azimuthal_grid"
+private const val EQUATORIAL_GRID = "equatorial_grid"

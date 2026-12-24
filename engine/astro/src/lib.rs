@@ -15,7 +15,9 @@ pub use ephemeris::{
     AU_KM, Apparent, Body, CatalogueStar, ChebyshevSeries, Ephemeris, EphemerisError, StarVectors,
     cross, dot, julian_years_since, moved_direction, separation_rad,
 };
-pub use frames::{Observer, b1875_from_icrs, horizontal_from_icrs, multiply, rotate};
+pub use frames::{
+    Observer, b1875_from_icrs, equator_from_icrs, horizontal_from_icrs, multiply, rotate,
+};
 pub use magnitude::magnitude;
 pub use orientation::{body_from_icrs, radii_km, radius_rad};
 pub use time::Utc;

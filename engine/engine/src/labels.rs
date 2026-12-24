@@ -5,12 +5,16 @@ use render::{AtlasRect, LabelInstance, LensInstance, MAX_LABELS};
 
 use crate::camera::{Camera, rotate_back};
 use crate::discs::{self, Drawn};
+use crate::grids::{self, GridMark};
 use crate::scene::Scene;
 use crate::select::Target;
 use crate::{BODY_COUNT, Core, atmosphere, deep_sky, to_f32};
 
 const MAX_LABEL_REQUESTS: usize = 8;
 pub(crate) const MAX_OBJECT_LABELS: usize = 48;
+const MAX_NAME_LABELS: usize = 24;
+const DIRECTION_NAME: f64 = 0.95;
+const GRID_NUMBER: f64 = 0.62;
 const MIN_NAME_FOV_RAD: f64 = PI / 12.0;
 const OBJECT_SPOTS: [Spot; 4] = [
     [[0.0, 1.0], [-0.5, 0.0]],
@@ -42,6 +46,8 @@ pub enum LabelStyle {
     BrightStar,
     FaintStar,
     Constellation,
+    Grid,
+    Direction,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -49,6 +55,7 @@ pub enum LabelText<'a> {
     Body(astro::Body),
     Name(&'a str),
     Constellation(&'a str),
+    Grid { mark: GridMark, arcmin: i32 },
 }
 
 pub(crate) fn label_limit_mag(fov_rad: f64) -> f64 {
@@ -56,6 +63,9 @@ pub(crate) fn label_limit_mag(fov_rad: f64) -> f64 {
 }
 
 pub(crate) fn text(core: &Core, id: u32) -> Option<LabelText<'_>> {
+    if let Some((mark, arcmin)) = grids::mark(id) {
+        return Some(LabelText::Grid { mark, arcmin });
+    }
     match core.target(id)? {
         Target::Body(body) => Some(LabelText::Body(body)),
         Target::Star(index) => core.star(index)?.name.map(LabelText::Name),
@@ -67,6 +77,13 @@ pub(crate) fn text(core: &Core, id: u32) -> Option<LabelText<'_>> {
 }
 
 pub(crate) fn style(core: &Core, id: u32) -> Option<LabelStyle> {
+    if grids::mark(id).is_some() {
+        return Some(if is_direction(id) {
+            LabelStyle::Direction
+        } else {
+            LabelStyle::Grid
+        });
+    }
     Some(match core.target(id)? {
         Target::Body(_) => LabelStyle::Planet,
         Target::Star(index) if core.star_v_mag(index)? < BRIGHT_STAR_MAG => LabelStyle::BrightStar,
@@ -75,11 +92,15 @@ pub(crate) fn style(core: &Core, id: u32) -> Option<LabelStyle> {
     })
 }
 
+fn is_direction(id: u32) -> bool {
+    grids::rank(id) == 0
+}
+
 pub(crate) fn star_strength(v_mag: f64) -> f64 {
     (BRIGHTEST_STAR_NAME - 0.22 * (v_mag - 0.6)).clamp(FAINTEST_NAME, BRIGHTEST_STAR_NAME)
 }
 
-type Spot = [[f64; 2]; 2];
+pub(crate) type Spot = [[f64; 2]; 2];
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Surroundings<'a> {
@@ -120,28 +141,25 @@ impl Labels {
             placed_px: Vec::with_capacity(MAX_LABELS),
             lines_px: Vec::new(),
             had_lines: false,
-            wanted: Vec::with_capacity(MAX_OBJECT_LABELS),
+            wanted: Vec::with_capacity(MAX_LABELS),
             spots: Vec::with_capacity(MAX_LABELS),
             last_spots: Vec::with_capacity(MAX_LABELS),
             names: Vec::with_capacity(usize::from(u8::MAX)),
         }
     }
 
+    #[cfg(test)]
+    pub(crate) fn rect(&self, id: u32) -> Option<AtlasRect> {
+        self.atlas.get(id)
+    }
+
     pub(crate) fn requests(&self) -> &[u32] {
         &self.requests
     }
 
-    pub(crate) fn insert(
-        &mut self,
-        id: u32,
-        width_px: u32,
-        height_px: u32,
-        may_clear: bool,
-    ) -> Option<AtlasRect> {
+    pub(crate) fn insert(&mut self, id: u32, width_px: u32, height_px: u32) -> Option<AtlasRect> {
         let has_stale = self.atlas.rects.keys().any(|id| !self.wanted.contains(id));
-        let rect = self
-            .atlas
-            .insert(id, width_px, height_px, may_clear && has_stale);
+        let rect = self.atlas.insert(id, width_px, height_px, has_stale);
         if rect.is_none() && !self.atlas.crowded_out.contains(&id) {
             self.rejected.insert(id);
         }
@@ -262,7 +280,6 @@ impl Labels {
             sun_altitude_rad: scene.sun_altitude_rad,
         };
         for (id, icrs, anchor_px, v_mag, strength) in shown.take(MAX_OBJECT_LABELS) {
-            self.wanted.push(id);
             let gap_px = if ringed == Some(id) {
                 ring_clear_px
             } else {
@@ -313,7 +330,7 @@ impl Labels {
                 }),
         );
         names.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
-        let most = placed.len() + MAX_LABELS - MAX_OBJECT_LABELS;
+        let most = placed.len() + MAX_NAME_LABELS;
         for &(_, index, candidate) in &names {
             if placed.len() == most {
                 break;
@@ -332,6 +349,48 @@ impl Labels {
         self.names = names;
     }
 
+    pub(crate) fn place_marks(
+        &mut self,
+        scene: &Scene,
+        camera: &Camera,
+        lenses: &[LensInstance],
+        placed: &mut Vec<LabelInstance>,
+    ) {
+        for (grid, rank) in
+            grids::shown(scene, camera).flat_map(|grid| [0, 1, 2].map(|rank| (grid, rank)))
+        {
+            grid.place_marks(scene, camera, lenses, |mark| {
+                if grids::rank(mark.id) != rank {
+                    return;
+                }
+                let Some(horizontal) = scene.horizontal_at(camera, mark.px) else {
+                    return;
+                };
+                let candidate = Candidate {
+                    id: mark.id,
+                    icrs: rotate_back(&scene.horizontal_from_icrs, horizontal),
+                    anchor_px: mark.px,
+                    gap_px: 0.0,
+                    strength: if is_direction(mark.id) {
+                        DIRECTION_NAME
+                    } else {
+                        GRID_NUMBER
+                    },
+                };
+                let context = Context {
+                    camera,
+                    lenses,
+                    sun_altitude_rad: if mark.on_ground {
+                        -FRAC_PI_2
+                    } else {
+                        scene.sun_altitude_rad
+                    },
+                };
+                self.add(candidate, &[mark.spot], |_| true, &context, placed);
+            });
+        }
+    }
+
     fn add(
         &mut self,
         candidate: Candidate,
@@ -347,6 +406,10 @@ impl Labels {
             gap_px,
             strength,
         } = candidate;
+        if self.wanted.contains(&id) || placed.len() == MAX_LABELS {
+            return;
+        }
+        self.wanted.push(id);
         let Some(rect) = self.atlas.get(id) else {
             if self.requests.len() < MAX_LABEL_REQUESTS
                 && !self.rejected.contains(&id)
@@ -599,7 +662,7 @@ mod tests {
     #[test]
     fn atlas_holds_every_label_at_double_font_scale() {
         let mut atlas = Atlas::new(render::ATLAS_SIZE_PX);
-        for id in (0..).take(render::MAX_LABELS) {
+        for id in (0..).take(MAX_OBJECT_LABELS + MAX_NAME_LABELS) {
             assert!(
                 atlas.insert(id, 400, 120, true).is_some(),
                 "{id} was refused"

@@ -7,6 +7,7 @@ mod clock;
 mod constellations;
 mod deep_sky;
 mod discs;
+mod grids;
 mod labels;
 mod maps;
 mod pointing;
@@ -21,6 +22,7 @@ pub use clock::TimeState;
 use constellations::Constellations;
 use deep_sky::DeepSky;
 pub use deep_sky::DeepSkyIdentity;
+pub use grids::GridMark;
 pub use labels::{LabelStyle, LabelText};
 pub use select::{Hit, Selected, Target, Visible};
 pub use sky::{Command, Sky, TimeJump};
@@ -259,6 +261,14 @@ fn appearance(v_mag: f64) -> (f32, f64) {
 )]
 pub(crate) fn to_f32(value: f64) -> f32 {
     value as f32
+}
+
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "whole arcminutes within a few turns"
+)]
+pub(crate) fn to_i32(value: f64) -> i32 {
+    value as i32
 }
 
 #[cfg(test)]

@@ -275,6 +275,8 @@ mod tests {
             constellations: true,
             milky_way: true,
             deep_sky: true,
+            azimuthal_grid: false,
+            equatorial_grid: false,
             names: true,
         };
         let mut scene = Scene::new(

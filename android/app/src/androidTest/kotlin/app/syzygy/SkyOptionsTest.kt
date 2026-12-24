@@ -4,6 +4,7 @@ import android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK
 import android.content.Context.MODE_PRIVATE
 import android.content.SharedPreferences
 import android.content.pm.ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Rect
@@ -15,7 +16,11 @@ import android.view.InputDevice
 import android.view.MotionEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.width
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import androidx.core.content.edit
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.Lifecycle
@@ -24,12 +29,15 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.SdkSuppress
 import androidx.test.platform.app.InstrumentationRegistry
 import app.syzygy.engine.Command
+import app.syzygy.engine.GridMark
+import app.syzygy.engine.LabelText
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.util.Locale
 
 @RunWith(AndroidJUnit4::class)
 class SkyOptionsTest {
@@ -43,15 +51,26 @@ class SkyOptionsTest {
     }
 
     @Test
-    fun onlyNightIsOffUntilChanged() {
+    fun nightAndGridsAreOffUntilChanged() {
         assertEquals(SkyOptions(), preferences.skyOptions())
     }
 
     @Test
     fun savedOptionsRoundTrip() {
-        for (bits in 0 until 128) {
+        for (bits in 0 until 512) {
             val (names, atmosphere, ground, lines, milkyWay) = (0..4).map { bits and (1 shl it) != 0 }
-            val options = SkyOptions(names, atmosphere, ground, lines, milkyWay, bits and 32 != 0, bits and 64 != 0)
+            val options =
+                SkyOptions(
+                    names,
+                    atmosphere,
+                    ground,
+                    lines,
+                    milkyWay,
+                    bits and 32 != 0,
+                    bits and 64 != 0,
+                    bits and 128 != 0,
+                    bits and 256 != 0,
+                )
             preferences.save(options)
             assertEquals(options, preferences.skyOptions())
         }
@@ -85,6 +104,48 @@ class SkyOptionsTest {
             scenario.recreate()
             assertTrue("the options were lost: ${lowPixel()}", eventually { timeChip() != null && lowPixel() < 5 })
         }
+    }
+
+    @Test
+    fun gridsStartOff() {
+        ActivityScenario.launch(MainActivity::class.java).use {
+            click("Layers")
+            assertTrue(eventually { chip("Azimuthal") != null && !isOn("Azimuthal") && !isOn("Equatorial") })
+            click("Azimuthal")
+            click("Equatorial")
+            assertTrue(eventually { preferences.skyOptions() == SkyOptions(azimuthalGrid = true, equatorialGrid = true) })
+        }
+    }
+
+    @Test
+    fun eightIconsFitASmallPhone() {
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            scenario.onActivity {
+                it.setContent {
+                    SyzygyTheme(false) { Box(Modifier.width(320.dp)) { LayersPopover(SkyOptions(), {}) } }
+                }
+            }
+            val names = listOf("Names", "Lines", "Azimuthal", "Equatorial", "Clusters", "Milky Way", "Atmosphere", "Ground")
+            assertTrue(eventually { names.all { chip(it) != null } })
+            val density = instrumentation.targetContext.resources.displayMetrics.density
+            val places = names.map { name -> Rect().also { checkNotNull(button(name)).getBoundsInScreen(it) } }
+            assertTrue("$places", places.all { it.width() >= 48 * density && it.height() >= 48 * density })
+            assertEquals(listOf(4, 4), places.groupBy { it.top }.values.map { it.size })
+        }
+    }
+
+    @Test
+    fun gridNumbersAreWrittenInTheLanguage() {
+        val context = instrumentation.targetContext
+        val german = context.createConfigurationContext(Configuration(context.resources.configuration).apply { setLocale(Locale.GERMANY) })
+        val written = { mark: GridMark, arcmin: Int -> labelString(german.resources, LabelText.Grid(mark, arcmin)) }
+        assertEquals("NE", written(GridMark.AZIMUTH, 45 * 60))
+        assertEquals("15°", written(GridMark.AZIMUTH, 15 * 60))
+        assertEquals("\u22120,5°", written(GridMark.HEIGHT, -30))
+        assertEquals("+20°", written(GridMark.DECLINATION, 20 * 60))
+        assertEquals("0°", written(GridMark.DECLINATION, 0))
+        assertEquals("5h", written(GridMark.HOUR, 5 * 900))
+        assertEquals("5h 20m", written(GridMark.HOUR, 5 * 900 + 300))
     }
 
     @Test
@@ -313,7 +374,9 @@ class SkyOptionsTest {
     private fun clickTimeChip() = assertTrue(eventually { timeChip()?.let(::press) == true })
 
     @Suppress("DEPRECATION")
-    private fun isOn(layer: String): Boolean = generateSequence(chip(layer)) { it.parent }.firstOrNull { it.isCheckable }?.isChecked == true
+    private fun button(layer: String): AccessibilityNodeInfo? = generateSequence(chip(layer)) { it.parent }.firstOrNull { it.isCheckable }
+
+    private fun isOn(layer: String): Boolean = button(layer)?.isChecked == true
 
     private fun inkOf(layer: String): Int {
         val bounds = Rect().also { checkNotNull(chip(layer)).getBoundsInScreen(it) }

@@ -15,6 +15,7 @@ import app.syzygy.engine.BodyKind
 import app.syzygy.engine.Command
 import app.syzygy.engine.GlassLens
 import app.syzygy.engine.GraphicsBackend
+import app.syzygy.engine.GridMark
 import app.syzygy.engine.Hit
 import app.syzygy.engine.LabelText
 import app.syzygy.engine.Place
@@ -26,12 +27,14 @@ import app.syzygy.engine.TimeState
 import app.syzygy.engine.TonightReport
 import app.syzygy.engine.VisibleObject
 import app.syzygy.engine.engineVersion
+import java.text.NumberFormat
 import java.util.TimeZone
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
+import kotlin.math.abs
 
 object NativeWindows {
     init {
@@ -50,7 +53,43 @@ fun labelString(
         is LabelText.Body -> resources.getString(bodyName(text.body))
         is LabelText.Name -> text.text
         is LabelText.Constellation -> text.name
+        is LabelText.Grid -> gridString(resources, text.mark, text.arcmin)
     }
+
+private fun gridString(
+    resources: Resources,
+    mark: GridMark,
+    arcmin: Int,
+): String {
+    val locale = resources.configuration.locales[0]
+    val directions = resources.getStringArray(R.array.compass_letters)
+    val degrees = { sign: String ->
+        resources.getString(
+            R.string.grid_degrees,
+            sign,
+            NumberFormat.getInstance(locale).format(
+                abs(arcmin) / 60.0,
+            ),
+        )
+    }
+    val minus = if (arcmin < 0) "\u2212" else ""
+    return when (mark) {
+        GridMark.AZIMUTH -> if (arcmin % EIGHTH_TURN_ARCMIN == 0) directions[arcmin / EIGHTH_TURN_ARCMIN] else degrees("")
+        GridMark.HEIGHT -> degrees(minus)
+        GridMark.DECLINATION -> degrees(if (arcmin > 0) "+" else minus)
+        GridMark.HOUR -> {
+            val minutes = arcmin / ARCMIN_PER_MINUTE
+            if (minutes % 60 == 0) {
+                resources.getString(R.string.grid_hours, minutes / 60)
+            } else {
+                resources.getString(R.string.grid_hours_minutes, minutes / 60, minutes % 60)
+            }
+        }
+    }
+}
+
+private const val EIGHTH_TURN_ARCMIN = 2_700
+private const val ARCMIN_PER_MINUTE = 15
 
 class SkySurfaceView(
     context: Context,
@@ -161,6 +200,8 @@ class SkySurfaceView(
         if (options.constellations != this.options.constellations) send(Command.SetConstellations(options.constellations))
         if (options.milkyWay != this.options.milkyWay) send(Command.SetMilkyWay(options.milkyWay))
         if (options.deepSky != this.options.deepSky) send(Command.SetDeepSky(options.deepSky))
+        if (options.azimuthalGrid != this.options.azimuthalGrid) send(Command.SetAzimuthalGrid(options.azimuthalGrid))
+        if (options.equatorialGrid != this.options.equatorialGrid) send(Command.SetEquatorialGrid(options.equatorialGrid))
         if (options.night != this.options.night) send(Command.SetNight(options.night))
         this.options = options
     }

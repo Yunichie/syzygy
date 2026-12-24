@@ -373,7 +373,7 @@ impl Camera {
         true
     }
 
-    fn view_from_horizontal(&self) -> [[f64; 3]; 3] {
+    pub(crate) fn view_from_horizontal(&self) -> [[f64; 3]; 3] {
         view_from_horizontal(self.azimuth_rad, self.altitude_rad, self.roll_rad)
     }
 

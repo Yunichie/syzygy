@@ -32,6 +32,8 @@ class LabelRasterizer(
                         LabelStyle.BRIGHT_STAR -> 14f to 500
                         LabelStyle.FAINT_STAR -> 13f to 400
                         LabelStyle.CONSTELLATION -> 11.5f to 500
+                        LabelStyle.GRID -> 11.5f to 400
+                        LabelStyle.DIRECTION -> 15f to 600
                     }
                 textSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, sizeSp, metrics)
                 typeface = Typeface.create(Typeface.DEFAULT, weight, false)

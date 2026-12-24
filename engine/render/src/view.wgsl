@@ -1,6 +1,9 @@
+const PANEL_FADE_DP: f32 = 14.0;
+
 struct View {
     viewport_px: vec2<f32>,
     pixels_per_dp: f32,
+    has_grid: f32,
     projection_scale: vec2<f32>,
     atmosphere: f32,
     line_alpha: f32,
@@ -51,8 +54,17 @@ fn haze(ray: vec3<f32>) -> f32 {
     return exp(-0.2303 * view.atmosphere * (airmass - 1.0));
 }
 
+fn beside_panel(position_px: vec2<f32>) -> f32 {
+    let inside_px = min(position_px - view.panel_px.xy, view.panel_px.xy + view.panel_px.zw - position_px);
+    let depth_dp = min(inside_px.x, inside_px.y) / view.pixels_per_dp;
+    return 1.0 - view.panel_alpha * clamp(depth_dp / PANEL_FADE_DP, 0.0, 1.0);
+}
+
 fn project(icrs_direction: vec3<f32>) -> vec4<f32> {
-    let direction = refract_view(view.view_from_icrs * icrs_direction);
+    return project_view(refract_view(view.view_from_icrs * icrs_direction));
+}
+
+fn project_view(direction: vec3<f32>) -> vec4<f32> {
     if direction.z > 0.99 {
         return vec4<f32>(2.0, 2.0, 2.0, 1.0);
     }

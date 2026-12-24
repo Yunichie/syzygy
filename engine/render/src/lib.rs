@@ -1,3 +1,4 @@
+mod arcs;
 mod deep_sky;
 mod discs;
 mod glass;
@@ -8,6 +9,7 @@ mod milky_way;
 mod points;
 mod view;
 
+use arcs::ArcsPipeline;
 use deep_sky::DeepSkyPipeline;
 use discs::DiscsPipeline;
 use glass::{GlassPipeline, SKY_FORMAT};
@@ -24,7 +26,8 @@ pub const MAX_DISCS: usize = 9;
 pub const MAX_MAPS: usize = 16;
 pub const MILKY_WAY_MAP: usize = 10;
 pub const ATLAS_SIZE_PX: u32 = 2048;
-pub const MAX_LABELS: usize = 72;
+pub const MAX_LABELS: usize = 128;
+pub const MAX_ARCS: usize = 256;
 pub const MAX_LENSES: usize = 8;
 const ADDED: wgpu::BlendState = {
     let component = wgpu::BlendComponent {
@@ -69,6 +72,7 @@ pub struct DrawList {
     pub sky_linear: [f32; 3],
     pub ground_linear: [f32; 3],
     pub limit_mag: f32,
+    pub arcs: Vec<ArcInstance>,
     pub line_alpha: f32,
     pub figure: Option<u32>,
     pub milky_way_alpha: f32,
@@ -81,6 +85,20 @@ pub struct DrawList {
     pub lenses: Vec<LensInstance>,
     pub glass_shade: f32,
     pub glass_solid: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ArcInstance {
+    pub centre: [f32; 3],
+    pub cosine: [f32; 3],
+    pub sine: [f32; 3],
+    pub half_span_rad: f32,
+    pub dashes_per_rad: f32,
+    pub first_dash: f32,
+    pub dash_share: f32,
+    pub alpha: f32,
+    pub half_width_dp: f32,
+    pub refracted: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -387,6 +405,7 @@ struct Pipelines {
     view: ViewUniforms,
     milky_way: MilkyWayPipeline,
     deep_sky: DeepSkyPipeline,
+    arcs: ArcsPipeline,
     lines: LinesPipeline,
     points: PointsPipeline,
     discs: DiscsPipeline,
@@ -408,6 +427,7 @@ impl Pipelines {
         Ok(Self {
             milky_way: MilkyWayPipeline::new(device, SKY_FORMAT, view.layout(), discs.map_layout()),
             deep_sky: DeepSkyPipeline::new(device, SKY_FORMAT, view.layout(), geometry.deep_sky),
+            arcs: ArcsPipeline::new(device, SKY_FORMAT, view.layout()),
             lines: LinesPipeline::new(device, SKY_FORMAT, view.layout(), geometry.lines)?,
             points: PointsPipeline::new(device, SKY_FORMAT, view.layout(), geometry.points)?,
             discs,
@@ -428,6 +448,7 @@ impl Pipelines {
         self.points.write_bodies(queue, &draw.bodies)?;
         self.discs.write(queue, &draw.discs, draw.sky_linear)?;
         self.glass.write(queue, pixels_per_dp, draw)?;
+        self.arcs.write(queue, &draw.arcs)?;
         self.labels.write_labels(queue, &draw.labels)
     }
 }
@@ -518,6 +539,7 @@ fn draw_frame(
         view,
         milky_way,
         deep_sky,
+        arcs,
         lines,
         points,
         discs,
@@ -542,6 +564,7 @@ fn draw_frame(
         if draw.deep_sky_count > 0 {
             deep_sky.draw(&mut pass, view.bind_group(), draw.deep_sky_count);
         }
+        arcs.draw(&mut pass, view.bind_group());
         if draw.line_alpha > 0.0 {
             lines.draw(&mut pass, view.bind_group());
         }
@@ -744,6 +767,7 @@ mod tests {
             sky_linear: [0.0; 3],
             ground_linear: [0.0; 3],
             limit_mag: 8.0,
+            arcs: Vec::new(),
             line_alpha: 0.0,
             figure: None,
             milky_way_alpha: 0.0,
@@ -1911,6 +1935,117 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+
+    fn arched(fov_deg: f32, arcs: &[ArcInstance]) -> DrawList {
+        DrawList {
+            line_alpha: 0.0,
+            arcs: arcs.to_vec(),
+            ..lined(fov_deg)
+        }
+    }
+
+    const EQUATOR: ArcInstance = ArcInstance {
+        centre: [0.0; 3],
+        cosine: [0.0, 0.0, -1.0],
+        sine: [1.0, 0.0, 0.0],
+        half_span_rad: std::f32::consts::PI,
+        dashes_per_rad: 0.0,
+        first_dash: 0.0,
+        dash_share: 1.0,
+        alpha: 1.0,
+        half_width_dp: 0.5,
+        refracted: false,
+    };
+
+    fn draw_arcs(backend: Backend, draw: &DrawList) -> Vec<u8> {
+        render_offscreen(backend, 65, 65, 1.0, &[], draw).unwrap()
+    }
+
+    #[test]
+    fn a_whole_circle_leaves_no_streak() {
+        for backend in BOTH_BACKENDS {
+            for fov_deg in [30.0, 180.0] {
+                let image = draw_arcs(backend, &arched(fov_deg, &[EQUATOR]));
+                for x in 0..65 {
+                    assert!(
+                        pixel(&image, 65, x, 32)[0] > 240,
+                        "{backend:?} {fov_deg} {x}"
+                    );
+                    for y in (0..30).chain(35..65) {
+                        assert_eq!(pixel(&image, 65, x, y)[0], 0, "{backend:?} {x} {y}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_small_circle_keeps_its_height() {
+        let (sin, cos) = 20.0_f32.to_radians().sin_cos();
+        let arc = ArcInstance {
+            centre: [0.0, sin, 0.0],
+            cosine: [0.0, 0.0, -cos],
+            sine: [cos, 0.0, 0.0],
+            ..EQUATOR
+        };
+        for backend in BOTH_BACKENDS {
+            let image = draw_arcs(backend, &arched(90.0, &[arc]));
+            let up_px = 10.0_f32.to_radians().tan() / 22.5_f32.to_radians().tan() * 32.5;
+            assert!((18.0..19.0).contains(&(32.5 - up_px)));
+            assert!(pixel(&image, 65, 32, 18)[0] > 100, "{backend:?}");
+            assert_eq!(pixel(&image, 65, 32, 32)[0], 0, "{backend:?}");
+        }
+    }
+
+    #[test]
+    fn dashes_share_the_line_with_gaps() {
+        let arc = ArcInstance {
+            dashes_per_rad: 12.0,
+            dash_share: 0.4,
+            ..EQUATOR
+        };
+        for backend in BOTH_BACKENDS {
+            let image = draw_arcs(backend, &arched(30.0, &[arc]));
+            let lit: u32 = (0..65)
+                .map(|x| u32::from(pixel(&image, 65, x, 32)[0] > 128))
+                .sum();
+            assert!((18..=34).contains(&lit), "{backend:?}: {lit}");
+        }
+    }
+
+    #[test]
+    fn the_ground_covers_grids() {
+        for backend in BOTH_BACKENDS {
+            for (ground, lit) in [(true, false), (false, true)] {
+                let mut draw = arched(90.0, &[EQUATOR]);
+                draw.ground = ground;
+                draw.camera.zenith_view = [0.0, 0.8, 0.6];
+                assert_eq!(!is_black(&draw_arcs(backend, &draw)), lit, "{backend:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn lines_are_stronger_beside_a_grid() {
+        for backend in BOTH_BACKENDS {
+            let brightness = |arcs: &[ArcInstance]| {
+                let draw = DrawList {
+                    figure: None,
+                    arcs: arcs.to_vec(),
+                    ..lined(90.0)
+                };
+                let line = line([-0.5, 0.0, -0.866], [0.5, 0.0, -0.866]);
+                pixel(&render_line(backend, 65, line, &draw), 65, 32, 32)[0]
+            };
+            let faraway = ArcInstance {
+                cosine: [0.0, 0.0, 1.0],
+                half_span_rad: 0.1,
+                ..EQUATOR
+            };
+            assert!((58..=64).contains(&brightness(&[])), "{backend:?}");
+            assert!((88..=95).contains(&brightness(&[faraway])), "{backend:?}");
         }
     }
 

@@ -9,6 +9,8 @@ use crate::{STAR_EPOCH_JD, StarEpoch};
 
 const MAX_CATALOGUE_OFFSET_RAD: f64 = PI / 90.0;
 
+const REFRACTION_ROUNDS: usize = 8;
+
 #[derive(Debug)]
 pub(crate) struct Scene {
     pub horizontal_from_icrs: [[f64; 3]; 3],
@@ -28,6 +30,8 @@ pub(crate) struct Switches {
     pub milky_way: bool,
     pub deep_sky: bool,
     pub names: bool,
+    pub azimuthal_grid: bool,
+    pub equatorial_grid: bool,
 }
 
 impl Scene {
@@ -119,6 +123,15 @@ impl Scene {
         }
     }
 
+    pub(crate) fn horizontal_at(&self, camera: &Camera, px: [f64; 2]) -> Option<[f64; 3]> {
+        let apparent = camera.unproject(px)?;
+        Some(if self.switches.atmosphere {
+            true_horizontal(apparent)
+        } else {
+            apparent
+        })
+    }
+
     pub(crate) fn screen_px(&self, camera: &Camera, icrs: [f64; 3]) -> Option<[f64; 2]> {
         let horizontal = self.drawn_horizontal(icrs);
         if self.switches.ground && horizontal[2] < 0.0 {
@@ -129,13 +142,28 @@ impl Scene {
 }
 
 pub(crate) fn apparent_horizontal(horizontal: [f64; 3]) -> [f64; 3] {
+    raised(
+        horizontal,
+        astro::refraction_rad(horizontal[2].clamp(-1.0, 1.0).asin()),
+    )
+}
+
+fn true_horizontal(apparent: [f64; 3]) -> [f64; 3] {
+    let apparent_rad = apparent[2].clamp(-1.0, 1.0).asin();
+    let refraction_rad = (0..REFRACTION_ROUNDS).fold(0.0, |refraction_rad, _| {
+        astro::refraction_rad(apparent_rad - refraction_rad)
+    });
+    raised(apparent, -refraction_rad)
+}
+
+fn raised(horizontal: [f64; 3], by_rad: f64) -> [f64; 3] {
     let zenith = [0.0, 0.0, 1.0];
     let sin_alt = horizontal[2];
     if 1.0 - sin_alt.abs() < 1e-6 {
         return horizontal;
     }
     let cos_alt = (1.0 - sin_alt * sin_alt).sqrt();
-    let (sin_r, cos_r) = astro::refraction_rad(sin_alt.asin()).sin_cos();
+    let (sin_r, cos_r) = by_rad.sin_cos();
     [0, 1, 2].map(|axis| {
         horizontal[axis] * cos_r + (zenith[axis] - sin_alt * horizontal[axis]) / cos_alt * sin_r
     })

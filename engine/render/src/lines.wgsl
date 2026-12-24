@@ -15,8 +15,8 @@ struct Varyings {
 
 const STEPS: u32 = 16u;
 const STAR_GAP_DP: f32 = 6.0;
-const PANEL_FADE_DP: f32 = 14.0;
 const QUIET: f32 = 0.047;
+const BESIDE_GRID: f32 = 0.107;
 const CHOSEN: f32 = 0.342;
 const OTHERS: f32 = 0.0152;
 
@@ -44,7 +44,8 @@ fn vertex_main(@builtin(vertex_index) vertex_index: u32, instance: Instance) -> 
     let direction = offset_px / max(length(offset_px), 1e-6);
     let side = f32(vertex_index & 1u) * 2.0 - 1.0;
     let is_chosen = view.figure == instance.constellation;
-    let strength = select(select(OTHERS, CHOSEN, is_chosen), QUIET, view.figure < 0.0);
+    let quiet = select(QUIET, BESIDE_GRID, view.has_grid > 0.5);
+    let strength = select(select(OTHERS, CHOSEN, is_chosen), quiet, view.figure < 0.0);
     out.strength = strength * view.line_alpha;
     out.half_width_px = select(0.5, 0.65, is_chosen) * view.pixels_per_dp;
     out.across_px = side * (out.half_width_px + 0.5);
@@ -55,9 +56,6 @@ fn vertex_main(@builtin(vertex_index) vertex_index: u32, instance: Instance) -> 
 
 @fragment
 fn fragment_main(in: Varyings) -> @location(0) vec4<f32> {
-    let inside_px = min(in.position.xy - view.panel_px.xy, view.panel_px.xy + view.panel_px.zw - in.position.xy);
-    let depth_dp = min(inside_px.x, inside_px.y) / view.pixels_per_dp;
-    let hidden = view.panel_alpha * clamp(depth_dp / PANEL_FADE_DP, 0.0, 1.0);
-    let alpha = in.strength * (1.0 - hidden) * clamp(in.half_width_px + 0.5 - abs(in.across_px), 0.0, 1.0);
+    let alpha = in.strength * beside_panel(in.position.xy) * clamp(in.half_width_px + 0.5 - abs(in.across_px), 0.0, 1.0);
     return vec4<f32>(alpha);
 }

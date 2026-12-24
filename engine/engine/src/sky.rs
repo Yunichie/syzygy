@@ -10,6 +10,7 @@ use crate::camera::{Camera, azimuth_rad};
 use crate::clock::{Clock, TimeState};
 use crate::deep_sky;
 use crate::discs::{self, Drawn};
+use crate::grids;
 use crate::labels::{self, LabelStyle, LabelText, Labels, Surroundings};
 use crate::maps::Maps;
 use crate::pointing::view_from_phone;
@@ -89,6 +90,12 @@ pub enum Command {
     SetDeepSky {
         on: bool,
     },
+    SetAzimuthalGrid {
+        on: bool,
+    },
+    SetEquatorialGrid {
+        on: bool,
+    },
     SetNight {
         on: bool,
     },
@@ -162,6 +169,8 @@ impl Sky {
                 constellations: true,
                 milky_way: true,
                 deep_sky: true,
+                azimuthal_grid: false,
+                equatorial_grid: false,
                 names: true,
             },
         );
@@ -192,6 +201,7 @@ impl Sky {
                 sky_linear: [0.0; 3],
                 ground_linear: atmosphere::GROUND_NIGHT_LINEAR.map(to_f32),
                 limit_mag: to_f32(atmosphere::NIGHT_LIMIT_MAG),
+                arcs: Vec::with_capacity(render::MAX_ARCS),
                 line_alpha: 0.0,
                 figure: None,
                 milky_way_alpha: 0.0,
@@ -329,6 +339,14 @@ impl Sky {
             }
             Command::SetMilkyWay { on } => {
                 self.scene.switches.milky_way = on;
+                self.dirty = true;
+            }
+            Command::SetAzimuthalGrid { on } => {
+                self.scene.switches.azimuthal_grid = on;
+                self.dirty = true;
+            }
+            Command::SetEquatorialGrid { on } => {
+                self.scene.switches.equatorial_grid = on;
                 self.dirty = true;
             }
             Command::SetDeepSky { on } => {
@@ -470,6 +488,11 @@ impl Sky {
             ground_linear,
             self.draw.night,
         ));
+        self.draw.arcs.clear();
+        for grid in grids::shown(scene, &self.camera) {
+            grid.add_arcs(scene, &self.camera, &mut self.draw.arcs);
+        }
+        self.draw.arcs.truncate(render::MAX_ARCS);
         self.draw.line_alpha = to_f32(scene.line_alpha());
         self.draw.atmosphere = scene.switches.atmosphere;
         self.draw.ground = scene.switches.ground;
@@ -520,6 +543,8 @@ impl Sky {
             },
             &mut self.draw.labels,
         );
+        self.labels
+            .place_marks(scene, &self.camera, &self.glass, &mut self.draw.labels);
         Some(&self.draw)
     }
 
@@ -668,8 +693,8 @@ impl Sky {
     }
 
     pub fn add_label(&mut self, id: u32, width_px: u32, height_px: u32) -> Option<AtlasRect> {
-        let is_name = matches!(self.label_text(id)?, LabelText::Constellation(_));
-        let rect = self.labels.insert(id, width_px, height_px, !is_name)?;
+        self.label_text(id)?;
+        let rect = self.labels.insert(id, width_px, height_px)?;
         self.dirty = true;
         Some(rect)
     }
@@ -3439,6 +3464,399 @@ pub(crate) mod tests {
     }
 
     const ORION: u32 = 14;
+
+    fn sky_with_grid(grid: Command) -> Sky {
+        let mut sky = phone();
+        sky.handle(grid);
+        assert!(draw_at(&mut sky, TAP_NS));
+        sky
+    }
+
+    fn arc_px(sky: &Sky, along: [f64; 3], refracted: bool) -> Option<[f64; 2]> {
+        let horizontal = rotate_back(&sky.camera.view_from_horizontal(), along);
+        sky.camera.project(if refracted {
+            crate::scene::apparent_horizontal(horizontal)
+        } else {
+            horizontal
+        })
+    }
+
+    fn arc_parts(arc: &render::ArcInstance) -> [[f64; 3]; 3] {
+        [arc.centre, arc.cosine, arc.sine].map(|part| part.map(f64::from))
+    }
+
+    fn is_parallel(arc: &render::ArcInstance) -> bool {
+        arc.centre.iter().any(|part| part.abs() > 0.0)
+    }
+
+    #[test]
+    fn grids_start_off() {
+        assert_eq!(sky_at_the_tap().draw.arcs, []);
+    }
+
+    #[test]
+    fn the_horizon_line_meets_the_ground() {
+        let sky = sky_with_grid(Command::SetAzimuthalGrid { on: true });
+        let brightest =
+            |a: &&render::ArcInstance, b: &&render::ArcInstance| a.alpha.total_cmp(&b.alpha);
+        let Some(horizon) = sky.draw.arcs.iter().max_by(brightest) else {
+            panic!("no lines");
+        };
+        let [centre, cosine, sine] = arc_parts(horizon);
+        for step in -4..=4 {
+            let aside_rad = f64::from(step) * 0.1;
+            let (sin, cos) = aside_rad.sin_cos();
+            let along = [0, 1, 2].map(|axis| centre[axis] + cos * cosine[axis] + sin * sine[axis]);
+            let azimuth_rad = sky.camera.azimuth_rad + aside_rad;
+            let (sin, cos) = azimuth_rad.sin_cos();
+            let expected = sky.camera.project([cos, -sin, 0.0]);
+            let Some((actual, expected)) = arc_px(&sky, along, horizon.refracted).zip(expected)
+            else {
+                panic!("{azimuth_rad} is not in view");
+            };
+            assert_near(actual, expected, 1.0);
+        }
+    }
+
+    #[test]
+    fn sirius_sits_on_its_coordinates() {
+        let mut sky = sky_with_grid(Command::SetEquatorialGrid { on: true });
+        sky.core.stars[0] = sirius_vectors();
+        sky.dirty = true;
+        assert!(draw_at(&mut sky, TAP_NS));
+        let arcs = &sky.draw.arcs;
+        let Some(meridian) = arcs.iter().find(|arc| !is_parallel(arc) && arc.alpha < 0.2) else {
+            panic!("no hour lines");
+        };
+        let Some(parallel) = arcs.iter().find(|arc| is_parallel(arc)) else {
+            panic!("no declination lines");
+        };
+        let pole = arc_parts(meridian)[2];
+        let grid = grids::shown(&sky.scene, &sky.camera).next();
+        let Some([x, y, _]) = grid.map(|grid| grid.from_horizontal) else {
+            panic!("no grid");
+        };
+        let to_view = sky.camera.view_from_horizontal();
+        let [x, y] = [x, y].map(|axis| astro::rotate(to_view, axis));
+        let (sin_ra, cos_ra) = 101.592_057_f64.to_radians().sin_cos();
+        let (sin_dec, cos_dec) = (-16.753_010_f64).to_radians().sin_cos();
+        let along = [0, 1, 2]
+            .map(|axis| sin_dec * pole[axis] + cos_dec * (cos_ra * x[axis] + sin_ra * y[axis]));
+        let shown = sky.scene.screen_px(&sky.camera, sirius(&sky));
+        let Some((grid, star)) = arc_px(&sky, along, parallel.refracted).zip(shown) else {
+            panic!("Sirius is not in view");
+        };
+        let px_per_deg = sky.camera.fastest_px_per_rad().unwrap_or(0.0).to_radians();
+        assert_near(grid, star, 0.01 * px_per_deg);
+    }
+
+    fn sirius_vectors() -> astro::StarVectors {
+        let mas = std::f64::consts::PI / 648_000_000.0;
+        astro::CatalogueStar {
+            ra_rad: 101.287_155_33_f64.to_radians(),
+            dec_rad: (-16.716_115_86_f64).to_radians(),
+            pm_ra_cosdec_rad_per_year: -546.01 * mas,
+            pm_dec_rad_per_year: -1_223.07 * mas,
+        }
+        .vectors()
+    }
+
+    #[test]
+    fn grids_pass_the_zenith_and_poles() {
+        for (latitude_deg, altitude_deg) in [
+            (0.0, 0.0),
+            (0.0, 89.0),
+            (45.0, 90.0),
+            (45.0, -90.0),
+            (89.9, 89.9),
+            (89.0, 88.7),
+            (-90.0, 90.0),
+        ] {
+            for fov_deg in [180.0_f64, 90.0, 20.0, 1.0, 0.1, 1.0 / 60.0] {
+                let mut sky = sky_with_grid(Command::SetEquatorialGrid { on: true });
+                sky.handle(Command::SetAzimuthalGrid { on: true });
+                sky.observer = observer_at(latitude_deg, 0.0);
+                sky.camera.azimuth_rad = 0.0;
+                sky.camera.altitude_rad = f64::to_radians(altitude_deg);
+                sky.camera.fov_rad = fov_deg.to_radians();
+                assert!(draw_at(&mut sky, TAP_NS + FRAME_NS));
+                let arcs = &sky.draw.arcs;
+                let at = format!("{latitude_deg}° {altitude_deg}° {fov_deg}°: {}", arcs.len());
+                assert!((2..render::MAX_ARCS).contains(&arcs.len()), "{at}");
+                for arc in arcs {
+                    let parts = [arc.centre, arc.cosine, arc.sine];
+                    let numbers = parts.iter().flatten().chain([
+                        &arc.half_span_rad,
+                        &arc.dashes_per_rad,
+                        &arc.first_dash,
+                    ]);
+                    assert!(numbers.copied().all(f32::is_finite), "{at}");
+                    assert!(arc.half_span_rad > 0.0, "{at}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn zooming_adds_lines() {
+        let mut sky = sky_with_grid(Command::SetAzimuthalGrid { on: true });
+        sky.camera.altitude_rad = 0.6;
+        for fov_deg in [90.0_f64, 45.0, 30.0, 12.0, 5.0, 3.0, 1.0, 0.45] {
+            sky.camera.fov_rad = fov_deg.to_radians();
+            for grid in grids::shown(&sky.scene, &sky.camera) {
+                let lines = fov_deg * 60.0 / f64::from(grid.parallel_step);
+                assert!((4.0..=10.0).contains(&lines), "{lines} at {fov_deg}°");
+            }
+        }
+    }
+
+    fn answer_marks(sky: &mut Sky, mut now_ns: u64) {
+        for _ in 0..40 {
+            let requests = sky.label_requests().to_vec();
+            if requests.is_empty() {
+                return;
+            }
+            for id in requests {
+                assert!(sky.add_label(id, 60, 40).is_some());
+            }
+            now_ns += FRAME_NS;
+            assert!(draw_at(sky, now_ns));
+        }
+        panic!("still asking for {:?}", sky.label_requests());
+    }
+
+    fn marks(sky: &Sky) -> Vec<(crate::GridMark, i32, [f64; 2])> {
+        let mut found = Vec::new();
+        for label in &sky.draw.labels {
+            let corner_px = sky.scene.drawn_horizontal(label.direction.map(f64::from));
+            let Some(px) = sky.camera.project(corner_px) else {
+                panic!("{label:?} is behind the viewer");
+            };
+            let px = [0, 1].map(|axis| {
+                px[axis] + f64::from(label.offset_px[axis]) + f64::from(label.size_px[axis]) / 2.0
+            });
+            let id = (0..=u32::MAX >> 14).map(|low| (1 << 31) + low).find(|&id| {
+                sky.labels.rect(id).is_some_and(|rect| {
+                    let [x_px, y_px] = label.atlas_px.map(f64::from);
+                    (f64::from(rect.x_px) - x_px).abs() < 0.5
+                        && (f64::from(rect.y_px) - y_px).abs() < 0.5
+                })
+            });
+            if let Some((mark, arcmin)) = id.and_then(grids::mark) {
+                found.push((mark, arcmin, px));
+            }
+        }
+        found
+    }
+
+    #[test]
+    fn grid_labels_stay_on_their_edges() {
+        let mut sky = sky_with_grid(Command::SetAzimuthalGrid { on: true });
+        sky.handle(Command::SetEquatorialGrid { on: true });
+        sky.handle(Command::SetNames { on: false });
+        assert!(draw_at(&mut sky, TAP_NS + FRAME_NS));
+        answer_marks(&mut sky, TAP_NS + FRAME_NS);
+        let found = marks(&sky);
+        let of = |kind| found.iter().filter(move |&&(mark, ..)| mark == kind);
+        for &(_, arcmin, [x_px, y_px]) in of(crate::GridMark::Height) {
+            assert_near([x_px, 0.0], [14.0 * 2.625 + 30.0, 0.0], 1.0);
+            let Some(horizontal) = sky.camera.unproject([30.0 * 2.625, y_px]) else {
+                panic!("{y_px} is not in view");
+            };
+            let height_arcmin = horizontal[2].asin().to_degrees() * 60.0;
+            assert!(
+                (height_arcmin - f64::from(arcmin)).abs() < 5.0,
+                "{arcmin} {height_arcmin}"
+            );
+        }
+        assert!(of(crate::GridMark::Height).count() > 3, "{found:?}");
+        for &(.., [x_px, _]) in of(crate::GridMark::Declination) {
+            assert_near([x_px, 0.0], [1080.0 - 14.0 * 2.625 - 30.0, 0.0], 1.0);
+        }
+        assert!(of(crate::GridMark::Declination).count() > 2, "{found:?}");
+        for &(.., [_, y_px]) in of(crate::GridMark::Hour) {
+            assert_near([0.0, y_px], [0.0, 54.0 * 2.625 + 20.0], 1.0);
+        }
+        assert!(of(crate::GridMark::Hour).count() > 1, "{found:?}");
+        let south = of(crate::GridMark::Azimuth).find(|&&(_, arcmin, _)| arcmin == 180 * 60);
+        let expected = sky.camera.project([-1.0, 0.0, 0.0]);
+        let Some((&(.., at), [x_px, y_px])) = south.zip(expected) else {
+            panic!("no south in {found:?}");
+        };
+        assert_near(at, [x_px, y_px + 20.0], 1.0);
+    }
+
+    #[test]
+    fn compass_letters_win_over_numbers() {
+        let mut sky = sky_with_grid(Command::SetAzimuthalGrid { on: true });
+        sky.handle(Command::SetNames { on: false });
+        for start in [2.0_f64, 2.6, 3.1, 3.7, 4.4, 0.0] {
+            sky.camera.azimuth_rad = start;
+            sky.camera.fov_rad = f64::to_radians(58.0);
+            sky.dirty = true;
+            assert!(draw_at(&mut sky, TAP_NS + FRAME_NS));
+            for _ in 0..40 {
+                for id in sky.label_requests().to_vec() {
+                    assert!(sky.add_label(id, 160, 40).is_some());
+                }
+                sky.dirty = true;
+                assert!(draw_at(&mut sky, TAP_NS + FRAME_NS));
+            }
+            let found = marks(&sky);
+            for turn in 0..8 {
+                let (sin, cos) = (f64::from(turn) * PI / 4.0).sin_cos();
+                let inside = sky.camera.project([cos, -sin, 0.0]).is_some_and(|px| {
+                    (150.0..930.0).contains(&px[0]) && (200.0..2200.0).contains(&px[1])
+                });
+                let is_letter = |&&(mark, arcmin, _): &&(crate::GridMark, i32, [f64; 2])| {
+                    mark == crate::GridMark::Azimuth && arcmin == turn * 2_700
+                };
+                assert!(
+                    !inside || found.iter().any(|mark| is_letter(&mark)),
+                    "{turn} {found:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn compass_marks_stay_while_the_horizon_leaves() {
+        let mut sky = sky_with_grid(Command::SetAzimuthalGrid { on: true });
+        sky.handle(Command::SetNames { on: false });
+        sky.camera.fov_rad = f64::to_radians(45.0);
+        for tenth in 300..500 {
+            sky.camera.altitude_rad = f64::to_radians(f64::from(tenth) / 10.0);
+            sky.dirty = true;
+            assert!(draw_at(&mut sky, TAP_NS + FRAME_NS));
+            answer_marks(&mut sky, TAP_NS + FRAME_NS);
+            let shown = marks(&sky);
+            assert!(
+                shown
+                    .iter()
+                    .any(|&(mark, ..)| mark == crate::GridMark::Azimuth),
+                "{tenth}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_horizon_keeps_its_zero() {
+        let mut sky = sky_with_grid(Command::SetAzimuthalGrid { on: true });
+        sky.handle(Command::SetNames { on: false });
+        for altitude_deg in [-20.0, -5.0, 5.0, 10.0, 20.0] {
+            sky.camera.altitude_rad = f64::to_radians(altitude_deg);
+            sky.dirty = true;
+            assert!(draw_at(&mut sky, TAP_NS + FRAME_NS));
+            answer_marks(&mut sky, TAP_NS + FRAME_NS);
+            let zero = |&(mark, arcmin, _): &_| mark == crate::GridMark::Height && arcmin == 0;
+            assert!(marks(&sky).iter().any(zero), "{altitude_deg}");
+        }
+    }
+
+    #[test]
+    fn a_grid_on_its_side_keeps_its_labels() {
+        let mut sky = sky_with_grid(Command::SetEquatorialGrid { on: true });
+        sky.handle(Command::SetNames { on: false });
+        sky.observer = observer_at(0.0, 0.0);
+        sky.camera.azimuth_rad = FRAC_PI_2;
+        assert!(draw_at(&mut sky, TAP_NS + FRAME_NS));
+        answer_marks(&mut sky, TAP_NS + FRAME_NS);
+        let found = marks(&sky);
+        for kind in [crate::GridMark::Hour, crate::GridMark::Declination] {
+            assert!(
+                found.iter().filter(|&&(mark, ..)| mark == kind).count() > 1,
+                "{found:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn grid_labels_give_way_to_names() {
+        let mut sky = sky_with_grid(Command::SetAzimuthalGrid { on: true });
+        sky.handle(Command::SetNames { on: false });
+        assert!(draw_at(&mut sky, TAP_NS + FRAME_NS));
+        answer_marks(&mut sky, TAP_NS + FRAME_NS);
+        let shown = marks(&sky);
+        let above = shown.iter().find(|&&(_, arcmin, _)| arcmin == 1_800);
+        let Some(&(mark, arcmin, px)) = above else {
+            panic!("no labels");
+        };
+        sky.core.constellations.label_directions[1] = icrs_at(&sky, px);
+        sky.handle(Command::SelectObject { id: ORION });
+        assert!(draw_at(&mut sky, TAP_NS + 30 * FRAME_NS));
+        answer_marks(&mut sky, TAP_NS + 30 * FRAME_NS);
+        let left = marks(&sky);
+        assert!(
+            !left
+                .iter()
+                .any(|&(other, value, _)| other == mark && value == arcmin),
+            "{left:?}"
+        );
+        assert_eq!(name_labels(&sky).len(), 1);
+    }
+
+    #[test]
+    fn labels_move_above_an_open_sheet() {
+        let mut sky = sky_with_grid(Command::SetAzimuthalGrid { on: true });
+        sky.handle(Command::SetNames { on: false });
+        sky.camera.altitude_rad = 1.0;
+        sky.camera.fov_rad = 0.7;
+        let sheet = render::LensInstance {
+            rect_px: [0.0, 1500.0, 1080.0, 900.0],
+            ..panel_from(0.0)
+        };
+        for (glass, lowest_px) in [(vec![], 2400.0), (vec![sheet], 1500.0)] {
+            sky.set_glass(glass, false);
+            sky.dirty = true;
+            assert!(draw_at(&mut sky, TAP_NS + FRAME_NS));
+            answer_marks(&mut sky, TAP_NS + FRAME_NS);
+            let found = marks(&sky);
+            let azimuths = found
+                .iter()
+                .filter(|&&(mark, ..)| mark == crate::GridMark::Azimuth);
+            assert!(azimuths.clone().count() > 1, "{found:?}");
+            for &(.., [_, y_px]) in azimuths {
+                assert_near([0.0, y_px], [0.0, lowest_px - 44.0 * 2.625 - 20.0], 1.0);
+            }
+        }
+    }
+
+    #[test]
+    fn dashes_do_not_crawl() {
+        let mut sky = sky_with_grid(Command::SetEquatorialGrid { on: true });
+        let height = |arc: &render::ArcInstance| {
+            let [centre, cosine, _] = arc_parts(arc);
+            (
+                astro::dot(centre, centre).sqrt(),
+                astro::dot(cosine, cosine).sqrt(),
+            )
+        };
+        let before = sky.draw.arcs.clone();
+        let to_old_view = sky.camera.view_from_horizontal();
+        sky.camera.azimuth_rad += 0.02;
+        sky.dirty = true;
+        assert!(draw_at(&mut sky, TAP_NS));
+        let to_view = sky.camera.view_from_horizontal();
+        let mut kept = 0;
+        for arc in sky.draw.arcs.iter().filter(|arc| is_parallel(arc)) {
+            for old in before.iter().filter(|arc| is_parallel(arc)) {
+                let ((a, b), (c, d)) = (height(arc), height(old));
+                if (a - c).abs() < 1e-6 && (b - d).abs() < 1e-6 {
+                    let per_rad = f64::from(arc.dashes_per_rad);
+                    assert!((arc.dashes_per_rad - old.dashes_per_rad).abs() < 1e-6);
+                    let [_, now_x, _] = arc_parts(arc).map(|part| rotate_back(&to_view, part));
+                    let [_, x, y] = arc_parts(old).map(|part| rotate_back(&to_old_view, part));
+                    let turned_rad = astro::dot(now_x, y).atan2(astro::dot(now_x, x));
+                    let crept = f64::from(arc.first_dash - old.first_dash) - turned_rad * per_rad;
+                    assert!((crept - crept.round()).abs() < 1e-3, "{crept}");
+                    let turns = (per_rad * TAU).log2();
+                    assert!((turns - turns.round()).abs() < 1e-5, "{turns}");
+                    kept += 1;
+                }
+            }
+        }
+        assert!(kept > 5, "{kept}");
+    }
 
     fn icrs_at(sky: &Sky, px: [f64; 2]) -> [f64; 3] {
         let Some(horizontal) = sky.camera.unproject(px) else {

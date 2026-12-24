@@ -60,6 +60,10 @@ pub(crate) fn observer_icrs_km(utc: Utc, observer: Observer) -> [f64; 3] {
     })
 }
 
+pub fn equator_from_icrs(utc: Utc) -> [[f64; 3]; 3] {
+    true_of_date_from_icrs(tt_from_utc(utc))
+}
+
 pub(crate) fn terrestrial_from_icrs(utc: Utc, longitude_east_rad: f64) -> [[f64; 3]; 3] {
     let tt = tt_from_utc(utc);
     multiply(

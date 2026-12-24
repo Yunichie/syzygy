@@ -95,6 +95,11 @@ fn luminance([r, g, b]: [f64; 3]) -> f64 {
     0.2126 * r + 0.7152 * g + 0.0722 * b
 }
 
+pub(crate) fn grid_alpha(night_strength: f64, sun_altitude_rad: f64) -> f64 {
+    let alpha = srgb_to_linear(night_strength);
+    alpha + (night_strength - alpha) * daylight(sun_altitude_rad)
+}
+
 pub(crate) fn label_ink(night_strength: f64, sun_altitude_rad: f64) -> (f64, f64) {
     if luminance(sky_linear(sun_altitude_rad)) > BLACK_LABEL_SKY_LUMINANCE {
         return (0.0, 1.0);

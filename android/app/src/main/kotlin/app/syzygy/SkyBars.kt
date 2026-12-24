@@ -46,8 +46,8 @@ import app.syzygy.engine.TimeState
 import java.time.ZoneId
 
 private const val DIM = 0.4f
-private const val LAYERS_PER_ROW = 3
-private const val LARGE_TEXT = 1.3f
+private const val LAYERS_PER_ROW = 4
+private const val LARGE_TEXT = 1.15f
 
 @Composable
 private fun Capsule(
@@ -204,6 +204,8 @@ private val LAYERS =
     listOf(
         Layer(R.drawable.ic_names, R.string.option_names, { it.names }) { it.copy(names = !it.names) },
         Layer(R.drawable.ic_lines, R.string.option_lines, { it.constellations }) { it.copy(constellations = !it.constellations) },
+        Layer(R.drawable.ic_azimuthal, R.string.option_azimuthal, { it.azimuthalGrid }) { it.copy(azimuthalGrid = !it.azimuthalGrid) },
+        Layer(R.drawable.ic_equatorial, R.string.option_equatorial, { it.equatorialGrid }) { it.copy(equatorialGrid = !it.equatorialGrid) },
         Layer(R.drawable.ic_clusters, R.string.option_clusters, { it.deepSky }) { it.copy(deepSky = !it.deepSky) },
         Layer(R.drawable.ic_milky_way, R.string.option_milky_way, { it.milkyWay }) { it.copy(milkyWay = !it.milkyWay) },
         Layer(R.drawable.ic_atmosphere, R.string.option_atmosphere, { it.atmosphere }) { it.copy(atmosphere = !it.atmosphere) },

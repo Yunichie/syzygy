@@ -72,7 +72,7 @@ pub(crate) fn uniform_values(
         width,
         height,
         pixels_per_dp,
-        0.0,
+        if draw.arcs.is_empty() { 0.0 } else { 1.0 },
         projection_scale[0],
         projection_scale[1],
         if draw.atmosphere { 1.0 } else { 0.0 },
