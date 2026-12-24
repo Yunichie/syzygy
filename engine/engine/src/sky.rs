@@ -10,6 +10,7 @@ use crate::clock::{Clock, TimeState};
 use crate::discs::{self, Drawn};
 use crate::labels::{self, LabelText, Labels};
 use crate::maps::Maps;
+use crate::pointing::view_from_phone;
 use crate::scene::{Scene, Switches, apparent_horizontal};
 use crate::search;
 use crate::select::{self, Hit, Selected, Target};
@@ -89,6 +90,14 @@ pub enum Command {
         animated: bool,
     },
     LookWide {
+        animated: bool,
+    },
+    Point {
+        quaternion: [f64; 4],
+        quarter_turns: u8,
+        declination_rad: f64,
+    },
+    StopPointing {
         animated: bool,
     },
 }
@@ -193,7 +202,10 @@ impl Sky {
                 self.camera.hold(None);
                 self.dirty = true;
             }
-            Command::DragStart { x_px, y_px } => self.camera.drag_start([x_px, y_px]),
+            Command::DragStart { x_px, y_px } => {
+                self.dirty |= self.camera.is_travelling();
+                self.camera.drag_start([x_px, y_px]);
+            }
             Command::DragTo { x_px, y_px } => self.dirty |= self.camera.drag_to([x_px, y_px]),
             Command::DragEnd {
                 velocity_x_px_per_s,
@@ -321,6 +333,14 @@ impl Sky {
                 self.camera.start_zoom(animated, FRAC_PI_2);
                 self.dirty = true;
             }
+            Command::Point {
+                quaternion,
+                quarter_turns,
+                declination_rad,
+            } => self
+                .camera
+                .point(view_from_phone(quaternion, quarter_turns, declination_rad)),
+            Command::StopPointing { animated } => self.camera.stop_pointing(animated),
         }
     }
 
@@ -351,6 +371,7 @@ impl Sky {
         self.camera
             .step_turn(now_ns, selected_horizontal.map(azimuth_altitude_rad));
         self.camera.step_zoom(now_ns);
+        self.camera.step_point(now_ns);
         let object = selected_horizontal.zip(self.selection);
         self.camera.hold(object.map(|(horizontal, target)| {
             let radius_px = discs::radius_px(&self.scene, &self.camera, target);
@@ -568,6 +589,11 @@ impl Sky {
         }
     }
 
+    #[must_use]
+    pub fn observer(&self) -> astro::Observer {
+        self.observer
+    }
+
     pub fn next_frame_ns(&self) -> Option<u64> {
         self.deadline_ns
     }
@@ -690,7 +716,10 @@ pub(crate) mod tests {
     use std::f64::consts::PI;
 
     use super::*;
-    use crate::camera::{GLIDE_DECAY_S, GLIDE_STOP_DP_PER_S, rotate_back, view_from_horizontal};
+    use crate::camera::{
+        GLIDE_DECAY_S, GLIDE_STOP_DP_PER_S, angles_from_view, rotate_back, view_from_horizontal,
+    };
+    use crate::pointing::angle_between;
 
     const FRAME_NS: u64 = 16_700_000;
     const EVENING_UNIX_MS: i64 = 1_796_760_000_000;
@@ -875,12 +904,12 @@ pub(crate) mod tests {
         };
         let expected = render::Camera {
             view_from_icrs: astro::multiply(
-                view_from_horizontal(sky.camera.azimuth_rad, sky.camera.altitude_rad),
+                view_from_horizontal(sky.camera.azimuth_rad, sky.camera.altitude_rad, 0.0),
                 astro::horizontal_from_icrs(utc(wall_at(tick_ns)), crate::DEFAULT_OBSERVER),
             )
             .map(|row| row.map(to_f32)),
             fov_rad: to_f32(sky.camera.fov_rad),
-            zenith_view: view_from_horizontal(sky.camera.azimuth_rad, sky.camera.altitude_rad)
+            zenith_view: view_from_horizontal(sky.camera.azimuth_rad, sky.camera.altitude_rad, 0.0)
                 .map(|row| to_f32(row[2])),
         };
         assert_eq!(ticked, expected);
@@ -1978,6 +2007,121 @@ pub(crate) mod tests {
         assert_near([camera.azimuth_rad, camera.altitude_rad], [1.0, 0.5], 1e-12);
     }
 
+    fn turn_between(from_rad: f64, to_rad: f64) -> f64 {
+        ((to_rad - from_rad + PI).rem_euclid(TAU) - PI).abs()
+    }
+
+    pub(crate) fn largest_difference(a: &[[f64; 3]; 3], b: &[[f64; 3]; 3]) -> f64 {
+        a.iter()
+            .flatten()
+            .zip(b.iter().flatten())
+            .map(|(a, b)| (a - b).abs())
+            .fold(0.0, f64::max)
+    }
+
+    #[test]
+    fn roll_turns_the_horizon() {
+        let mut camera = Camera::new(1080, 2400, 2.625);
+        camera.azimuth_rad = 0.0;
+        camera.altitude_rad = 0.0;
+        camera.roll_rad = FRAC_PI_2;
+        let zenith = view_from_horizontal(0.0, 0.0, FRAC_PI_2).map(|row| row[2]);
+        let drawn = camera.to_render([[0.0; 3]; 3]).zenith_view.map(f64::from);
+        for (axis, expected) in [1.0, 0.0, 0.0].into_iter().enumerate() {
+            assert!((zenith[axis] - expected).abs() <= 1e-12, "{zenith:?}");
+            assert!((drawn[axis] - expected).abs() <= 1e-7, "{drawn:?}");
+        }
+    }
+
+    #[test]
+    fn the_matrix_gives_its_angles_back() {
+        for azimuth in (0..360).step_by(30) {
+            for altitude in (-80..=80).step_by(20) {
+                for roll in (-150..=180).step_by(30) {
+                    let expected = [azimuth, altitude, roll].map(|deg| f64::from(deg).to_radians());
+                    let [a, b, c] = expected;
+                    let actual = angles_from_view(&view_from_horizontal(a, b, c));
+                    for axis in 0..3 {
+                        assert!(
+                            turn_between(actual[axis], expected[axis]) <= 1e-9,
+                            "{actual:?} is not {expected:?}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_matrix_survives_the_zenith() {
+        for altitude_rad in [FRAC_PI_2, -FRAC_PI_2] {
+            for step in 0..12 {
+                let azimuth_rad = f64::from(step) * PI / 6.0;
+                let view = view_from_horizontal(azimuth_rad, altitude_rad, 1.0 - azimuth_rad);
+                let [azimuth_rad, altitude_rad, roll_rad] = angles_from_view(&view);
+                let back = view_from_horizontal(azimuth_rad, altitude_rad, roll_rad);
+                assert!(
+                    largest_difference(&view, &back) <= 1e-9,
+                    "{view:?} {back:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn taps_land_where_the_sky_is_drawn() {
+        let mut camera = Camera::new(1080, 2400, 2.625);
+        for roll_deg in [0.0_f64, 40.0, 90.0, 180.0] {
+            camera.roll_rad = roll_deg.to_radians();
+            for step in 0..10_u32 {
+                let at_px = [f64::from(step * 107 % 1080), f64::from(step * 239)];
+                let Some(back_px) = camera
+                    .unproject(at_px)
+                    .and_then(|horizontal| camera.project(horizontal))
+                else {
+                    panic!("{at_px:?} at {roll_deg}° has no place in the sky");
+                };
+                assert_near(back_px, at_px, 1e-6);
+            }
+        }
+    }
+
+    #[test]
+    fn a_rolled_view_selects_the_star_under_the_finger() {
+        let mut sky = sky_at_the_tap();
+        sky.camera.roll_rad = 70.0_f64.to_radians();
+        tap_beside_sirius(&mut sky, 10.0);
+        selected_star(&sky);
+    }
+
+    #[test]
+    fn turning_to_an_object_levels_the_view() {
+        for animated in [true, false] {
+            let mut sky = sky_with_sirius_selected();
+            sky.camera.roll_rad = 50.0_f64.to_radians();
+            turn_until_settled(&mut sky, animated);
+            assert!(sky.camera.roll_rad.abs() <= 0.0);
+            assert_near(sirius_px(&sky), MIDDLE_PX, 0.5);
+        }
+    }
+
+    #[test]
+    fn levelling_a_close_view_does_not_jump() {
+        let (mut sky, now_ns) = sky_with(JUPITER, 1.0);
+        sky.camera.altitude_rad += 0.2_f64.to_radians();
+        sky.camera.roll_rad = 50.0_f64.to_radians();
+        sky.camera.hold(None);
+        sky.camera.start_zoom(true, 1.0_f64.to_radians());
+        let mut before_px = selected_px(&sky);
+        for step in 1..=80 {
+            draw_at(&mut sky, now_ns + step * TURN_STEP_NS);
+            let px = selected_px(&sky);
+            assert_near(px, before_px, 10.0);
+            before_px = px;
+        }
+        assert!(!sky.is_animating() && sky.camera.roll_rad.abs() <= 0.0);
+    }
+
     #[test]
     fn turn_to_the_zenith_is_finite() {
         let path = turn_path([1.0, 0.3], |_| [2.0, FRAC_PI_2]);
@@ -2181,6 +2325,207 @@ pub(crate) mod tests {
         let mut sky = phone();
         assert!(draw_at(&mut sky, TAP_NS));
         sky
+    }
+
+    fn held_at(azimuth_deg: f64, altitude_deg: f64, roll_deg: f64) -> Command {
+        let [azimuth, altitude, roll] =
+            [azimuth_deg, altitude_deg, roll_deg].map(|deg| (deg.to_radians() / 2.0).sin_cos());
+        let times = |[a, b, c, d]: [f64; 4], [x, y, z, w]: [f64; 4]| {
+            [
+                d * x + a * w + b * z - c * y,
+                d * y - a * z + b * w + c * x,
+                d * z + a * y - b * x + c * w,
+                d * w - a * x - b * y - c * z,
+            ]
+        };
+        let upright = std::f64::consts::FRAC_1_SQRT_2;
+        let facing = times(
+            [0.0, 0.0, -azimuth.0, azimuth.1],
+            [upright, 0.0, 0.0, upright],
+        );
+        let raised = times(facing, [altitude.0, 0.0, 0.0, altitude.1]);
+        Command::Point {
+            quaternion: times(raised, [0.0, 0.0, roll.0, roll.1]),
+            quarter_turns: 0,
+            declination_rad: 0.0,
+        }
+    }
+
+    fn view_of(sky: &Sky) -> [[f64; 3]; 3] {
+        let camera = &sky.camera;
+        view_from_horizontal(camera.azimuth_rad, camera.altitude_rad, camera.roll_rad)
+    }
+
+    fn degrees_from(sky: &Sky, [azimuth, altitude, roll]: [f64; 3]) -> f64 {
+        let [azimuth, altitude, roll] = [azimuth, altitude, roll].map(f64::to_radians);
+        angle_between(
+            &view_of(sky),
+            &view_from_horizontal(azimuth, altitude, roll),
+        )
+        .to_degrees()
+    }
+
+    fn settle_view(sky: &mut Sky, from_ns: u64) -> u64 {
+        for step in 1..=100 {
+            let now_ns = from_ns + step * TURN_STEP_NS;
+            assert!(draw_at(sky, now_ns), "step {step} did not draw");
+            assert!(view_of(sky).iter().flatten().all(|value| value.is_finite()));
+            if !sky.is_animating() {
+                return now_ns;
+            }
+        }
+        panic!("the view never settled");
+    }
+
+    fn pointing_at(at_deg: [f64; 3]) -> (Sky, u64) {
+        let mut sky = sky_at_the_tap();
+        sky.handle(held_at(at_deg[0], at_deg[1], at_deg[2]));
+        let now_ns = settle_view(&mut sky, TAP_NS);
+        assert!(degrees_from(&sky, at_deg) <= 1e-6);
+        (sky, now_ns)
+    }
+
+    #[test]
+    fn pointing_settles_on_the_phone() {
+        let mut sky = sky_at_the_tap();
+        sky.handle(held_at(100.0, 40.0, 25.0));
+        let mut left_deg = degrees_from(&sky, [100.0, 40.0, 25.0]);
+        assert!(draw_at(&mut sky, TAP_NS));
+        for step in 1..=62 {
+            let now_ns = TAP_NS + step * TURN_STEP_NS;
+            if !sky.is_animating() {
+                assert!(degrees_from(&sky, [100.0, 40.0, 25.0]) <= 1e-6);
+                assert!(!draw_at(&mut sky, now_ns));
+                return;
+            }
+            assert!(draw_at(&mut sky, now_ns));
+            let now_deg = degrees_from(&sky, [100.0, 40.0, 25.0]);
+            assert!(now_deg < left_deg, "{now_deg}° after {left_deg}°");
+            left_deg = now_deg;
+        }
+        panic!("still {left_deg}° away after a second");
+    }
+
+    #[test]
+    fn jitter_draws_nothing() {
+        let (mut sky, now_ns) = pointing_at([100.0, 40.0, 0.0]);
+        for step in 1..=200_u32 {
+            let off_deg = 0.04 * f64::from(step).sin();
+            sky.handle(held_at(100.0 + off_deg, 40.0 - off_deg, off_deg));
+            let now_ns = now_ns + u64::from(step) * TURN_STEP_NS;
+            assert!(!draw_at(&mut sky, now_ns), "drew at step {step}");
+        }
+    }
+
+    #[test]
+    fn slow_drift_is_followed() {
+        let (mut sky, now_ns) = pointing_at([100.0, 0.0, 0.0]);
+        for step in 1..=100_u32 {
+            sky.handle(held_at(100.0 + 0.02 * f64::from(step), 0.0, 0.0));
+            draw_at(&mut sky, now_ns + u64::from(step) * TURN_STEP_NS);
+        }
+        for step in 101..=200 {
+            draw_at(&mut sky, now_ns + step * TURN_STEP_NS);
+        }
+        let left_deg = degrees_from(&sky, [102.0, 0.0, 0.0]);
+        assert!(left_deg <= 0.15, "{left_deg}°");
+    }
+
+    #[test]
+    fn sweeping_over_the_zenith_stays_smooth() {
+        let (mut sky, now_ns) = pointing_at([0.0, 80.0, 0.0]);
+        for step in 1..=120_u32 {
+            sky.handle(held_at(0.0, 80.0 + f64::from(step.min(20)), 0.0));
+            let before = view_of(&sky);
+            draw_at(&mut sky, now_ns + u64::from(step) * TURN_STEP_NS);
+            let turned_deg = angle_between(&before, &view_of(&sky)).to_degrees();
+            assert!(turned_deg <= 3.0, "{turned_deg}° at step {step}");
+        }
+        assert!(degrees_from(&sky, [180.0, 80.0, 180.0]) <= 0.15);
+    }
+
+    #[test]
+    fn an_opposite_view_is_reached() {
+        let mut sky = sky_at_the_tap();
+        [sky.camera.azimuth_rad, sky.camera.altitude_rad] = [0.0, 0.0];
+        sky.handle(held_at(180.0, 0.0, 0.0));
+        settle_view(&mut sky, TAP_NS);
+        assert!(degrees_from(&sky, [180.0, 0.0, 0.0]) <= 1e-6);
+    }
+
+    #[test]
+    fn dragging_is_ignored_and_pinching_zooms_while_pointing() {
+        let (mut sky, now_ns) = pointing_at([100.0, 40.0, 25.0]);
+        drag(&mut sky, MIDDLE_PX, [100.0, 300.0]);
+        sky.handle(Command::DragEnd {
+            velocity_x_px_per_s: 3_000.0,
+            velocity_y_px_per_s: 0.0,
+        });
+        assert!(!draw_at(&mut sky, now_ns + 1));
+        sky.handle(Command::Zoom { scale: 2.0 });
+        assert!(draw_at(&mut sky, now_ns + 2));
+        assert!((sky.camera.fov_rad - FRAC_PI_2 / 2.0).abs() <= 1e-12);
+        assert!(degrees_from(&sky, [100.0, 40.0, 25.0]) <= 1e-6);
+    }
+
+    #[test]
+    fn selecting_while_pointing_keeps_pointing() {
+        let mut sky = sky_with_sirius_selected();
+        let now_ns = turn_until_settled(&mut sky, false);
+        let at_deg = [sky.camera.azimuth_rad, sky.camera.altitude_rad].map(f64::to_degrees);
+        sky.handle(Command::Select {
+            x_px: 0.0,
+            y_px: 0.0,
+        });
+        sky.handle(held_at(at_deg[0], at_deg[1], 30.0));
+        let now_ns = settle_view(&mut sky, now_ns);
+        sky.camera.fov_rad = 5.0_f64.to_radians();
+        tap_beside_sirius(&mut sky, 0.0);
+        selected_star(&sky);
+        assert!(draw_at(&mut sky, now_ns + 1));
+        sky.handle(held_at(at_deg[0] + 1.0, at_deg[1], 30.0));
+        settle_view(&mut sky, now_ns + 1);
+        assert!(degrees_from(&sky, [at_deg[0] + 1.0, at_deg[1], 30.0]) <= 1e-6);
+    }
+
+    #[test]
+    fn stop_pointing_levels_the_view() {
+        for animated in [true, false] {
+            let (mut sky, now_ns) = pointing_at([100.0, 40.0, 50.0]);
+            sky.handle(Command::StopPointing { animated });
+            let now_ns = settle_view(&mut sky, now_ns);
+            assert!(degrees_from(&sky, [100.0, 40.0, 0.0]) <= 1e-6);
+            assert!((sky.camera.fov_rad - FRAC_PI_2).abs() <= 1e-12);
+            sky.handle(Command::StopPointing { animated });
+            assert!(!draw_at(&mut sky, now_ns + 1));
+        }
+    }
+
+    #[test]
+    fn a_drag_after_pointing_starts_level() {
+        let (mut sky, now_ns) = pointing_at([100.0, 40.0, 50.0]);
+        sky.handle(Command::StopPointing { animated: true });
+        assert!(draw_at(&mut sky, now_ns + TURN_STEP_NS));
+        sky.handle(Command::DragStart {
+            x_px: 540.0,
+            y_px: 1200.0,
+        });
+        assert!(
+            draw_at(&mut sky, now_ns + 2 * TURN_STEP_NS),
+            "the levelled view was not drawn"
+        );
+        let Some(anchor) = sky.camera.unproject(MIDDLE_PX) else {
+            panic!("the middle has no place in the sky");
+        };
+        sky.handle(Command::DragTo {
+            x_px: 700.0,
+            y_px: 1100.0,
+        });
+        assert!(sky.camera.roll_rad.abs() <= 0.0);
+        let Some(anchor_px) = sky.camera.project(anchor) else {
+            panic!("the anchor is behind the viewer");
+        };
+        assert_near(anchor_px, [700.0, 1100.0], 1e-6);
     }
 
     fn sirius(sky: &Sky) -> [f64; 3] {

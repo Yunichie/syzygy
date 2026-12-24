@@ -226,6 +226,17 @@ pub enum Command {
     LookWide {
         animated: bool,
     },
+    Point {
+        x: f32,
+        y: f32,
+        z: f32,
+        w: f32,
+        quarter_turns: u8,
+        declination_deg: f32,
+    },
+    StopPointing {
+        animated: bool,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, uniffi::Record)]
@@ -310,6 +321,34 @@ fn to_engine(command: Command) -> Result<engine::Command, SkyError> {
         Command::Centre { animated } => return Ok(engine::Command::Centre { animated }),
         Command::LookCloser { animated } => return Ok(engine::Command::LookCloser { animated }),
         Command::LookWide { animated } => return Ok(engine::Command::LookWide { animated }),
+        Command::StopPointing { animated } => {
+            return Ok(engine::Command::StopPointing { animated });
+        }
+        Command::Point {
+            x,
+            y,
+            z,
+            w,
+            quarter_turns,
+            declination_deg,
+        } => {
+            let quaternion = [x, y, z, w].map(f64::from);
+            let length = quaternion
+                .iter()
+                .map(|part| part * part)
+                .sum::<f64>()
+                .sqrt();
+            if !(0.5..=1.5).contains(&length) || quarter_turns > 3 || !declination_deg.is_finite() {
+                return Err(SkyError::InvalidArgument {
+                    reason: format!("{command:?} is not an orientation"),
+                });
+            }
+            return Ok(engine::Command::Point {
+                quaternion,
+                quarter_turns,
+                declination_rad: f64::from(declination_deg).to_radians(),
+            });
+        }
         Command::SetRate { rate } if rate.is_finite() && rate.abs() <= MAX_RATE => {
             return Ok(engine::Command::SetRate { rate });
         }
@@ -736,6 +775,14 @@ impl SkyEngine {
             .collect())
     }
 
+    pub fn place(&self) -> Result<Place, SkyError> {
+        let observer = self.sky()?.observer();
+        Ok(Place {
+            latitude_deg: observer.latitude_rad.to_degrees(),
+            longitude_east_deg: observer.longitude_east_rad.to_degrees(),
+        })
+    }
+
     pub fn time(&self) -> Result<TimeState, SkyError> {
         let time = self.sky()?.time();
         Ok(TimeState {
@@ -1077,7 +1124,71 @@ mod tests {
                 to_engine(Command::LookWide { animated: on }),
                 Ok(engine::Command::LookWide { animated: on })
             );
+            assert_eq!(
+                to_engine(Command::StopPointing { animated: on }),
+                Ok(engine::Command::StopPointing { animated: on })
+            );
         }
+    }
+
+    fn point([x, y, z, w]: [f32; 4], quarter_turns: u8, declination_deg: f32) -> Command {
+        Command::Point {
+            x,
+            y,
+            z,
+            w,
+            quarter_turns,
+            declination_deg,
+        }
+    }
+
+    #[test]
+    fn orientations_convert_to_engine_units() {
+        assert_eq!(
+            to_engine(point([0.5, -0.5, 0.25, 0.75], 3, 90.0)),
+            Ok(engine::Command::Point {
+                quaternion: [0.5, -0.5, 0.25, 0.75],
+                quarter_turns: 3,
+                declination_rad: std::f64::consts::FRAC_PI_2,
+            })
+        );
+    }
+
+    #[test]
+    fn broken_orientations_are_refused() {
+        for command in [
+            point([f32::NAN, 0.0, 0.0, 1.0], 0, 0.0),
+            point([0.0, 0.0, f32::INFINITY, 1.0], 0, 0.0),
+            point([0.0, 0.0, 0.0, 1.0], 0, f32::NAN),
+            point([0.0; 4], 0, 0.0),
+            point([0.0, 0.0, 0.0, 2.0], 0, 0.0),
+            point([0.0, 0.0, 0.0, 1.0], 4, 0.0),
+        ] {
+            assert!(
+                matches!(to_engine(command), Err(SkyError::InvalidArgument { .. })),
+                "{command:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn place_is_the_observer_in_use() -> Result<(), SkyError> {
+        let engine = golden_engine();
+        let near = |latitude_deg: f64, longitude_east_deg: f64| {
+            engine.place().is_ok_and(|place| {
+                (place.latitude_deg - latitude_deg).abs() <= 1e-9
+                    && (place.longitude_east_deg - longitude_east_deg).abs() <= 1e-9
+            })
+        };
+        assert!(near(51.4769, -0.0005));
+        engine.send(Command::SetPlace {
+            place: Place {
+                latitude_deg: -33.867,
+                longitude_east_deg: 151.217,
+            },
+        })?;
+        assert!(near(-33.867, 151.217));
+        Ok(())
     }
 
     #[test]

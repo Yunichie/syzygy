@@ -146,6 +146,29 @@ class SkyEngineTest {
             assertThrows(SkyException.InvalidArgument::class.java) {
                 engine.send(Command.Zoom(Float.NaN))
             }
+            assertThrows(SkyException.InvalidArgument::class.java) {
+                engine.send(Command.Point(Float.NaN, 0f, 0f, 1f, 0u, 0f))
+            }
+        }
+    }
+
+    @Test
+    fun pointingMovesTheRealSkyThenRests() {
+        SkyEngine(corePack(), OPEN_MS, null, "Etc/UTC", 1f).use { engine ->
+            engine.attach(window(), SIZE_PX, SIZE_PX, GraphicsBackend.AUTO)
+            engine.frameAt(0uL)
+            val uprightFacingEast = Command.Point(0.5f, -0.5f, -0.5f, 0.5f, 0u, 0f)
+            engine.send(uprightFacingEast)
+            var nowNs = FRAME_NS
+            var outcome = engine.frameAt(nowNs)
+            assertTrue(outcome.drew && outcome.animating)
+            while (outcome.animating && nowNs < 1_000_000_000uL) {
+                nowNs += FRAME_NS
+                outcome = engine.frameAt(nowNs)
+            }
+            assertFalse(outcome.animating)
+            engine.send(uprightFacingEast)
+            assertFalse(engine.frameAt(nowNs + 1uL).drew)
         }
     }
 

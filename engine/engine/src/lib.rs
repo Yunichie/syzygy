@@ -8,6 +8,7 @@ mod constellations;
 mod discs;
 mod labels;
 mod maps;
+mod pointing;
 mod scene;
 mod search;
 mod select;
