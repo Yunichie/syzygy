@@ -7,6 +7,7 @@ use render::{AtlasRect, MAX_LABELS};
 use crate::bodies::BodyPlace;
 use crate::camera::{Camera, azimuth_rad};
 use crate::clock::{Clock, TimeState};
+use crate::deep_sky;
 use crate::discs::{self, Drawn};
 use crate::labels::{self, LabelText, Labels};
 use crate::maps::Maps;
@@ -80,6 +81,9 @@ pub enum Command {
     SetMilkyWay {
         on: bool,
     },
+    SetDeepSky {
+        on: bool,
+    },
     SetNight {
         on: bool,
     },
@@ -150,6 +154,7 @@ impl Sky {
                 ground: true,
                 constellations: true,
                 milky_way: true,
+                deep_sky: true,
             },
         );
         Self {
@@ -181,13 +186,13 @@ impl Sky {
                 limit_mag: to_f32(atmosphere::NIGHT_LIMIT_MAG),
                 line_alpha: 0.0,
                 milky_way_alpha: 0.0,
+                deep_sky_count: 0,
+                deep_sky_alpha: 0.0,
+                deep_sky_limit_mag: 0.0,
                 atmosphere: true,
                 ground: true,
                 marker: None,
                 night: false,
-                deep_sky_count: 0,
-                deep_sky_alpha: 0.0,
-                deep_sky_limit_mag: 0.0,
             },
             labels: Labels::new(),
             dirty: true,
@@ -304,6 +309,10 @@ impl Sky {
                 self.scene.switches.milky_way = on;
                 self.dirty = true;
             }
+            Command::SetDeepSky { on } => {
+                self.scene.switches.deep_sky = on;
+                self.dirty = true;
+            }
             Command::SetNight { on } => {
                 self.draw.night = on;
                 self.dirty = true;
@@ -414,6 +423,15 @@ impl Sky {
         if self.draw.milky_way_alpha > 0.0 {
             self.maps.want(render::MILKY_WAY_MAP);
         }
+        let deep_sky_alpha = scene.deep_sky_alpha();
+        let deep_sky_limit_mag = deep_sky::limit_mag(self.camera.fov_rad);
+        self.draw.deep_sky_alpha = to_f32(deep_sky_alpha);
+        self.draw.deep_sky_limit_mag = to_f32(deep_sky_limit_mag);
+        self.draw.deep_sky_count = if deep_sky_alpha > 0.0 {
+            u32::try_from(self.core.deep_sky.count_to(deep_sky_limit_mag)).unwrap_or(0)
+        } else {
+            0
+        };
         self.draw.limit_mag = to_f32(scene.limit_mag);
         self.draw.sky_linear = atmosphere::sky_linear(scene.sun_altitude_rad).map(to_f32);
         self.draw.ground_linear = atmosphere::ground_linear(scene.sun_altitude_rad).map(to_f32);
@@ -626,7 +644,7 @@ impl Sky {
         render::Geometry {
             points: &self.core.star_points,
             lines: &self.core.lines,
-            deep_sky: &[],
+            deep_sky: &self.core.deep_sky.instances,
         }
     }
 
@@ -1572,6 +1590,51 @@ pub(crate) mod tests {
         let now_ns = sky.deadline_ns.unwrap_or_default();
         assert!(sky.frame(now_ns, sky.clock.state().unix_ms).is_some());
         assert!(sky.map_requests().is_empty() && sky.draw.milky_way_alpha <= 0.0);
+    }
+
+    fn dark_deep_sky() -> Sky {
+        let (mut sky, _) = sky_when(|sun_z, _| sun_z < -0.35);
+        add_deep_sky(&mut sky);
+        switch(&mut sky, Command::SetAtmosphere { on: false });
+        sky
+    }
+
+    fn add_deep_sky(sky: &mut Sky) {
+        sky.camera.fov_rad = FRAC_PI_2;
+        let pack = crate::tests::GOLDEN_DEEP_SKY;
+        assert_eq!(sky.core.add_deep_sky(pack), Ok(()));
+    }
+
+    #[test]
+    fn zooming_in_draws_more_deep_sky() {
+        let mut sky = dark_deep_sky();
+        assert_eq!(sky.geometry().deep_sky.len(), 5);
+        assert_eq!(sky.draw.deep_sky_count, 3);
+        assert!((sky.draw.deep_sky_limit_mag - 6.0).abs() <= 1e-6);
+        switch(&mut sky, Command::Zoom { scale: 45.0 });
+        assert_eq!(sky.draw.deep_sky_count, 5);
+    }
+
+    #[test]
+    fn deep_sky_switches_off_and_on() {
+        let mut sky = dark_deep_sky();
+        for (on, alpha, count) in [(false, 0.0, 0), (true, 1.0, 3)] {
+            switch(&mut sky, Command::SetDeepSky { on });
+            assert!((sky.draw.deep_sky_alpha - alpha).abs() <= 1e-6);
+            assert_eq!(sky.draw.deep_sky_count, count);
+        }
+    }
+
+    #[test]
+    fn daylight_draws_no_deep_sky() {
+        let mut sky = noon();
+        add_deep_sky(&mut sky);
+        switch(&mut sky, Command::SetGround { on: true });
+        assert_eq!(sky.draw.deep_sky_count, 0);
+        assert!(sky.draw.deep_sky_alpha <= 0.0);
+        switch(&mut sky, Command::SetAtmosphere { on: false });
+        assert_eq!(sky.draw.deep_sky_count, 3);
+        assert!((sky.draw.deep_sky_alpha - 1.0).abs() <= 1e-6);
     }
 
     #[test]

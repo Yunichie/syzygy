@@ -1,0 +1,199 @@
+use std::f64::consts::{FRAC_PI_2, FRAC_PI_4};
+
+use render::{DeepSkyInstance, DeepSkyShape};
+use skydata::{DeepSkyKind, DeepSkyObject, DeepSkyPack};
+
+use crate::constellations::direction;
+use crate::to_f32;
+
+const LIMIT_MAG_AT_90_DEG: f64 = 6.0;
+const GALAXY_LINEAR: [f64; 3] = [1.0, 0.88, 0.72];
+const NEBULA_LINEAR: [f64; 3] = [0.72, 1.0, 0.90];
+const SYMBOL_LINEAR: [f64; 3] = [0.30, 0.36, 0.48];
+const UNKNOWN_SIZE_RAD: f64 = 1e-6;
+const UNKNOWN_SIZE_STRENGTH: f64 = 0.06;
+
+#[derive(Debug, Default)]
+pub(crate) struct DeepSky {
+    pub instances: Vec<DeepSkyInstance>,
+}
+
+impl DeepSky {
+    pub(crate) fn from_pack(pack: &DeepSkyPack<'_>) -> Self {
+        Self {
+            instances: pack.objects().iter().map(instance).collect(),
+        }
+    }
+
+    pub(crate) fn count_to(&self, limit_mag: f64) -> usize {
+        self.instances
+            .partition_point(|object| f64::from(object.display_mag) <= limit_mag)
+    }
+}
+
+pub(crate) fn limit_mag(fov_rad: f64) -> f64 {
+    LIMIT_MAG_AT_90_DEG + 5.0 * (FRAC_PI_2 / fov_rad).log10()
+}
+
+fn surface_brightness(display_mag: f64, major_rad: f64, minor_rad: f64) -> f64 {
+    let area_arcmin2 = FRAC_PI_4 * major_rad.to_degrees() * minor_rad.to_degrees() * 3_600.0;
+    display_mag + 2.5 * area_arcmin2.log10()
+}
+
+fn strength(surface_brightness: f64) -> f64 {
+    (0.10 * 10.0_f64.powf(-0.2 * (surface_brightness - 13.0))).clamp(0.04, 0.35)
+}
+
+fn instance(object: &DeepSkyObject) -> DeepSkyInstance {
+    let major_rad = object.major_rad.unwrap_or(UNKNOWN_SIZE_RAD);
+    let minor_rad = object.minor_rad.unwrap_or(major_rad);
+    let glow = object.major_rad.map_or(UNKNOWN_SIZE_STRENGTH, |_| {
+        strength(surface_brightness(object.display_mag, major_rad, minor_rad))
+    });
+    let (shape, color_linear) = match object.kind {
+        DeepSkyKind::OpenCluster | DeepSkyKind::StarGroup => {
+            (DeepSkyShape::OpenCluster, SYMBOL_LINEAR)
+        }
+        DeepSkyKind::GlobularCluster => (DeepSkyShape::GlobularCluster, SYMBOL_LINEAR),
+        DeepSkyKind::Galaxy | DeepSkyKind::GalaxyGroup => (
+            DeepSkyShape::Glow,
+            GALAXY_LINEAR.map(|channel| channel * glow),
+        ),
+        DeepSkyKind::DarkNebula => (DeepSkyShape::Glow, [0.0; 3]),
+        DeepSkyKind::ClusterWithNebula
+        | DeepSkyKind::Nebula
+        | DeepSkyKind::PlanetaryNebula
+        | DeepSkyKind::SupernovaRemnant => (
+            DeepSkyShape::Glow,
+            NEBULA_LINEAR.map(|channel| channel * glow),
+        ),
+    };
+    let north = direction(object.ra_rad, object.dec_rad + FRAC_PI_2);
+    let east = direction(object.ra_rad + FRAC_PI_2, 0.0);
+    let axis = |angle_rad: f64, half_rad: f64| {
+        let (sin, cos) = angle_rad.sin_cos();
+        [0, 1, 2].map(|i| to_f32((north[i] * cos + east[i] * sin) * half_rad))
+    };
+    let angle_rad = object.position_angle_rad.unwrap_or(0.0);
+    DeepSkyInstance {
+        direction: direction(object.ra_rad, object.dec_rad).map(to_f32),
+        major: axis(angle_rad, major_rad / 2.0),
+        minor: axis(angle_rad + FRAC_PI_2, minor_rad / 2.0),
+        color_linear: color_linear.map(to_f32),
+        display_mag: to_f32(object.display_mag),
+        shape,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use skydata::{DeepSkyKind, DeepSkyObject};
+
+    use super::*;
+
+    fn assert_near(actual: f64, expected: f64, tolerance: f64) {
+        assert!(
+            (actual - expected).abs() <= tolerance,
+            "{actual} is not within {tolerance} of {expected}"
+        );
+    }
+
+    fn arcmin(size: f64) -> f64 {
+        (size / 60.0).to_radians()
+    }
+
+    fn galaxy(ra_deg: f64, dec_deg: f64, angle_deg: Option<f64>) -> DeepSkyObject {
+        DeepSkyObject {
+            ra_rad: ra_deg.to_radians(),
+            dec_rad: dec_deg.to_radians(),
+            kind: DeepSkyKind::Galaxy,
+            major_rad: Some(0.2),
+            minor_rad: Some(0.1),
+            position_angle_rad: angle_deg.map(f64::to_radians),
+            magnitude: None,
+            display_mag: 5.0,
+        }
+    }
+
+    #[test]
+    fn limits_match_hand_values() {
+        for (fov_deg, expected) in [(90.0, 6.0), (9.0, 11.0), (180.0, 4.495)] {
+            assert_near(limit_mag(f64::to_radians(fov_deg)), expected, 1e-3);
+        }
+    }
+
+    #[test]
+    fn surface_brightness_matches_hand_values() {
+        for (mag, major, minor, expected, expected_strength) in [
+            (3.44, 177.83, 69.66, 13.41, 0.083),
+            (8.8, 1.27, 1.27, 9.06, 0.35),
+            (6.0, 600.0, 600.0, 19.63, 0.04),
+        ] {
+            let actual = surface_brightness(mag, arcmin(major), arcmin(minor));
+            assert_near(actual, expected, 0.01);
+            assert_near(strength(actual), expected_strength, 1e-3);
+        }
+    }
+
+    #[test]
+    fn axes_follow_the_position_angle() {
+        let half = [0.0, 0.0, 0.1];
+        let east = [0.0, 0.1, 0.0];
+        for (angle_deg, expected) in [(Some(0.0), half), (Some(90.0), east), (None, half)] {
+            let major = instance(&galaxy(0.0, 0.0, angle_deg)).major;
+            for (actual, expected) in major.into_iter().zip(expected) {
+                assert_near(f64::from(actual), expected, 1e-6);
+            }
+        }
+        let [_, _, down] = instance(&galaxy(0.0, 0.0, Some(90.0))).minor;
+        assert_near(f64::from(down).abs(), 0.05, 1e-6);
+        let pole = instance(&galaxy(30.0, 90.0, Some(20.0)));
+        let length = pole
+            .major
+            .map(f64::from)
+            .iter()
+            .map(|axis| axis * axis)
+            .sum::<f64>();
+        assert_near(length.sqrt(), 0.1, 1e-6);
+    }
+
+    #[test]
+    fn missing_shapes_have_defaults() {
+        let round = instance(&DeepSkyObject {
+            minor_rad: None,
+            ..galaxy(0.0, 0.0, None)
+        });
+        assert_near(f64::from(round.minor[1]).abs(), 0.1, 1e-6);
+        let unsized_galaxy = DeepSkyObject {
+            major_rad: None,
+            minor_rad: None,
+            ..galaxy(0.0, 0.0, None)
+        };
+        let speck = instance(&unsized_galaxy);
+        assert!(speck.major[2] > 0.0 && speck.major[2] < 1e-5);
+        assert_near(f64::from(speck.color_linear[0]), 0.06, 1e-6);
+        let dark = instance(&DeepSkyObject {
+            kind: DeepSkyKind::DarkNebula,
+            ..unsized_galaxy
+        });
+        assert!(dark.color_linear.iter().all(|channel| *channel <= 0.0));
+    }
+
+    #[test]
+    fn clusters_are_symbols_and_the_rest_glow() {
+        for (kind, shape) in [
+            (DeepSkyKind::OpenCluster, DeepSkyShape::OpenCluster),
+            (DeepSkyKind::StarGroup, DeepSkyShape::OpenCluster),
+            (DeepSkyKind::GlobularCluster, DeepSkyShape::GlobularCluster),
+            (DeepSkyKind::ClusterWithNebula, DeepSkyShape::Glow),
+            (DeepSkyKind::Galaxy, DeepSkyShape::Glow),
+            (DeepSkyKind::PlanetaryNebula, DeepSkyShape::Glow),
+        ] {
+            let object = DeepSkyObject {
+                kind,
+                ..galaxy(0.0, 0.0, None)
+            };
+            assert_eq!(instance(&object).shape, shape, "{kind:?}");
+        }
+    }
+}

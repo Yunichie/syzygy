@@ -66,7 +66,9 @@ class SkyEngineTest {
     fun drawsOnVulkan() {
         SkyEngine(corePack(), deepSkyPack(), OPEN_MS, null, "Etc/UTC", 1f).use { engine ->
             val gpu = engine.attach(window(), SIZE_PX, SIZE_PX, GraphicsBackend.VULKAN)
-            engine.frameAt(0uL)
+            assertTrue(engine.frameAt(0uL).drew)
+            engine.send(Command.Zoom(90f))
+            assertTrue("a close view", engine.frameAt(FRAME_NS).drew)
             assertEquals(GraphicsBackend.VULKAN, gpu.backend)
         }
     }
@@ -75,7 +77,9 @@ class SkyEngineTest {
     fun drawsOnGles() {
         SkyEngine(corePack(), deepSkyPack(), OPEN_MS, null, "Etc/UTC", 1f).use { engine ->
             val gpu = engine.attach(window(), SIZE_PX, SIZE_PX, GraphicsBackend.GLES)
-            engine.frameAt(0uL)
+            assertTrue(engine.frameAt(0uL).drew)
+            engine.send(Command.Zoom(90f))
+            assertTrue("a close view", engine.frameAt(FRAME_NS).drew)
             assertEquals(GraphicsBackend.GLES, gpu.backend)
         }
     }

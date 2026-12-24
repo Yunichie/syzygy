@@ -9,7 +9,7 @@ pub(crate) const NIGHT_LIMIT_MAG: f64 = 8.0;
 const LINE_ALPHA: f64 = 0.6;
 const LINES_FROM_LIMIT_MAG: f64 = 4.0;
 const MILKY_WAY_ALPHA: f64 = 0.16;
-const MILKY_WAY_FROM_LIMIT_MAG: f64 = 6.0;
+const DARK_FROM_LIMIT_MAG: f64 = 6.0;
 
 pub(crate) fn display_limit(sun_altitude_rad: f64) -> f64 {
     NIGHT_LIMIT_MAG + naked_eye_limit(sky_brightness(sun_altitude_rad))
@@ -20,10 +20,13 @@ pub(crate) fn line_alpha(limit_mag: f64) -> f64 {
     LINE_ALPHA * ((limit_mag - LINES_FROM_LIMIT_MAG) / 2.0).clamp(0.0, 1.0)
 }
 
+pub(crate) fn darkness(limit_mag: f64) -> f64 {
+    ((limit_mag - DARK_FROM_LIMIT_MAG) / 2.0).clamp(0.0, 1.0)
+}
+
 pub(crate) fn milky_way_alpha(limit_mag: f64, fov_rad: f64) -> f64 {
-    let dark = ((limit_mag - MILKY_WAY_FROM_LIMIT_MAG) / 2.0).clamp(0.0, 1.0);
     let wide = ((fov_rad.to_degrees() - 5.0) / 15.0).clamp(0.0, 1.0);
-    MILKY_WAY_ALPHA * dark * wide
+    MILKY_WAY_ALPHA * darkness(limit_mag) * wide
 }
 
 pub(crate) fn daylight(sun_altitude_rad: f64) -> f64 {

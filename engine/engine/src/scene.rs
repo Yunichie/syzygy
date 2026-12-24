@@ -26,6 +26,7 @@ pub(crate) struct Switches {
     pub ground: bool,
     pub constellations: bool,
     pub milky_way: bool,
+    pub deep_sky: bool,
 }
 
 impl Scene {
@@ -99,6 +100,14 @@ impl Scene {
     pub(crate) fn line_alpha(&self) -> f64 {
         if self.switches.constellations {
             atmosphere::line_alpha(self.limit_mag)
+        } else {
+            0.0
+        }
+    }
+
+    pub(crate) fn deep_sky_alpha(&self) -> f64 {
+        if self.switches.deep_sky {
+            atmosphere::darkness(self.limit_mag)
         } else {
             0.0
         }

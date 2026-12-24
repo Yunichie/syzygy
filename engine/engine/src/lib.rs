@@ -5,6 +5,7 @@ mod bodies;
 mod camera;
 mod clock;
 mod constellations;
+mod deep_sky;
 mod discs;
 mod labels;
 mod maps;
@@ -18,6 +19,7 @@ pub use almanac::{Events, Highlight, MoonNight, MoonPhase, Night, PlanetNight, S
 use bodies::{BODY_COUNT, Bodies};
 pub use clock::TimeState;
 use constellations::Constellations;
+use deep_sky::DeepSky;
 pub use labels::LabelText;
 pub use select::{Hit, Selected, Target, Visible};
 pub use sky::{Command, Sky, TimeJump};
@@ -50,6 +52,7 @@ pub struct Core {
     showers: Vec<almanac::Shower>,
     sources: Vec<(Box<str>, Box<str>)>,
     maps: [Box<[u8]>; maps::COUNT],
+    deep_sky: DeepSky,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -68,6 +71,7 @@ impl Core {
     pub fn add_deep_sky(&mut self, pack: &[u8]) -> Result<(), PackError> {
         let pack = DeepSkyPack::open(pack)?;
         self.sources.extend(credits(pack.sources()));
+        self.deep_sky = DeepSky::from_pack(&pack);
         Ok(())
     }
 
@@ -221,6 +225,7 @@ pub fn open_core(
             showers,
             sources: credits(pack.sources()).collect(),
             maps,
+            deep_sky: DeepSky::default(),
         },
         observer,
     ))
@@ -304,6 +309,7 @@ mod tests {
             core.sources.last(),
             Some(&("Test objects, CC0 1.0".into(), "Syzygy".into()))
         );
+        assert_eq!(core.deep_sky.instances.len(), 5);
     }
 
     #[test]

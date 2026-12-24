@@ -216,6 +216,9 @@ pub enum Command {
     SetMilkyWay {
         on: bool,
     },
+    SetDeepSky {
+        on: bool,
+    },
     SetNight {
         on: bool,
     },
@@ -318,6 +321,7 @@ fn to_engine(command: Command) -> Result<engine::Command, SkyError> {
         Command::SetAtmosphere { on } => return Ok(engine::Command::SetAtmosphere { on }),
         Command::SetGround { on } => return Ok(engine::Command::SetGround { on }),
         Command::SetMilkyWay { on } => return Ok(engine::Command::SetMilkyWay { on }),
+        Command::SetDeepSky { on } => return Ok(engine::Command::SetDeepSky { on }),
         Command::SetNight { on } => return Ok(engine::Command::SetNight { on }),
         Command::SetConstellations { on } => {
             return Ok(engine::Command::SetConstellations { on });
@@ -1137,6 +1141,10 @@ mod tests {
             assert_eq!(
                 to_engine(Command::SetMilkyWay { on }),
                 Ok(engine::Command::SetMilkyWay { on })
+            );
+            assert_eq!(
+                to_engine(Command::SetDeepSky { on }),
+                Ok(engine::Command::SetDeepSky { on })
             );
             assert_eq!(
                 to_engine(Command::SetNight { on }),

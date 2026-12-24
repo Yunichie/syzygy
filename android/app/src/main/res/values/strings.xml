@@ -76,6 +76,7 @@
     <string name="option_ground">Ground</string>
     <string name="option_constellations">Constellations</string>
     <string name="option_milky_way">Milky Way</string>
+    <string name="option_deep_sky">Deep sky</string>
     <string name="joined_texts">%1$s · %2$s</string>
     <string name="search">Search</string>
     <string name="search_up">Up now</string>
