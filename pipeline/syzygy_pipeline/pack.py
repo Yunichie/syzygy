@@ -8,6 +8,7 @@ from pathlib import Path
 
 import numpy as np
 
+from syzygy_pipeline.cities import City
 from syzygy_pipeline.constellations import BoundaryRow
 from syzygy_pipeline.deep_sky import DeepSkyObject
 from syzygy_pipeline.showers import MeteorShower
@@ -18,6 +19,7 @@ CONSTELLATIONS, CONSTELLATION_BOUNDARIES, NICKNAMES = 9, 10, 11
 METEOR_SHOWERS, BODY_MAPS = 12, 13
 DEEP_SKY, DEEP_SKY_DESIGNATIONS = 14, 15
 STAR_FACTS, SPECTRAL_TYPES, STAR_DESIGNATIONS = 16, 17, 18
+CITIES, CITY_NAMES, CITY_REGIONS, CITY_ZONES = 19, 20, 21, 22
 HIPPARCOS, TYCHO2, GAIA_DR3 = 1, 2, 3
 UNKNOWN_B_V = UNKNOWN_MAG = -32768
 UNKNOWN_ANGLE = 255
@@ -41,6 +43,8 @@ STAR_FACT = struct.Struct("<IIfHH")
 MAPS_HEADER = struct.Struct("<I4x")
 MAP_ENTRY = struct.Struct("<II")
 DEEP_SKY_RECORD = struct.Struct("<IiHHhhBBBx")
+CITY = struct.Struct("<iiIHH")
+CITY_UNITS_PER_DEGREE = 100_000
 MAX_MAPS, MAX_MAP_BYTES = 16, 2**20
 MAX_NAME_BYTES = 64
 FULL_TURN = 2**32
@@ -162,7 +166,9 @@ def _encode_name_entries(rows: Iterable[tuple[int, str]]) -> bytes:
     for index, name in rows:
         data = name.encode()
         if not is_printable(name):
-            raise ValueError(f"name {name!r} must be 1-64 bytes without control characters")
+            raise ValueError(
+                f"name {name!r} must be 1-{MAX_NAME_BYTES} bytes without control characters"
+            )
         entries.append(NAME_ENTRY.pack(index, len(blob), len(data)))
         blob += data
     return NAMES_HEADER.pack(len(entries)) + b"".join(entries) + blob
@@ -302,6 +308,34 @@ def encode_star_facts(facts: Sequence[StarFacts]) -> list[tuple[int, bytes]]:
         (STAR_FACTS, records),
         (SPECTRAL_TYPES, encode_labels((name,) for name in types)),
         (STAR_DESIGNATIONS, encode_labels(each.names for each in facts)),
+    ]
+
+
+def encode_cities(
+    cities: Sequence[City], zone_places: Sequence[tuple[str, int, int]]
+) -> list[tuple[int, bytes]]:
+    regions = list(dict.fromkeys(f"{city.country} {city.region}".rstrip() for city in cities))
+    zones = sorted({city.zone for city in cities})
+    region_of = {region: index for index, region in enumerate(regions)}
+    zone_of = {zone: index for index, zone in enumerate(zones)}
+    records = bytearray()
+    for city in cities:
+        latitude_deg, longitude_deg = float(city.latitude), float(city.longitude)
+        if abs(latitude_deg) > 90 or abs(longitude_deg) > 180 or len(city.country) != 2:
+            raise ValueError(f"{city} is out of range")
+        records += CITY.pack(
+            round(latitude_deg * CITY_UNITS_PER_DEGREE),
+            round(longitude_deg * CITY_UNITS_PER_DEGREE),
+            city.population,
+            region_of[f"{city.country} {city.region}".rstrip()],
+            zone_of[city.zone],
+        )
+    return [
+        (CITIES, bytes(records)),
+        (CITY_NAMES, encode_labels((city.name, *city.other_names) for city in cities)),
+        (CITY_REGIONS, encode_labels((region,) for region in regions)),
+        (CITY_ZONES, encode_labels((zone,) for zone in zones)),
+        (TIME_ZONES, encode_zones(zone_places)),
     ]
 
 

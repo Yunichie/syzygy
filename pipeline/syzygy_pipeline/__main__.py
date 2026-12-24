@@ -8,6 +8,7 @@ from pathlib import Path
 import numpy as np
 
 from syzygy_pipeline import (
+    cities,
     colours,
     constellations,
     deep_sky,
@@ -33,6 +34,7 @@ from syzygy_pipeline.showers import MeteorShower, read_showers
 PIPELINE = Path(__file__).parent.parent
 BRIGHT_STARS = PIPELINE / "reference" / "bright-stars.csv"
 STAR_NAMES = PIPELINE / "reference" / "star-names.csv"
+CITIES = PIPELINE / "reference" / "cities.csv"
 NICKNAMES = PIPELINE / "reference" / "nicknames.csv"
 CONSTELLATION_LINES = PIPELINE / "reference" / "constellation-lines.csv"
 V_LIMIT_MAG = 8.0
@@ -166,6 +168,20 @@ def golden(stars: Path, out: Path) -> None:
             ),
         ],
     )
+
+
+def _write_cities(
+    out: Path,
+    pack_id: str,
+    manifest: Sequence[tuple[str, str]],
+    known: Sequence[cities.City],
+    zone_places: Sequence[tuple[str, int, int]],
+) -> None:
+    sections = [
+        (pack.MANIFEST, pack.encode_manifest(manifest)),
+        *pack.encode_cities(known, zone_places),
+    ]
+    pack.write_pack(out, pack_id, 1, sections)
 
 
 def _write_deep_sky(
@@ -430,6 +446,83 @@ def build_deep_sky(cache: Path, out: Path) -> None:
     print(f"{len(objects)} objects, second names without one: {left_over}, {out}")
 
 
+def write_cities(cache: Path, out: Path) -> None:
+    sources = _sources()
+    found = cities.read_geonames(
+        *(fetch(sources[name], cache) for name in ("geonames_cities", "geonames_regions"))
+    )
+    cities.write_cities(found, out)
+    print(f"{len(found)} cities, {out}")
+
+
+def build_cities(cache: Path, out: Path) -> None:
+    sources = _sources()
+    known = cities.read_cities(CITIES)
+    time_zones = zones.read_tzdata(fetch(sources["tzdata"], cache))
+    cities.validate(known, {name for name, *_ in time_zones})
+    licence = sources["geonames_cities"]["licence"]
+    out.parent.mkdir(parents=True, exist_ok=True)
+    _write_cities(
+        out,
+        "cities",
+        [
+            ("pack", "cities"),
+            ("licence", licence),
+            (
+                "source",
+                "Cities and their time zones: GeoNames (geonames.org), adapted,"
+                f" {licence}, creativecommons.org/licenses/by/4.0",
+            ),
+            ("credit", sources["geonames_cities"]["credit"]),
+        ],
+        known,
+        [row for row in time_zones if row[0] not in cities.OLDER_ZONES],
+    )
+    print(f"{len(known)} cities, {out.stat().st_size} bytes, {out}")
+
+
+def golden_cities(out: Path) -> None:
+    _write_cities(
+        out,
+        "golden-cities",
+        [
+            ("pack", "golden-cities"),
+            ("licence", "CC0-1.0"),
+            ("source", "Test cities, CC0 1.0"),
+            ("credit", "Syzygy"),
+        ],
+        [
+            cities.City(*row)
+            for row in (
+                ("Paris", "North", "FR", "48.85", "2.35", 2_000_000, "Europe/Paris", ("Lutetia",)),
+                (
+                    *("Vienna", "Vienna", "AT", "48.2", "16.37", 1_700_000, "Europe/Vienna"),
+                    ("Wien", "Vienne"),
+                ),
+                (
+                    *("Köln", "Rhine", "DE", "50.93", "6.95", 1_000_000, "Europe/Berlin"),
+                    ("Cologne", "Colonia"),
+                ),
+                (
+                    "San Jose",
+                    "California",
+                    "US",
+                    "37.34",
+                    "-121.89",
+                    990_000,
+                    "America/Los_Angeles",
+                    (),
+                ),
+                ("San José", "", "CR", "9.93", "-84.08", 335_000, "America/Costa_Rica", ()),
+                ("Suva", "Central", "FJ", "-18.14", "178.44", 77_000, "Pacific/Fiji", ()),
+                ("Paris", "Texas", "US", "33.66", "-95.56", 25_000, "America/Chicago", ()),
+                ("Alert", "Nunavut", "CA", "82.5", "-62.35", 60, "America/Iqaluit", ()),
+            )
+        ],
+        [("America/Nome", 232_204, -595_465), ("Pacific/Kiritimati", 6_720, -566_400)],
+    )
+
+
 def main(argv: Sequence[str] | None = None) -> None:
     parser = argparse.ArgumentParser(prog="syzygy_pipeline")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -459,6 +552,15 @@ def main(argv: Sequence[str] | None = None) -> None:
     commands.add_parser("golden-deep-sky", help="write the tiny golden deep-sky pack").add_argument(
         "--out", type=Path, required=True
     )
+    cities_parser = commands.add_parser("cities", help="write the cities from GeoNames to a CSV")
+    cities_parser.add_argument("--cache", type=Path, required=True)
+    cities_parser.add_argument("--out", type=Path, required=True)
+    cities_pack_parser = commands.add_parser("build-cities", help="build the cities pack")
+    cities_pack_parser.add_argument("--cache", type=Path, required=True)
+    cities_pack_parser.add_argument("--out", type=Path, required=True)
+    commands.add_parser("golden-cities", help="write the tiny golden cities pack").add_argument(
+        "--out", type=Path, required=True
+    )
     arguments = parser.parse_args(argv)
     if arguments.command == "golden":
         golden(arguments.stars, arguments.out)
@@ -470,6 +572,12 @@ def main(argv: Sequence[str] | None = None) -> None:
         build_deep_sky(arguments.cache, arguments.out)
     elif arguments.command == "golden-deep-sky":
         golden_deep_sky(arguments.out)
+    elif arguments.command == "cities":
+        write_cities(arguments.cache, arguments.out)
+    elif arguments.command == "build-cities":
+        build_cities(arguments.cache, arguments.out)
+    elif arguments.command == "golden-cities":
+        golden_cities(arguments.out)
     else:
         build_core(arguments.cache, arguments.out)
 
