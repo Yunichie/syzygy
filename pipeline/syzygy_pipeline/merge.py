@@ -89,13 +89,17 @@ def _median_and_p95(values: Sequence[float]) -> tuple[float | None, float | None
     return median(ordered), ordered[math.ceil(0.95 * len(ordered)) - 1]
 
 
+def is_well_measured(gaia: GaiaRow) -> bool:
+    return gaia.ruwe is not None and gaia.ruwe < 1.4 and gaia.g_mag >= 3.0
+
+
 def _star(
     gaia: GaiaRow | None,
     hipparcos: HipparcosRow | None,
     tycho: TychoRow | None,
     fit: tuple[float, float, float, float] | None,
 ) -> tuple[StarRecord, dict[str, str]]:
-    if gaia and gaia.ruwe is not None and gaia.ruwe < 1.4 and gaia.g_mag >= 3.0:
+    if gaia and is_well_measured(gaia):
         astrometry, best, epoch = "gaia", gaia, GAIA_EPOCH
     elif hipparcos:
         astrometry, best, epoch = "hipparcos", hipparcos, HIPPARCOS_EPOCH

@@ -53,7 +53,7 @@ class GoldenPackTest(unittest.TestCase):
 
     def test_header_and_toc_layout(self) -> None:
         magic, major, minor, pack_id = struct.unpack_from("<4sHH16s", self.data, 0)
-        self.assertEqual((magic, major, minor), (b"SYZP", 0, 8))
+        self.assertEqual((magic, major, minor), (b"SYZP", 0, 9))
         self.assertEqual(pack_id, b"golden" + 10 * b"\0")
         entries = sections(self.data)
         self.assertEqual(
@@ -73,6 +73,9 @@ class GoldenPackTest(unittest.TestCase):
                 pack.NICKNAMES,
                 pack.METEOR_SHOWERS,
                 pack.BODY_MAPS,
+                pack.STAR_FACTS,
+                pack.SPECTRAL_TYPES,
+                pack.STAR_DESIGNATIONS,
             ],
         )
         self.assertEqual(pack.METEOR_SHOWERS, 12)
@@ -248,6 +251,31 @@ class MapsSectionTest(unittest.TestCase):
         ):
             with self.subTest(len(maps)), self.assertRaises(ValueError):
                 pack.encode_maps(maps)
+
+
+class StarFactsSectionTest(unittest.TestCase):
+    FACTS = pack.StarFacts(39801, 2061, 113271, 497.5, False, "M2Ib", ("α Ori", "58 Ori"))
+
+    def test_encode_star_facts_layout(self) -> None:
+        near = replace(self.FACTS, distance_ly=8.5, exact=True, spectral_type="A0m", names=())
+        self.assertEqual(
+            pack.encode_star_facts([self.FACTS, pack.StarFacts(), near]),
+            [
+                (
+                    16,
+                    struct.pack("<IIfHH", 39801, 113271, 497.5, 2061, 2)
+                    + bytes(16)
+                    + struct.pack("<IIfHH", 39801, 113271, 8.5, 2061 + 32768, 1),
+                ),
+                (17, struct.pack("<I4x6I", 2, 0, 0, 3, 1, 3, 4) + b"A0mM2Ib"),
+                (18, struct.pack("<I4x6I", 2, 0, 0, 6, 0, 6, 6) + "α Ori58 Ori".encode()),
+            ],
+        )
+
+    def test_encode_star_facts_rejects(self) -> None:
+        for change in ({"hd": 359_084}, {"sao": -1}, {"hr": 9_111}, {"spectral_type": "x" * 65}):
+            with self.subTest(change), self.assertRaises(ValueError):
+                pack.encode_star_facts([replace(self.FACTS, **change)])
 
 
 class DeepSkySectionTest(unittest.TestCase):

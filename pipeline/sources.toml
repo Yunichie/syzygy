@@ -8,6 +8,16 @@ licence_url = "https://www.cosmos.esa.int/web/gaia-users/license"
 terms = "https://www.cosmos.esa.int/web/esdc/terms-and-conditions"
 credit = "ESA, Gaia DPAC"
 
+[gaia_dr3_parallaxes]
+tap = "https://gea.esac.esa.int/tap-server/tap"
+adql = "SELECT g.source_id, g.parallax, g.parallax_error FROM gaiadr3.gaia_source AS g WHERE g.phot_g_mean_mag < 8.1 AND (g.bp_rp IS NULL OR g.bp_rp < -0.5 OR g.bp_rp > 5.0 OR g.phot_g_mean_mag + 0.02704 - 0.01424 * g.bp_rp + 0.2156 * g.bp_rp * g.bp_rp - 0.01426 * g.bp_rp * g.bp_rp * g.bp_rp < 8.01) AND g.parallax_over_error >= 5 ORDER BY g.source_id"
+file = "gaia-dr3-parallaxes.csv"
+sha256 = "cc4fa2272a62459486e5d67f51daa39f43e568e2ad6fee437c1d0d754d2b451e"
+licence = "CC BY-NC 3.0 IGO"
+licence_url = "https://www.cosmos.esa.int/web/gaia-users/license"
+terms = "https://www.cosmos.esa.int/web/esdc/terms-and-conditions"
+credit = "ESA, Gaia DPAC"
+
 [gaia_dr3_light]
 tap = "https://gea.esac.esa.int/tap-server/tap"
 adql = "SELECT source_id/35184372088832 AS hpx, COUNT(*) AS n, ROUND(SUM(phot_g_mean_flux), 0) AS g, ROUND(SUM(phot_bp_mean_flux), 0) AS bp, ROUND(SUM(phot_rp_mean_flux), 0) AS rp FROM gaiadr3.gaia_source WHERE phot_g_mean_mag >= 11 AND source_id >= {part} * 36028797018963968 AND source_id < ({part} + 1) * 36028797018963968 GROUP BY hpx ORDER BY hpx"
@@ -24,6 +34,16 @@ tap = "https://gea.esac.esa.int/tap-server/tap"
 adql = "SELECT h.hip, h.vmag, h.b_v, h.hpmag, n.ra AS new_ra, n.dec AS new_de, n.plx AS new_plx, n.pm_ra AS new_pmra, n.pm_de AS new_pmde, h.ra, h.de, h.plx, h.pmra, h.pmde FROM public.hipparcos AS h LEFT OUTER JOIN public.hipparcos_newreduction AS n ON n.hip = h.hip WHERE h.vmag <= 8.0 OR (h.vmag IS NULL AND h.hpmag < 8.3) ORDER BY h.hip"
 file = "hipparcos-bright.csv"
 sha256 = "d3c1bb08a27a84500889df60997d5f0105f874013b330eb4b1efaa2c4e6e15ee"
+licence = "CC BY-NC 3.0 IGO"
+licence_url = "https://www.cosmos.esa.int/web/esdc/terms-and-conditions"
+terms = "https://www.cosmos.esa.int/web/esdc/terms-and-conditions"
+credit = "ESA"
+
+[hipparcos_facts]
+tap = "https://gea.esac.esa.int/tap-server/tap"
+adql = "SELECT h.hip, h.hd, h.sptype, h.plx, h.e_plx, n.plx AS new_plx, n.e_plx AS new_e_plx FROM public.hipparcos AS h LEFT OUTER JOIN public.hipparcos_newreduction AS n ON n.hip = h.hip WHERE h.vmag <= 8.0 OR (h.vmag IS NULL AND h.hpmag < 8.3) ORDER BY h.hip"
+file = "hipparcos-facts.csv"
+sha256 = "46ff60c49fedad7bfe50f338078575bebf72004061a0a0aa104f29a84f430ef2"
 licence = "CC BY-NC 3.0 IGO"
 licence_url = "https://www.cosmos.esa.int/web/esdc/terms-and-conditions"
 terms = "https://www.cosmos.esa.int/web/esdc/terms-and-conditions"
@@ -66,6 +86,26 @@ SELECT ?hip ?item ?label (LANG(?label) AS ?lang) WHERE {
 """
 file = "wikidata-star-names.csv"
 sha256 = "84c7dc5af15979fb4a88f2b3be7e3fa3b114a8babde86d59f4b1cdc2aef41444"
+licence = "CC0 1.0"
+licence_url = "https://www.wikidata.org/wiki/Wikidata:Licensing"
+credit = "Wikidata"
+
+[wikidata_star_numbers]
+endpoint = "https://qlever.dev/api/wikidata"
+sparql = """
+PREFIX wd: <http://www.wikidata.org/entity/>
+PREFIX p: <http://www.wikidata.org/prop/>
+PREFIX ps: <http://www.wikidata.org/prop/statement/>
+PREFIX pq: <http://www.wikidata.org/prop/qualifier/>
+SELECT ?star ?code WHERE {
+  ?item p:P528 ?hipparcos , ?statement .
+  ?hipparcos pq:P972 wd:Q537199 ; ps:P528 ?star .
+  VALUES ?catalogue { wd:Q499138 wd:Q984158 wd:Q105616 wd:Q111116 }
+  ?statement pq:P972 ?catalogue ; ps:P528 ?code .
+} ORDER BY ?star ?code
+"""
+file = "wikidata-star-numbers.csv"
+sha256 = "920fb9d3125279db0ba9eb2eb878c367b4e4fc6ac8ff005b59903d354274584b"
 licence = "CC0 1.0"
 licence_url = "https://www.wikidata.org/wiki/Wikidata:Licensing"
 credit = "Wikidata"

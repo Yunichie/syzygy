@@ -73,7 +73,8 @@ def fetch(source: Mapping[str, str], cache_dir: Path) -> Path:
     if "url" in source:
         data = _get(source["url"])
     elif "sparql" in source:
-        data = _get(f"{WDQS}?{urllib.parse.urlencode({'query': source['sparql']})}", "text/csv")
+        endpoint = source.get("endpoint", WDQS)
+        data = _get(f"{endpoint}?{urllib.parse.urlencode({'query': source['sparql']})}", "text/csv")
     elif "parts" in source:
         data = _query_parts(source, cache_dir)
     else:

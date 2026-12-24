@@ -78,11 +78,15 @@ class _Tables(HTMLParser):
             self.cell.append(data)
 
 
-def read_iau_names(path: Path) -> dict[int, str]:
+def read_iau_table(path: Path) -> list[dict[str, str]]:
     parser = _Tables()
     parser.feed(path.read_text(encoding="utf-8"))
     header, *rows = next(rows for rows in parser.tables if "proper names" in rows[0])
-    entries = [dict(zip(header, row, strict=True)) for row in rows if len(row) == len(header)]
+    return [dict(zip(header, row, strict=True)) for row in rows if len(row) == len(header)]
+
+
+def read_iau_names(path: Path) -> dict[int, str]:
+    entries = read_iau_table(path)
     names: dict[int, str] = {}
     for entry in sorted(entries, key=lambda entry: entry["Date of Adoption"]):
         if re.fullmatch("[1-9][0-9]*", entry["HIP"]):

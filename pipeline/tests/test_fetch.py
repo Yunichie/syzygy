@@ -57,6 +57,22 @@ class FetchSparqlTest(unittest.TestCase):
         self.assertEqual(request.get_header("Accept"), "text/csv")
         self.assertEqual(request.get_header("User-agent"), "syzygy-pipeline/0.1")
 
+    def test_a_source_can_name_its_own_endpoint(self) -> None:
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            mock.patch("urllib.request.urlopen") as urlopen,
+        ):
+            urlopen.return_value.__enter__.return_value.read.return_value = DATA
+            source = {
+                "endpoint": "https://mirror.test/sparql",
+                "sparql": "SELECT ?hip",
+                "file": "names.csv",
+                "sha256": DIGEST,
+            }
+            fetch(source, Path(directory))
+        request = urlopen.call_args.args[0]
+        self.assertEqual(request.full_url, "https://mirror.test/sparql?query=SELECT+%3Fhip")
+
 
 class FetchPartsTest(unittest.TestCase):
     def fetch(self, answers: list[bytes], sha256: str, cache: Path) -> Path:

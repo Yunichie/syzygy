@@ -17,6 +17,7 @@ DESIGNATIONS, NAMES, CONSTELLATION_LINES = 6, 7, 8
 CONSTELLATIONS, CONSTELLATION_BOUNDARIES, NICKNAMES = 9, 10, 11
 METEOR_SHOWERS, BODY_MAPS = 12, 13
 DEEP_SKY, DEEP_SKY_DESIGNATIONS = 14, 15
+STAR_FACTS, SPECTRAL_TYPES, STAR_DESIGNATIONS = 16, 17, 18
 HIPPARCOS, TYCHO2, GAIA_DR3 = 1, 2, 3
 UNKNOWN_B_V = UNKNOWN_MAG = -32768
 UNKNOWN_ANGLE = 255
@@ -36,6 +37,7 @@ LINE = struct.Struct("<IIB3x")
 CONSTELLATION = struct.Struct("<4s24sIi")
 BOUNDARY = struct.Struct("<IIhBx")
 METEOR_SHOWER = struct.Struct("<24sIiIH2x")
+STAR_FACT = struct.Struct("<IIfHH")
 MAPS_HEADER = struct.Struct("<I4x")
 MAP_ENTRY = struct.Struct("<II")
 DEEP_SKY_RECORD = struct.Struct("<IiHHhhBBBx")
@@ -46,6 +48,8 @@ I16, I32 = (-(2**15), 2**15 - 1), (-(2**31), 2**31 - 1)
 LATITUDE_ARCSEC, LONGITUDE_ARCSEC = (-324_000, 324_000), (-648_000, 648_000)
 HOURLY_RATES = (1, 2**16 - 1)
 DEEP_SKY_SIZES, DEEP_SKY_KINDS, POSITION_ANGLES = (1, 2**16 - 1), (1, 10), (0, 179)
+HD_NUMBERS, SAO_NUMBERS, HR_NUMBERS = (0, 359_083), (0, 258_997), (0, 9_110)
+EXACT_DISTANCE = 2**15
 HIP_NUMBERS, GAIA_DR3_IDS = (1, 120_416), (1, 2**63 - 1)
 
 
@@ -60,6 +64,17 @@ class StarRecord:
     b_v_mag: float | None
     hip: int | None = None
     tyc: str | None = None
+
+
+@dataclass(frozen=True)
+class StarFacts:
+    hd: int = 0
+    hr: int = 0
+    sao: int = 0
+    distance_ly: float = 0.0
+    exact: bool = False
+    spectral_type: str = ""
+    names: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -270,6 +285,26 @@ def encode_labels(rows: Iterable[Sequence[str]]) -> bytes:
     return _encode_name_entries((index, name) for index, row in enumerate(rows) for name in row)
 
 
+def encode_star_facts(facts: Sequence[StarFacts]) -> list[tuple[int, bytes]]:
+    types = sorted({each.spectral_type for each in facts} - {""})
+    index_of = {"": 0} | {name: index for index, name in enumerate(types, 1)}
+    records = b"".join(
+        STAR_FACT.pack(
+            _integer(each.hd, HD_NUMBERS),
+            _integer(each.sao, SAO_NUMBERS),
+            each.distance_ly,
+            _integer(each.hr, HR_NUMBERS) | (EXACT_DISTANCE if each.exact else 0),
+            index_of[each.spectral_type],
+        )
+        for each in facts
+    )
+    return [
+        (STAR_FACTS, records),
+        (SPECTRAL_TYPES, encode_labels((name,) for name in types)),
+        (STAR_DESIGNATIONS, encode_labels(each.names for each in facts)),
+    ]
+
+
 def encode_colours(
     start_mag: float, step_mag: float, rows: Sequence[tuple[float, float, float]]
 ) -> bytes:
@@ -342,5 +377,5 @@ def write_pack(
         body += bytes(padding)
         toc += TOC_ENTRY.pack(kind, zlib.crc32(data), offset + len(body), len(data))
         body += data
-    header = HEADER.pack(b"SYZP", 0, 8, pack_id_bytes, pack_version, len(sections))
+    header = HEADER.pack(b"SYZP", 0, 9, pack_id_bytes, pack_version, len(sections))
     path.write_bytes(header + toc + body)

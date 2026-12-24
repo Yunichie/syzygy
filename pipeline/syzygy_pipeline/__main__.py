@@ -15,6 +15,7 @@ from syzygy_pipeline import (
     merge,
     names,
     pack,
+    star_facts,
     stars,
     zones,
 )
@@ -155,6 +156,14 @@ def golden(stars: Path, out: Path) -> None:
                 ),
             ),
             (pack.BODY_MAPS, pack.encode_maps([(4, b"Jupiter"), (9, b"ring")])),
+            *pack.encode_star_facts(
+                [
+                    pack.StarFacts(48915, 2491, 151881, 8.5, True, "A0m", ("α CMa", "9 CMa")),
+                    pack.StarFacts(distance_ly=500.0, spectral_type="M4"),
+                    pack.StarFacts(hd=7, spectral_type="A0m"),
+                    pack.StarFacts(),
+                ]
+            ),
         ],
     )
 
@@ -308,6 +317,32 @@ def build_core(cache: Path, out: Path) -> None:
         for name, (map_id, size) in MAPS.items()
     ]
     maps.append((MILKY_WAY_MAP_ID, MILKY_WAY.read_bytes()))
+    ordered = pack.core_order(core)
+    codes = [
+        *star_facts.read_iau_codes(fetch(sources["iau_star_names"], cache)),
+        *star_facts.read_wikidata_codes(fetch(sources["wikidata_star_numbers"], cache)),
+    ]
+    boundaries = constellations.read_boundaries()
+    homes = {
+        star.hip: constellations.holder(
+            boundaries, constellations.unit_vectors(star.ra_deg, star.dec_deg)
+        )
+        for star in ordered
+        if star.hip
+    }
+    facts = star_facts.join(
+        ordered,
+        star_facts.read_gaia_parallaxes(fetch(sources["gaia_dr3_parallaxes"], cache)),
+        {
+            row.source_id
+            for row in stars.read_gaia_rows(fetch(sources["gaia_dr3_bright"], cache))
+            if merge.is_well_measured(row)
+        },
+        star_facts.read_hipparcos_facts(fetch(sources["hipparcos_facts"], cache)),
+        star_facts.star_numbers(codes, homes),
+    )
+    star_facts.validate(ordered, facts)
+    print(f"{sum(each.distance_ly > 0 for each in facts)} stars with a distance")
     print(f"{len(maps)} maps, {sum(len(data) for _, data in maps)} bytes")
     manifest = [("pack", "core"), ("licence", "CC BY-NC 4.0")]
     for name, title in SOURCES.items():
@@ -364,6 +399,7 @@ def build_core(cache: Path, out: Path) -> None:
             (pack.NICKNAMES, pack.encode_nicknames(core, abbreviations, nicknames)),
             (pack.METEOR_SHOWERS, pack.encode_showers(showers)),
             (pack.BODY_MAPS, pack.encode_maps(maps)),
+            *pack.encode_star_facts(facts),
         ],
     )
     print(f"{len(core)} stars, V {core[0].v_mag:.3f} to {core[-1].v_mag:.3f}, {out}")
