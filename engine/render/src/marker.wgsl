@@ -30,9 +30,6 @@ fn vertex_main(@builtin(vertex_index) vertex_index: u32, instance: Instance) -> 
 fn fragment_main(in: Varyings) -> @location(0) vec4<f32> {
     let from_stroke_px = abs(length(in.from_centre_px) - in.radius_px) - 0.5 * STROKE_DP * view.pixels_per_dp;
     let alpha = clamp(0.5 - from_stroke_px, 0.0, 1.0);
-    var color = in.color_linear * alpha;
-    if view.encode_srgb > 0.5 {
-        color = linear_to_srgb(color);
-    }
-    return vec4<f32>(color, alpha);
+    let color = in.color_linear * alpha;
+    return vec4<f32>(shown(color), alpha);
 }

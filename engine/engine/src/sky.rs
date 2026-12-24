@@ -76,6 +76,9 @@ pub enum Command {
     SetMilkyWay {
         on: bool,
     },
+    SetNight {
+        on: bool,
+    },
     Centre {
         animated: bool,
     },
@@ -169,6 +172,7 @@ impl Sky {
                 atmosphere: true,
                 ground: true,
                 marker: None,
+                night: false,
             },
             labels: Labels::new(),
             dirty: true,
@@ -280,6 +284,10 @@ impl Sky {
             }
             Command::SetMilkyWay { on } => {
                 self.scene.switches.milky_way = on;
+                self.dirty = true;
+            }
+            Command::SetNight { on } => {
+                self.draw.night = on;
                 self.dirty = true;
             }
             Command::SelectObject { id } => {
@@ -1446,6 +1454,16 @@ pub(crate) mod tests {
         assert!(draw_at(&mut sky, now_ns + 4));
         assert_eq!(sky.map_requests(), [4]);
         assert!(sky.draw.discs.iter().all(|disc| disc.map.is_none()));
+    }
+
+    #[test]
+    fn night_switches_on_and_off() {
+        let mut sky = phone();
+        for on in [true, false] {
+            sky.handle(Command::SetNight { on });
+            assert!(draw_at(&mut sky, 0));
+            assert_eq!(sky.draw.night, on);
+        }
     }
 
     fn carry_a_milky_way(sky: &mut Sky) {

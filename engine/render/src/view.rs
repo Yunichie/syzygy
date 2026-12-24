@@ -1,6 +1,6 @@
 use crate::{DrawList, write_f32s};
 
-const UNIFORM_BYTES: usize = 128;
+const UNIFORM_BYTES: usize = 144;
 
 pub(crate) struct ViewUniforms {
     buffer: wgpu::Buffer,
@@ -62,8 +62,8 @@ impl ViewUniforms {
         queue.write_buffer(&self.buffer, 0, &bytes);
     }
 
-    pub(crate) fn clear_color(&self, sky_linear: [f32; 3]) -> wgpu::Color {
-        clear_color(sky_linear, self.encode_srgb)
+    pub(crate) fn clear_color(&self, draw: &DrawList) -> wgpu::Color {
+        clear_color(draw.sky_linear, draw.night, self.encode_srgb)
     }
 
     pub(crate) fn layout(&self) -> &wgpu::BindGroupLayout {
@@ -81,7 +81,7 @@ pub(crate) fn uniform_values(
     pixels_per_dp: f32,
     encode_srgb: bool,
     draw: &DrawList,
-) -> [f32; 32] {
+) -> [f32; 36] {
     let encode_srgb = if encode_srgb { 1.0 } else { 0.0 };
     let (width, height) = (width_px as f32, height_px as f32);
     let camera = &draw.camera;
@@ -127,12 +127,21 @@ pub(crate) fn uniform_values(
         ground[1],
         ground[2],
         draw.limit_mag,
+        if draw.night { 1.0 } else { 0.0 },
+        0.0,
+        0.0,
+        0.0,
     ]
 }
 
-pub(crate) fn clear_color(sky_linear: [f32; 3], encode_srgb: bool) -> wgpu::Color {
-    let [r, g, b] = sky_linear.map(|linear| {
-        let linear = f64::from(linear);
+pub(crate) fn clear_color(sky_linear: [f32; 3], night: bool, encode_srgb: bool) -> wgpu::Color {
+    let [r, g, b] = sky_linear.map(f64::from);
+    let shown = if night {
+        [0.2126 * r + 0.7152 * g + 0.0722 * b, 0.0, 0.0]
+    } else {
+        [r, g, b]
+    };
+    let [r, g, b] = shown.map(|linear| {
         if !encode_srgb {
             linear
         } else if linear <= 0.003_130_8 {

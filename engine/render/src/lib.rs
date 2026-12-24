@@ -71,6 +71,7 @@ pub struct DrawList {
     pub atmosphere: bool,
     pub ground: bool,
     pub marker: Option<MarkerInstance>,
+    pub night: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -480,7 +481,7 @@ fn draw_frame(
                 depth_slice: None,
                 resolve_target: None,
                 ops: wgpu::Operations {
-                    load: wgpu::LoadOp::Clear(view.clear_color(draw.sky_linear)),
+                    load: wgpu::LoadOp::Clear(view.clear_color(draw)),
                     store: wgpu::StoreOp::Store,
                 },
             })],
@@ -652,6 +653,7 @@ mod tests {
             atmosphere: true,
             ground: true,
             marker: None,
+            night: false,
         }
     }
 
@@ -846,7 +848,7 @@ mod tests {
     }
 
     #[test]
-    fn non_srgb_target_still_shows_srgb_colours() {
+    fn a_star_is_as_bright_on_every_target_by_day_and_night() {
         let grey = PointInstance {
             direction: [0.0, 0.0, -1.0],
             size_dp: 8.0,
@@ -860,18 +862,24 @@ mod tests {
                 wgpu::TextureFormat::Rgba8UnormSrgb,
                 wgpu::TextureFormat::Rgba8Unorm,
             ] {
-                let image = render_offscreen_as(
-                    backend,
-                    format,
-                    [64, 64],
-                    1.0,
-                    stars(&[grey]),
-                    &[],
-                    &list(IDENTITY, &[]),
-                )
-                .unwrap();
-                let red = pixel(&image, 64, 32, 32)[0];
-                assert!((187..=189).contains(&red), "{backend:?} {format:?}: {red}");
+                for night in [false, true] {
+                    let draw = DrawList {
+                        night,
+                        ..list(IDENTITY, &[])
+                    };
+                    let image = render_offscreen_as(
+                        backend,
+                        format,
+                        [64, 64],
+                        1.0,
+                        stars(&[grey]),
+                        &[],
+                        &draw,
+                    )
+                    .unwrap();
+                    let red = pixel(&image, 64, 32, 32)[0];
+                    assert!((187..=189).contains(&red), "{backend:?} {format:?}: {red}");
+                }
             }
         }
     }
@@ -1386,7 +1394,7 @@ mod tests {
     #[test]
     fn clear_color_encodes_for_linear_surfaces() {
         for (encode_srgb, expected) in [(true, 0.735_36), (false, 0.5)] {
-            let color = view::clear_color([0.5; 3], encode_srgb);
+            let color = view::clear_color([0.5; 3], false, encode_srgb);
             for channel in [color.r, color.g, color.b] {
                 assert!(
                     (channel - expected).abs() < 1e-4,
@@ -2824,6 +2832,103 @@ mod tests {
         };
         let values = view::uniform_values(200, 100, 2.0, true, &draw);
         assert!((values[23] - 0.16).abs() < f32::EPSILON, "{values:?}");
+    }
+
+    #[test]
+    fn uniforms_carry_night() {
+        for (night, expected) in [(true, 1.0), (false, 0.0)] {
+            let draw = DrawList {
+                night,
+                ..drifting()
+            };
+            let values = view::uniform_values(200, 100, 2.0, true, &draw);
+            assert!((values[32] - expected).abs() < f32::EPSILON, "{values:?}");
+        }
+    }
+
+    #[test]
+    fn clear_color_is_red_at_night() {
+        let color = view::clear_color([0.16, 0.32, 0.75], true, false);
+        assert!((color.r - 0.31703).abs() < 1e-5, "{color:?}");
+        assert!(color.g.abs() + color.b.abs() < f64::EPSILON, "{color:?}");
+    }
+
+    #[test]
+    fn night_leaves_only_red() {
+        let ahead = [0.0, 0.0, -1.0];
+        let map = map_of(|_, _| [90, 150, 200, 255]);
+        let day = DrawList {
+            sky_linear: [0.16, 0.32, 0.75],
+            ground_linear: [0.10, 0.09, 0.07],
+            ..list(
+                Camera {
+                    zenith_view: [0.0, 1.0, 0.0],
+                    ..IDENTITY
+                },
+                &[],
+            )
+        };
+        let star = [PointInstance {
+            color_linear: [0.4, 0.6, 1.0],
+            ..point(ahead, 8.0)
+        }];
+        let lines = [line([-0.5, 0.0, -0.866], [0.5, 0.0, -0.866])];
+        let label_upload = [Upload::Label(LABEL_RECT, &[255; 32])];
+        let glow_upload = [Upload::Map(MILKY_WAY_MAP, MAP_PX, &map)];
+        let parts: [(&str, Geometry<'_>, &[Upload<'_>], DrawList); 7] = [
+            ("sky and ground", stars(&[]), &[], day),
+            ("star", stars(&star), &[], list(IDENTITY, &[])),
+            (
+                "line",
+                Geometry {
+                    points: &[],
+                    lines: &lines,
+                },
+                &[],
+                lined(90.0),
+            ),
+            (
+                "label",
+                stars(&[]),
+                &label_upload,
+                labelled(label(ahead, [0.3, 0.36, 0.48])),
+            ),
+            ("marker", stars(&[]), &[], ringed(ahead)),
+            ("disc", stars(&[]), &[], with_discs(&[full_disc()])),
+            ("Milky Way", stars(&[]), &glow_upload, glowing(0.0, 0.0)),
+        ];
+        for backend in BOTH_BACKENDS {
+            for format in [
+                wgpu::TextureFormat::Rgba8UnormSrgb,
+                wgpu::TextureFormat::Rgba8Unorm,
+            ] {
+                for (name, geometry, uploads, draw) in &parts {
+                    let draw = DrawList {
+                        night: true,
+                        ..draw.clone()
+                    };
+                    let image = render_offscreen_as(
+                        backend,
+                        format,
+                        [128, 128],
+                        1.0,
+                        *geometry,
+                        uploads,
+                        &draw,
+                    )
+                    .unwrap();
+                    let pixels = image.as_chunks::<4>().0;
+                    assert!(
+                        pixels.iter().all(|p| p[1..3] == [0; 2]),
+                        "{backend:?} {format:?}: the {name} is not red"
+                    );
+                    assert!(
+                        pixels.iter().any(|p| p[0] > 50),
+                        "{backend:?} {format:?}: the {name} is missing"
+                    );
+                }
+            }
+        }
     }
 
     #[test]

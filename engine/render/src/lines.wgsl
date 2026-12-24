@@ -47,9 +47,6 @@ fn vertex_main(@builtin(vertex_index) vertex_index: u32, instance: Instance) -> 
 fn fragment_main(in: Varyings) -> @location(0) vec4<f32> {
     let reach_px = WIDTH_DP * view.pixels_per_dp * 0.5 + 0.5;
     let alpha = view.line_alpha * clamp(reach_px - abs(in.across_px), 0.0, 1.0);
-    var color = COLOR_LINEAR * alpha;
-    if view.encode_srgb > 0.5 {
-        color = linear_to_srgb(color);
-    }
-    return vec4<f32>(color, alpha);
+    let color = COLOR_LINEAR * alpha;
+    return vec4<f32>(shown(color), alpha);
 }
