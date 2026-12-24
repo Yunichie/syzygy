@@ -143,7 +143,7 @@ Short, enforceable rules for Rust, GPU rendering, Rust-to-Kotlin bindings, Kotli
 ## Data and assets
 
 - Before adding any dataset, image, texture or font, record its source, licence and exact credit line, and check the licence against the project's policy.
-- Data packs may use non-commercial sources (they are CC BY-NC 4.0). Never add no-derivatives or ShareAlike material, or anything without a clear licence.
+- The core pack is CC BY-NC 4.0 and may use non-commercial sources. ShareAlike data goes only into a pack of its own under the same licence, never into the core pack. Never add no-derivatives material, or anything without a clear licence.
 - Keep large binaries out of git. Build and publish data separately.
 
 ## Commits
