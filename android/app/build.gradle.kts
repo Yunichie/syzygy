@@ -59,7 +59,7 @@ private val packAssets = rootProject.layout.projectDirectory.dir("../pipeline/bu
 
 val checkPacks =
     tasks.register("checkPacks") {
-        val packs = listOf("core", "deep-sky").associateWith { packAssets.file("$it.syzp").asFile }
+        val packs = listOf("core", "deep-sky", "cities").associateWith { packAssets.file("$it.syzp").asFile }
         doLast {
             for ((name, file) in packs) {
                 check(file.isFile) {

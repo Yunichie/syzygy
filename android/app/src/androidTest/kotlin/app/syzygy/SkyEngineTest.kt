@@ -7,6 +7,7 @@ import android.os.Looper
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import app.syzygy.engine.BodyKind
+import app.syzygy.engine.Cities
 import app.syzygy.engine.Command
 import app.syzygy.engine.DeepSkyKind
 import app.syzygy.engine.Designation
@@ -33,6 +34,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import java.time.Instant
 import java.time.LocalDate
+import java.time.ZoneId
 import java.time.ZoneOffset
 import kotlin.math.cos
 
@@ -66,6 +68,29 @@ class SkyEngineTest {
             .targetContext.assets
             .open(name)
             .use { it.readBytes() }
+
+    @Test
+    fun citiesAreFoundQuickly() {
+        Cities.open(pack("cities.syzp")).use { cities ->
+            val found = { text: String -> cities.search(text).map { "${it.name} ${it.countryCode}" } }
+            assertEquals("Köln DE", found("cologne").first())
+            assertEquals("Mumbai IN", found("bombay").first())
+            assertEquals(listOf("Paris FR", "Paris US"), found("paris").take(2))
+            assertEquals(listOf("Paris US"), found("paris, texas"))
+            assertEquals("America/Nome", cities.timeZone(Place(64.51, -165.42)))
+            val zones = ZoneId.getAvailableZoneIds()
+            val timesMs =
+                ('a'..'z').map { letter ->
+                    val startNs = System.nanoTime()
+                    val hits = cities.search(letter.toString())
+                    val elapsedMs = (System.nanoTime() - startNs) / 1_000_000
+                    assertEquals(20, hits.size)
+                    assertTrue("$letter", hits.all { it.timeZone in zones })
+                    elapsedMs
+                }
+            assertTrue("$timesMs ms", timesMs.sorted()[timesMs.size / 2] < 20)
+        }
+    }
 
     @Test
     fun drawsOnVulkan() {

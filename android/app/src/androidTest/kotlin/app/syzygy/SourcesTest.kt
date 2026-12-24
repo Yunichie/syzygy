@@ -31,6 +31,7 @@ class SourcesTest {
                     "Mattia Verga, OpenNGC",
                     "except galaxies, nebulae and clusters: CC BY-NC 4.0, creative",
                     "Galaxies, nebulae and clusters: CC BY-SA 4.0, creative",
+                    "GeoNames",
                     "MPL-2.0",
                 )
             assertTrue(
