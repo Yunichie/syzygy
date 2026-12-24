@@ -15,7 +15,7 @@ from typing import NamedTuple
 
 import numpy as np
 
-from syzygy_pipeline.constellations import BoundaryRow
+from syzygy_pipeline.constellations import BoundaryRow, b1875_rotation, holder, unit_vectors
 from syzygy_pipeline.fetch import fetch
 from syzygy_pipeline.stars import read_hipparcos_rows
 
@@ -36,7 +36,6 @@ CLOUD_POINTS = 12
 LONGEST_LABEL_GAP_PT = 60.0
 BEND_SNAP_PT = 4.0
 ASIDE_PT = 1.5
-B1875_JD = 2405889.25855
 DRAWN_BESIDE_THEIR_STARS = {
     (28614, 29434): {(28614, 29038), (28614, 29426)},
     (77516, 79195): {(77516, 79593)},
@@ -65,11 +64,6 @@ class Catalogue(NamedTuple):
     hips: np.ndarray
     directions: np.ndarray
     v_mag: np.ndarray
-
-
-def unit_vectors(ra_deg: np.ndarray, dec_deg: np.ndarray) -> np.ndarray:
-    ra, dec = np.radians(ra_deg), np.radians(dec_deg)
-    return np.stack([np.cos(dec) * np.cos(ra), np.cos(dec) * np.sin(ra), np.sin(dec)], -1)
 
 
 def _on_chart(
@@ -313,25 +307,6 @@ def read_boundary(path: Path) -> tuple[str, np.ndarray]:
             hours, minutes, seconds = map(float, ra.split())
             corners.append((15 * (hours + minutes / 60 + seconds / 3600), float(dec)))
     return name.strip()[:3], unit_vectors(*np.array(corners).T)
-
-
-def b1875_rotation() -> np.ndarray:
-    centuries = (B1875_JD - 2451545.0) / 36525
-    zeta, z, theta = (
-        math.radians((a + (b + c * centuries) * centuries) * centuries / 3600)
-        for a, b, c in (
-            (2306.2181, 0.30188, 0.017998),
-            (2306.2181, 1.09468, 0.018203),
-            (2004.3109, -0.42665, -0.041833),
-        )
-    )
-
-    def about_z(angle: float) -> np.ndarray:
-        c, s = math.cos(angle), math.sin(angle)
-        return np.array([[c, s, 0], [-s, c, 0], [0, 0, 1]])
-
-    c, s = math.cos(theta), math.sin(theta)
-    return about_z(-z) @ np.array([[c, 0, -s], [0, 1, 0], [s, 0, c]]) @ about_z(-zeta)
 
 
 def snap_to_1875(corners: np.ndarray) -> list[tuple[int, int]]:
@@ -633,17 +608,6 @@ def read_latin_names(page: Path) -> dict[str, str]:
         r'>\s*([^<>]+?)\s*<a name="\w+"></a>.*?<td[^>]*>(\w{3})</td>', text, re.DOTALL
     )
     return {abbreviation: name for name, abbreviation in entries}
-
-
-def holder(rows: Sequence[BoundaryRow], direction: np.ndarray) -> str:
-    x, y, z = b1875_rotation() @ direction
-    ra_s = math.degrees(math.atan2(y, x)) % 360 * 240
-    dec_arcmin = math.degrees(math.atan2(z, math.hypot(x, y))) * 60
-    return next(
-        row.abbreviation
-        for row in rows
-        if row.ra_from_s <= ra_s < row.ra_to_s and row.dec_arcmin <= dec_arcmin
-    )
 
 
 def write_boundaries(

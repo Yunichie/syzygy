@@ -7,7 +7,7 @@ from pathlib import Path
 
 import numpy as np
 
-from syzygy_pipeline.constellations import BoundaryRow
+from syzygy_pipeline.constellations import BoundaryRow, unit_vectors
 from tools.constellation_charts import (
     Catalogue,
     Stars,
@@ -19,7 +19,6 @@ from tools.constellation_charts import (
     resolve,
     snap_to_1875,
     unexplained,
-    unit_vectors,
 )
 
 LINES = Path(__file__).parent.parent / "reference" / "constellation-lines.csv"

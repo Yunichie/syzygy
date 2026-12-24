@@ -6,10 +6,11 @@ import numpy as np
 from syzygy_pipeline import pack
 from syzygy_pipeline.constellations import (
     BoundaryRow,
+    holder,
     read_boundaries,
     read_constellations,
+    unit_vectors,
 )
-from tools.constellation_charts import holder, unit_vectors
 
 
 def constellation_at(rows: list[BoundaryRow], ra_s: int, dec_arcmin: float) -> str:
