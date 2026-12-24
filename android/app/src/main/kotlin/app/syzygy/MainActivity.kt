@@ -11,6 +11,7 @@ import androidx.activity.result.contract.ActivityResultContracts.RequestPermissi
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import app.syzygy.engine.Details
 import app.syzygy.engine.GraphicsBackend
 import app.syzygy.engine.Place
 import app.syzygy.engine.Selected
@@ -23,6 +24,7 @@ class MainActivity : ComponentActivity() {
     private var firstFrameShown by mutableStateOf(false)
     private var askForLocation by mutableStateOf(false)
     private var selected by mutableStateOf<Selected?>(null)
+    private var details by mutableStateOf<Details?>(null)
     private var time by mutableStateOf<TimeState?>(null)
     private var options by mutableStateOf(SkyOptions())
 
@@ -58,6 +60,7 @@ class MainActivity : ComponentActivity() {
                 place = place,
                 askForLocation = firstFrameShown && askForLocation,
                 selected = selected,
+                details = details,
                 time = time,
                 onUseLocation = { locationPermission.launch(Manifest.permission.ACCESS_COARSE_LOCATION) },
                 onFirstFrame = {
@@ -69,7 +72,10 @@ class MainActivity : ComponentActivity() {
                     selected = null
                     time = null
                 },
-                onSelected = { selected = it },
+                onSelected = { shown, itsDetails ->
+                    selected = shown
+                    details = itsDetails
+                },
                 onTime = { time = it },
                 options = options,
                 onOptions = { change ->

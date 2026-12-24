@@ -64,7 +64,7 @@ class SearchPanelTest {
             type("m31")
             row("Andromeda Galaxy", null)
             press("Andromeda Galaxy")
-            assertTrue(eventually { field() == null && "Look closer" in texts() && "Galaxy · magnitude 3.4" in texts() })
+            assertTrue(eventually { field() == null && "Look closer" in texts() && "Galaxy in Andromeda" in texts() })
         }
     }
 
@@ -159,7 +159,20 @@ class SearchPanelTest {
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             scenario.onActivity {
                 it.setContent {
-                    SkyScreen(false, GraphicsBackend.AUTO, place, false, null, time, {}, {}, {}, {}, { shown -> time = shown })
+                    SkyScreen(
+                        false,
+                        GraphicsBackend.AUTO,
+                        place,
+                        false,
+                        null,
+                        null,
+                        time,
+                        {},
+                        {},
+                        {},
+                        { _, _ -> },
+                        { shown -> time = shown },
+                    )
                 }
             }
             assertTrue(eventually { time != null })

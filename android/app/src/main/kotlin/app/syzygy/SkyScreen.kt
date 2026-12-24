@@ -52,6 +52,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import app.syzygy.engine.Command
+import app.syzygy.engine.Details
 import app.syzygy.engine.GraphicsBackend
 import app.syzygy.engine.Hit
 import app.syzygy.engine.Place
@@ -91,11 +92,12 @@ fun SkyScreen(
     place: Place?,
     askForLocation: Boolean,
     selected: Selected?,
+    details: Details?,
     time: TimeState?,
     onUseLocation: () -> Unit,
     onFirstFrame: () -> Unit,
     onError: () -> Unit,
-    onSelected: (Selected?) -> Unit,
+    onSelected: (Selected?, Details?) -> Unit,
     onTime: (TimeState) -> Unit,
     modifier: Modifier = Modifier,
     options: SkyOptions = SkyOptions(),
@@ -248,6 +250,8 @@ fun SkyScreen(
                 )
             }
             val leftToRight = LocalLayoutDirection.current == LayoutDirection.Ltr
+            val shownDetails = lastOf(details)
+            val shownUnixMs = time?.unixMs ?: System.currentTimeMillis()
             val sheet =
                 when {
                     shownTime == null || panel == SkyPanel.TONIGHT && tonight.value == null -> null
@@ -328,7 +332,9 @@ fun SkyScreen(
                                 )
                             }
                         SheetKind.CARD ->
-                            shownCard?.let { SelectionDetails(it, onSources = { showSources = true }) }
+                            shownCard?.let {
+                                SelectionDetails(it, shownDetails, shownUnixMs, onSources = { showSources = true })
+                            }
                         else -> Unit
                     }
                 },
@@ -339,7 +345,8 @@ fun SkyScreen(
                         shownCard?.let {
                             SelectionCard(
                                 it,
-                                time?.unixMs ?: System.currentTimeMillis(),
+                                shownDetails,
+                                shownUnixMs,
                                 close,
                                 onCentre = ::centre,
                                 onLook = ::look,
@@ -451,11 +458,12 @@ private fun SkyPreview(askForLocation: Boolean) {
         place = null,
         askForLocation = askForLocation,
         selected = null,
+        details = null,
         time = null,
         onUseLocation = {},
         onFirstFrame = {},
         onError = {},
-        onSelected = {},
+        onSelected = { _, _ -> },
         onTime = {},
     )
 }

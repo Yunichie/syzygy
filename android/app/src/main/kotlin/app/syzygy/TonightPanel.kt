@@ -144,7 +144,7 @@ private fun moonText(
 ): String {
     val percent = NumberFormat.getPercentInstance(LocalConfiguration.current.locales[0])
     val events =
-        listOfNotNull(moon.riseUnixMs?.let { it to R.string.card_rises }, moon.setUnixMs?.let { it to R.string.card_sets })
+        listOfNotNull(moon.riseUnixMs?.let { it to R.string.tonight_moon_rises }, moon.setUnixMs?.let { it to R.string.tonight_moon_sets })
             .sortedBy { it.first }
             .map { (unixMs, text) -> stringResource(text, clockTime(unixMs)) }
     val staysPut =
@@ -185,7 +185,7 @@ private fun joined(parts: List<String>): String =
         .reduce { text, part -> stringResource(R.string.joined_texts, text, part) }
 
 @StringRes
-private fun phaseName(phase: MoonPhase): Int =
+fun phaseName(phase: MoonPhase): Int =
     when (phase) {
         MoonPhase.NEW -> R.string.moon_new
         MoonPhase.WAXING_CRESCENT -> R.string.moon_waxing_crescent

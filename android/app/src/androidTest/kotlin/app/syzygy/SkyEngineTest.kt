@@ -10,6 +10,8 @@ import app.syzygy.engine.BodyKind
 import app.syzygy.engine.Command
 import app.syzygy.engine.DeepSkyKind
 import app.syzygy.engine.Designation
+import app.syzygy.engine.Details
+import app.syzygy.engine.Distance
 import app.syzygy.engine.FrameOutcome
 import app.syzygy.engine.GraphicsBackend
 import app.syzygy.engine.Hit
@@ -343,6 +345,11 @@ class SkyEngineTest {
                 "little bear" to "Ursa Minor",
                 "teapot" to "Sagittarius",
                 "the sun" to "SUN",
+                "HD 39801" to "Betelgeuse",
+                "HR 2061" to "Betelgeuse",
+                "SAO 113271" to "Betelgeuse",
+                "58 Ori" to "Betelgeuse",
+                "alpha Ori" to "Betelgeuse",
             )
         SkyEngine(corePack(), deepSkyPack(), OPEN_MS, null, "Etc/UTC", 1f).use { engine ->
             val resources = InstrumentationRegistry.getInstrumentation().targetContext.resources
@@ -592,6 +599,36 @@ class SkyEngineTest {
     }
 
     @Test
+    fun detailsOnTheRealPack() {
+        val shownMs = Instant.parse("2026-12-25T07:31:00Z").toEpochMilli()
+        SkyEngine(corePack(), deepSkyPack(), shownMs, MOUNTAIN_VIEW, "Etc/UTC", 1f).use { engine ->
+            engine.attach(window(), SIZE_PX, SIZE_PX, GraphicsBackend.AUTO)
+
+            fun details(name: String): Details {
+                engine.send(Command.SelectObject(engine.search(name, BodyKind.entries.map { it.name }).first().id))
+                engine.frame(0uL, shownMs)
+                return checkNotNull(engine.details())
+            }
+
+            val betelgeuse = details("Betelgeuse")
+            assertEquals(89.16667, betelgeuse.raDeg, 0.003)
+            assertEquals(7.41167, betelgeuse.decDeg, 0.003)
+            assertEquals("M2Ib", betelgeuse.spectralType)
+            assertEquals(498.0, (betelgeuse.distance as Distance.LightYears).value, 1.0)
+            assertEquals(listOf("α Ori", "58 Ori", "HD 39801", "HR 2061", "HIP 27989", "SAO 113271"), betelgeuse.otherNames)
+            assertAt("2026-12-25T01:24:00Z", betelgeuse.riseUnixMs)
+            assertAt("2026-12-25T07:49:00Z", betelgeuse.transitUnixMs)
+            assertAt("2026-12-25T14:14:00Z", betelgeuse.setUnixMs)
+            assertEquals(61, betelgeuse.curve?.altitudesDeg?.size)
+            val moon = details("moon")
+            assertEquals(352_004.0, (moon.distance as Distance.Kilometres).value, 1_760.0)
+            assertEquals(0.97, checkNotNull(moon.lit), 0.01)
+            assertEquals(MoonPhase.WANING_GIBBOUS, moon.phase)
+            assertEquals(42.0, checkNotNull(details("jupiter").sizeArcsec), 0.5)
+        }
+    }
+
+    @Test
     fun tonightOnTheRealPack() {
         val eveningMs = Instant.parse("2025-01-21T18:00:00Z").toEpochMilli()
         SkyEngine(corePack(), deepSkyPack(), eveningMs, GREENWICH, "Etc/UTC", 1f).use { engine ->
@@ -825,6 +862,7 @@ class SkyEngineTest {
         const val DESIGNATIONS_KIND_OFFSET = 152
         const val LABEL_ROUNDS = 10
         val GREENWICH = Place(51.4769, -0.0005)
+        val MOUNTAIN_VIEW = Place(37.3861, -122.0839)
         val TROMSO = Place(69.65, 18.96)
         val JAKARTA = Place(-6.2, 106.8)
         val SYDNEY = Place(-33.8568, 151.2153)

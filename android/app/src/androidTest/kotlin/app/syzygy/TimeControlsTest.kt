@@ -39,6 +39,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import app.syzygy.engine.BodyKind
 import app.syzygy.engine.Command
 import app.syzygy.engine.Designation
+import app.syzygy.engine.Details
 import app.syzygy.engine.GraphicsBackend
 import app.syzygy.engine.Place
 import app.syzygy.engine.Selected
@@ -503,12 +504,14 @@ class TimeControlsTest {
                 val night = checkNotNull(report.get(30, TimeUnit.SECONDS))
                 val bestMs = night.highlights.first { it.event == SkyEvent.Shower("Geminids", "Gemini", moonlit = false) }.bestUnixMs
                 for (open in listOf(::openTonight, ::openSearch)) {
+                    closeSheet()
                     sky.post {
                         sky.send(Command.SetTime(GEMINIDS_MS))
                         sky.send(Command.SelectObject(night.moon.id))
                         sky.centre()
                     }
                     chipShows(GEMINIDS_MS)
+                    node("Moon")
                     open()
                     click("Geminids")
                     chipShows(bestMs)
@@ -896,7 +899,8 @@ class TimeControlsTest {
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             scenario.onActivity {
                 it.setContent {
-                    SkyScreen(failed, GraphicsBackend.AUTO, place, false, selected, time, {}, {}, {}, onSelected, { time = it })
+                    val onSky = { shown: Selected?, _: Details? -> onSelected(shown) }
+                    SkyScreen(failed, GraphicsBackend.AUTO, place, false, selected, null, time, {}, {}, {}, onSky, { time = it })
                     val shown = place to selected
                     SideEffect { composed = shown }
                 }

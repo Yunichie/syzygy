@@ -13,6 +13,7 @@ import android.view.ViewConfiguration
 import android.view.animation.AnimationUtils
 import app.syzygy.engine.BodyKind
 import app.syzygy.engine.Command
+import app.syzygy.engine.Details
 import app.syzygy.engine.GlassLens
 import app.syzygy.engine.GraphicsBackend
 import app.syzygy.engine.GridMark
@@ -97,7 +98,7 @@ class SkySurfaceView(
     initialPlace: Place?,
     private val onFirstFrame: () -> Unit,
     private val onError: () -> Unit,
-    private val onSelected: (Selected?) -> Unit,
+    private val onSelected: (Selected?, Details?) -> Unit,
     private val onTime: (TimeState) -> Unit,
     private val onSources: (List<Source>) -> Unit,
 ) : SurfaceView(context),
@@ -106,6 +107,7 @@ class SkySurfaceView(
     private var engine: SkyEngine? = null
     private var stage = Stage.DETACHED
     private var selected: Selected? = null
+    private var details: Details? = null
     private var shownMinute: TimeState? = null
     private var options = SkyOptions()
 
@@ -301,8 +303,11 @@ class SkySurfaceView(
             post(onFirstFrame)
         }
         if (outcome.drew) {
-            engine.selected().let { if (it != selected) publish(it) }
-            engine.time().let { if (it.toMinute() != shownMinute) publishTime(it) }
+            val now = engine.selected()
+            val time = engine.time()
+            val minutePassed = time.toMinute() != shownMinute
+            if (now != selected || minutePassed) publish(engine, now, minutePassed)
+            if (minutePassed) publishTime(time)
         }
         for (request in outcome.labelRequests) {
             val label = labels.rasterize(labelString(resources, request.text), request.style)
@@ -396,13 +401,19 @@ class SkySurfaceView(
         val gpu = engine.attach(NativeWindows.fromSurface(surface).toULong(), width.toUInt(), height.toUInt(), backend)
         Log.i(TAG, "Engine ${engineVersion()} on $gpu")
         stage = Stage.ATTACHED
-        publish(engine.selected())
+        publish(engine, engine.selected(), detailsAged = true)
         publishTime(engine.time())
     }
 
-    private fun publish(selected: Selected?) {
+    private fun publish(
+        engine: SkyEngine,
+        selected: Selected?,
+        detailsAged: Boolean,
+    ) {
+        if (detailsAged || selected?.pass() != this.selected?.pass()) details = engine.details()
         this.selected = selected
-        post { onSelected(selected) }
+        val details = details
+        post { onSelected(selected, details) }
     }
 
     private fun publishTime(time: TimeState) {
@@ -421,3 +432,5 @@ class SkySurfaceView(
         const val MINUTE_MS = 60_000L
     }
 }
+
+private fun Selected.pass() = listOf(`object`, riseUnixMs, transitUnixMs, setUnixMs)

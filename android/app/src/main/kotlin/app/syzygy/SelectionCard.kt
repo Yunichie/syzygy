@@ -5,11 +5,9 @@ import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
@@ -23,17 +21,21 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import app.syzygy.engine.BodyKind
+import app.syzygy.engine.Curve
 import app.syzygy.engine.DeepSkyKind
 import app.syzygy.engine.Designation
+import app.syzygy.engine.Details
+import app.syzygy.engine.Distance
 import app.syzygy.engine.Selected
 import app.syzygy.engine.SkyObject
 import java.text.NumberFormat
-import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.format.DecimalStyle
 import java.time.format.FormatStyle
 import java.util.Locale
+
+private const val DAY_MS = 86_400_000L
 
 fun compassPoint(azimuthDeg: Double): Int = ((azimuthDeg + 22.5) / 45).toInt() % 8
 
@@ -104,18 +106,19 @@ fun objectTitle(
         is SkyObject.DeepSky -> sky.name ?: sky.designations.first()
     }
 
-private fun otherDesignations(
-    resources: Resources,
-    sky: SkyObject,
-): String? =
-    when (sky) {
-        is SkyObject.Star -> sky.name?.let { designationText(resources, sky.designation) }
-        is SkyObject.DeepSky ->
-            sky.designations
-                .drop(if (sky.name == null) 1 else 0)
-                .reduceOrNull { joined, next -> resources.getString(R.string.joined_texts, joined, next) }
-        is SkyObject.Body, is SkyObject.Constellation -> null
-    }
+@Composable
+private fun kindText(
+    selected: Selected,
+    details: Details?,
+): String {
+    val sky = selected.`object`
+    val kind =
+        when {
+            sky is SkyObject.Star -> starKind(LocalResources.current, details?.spectralType)
+            else -> stringResource(details?.phase?.let(::phaseName) ?: kindName(sky))
+        }
+    return selected.constellation?.let { stringResource(R.string.card_kind_in, kind, it) } ?: kind
+}
 
 fun sizeText(
     resources: Resources,
@@ -133,13 +136,12 @@ fun sizeText(
     val number = decimals(locale, decimals)
     val (longer, shorter) =
         listOf(majorArcmin, minorArcmin ?: majorArcmin).map { resources.getString(unit, number.format(it / arcmin)) }
-    if (longer == shorter) return resources.getString(R.string.card_size, longer)
-    return resources.getString(R.string.card_size_two, longer, shorter)
+    return if (longer == shorter) longer else resources.getString(R.string.size_two, longer, shorter)
 }
 
 fun oneDecimal(locale: Locale): NumberFormat = decimals(locale, 1)
 
-private fun decimals(
+fun decimals(
     locale: Locale,
     digits: Int,
 ): NumberFormat =
@@ -168,7 +170,7 @@ fun eventTime(
 ): String {
     val event = nearestMinute(unixMs, zone)
     val time = clockTime(unixMs, locale, zone)
-    if (event.toLocalDate() == Instant.ofEpochMilli(shownUnixMs).atZone(zone).toLocalDate()) return time
+    if (unixMs - shownUnixMs < DAY_MS) return time
     return resources.getString(R.string.event_day_time, DateTimeFormatter.ofPattern("EEE", locale).format(event), time)
 }
 
@@ -193,6 +195,7 @@ private fun nextEventText(
 @Composable
 fun SelectionCard(
     selected: Selected,
+    details: Details?,
     shownUnixMs: Long,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
@@ -201,33 +204,29 @@ fun SelectionCard(
 ) {
     val resources = LocalResources.current
     val locale = LocalConfiguration.current.locales[0]
-    val magnitude = remember(locale) { oneDecimal(locale) }
-    val degrees = remember(locale) { NumberFormat.getInstance(locale).apply { maximumFractionDigits = 0 } }
+    val degrees = remember(locale) { NumberFormat.getIntegerInstance(locale) }
     val sky = selected.`object`
-    val kind = stringResource(kindName(sky))
-    val deepSky = sky as? SkyObject.DeepSky
+    val event = nextEventText(selected, shownUnixMs, locale)
     val direction = stringArrayResource(R.array.compass_points)[compassPoint(selected.azimuthDeg)]
-    val details =
-        selected.vMag?.let { stringResource(R.string.card_kind_magnitude, kind, magnitude.format(it)) }
-            ?: deepSky?.blueMag?.let { stringResource(R.string.card_kind_blue_magnitude, kind, magnitude.format(it)) }
-            ?: kind
     Column(modifier, verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        SheetHead(objectTitle(resources, sky), details, onClose, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-        Column {
-            Text(
-                text =
-                    if (selected.up) {
-                        stringResource(R.string.card_above, degrees.format(selected.altitudeDeg.coerceAtLeast(0.0)), direction)
-                    } else {
-                        stringResource(R.string.card_below, direction)
-                    },
-                style = MaterialTheme.typography.bodyLarge,
-            )
-            Text(text = nextEventText(selected, shownUnixMs, locale), style = MaterialTheme.typography.bodyLarge)
-        }
+        SheetHead(
+            objectTitle(resources, sky),
+            kindText(selected, details),
+            onClose,
+            Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+        )
+        Text(
+            text =
+                if (selected.up) {
+                    stringResource(R.string.card_up, degrees.format(selected.altitudeDeg.coerceAtLeast(0.0)), direction, event)
+                } else {
+                    stringResource(R.string.card_down, event)
+                },
+            style = MaterialTheme.typography.titleMedium,
+        )
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             SheetButton(stringResource(R.string.card_centre), onCentre, Modifier.weight(1f))
-            if (selected.close || sky is SkyObject.Body || deepSky != null) {
+            if (selected.close || sky is SkyObject.Body || sky is SkyObject.DeepSky) {
                 SheetButton(
                     stringResource(if (selected.close) R.string.card_zoom_out else R.string.card_look_closer),
                     { onLook(!selected.close) },
@@ -239,37 +238,16 @@ fun SelectionCard(
 }
 
 @Composable
-fun SelectionDetails(
-    selected: Selected,
-    onSources: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val resources = LocalResources.current
-    val locale = LocalConfiguration.current.locales[0]
-    val sky = selected.`object`
-    val deepSky = sky as? SkyObject.DeepSky
-    val facts =
-        listOfNotNull(
-            deepSky?.majorArcmin?.let { sizeText(resources, it, deepSky.minorArcmin, locale) },
-            selected.constellation?.let { stringResource(R.string.card_in_constellation, it) },
-            otherDesignations(resources, sky),
-        )
-    Column(modifier.padding(top = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        for (fact in facts) Text(fact, style = MaterialTheme.typography.bodyLarge)
-        TextButton(onSources) { Text(stringResource(R.string.sources)) }
-    }
-}
-
-@Composable
 private fun CardPreview(
     selected: Selected,
     night: Boolean = false,
+    details: Details = PREVIEW_DETAILS,
 ) {
     SyzygyTheme(night) {
         Surface {
             Column {
-                SelectionCard(selected, PREVIEW_MS, {})
-                SelectionDetails(selected, {})
+                SelectionCard(selected, details, PREVIEW_MS, {})
+                SelectionDetails(selected, details, PREVIEW_MS, {})
             }
         }
     }
@@ -278,6 +256,21 @@ private fun CardPreview(
 private const val PREVIEW_MS = 1_797_832_800_000L
 private const val PREVIEW_SET_MS = 1_797_847_200_000L
 private const val PREVIEW_RISE_MS = 1_797_926_760_000L
+private val PREVIEW_DETAILS =
+    Details(
+        252.17,
+        -69.03,
+        Distance.LightYears(391.0, false),
+        "K2IIb",
+        null,
+        null,
+        null,
+        listOf("α TrA", "HD 150798", "HR 6217", "HIP 82273", "SAO 253700"),
+        PREVIEW_RISE_MS - 86_160_000,
+        PREVIEW_MS - 3_600_000,
+        PREVIEW_SET_MS,
+        Curve(PREVIEW_MS - 14_400_000, PREVIEW_SET_MS, List(61) { 60.0 - (it - 24) * (it - 24) / 12.0 }),
+    )
 private val namedStar =
     Selected(
         SkyObject.Star("Atria", Designation.Hipparcos(82273u)),

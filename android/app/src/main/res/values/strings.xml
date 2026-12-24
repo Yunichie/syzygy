@@ -4,6 +4,51 @@
     <string name="sky_unavailable">The sky can\'t be shown on this device.</string>
     <string name="use_my_location">Use my location</string>
     <string name="kind_star">Star</string>
+    <string-array name="stars">
+        <item>Blue star</item>
+        <item>Blue star</item>
+        <item>White star</item>
+        <item>Yellow-white star</item>
+        <item>Yellow star</item>
+        <item>Orange star</item>
+        <item>Red star</item>
+    </string-array>
+    <string-array name="subgiants">
+        <item>Blue subgiant</item>
+        <item>Blue subgiant</item>
+        <item>White subgiant</item>
+        <item>Yellow-white subgiant</item>
+        <item>Yellow subgiant</item>
+        <item>Orange subgiant</item>
+        <item>Red subgiant</item>
+    </string-array>
+    <string-array name="giants">
+        <item>Blue giant</item>
+        <item>Blue giant</item>
+        <item>White giant</item>
+        <item>Yellow-white giant</item>
+        <item>Yellow giant</item>
+        <item>Orange giant</item>
+        <item>Red giant</item>
+    </string-array>
+    <string-array name="bright_giants">
+        <item>Blue bright giant</item>
+        <item>Blue bright giant</item>
+        <item>White bright giant</item>
+        <item>Yellow-white bright giant</item>
+        <item>Yellow bright giant</item>
+        <item>Orange bright giant</item>
+        <item>Red bright giant</item>
+    </string-array>
+    <string-array name="supergiants">
+        <item>Blue supergiant</item>
+        <item>Blue supergiant</item>
+        <item>White supergiant</item>
+        <item>Yellow-white supergiant</item>
+        <item>Yellow supergiant</item>
+        <item>Orange supergiant</item>
+        <item>Red supergiant</item>
+    </string-array>
     <string name="kind_planet">Planet</string>
     <string name="kind_moon">Moon</string>
     <string name="kind_constellation">Constellation</string>
@@ -17,20 +62,37 @@
     <string name="kind_supernova_remnant">Supernova remnant</string>
     <string name="kind_dark_nebula">Dark nebula</string>
     <string name="kind_star_group">Star group</string>
-    <string name="card_kind_magnitude">%1$s · magnitude %2$s</string>
-    <string name="card_kind_blue_magnitude">%1$s · blue magnitude %2$s</string>
-    <string name="card_size">%1$s across</string>
-    <string name="card_size_two">%1$s × %2$s across</string>
+    <string name="size_two">%1$s × %2$s</string>
     <string name="size_degrees" translatable="false">%1$s°</string>
     <string name="size_minutes" translatable="false">%1$s′</string>
     <string name="size_seconds" translatable="false">%1$s″</string>
-    <string name="card_in_constellation">In %1$s</string>
-    <string name="card_above">%1$s° above the horizon in the %2$s</string>
-    <string name="card_below">Below the horizon in the %1$s</string>
-    <string name="card_sets">Sets %1$s</string>
-    <string name="card_rises">Rises %1$s</string>
-    <string name="card_no_set">Doesn\'t set in the next day</string>
-    <string name="card_no_rise">Doesn\'t rise in the next day</string>
+    <string name="card_kind_in">%1$s in %2$s</string>
+    <string name="card_up">%1$s° up in the %2$s, %3$s</string>
+    <string name="card_down">Below the horizon, %1$s</string>
+    <string name="card_sets">sets %1$s</string>
+    <string name="card_rises">rises %1$s</string>
+    <string name="card_no_set">doesn\'t set in the next day</string>
+    <string name="card_no_rise">doesn\'t rise in the next day</string>
+    <string name="card_rise">Rises</string>
+    <string name="card_highest">Highest</string>
+    <string name="card_set">Sets</string>
+    <string name="curve_heights">Height from %1$s to %2$s: up to %3$s°</string>
+    <string name="curve_below">Below the horizon from %1$s to %2$s</string>
+    <string name="fact_magnitude">Magnitude</string>
+    <string name="fact_blue_magnitude">Blue magnitude</string>
+    <string name="fact_distance">Distance</string>
+    <string name="fact_spectral_type">Spectral type</string>
+    <string name="fact_size">Size in the sky</string>
+    <string name="fact_lit">Lit</string>
+    <string name="fact_equatorial">RA / Dec</string>
+    <string name="fact_horizontal">Az / Alt</string>
+    <string name="fact_names">Also known as</string>
+    <string name="distance_light_years">%1$s light years</string>
+    <string name="distance_about_light_years">About %1$s light years</string>
+    <string name="distance_km">%1$s km</string>
+    <string name="distance_million_km">%1$s million km</string>
+    <string name="angle_degrees" translatable="false">%1$02d° %2$02d′ %3$02d″</string>
+    <string name="angle_hours">%1$02dh %2$02dm %3$02ds</string>
     <string name="card_centre">Centre</string>
     <string name="card_look_closer">Look closer</string>
     <string name="card_zoom_out">Zoom out</string>
@@ -125,6 +187,8 @@
     <string name="tonight_dark_length">%1$s h %2$s min</string>
     <string name="tonight_not_dark">It doesn\'t get fully dark</string>
     <string name="tonight_moon_lit">%1$s lit</string>
+    <string name="tonight_moon_sets">Sets %1$s</string>
+    <string name="tonight_moon_rises">Rises %1$s</string>
     <string name="tonight_moon_no_set">Doesn\'t set tonight</string>
     <string name="tonight_moon_no_rise">Doesn\'t rise tonight</string>
     <string name="tonight_needs_binoculars">needs binoculars</string>
