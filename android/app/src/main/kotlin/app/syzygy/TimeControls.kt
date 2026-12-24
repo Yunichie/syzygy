@@ -14,13 +14,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.ElevatedAssistChip
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -296,11 +294,7 @@ private fun MoreTimeControls(
         }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             for ((name, rate) in RATES) {
-                FilterChip(
-                    selected = time.rate == rate,
-                    onClick = { onCommand(Command.SetRate(rate)) },
-                    label = { Text(stringResource(name)) },
-                )
+                ChoiceChip(time.rate == rate, { onCommand(Command.SetRate(rate)) }, stringResource(name))
             }
         }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -323,7 +317,7 @@ private val atLimit = TimeState(4_133_980_799_999L, 0.0, live = false, atLimit =
 
 @Composable
 private fun ChipPreview(time: TimeState) {
-    MaterialTheme(colorScheme = darkColorScheme()) {
+    SyzygyTheme {
         TimeChip(time, {})
     }
 }
@@ -333,14 +327,17 @@ private fun PanelPreview(
     time: TimeState,
     missedJump: Boolean = false,
 ) {
-    MaterialTheme(colorScheme = darkColorScheme()) {
+    SyzygyTheme {
         TimePanel(time, false, missedJump, {}, {})
     }
 }
 
 @Composable
-private fun MorePreview(time: TimeState) {
-    MaterialTheme(colorScheme = darkColorScheme()) {
+private fun MorePreview(
+    time: TimeState,
+    night: Boolean = false,
+) {
+    SyzygyTheme(night) {
         Surface { MoreTimeControls(time, canJumpToHighest = true, onCommand = {}, onJump = {}) }
     }
 }
@@ -403,6 +400,12 @@ private fun LivePanelRightToLeftPreview() {
 @Composable
 private fun FastForwardMorePreview() {
     MorePreview(fastForward)
+}
+
+@Preview
+@Composable
+private fun FastForwardMoreNightPreview() {
+    MorePreview(fastForward, night = true)
 }
 
 @Preview(fontScale = 2f)

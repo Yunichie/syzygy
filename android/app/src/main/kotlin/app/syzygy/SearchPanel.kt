@@ -18,7 +18,6 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
@@ -52,9 +51,10 @@ fun SearchPanel(
     onPickHighlight: (id: UInt, unixMs: Long) -> Unit,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
+    openKeyboard: Boolean = true,
 ) {
     val focus = remember { FocusRequester() }
-    LaunchedEffect(focus) { focus.requestFocus() }
+    LaunchedEffect(focus) { if (openKeyboard) focus.requestFocus() }
     BackHandler(onBack = onClose)
     Surface(modifier = modifier.imePadding(), shape = MaterialTheme.shapes.medium, tonalElevation = 3.dp) {
         Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)) {
@@ -126,7 +126,7 @@ private fun PanelPreview(
     hits: List<Hit>,
     highlights: List<Highlight> = emptyList(),
 ) {
-    MaterialTheme(colorScheme = darkColorScheme()) { SearchPanel(text, hits, highlights, {}, {}, { _, _ -> }, {}) }
+    SyzygyTheme { SearchPanel(text, hits, highlights, {}, {}, { _, _ -> }, {}) }
 }
 
 @Preview

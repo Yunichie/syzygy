@@ -13,19 +13,24 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ElevatedAssistChip
 import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.FilledTonalIconToggleButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -218,7 +223,8 @@ fun SkyScreen(
         }
     }
 
-    MaterialTheme(colorScheme = darkColorScheme()) {
+    SyzygyTheme(options.night) {
+        DimSystemBars(options.night)
         Surface(modifier = modifier.fillMaxSize()) {
             if (failed) {
                 SkyUnavailable()
@@ -235,7 +241,8 @@ fun SkyScreen(
                     },
                 )
             }
-            val panelInsets = Modifier.systemBarsPadding().padding(horizontal = 16.dp, vertical = 8.dp)
+            val clearOfBars = Modifier.windowInsetsPadding(WindowInsets.systemBars.union(WindowInsets.displayCutout))
+            val panelInsets = clearOfBars.padding(horizontal = 16.dp, vertical = 8.dp)
             val text = searchText?.takeUnless { failed }
             if (text != null) {
                 val report = tonight.value?.orElse(null)
@@ -253,6 +260,7 @@ fun SkyScreen(
                         },
                         onPickHighlight = ::pickTonight,
                         onClose = { searchText = null },
+                        openKeyboard = !options.night,
                     )
                 }
             } else if (showTonight && !failed) {
@@ -271,7 +279,7 @@ fun SkyScreen(
             } else {
                 BackHandler(enabled = panel != null && shownTime != null) { panel = null }
                 Column(
-                    modifier = Modifier.fillMaxSize().systemBarsPadding().padding(16.dp),
+                    modifier = Modifier.fillMaxSize().then(clearOfBars).padding(16.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     shownTime?.let {
@@ -292,6 +300,18 @@ fun SkyScreen(
                             FilledTonalIconButton(onClick = { toggle(SkyPanel.LAYERS) }) {
                                 Icon(painterResource(R.drawable.ic_layers), stringResource(R.string.layers))
                             }
+                        }
+                        FilledTonalIconToggleButton(
+                            checked = options.night,
+                            onCheckedChange = { night -> onOptions { it.copy(night = night) } },
+                            modifier = Modifier.align(Alignment.End),
+                            colors =
+                                IconButtonDefaults.filledTonalIconToggleButtonColors(
+                                    checkedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                    checkedContentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                                ),
+                        ) {
+                            Icon(painterResource(R.drawable.ic_night), stringResource(R.string.night_mode))
                         }
                     }
                     Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.BottomCenter) {
@@ -340,7 +360,7 @@ fun SkyScreen(
                     }
                 }
             }
-            if (showSources) SourcesDialog(sources, onClose = { showSources = false })
+            if (showSources) SourcesDialog(sources, onClose = { showSources = false }, dimBars = options.night)
         }
     }
 }

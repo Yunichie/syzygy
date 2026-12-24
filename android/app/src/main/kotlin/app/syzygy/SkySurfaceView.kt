@@ -135,6 +135,7 @@ class SkySurfaceView(
         if (options.ground != this.options.ground) send(Command.SetGround(options.ground))
         if (options.constellations != this.options.constellations) send(Command.SetConstellations(options.constellations))
         if (options.milkyWay != this.options.milkyWay) send(Command.SetMilkyWay(options.milkyWay))
+        if (options.night != this.options.night) send(Command.SetNight(options.night))
         this.options = options
     }
 

@@ -8,7 +8,6 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
@@ -21,6 +20,7 @@ fun SourcesDialog(
     sources: List<Source>,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
+    dimBars: Boolean = false,
 ) {
     AlertDialog(
         onDismissRequest = onClose,
@@ -28,6 +28,7 @@ fun SourcesDialog(
         modifier = modifier,
         title = { Text(stringResource(R.string.sources)) },
         text = {
+            DimSystemBars(dimBars)
             Column(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -47,7 +48,7 @@ fun SourcesDialog(
 
 @Composable
 private fun DialogPreview() {
-    MaterialTheme(colorScheme = darkColorScheme()) {
+    SyzygyTheme {
         SourcesDialog(
             listOf(
                 Source("Gaia DR3 (ESA), CC BY-NC 3.0 IGO", "ESA, Gaia DPAC"),

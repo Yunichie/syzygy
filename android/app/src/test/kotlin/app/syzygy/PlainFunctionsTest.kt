@@ -1,5 +1,8 @@
 package app.syzygy
 
+import androidx.compose.material3.ColorScheme
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -8,8 +11,36 @@ import org.junit.Test
 import java.time.Instant
 import java.time.ZoneId
 import java.util.Locale
+import kotlin.math.max
+import kotlin.math.min
 
 class PlainFunctionsTest {
+    @Test
+    fun nightColoursAreRedOnly() {
+        val roles =
+            ColorScheme::class.java.declaredFields
+                .filter { it.type == Long::class.java }
+                .associate { it.name to Color(it.apply { isAccessible = true }.getLong(nightColors).toULong()) }
+        assertTrue("$roles", roles.size > 40)
+        assertEquals(emptyMap<String, Color>(), roles.filterValues { it.green > 0f || it.blue > 0f })
+    }
+
+    @Test
+    fun nightTextIsReadable() {
+        val colors = nightColors
+        val pairs =
+            listOf(colors.surface, colors.surfaceContainer, colors.surfaceContainerHigh, colors.surfaceContainerHighest)
+                .flatMap { listOf(colors.onSurface to it, colors.onSurfaceVariant to it, colors.primary to it) } +
+                listOf(colors.onPrimary to colors.primary, colors.onSecondaryContainer to colors.secondaryContainer)
+        for ((text, behind) in pairs) assertTrue("$text on $behind", contrast(text, behind) >= 4.5f)
+        assertTrue(contrast(colors.outline, colors.surfaceContainer) >= 3f)
+    }
+
+    private fun contrast(
+        a: Color,
+        b: Color,
+    ): Float = (max(a.luminance(), b.luminance()) + 0.05f) / (min(a.luminance(), b.luminance()) + 0.05f)
+
     @Test
     fun placeOfChecksLimits() {
         assertNotNull(placeOf(90.0, 180.0))

@@ -3,13 +3,21 @@ package app.syzygy
 import android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK
 import android.content.Context.MODE_PRIVATE
 import android.content.SharedPreferences
+import android.content.pm.ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+import android.graphics.Bitmap
 import android.graphics.Color
+import android.graphics.Rect
 import android.os.Build
+import android.util.TypedValue
 import android.view.accessibility.AccessibilityNodeInfo
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.Column
 import androidx.core.content.edit
+import androidx.core.view.WindowCompat
 import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.filters.SdkSuppress
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -30,23 +38,23 @@ class SkyOptionsTest {
     }
 
     @Test
-    fun allAreOnUntilChanged() {
-        assertEquals(SkyOptions(atmosphere = true, ground = true, constellations = true, milkyWay = true), preferences.skyOptions())
+    fun onlyNightIsOffUntilChanged() {
+        assertEquals(SkyOptions(true, true, true, true, night = false), preferences.skyOptions())
     }
 
     @Test
     fun savedOptionsRoundTrip() {
-        for (bits in 0 until 16) {
-            val options = SkyOptions(bits and 1 != 0, bits and 2 != 0, bits and 4 != 0, bits and 8 != 0)
+        for (bits in 0 until 32) {
+            val options = SkyOptions(bits and 1 != 0, bits and 2 != 0, bits and 4 != 0, bits and 8 != 0, bits and 16 != 0)
             preferences.save(options)
             assertEquals(options, preferences.skyOptions())
         }
     }
 
     @Test
-    fun olderSavedOptionsKeepLinesAndTheMilkyWayOn() {
+    fun olderSavedOptionsKeepTheDefaults() {
         preferences.edit(commit = true) { putBoolean("ground", false) }
-        assertEquals(SkyOptions(atmosphere = true, ground = false, constellations = true, milkyWay = true), preferences.skyOptions())
+        assertEquals(SkyOptions(true, false, true, true, night = false), preferences.skyOptions())
     }
 
     @Test
@@ -116,6 +124,123 @@ class SkyOptionsTest {
                 assertEquals(Lifecycle.State.RESUMED, scenario.state)
             }
         }
+    }
+
+    @Test
+    fun everyScreenIsRedAtNight() {
+        ActivityScenario.launch(MainActivity::class.java).use {
+            click("Night mode")
+            assertTrue(eventually { preferences.skyOptions().night })
+            assertRed("the sky")
+            click("Layers")
+            assertTrue(eventually { chip("Sources") != null })
+            assertRed("Layers")
+            click("Sources")
+            assertTrue(eventually { chip("Close") != null })
+            assertRed("Sources")
+            click("Close")
+            clickTimeChip()
+            click("More")
+            assertTrue(eventually { chip("Pause") != null })
+            assertRed("the time panel")
+            click("Tonight")
+            assertTrue(eventually { chip("Moon") != null })
+            assertRed("Tonight")
+            click("Close")
+            click("Search")
+            assertTrue(eventually { chip("Moon") != null })
+            assertRed("Search")
+            click("Moon")
+            assertTrue(eventually { chip("Centre") != null })
+            assertRed("the card")
+            click("Night mode")
+            assertTrue("night mode stays on", eventually { colours().any { Color.green(it) > 100 } })
+            assertEquals(false, preferences.skyOptions().night)
+        }
+    }
+
+    @Test
+    @SdkSuppress(minSdkVersion = Build.VERSION_CODES.S)
+    fun launchingShowsNoIcon() {
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            scenario.onActivity {
+                val icon = TypedValue()
+                assertTrue(it.theme.resolveAttribute(android.R.attr.windowSplashScreenAnimatedIcon, icon, true))
+                assertEquals(android.R.color.transparent, icon.resourceId)
+            }
+        }
+    }
+
+    @Test
+    fun aSavedNightOpensRed() {
+        preferences.edit(commit = true) { putBoolean("night", true) }
+        ActivityScenario.launch(MainActivity::class.java).use {
+            assertTrue(eventually { timeChip() != null })
+            val colours = colours()
+            assertTrue(colours.none(::isNotRed))
+        }
+    }
+
+    @Test
+    fun turningThePhoneKeepsTheNavigationBarDim() {
+        preferences.edit(commit = true) { putBoolean("night", true) }
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            fun isDim(landscape: Boolean): Boolean {
+                var dim = false
+                scenario.onActivity {
+                    val view = it.window.decorView
+                    val bars = WindowCompat.getInsetsController(it.window, view)
+                    dim = (view.width > view.height) == landscape && bars.isAppearanceLightNavigationBars
+                }
+                return dim
+            }
+            assertTrue(eventually { isDim(landscape = false) })
+            scenario.onActivity { it.requestedOrientation = SCREEN_ORIENTATION_LANDSCAPE }
+            assertTrue(eventually { isDim(landscape = true) })
+        }
+    }
+
+    @Test
+    fun chosenChipsHaveATick() {
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            scenario.onActivity {
+                it.setContent {
+                    SyzygyTheme {
+                        Column {
+                            ChoiceChip(true, {}, "Chosen")
+                            ChoiceChip(false, {}, "Closed")
+                        }
+                    }
+                }
+            }
+            assertTrue(eventually { chip("Chosen") != null && chip("Closed") != null })
+            val (chosen, closed) =
+                listOf("Chosen", "Closed").map { text ->
+                    Rect()
+                        .also {
+                            generateSequence(chip(text)) { node -> node.parent }
+                                .first { node ->
+                                    node.isClickable
+                                }.getBoundsInScreen(it)
+                        }.width()
+                }
+            assertTrue("$chosen, $closed", chosen > closed + 10)
+        }
+    }
+
+    private fun assertRed(screen: String) {
+        assertTrue("$screen is not red", eventually { colours().run { none(::isNotRed) && any { Color.red(it) > 100 } } })
+    }
+
+    private fun isNotRed(colour: Int): Boolean = Color.green(colour) > 4 || Color.blue(colour) > 4
+
+    private fun colours(): Set<Int> {
+        val image = checkNotNull(instrumentation.uiAutomation.takeScreenshot()).copy(Bitmap.Config.ARGB_8888, false)
+        val navigationBar = (48 * instrumentation.targetContext.resources.displayMetrics.density).toInt()
+        val height = image.height - navigationBar
+        val pixels = IntArray(image.width * height)
+        image.getPixels(pixels, 0, image.width, 0, 0, image.width, height)
+        return pixels.toSet()
     }
 
     private fun chip(text: String): AccessibilityNodeInfo? =

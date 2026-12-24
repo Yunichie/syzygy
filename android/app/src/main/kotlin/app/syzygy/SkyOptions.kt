@@ -4,12 +4,10 @@ import android.content.SharedPreferences
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
@@ -22,6 +20,7 @@ data class SkyOptions(
     val ground: Boolean = true,
     val constellations: Boolean = true,
     val milkyWay: Boolean = true,
+    val night: Boolean = false,
 )
 
 fun SharedPreferences.skyOptions(): SkyOptions =
@@ -30,6 +29,7 @@ fun SharedPreferences.skyOptions(): SkyOptions =
         getBoolean(GROUND, true),
         getBoolean(CONSTELLATIONS, true),
         getBoolean(MILKY_WAY, true),
+        getBoolean(NIGHT, false),
     )
 
 fun SharedPreferences.save(options: SkyOptions) =
@@ -38,12 +38,14 @@ fun SharedPreferences.save(options: SkyOptions) =
         putBoolean(GROUND, options.ground)
         putBoolean(CONSTELLATIONS, options.constellations)
         putBoolean(MILKY_WAY, options.milkyWay)
+        putBoolean(NIGHT, options.night)
     }
 
 private const val ATMOSPHERE = "atmosphere"
 private const val GROUND = "ground"
 private const val CONSTELLATIONS = "constellations"
 private const val MILKY_WAY = "milky_way"
+private const val NIGHT = "night"
 
 @Composable
 fun SkyOptionsPanel(
@@ -58,34 +60,24 @@ fun SkyOptionsPanel(
         color = MaterialTheme.colorScheme.surfaceContainer,
     ) {
         FlowRow(modifier = Modifier.padding(16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            FilterChip(
-                selected = options.atmosphere,
-                onClick = { onOptions { it.copy(atmosphere = !it.atmosphere) } },
-                label = { Text(stringResource(R.string.option_atmosphere)) },
+            ChoiceChip(
+                options.atmosphere,
+                { onOptions { it.copy(atmosphere = !it.atmosphere) } },
+                stringResource(R.string.option_atmosphere),
             )
-            FilterChip(
-                selected = options.ground,
-                onClick = { onOptions { it.copy(ground = !it.ground) } },
-                label = { Text(stringResource(R.string.option_ground)) },
-            )
-            FilterChip(
-                selected = options.constellations,
-                onClick = { onOptions { it.copy(constellations = !it.constellations) } },
-                label = { Text(stringResource(R.string.option_constellations)) },
-            )
-            FilterChip(
-                selected = options.milkyWay,
-                onClick = { onOptions { it.copy(milkyWay = !it.milkyWay) } },
-                label = { Text(stringResource(R.string.option_milky_way)) },
-            )
+            ChoiceChip(options.ground, { onOptions { it.copy(ground = !it.ground) } }, stringResource(R.string.option_ground))
+            ChoiceChip(options.constellations, {
+                onOptions { it.copy(constellations = !it.constellations) }
+            }, stringResource(R.string.option_constellations))
+            ChoiceChip(options.milkyWay, { onOptions { it.copy(milkyWay = !it.milkyWay) } }, stringResource(R.string.option_milky_way))
             TextButton(onClick = onSources) { Text(stringResource(R.string.sources)) }
         }
     }
 }
 
 @Composable
-private fun OptionsPreview() {
-    MaterialTheme(colorScheme = darkColorScheme()) {
+private fun OptionsPreview(night: Boolean = false) {
+    SyzygyTheme(night) {
         SkyOptionsPanel(SkyOptions(atmosphere = false), {}, {})
     }
 }
@@ -94,6 +86,12 @@ private fun OptionsPreview() {
 @Composable
 private fun SkyOptionsPreview() {
     OptionsPreview()
+}
+
+@Preview
+@Composable
+private fun SkyOptionsNightPreview() {
+    OptionsPreview(night = true)
 }
 
 @Preview(fontScale = 2f)

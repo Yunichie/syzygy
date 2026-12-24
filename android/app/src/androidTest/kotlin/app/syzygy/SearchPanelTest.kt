@@ -1,6 +1,7 @@
 package app.syzygy
 
 import android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK
+import android.content.Context.MODE_PRIVATE
 import android.graphics.Rect
 import android.os.Build
 import android.os.Bundle
@@ -11,6 +12,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.core.content.edit
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.test.core.app.ActivityScenario
@@ -22,6 +24,7 @@ import app.syzygy.engine.Hit
 import app.syzygy.engine.SkyEvent
 import app.syzygy.engine.SkyObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -32,7 +35,8 @@ import java.util.concurrent.atomic.AtomicReference
 
 @RunWith(AndroidJUnit4::class)
 class SearchPanelTest {
-    private val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
+    private val instrumentation = InstrumentationRegistry.getInstrumentation()
+    private val automation = instrumentation.uiAutomation
 
     @Test
     fun resultsSayWhetherTheyAreUp() {
@@ -194,6 +198,26 @@ class SearchPanelTest {
                 automation.performGlobalAction(GLOBAL_ACTION_BACK)
                 assertTrue("Back didn't close the panel", eventually { field() == null && described("Search") != null })
             }
+        }
+    }
+
+    @Test
+    fun atNightTheKeyboardWaitsForATap() {
+        val options = instrumentation.targetContext.getSharedPreferences("options", MODE_PRIVATE)
+        options.edit(commit = true) { putBoolean("night", true) }
+        try {
+            withKeyboard {
+                ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                    assertTrue(eventually { described("Search")?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true })
+                    assertTrue(eventually { field() != null })
+                    Thread.sleep(1_000)
+                    assertNull("the keyboard opened by itself", keyboardTop(scenario))
+                    assertTrue(field()?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true)
+                    assertTrue("the keyboard never opened", eventually { keyboardTop(scenario) != null })
+                }
+            }
+        } finally {
+            options.edit(commit = true) { clear() }
         }
     }
 

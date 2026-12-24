@@ -11,7 +11,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -201,8 +200,11 @@ fun SelectionCard(
 }
 
 @Composable
-private fun CardPreview(selected: Selected) {
-    MaterialTheme(colorScheme = darkColorScheme()) {
+private fun CardPreview(
+    selected: Selected,
+    night: Boolean = false,
+) {
+    SyzygyTheme(night) {
         SelectionCard(selected, PREVIEW_MS)
     }
 }
@@ -256,6 +258,12 @@ private fun NamedStarLargeFontPreview() {
 @Composable
 private fun NamedStarRightToLeftPreview() {
     CardPreview(namedStar)
+}
+
+@Preview
+@Composable
+private fun NamedStarNightPreview() {
+    CardPreview(namedStar, night = true)
 }
 
 @Preview
