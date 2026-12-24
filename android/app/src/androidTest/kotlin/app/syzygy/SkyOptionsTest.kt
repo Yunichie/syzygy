@@ -8,6 +8,7 @@ import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Rect
 import android.os.Build
+import android.os.Bundle
 import android.util.TypedValue
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.activity.compose.setContent
@@ -148,6 +149,7 @@ class SkyOptionsTest {
             assertRed("Tonight")
             click("Close")
             click("Search")
+            type("moon")
             assertTrue(eventually { chip("Moon") != null })
             assertRed("Search")
             click("Moon")
@@ -258,6 +260,11 @@ class SkyOptionsTest {
     private fun timeChip(): AccessibilityNodeInfo? = root()?.first { it.contentDescription?.startsWith("Time: ") == true }
 
     private fun clickTimeChip() = assertTrue(eventually { timeChip()?.let(::press) == true })
+
+    private fun type(text: String) {
+        val arguments = Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text) }
+        assertTrue(eventually { root()?.first { it.isEditable }?.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, arguments) == true })
+    }
 
     private fun click(text: String) = assertTrue(text, eventually { chip(text)?.let(::press) == true })
 
