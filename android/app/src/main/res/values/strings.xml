@@ -62,6 +62,8 @@
     <string name="jump_moonrise">Moonrise</string>
     <string name="jump_highest">Highest</string>
     <string name="jump_none">Not in the next day</string>
+    <string name="point_at_sky">Point at the sky</string>
+    <string name="compass_hint">The compass is unsure. Move the phone in a figure of eight.</string>
     <string name="night_mode">Night mode</string>
     <string name="layers">Layers</string>
     <string name="option_atmosphere">Atmosphere</string>

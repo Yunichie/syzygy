@@ -1,9 +1,12 @@
 package app.syzygy
 
+import android.hardware.SensorManager
 import androidx.compose.material3.ColorScheme
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
+import app.syzygy.engine.Command
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -15,6 +18,34 @@ import kotlin.math.max
 import kotlin.math.min
 
 class PlainFunctionsTest {
+    @Test
+    fun readingsBecomeCommands() {
+        assertEquals(
+            Command.Point(0.7071f, 0f, 0f, 0.7071f, 1u, 2.5f),
+            pointCommand(floatArrayOf(0.7071f, 0f, 0f, 0.7071f, 0.1f), 1, 2.5f),
+        )
+    }
+
+    @Test
+    fun oddReadingsAreDropped() {
+        assertNull(pointCommand(floatArrayOf(0f, 0f, 1f), 0, 0f))
+        assertNull(pointCommand(floatArrayOf(Float.NaN, 0f, 0f, 1f), 0, 0f))
+        assertNull(pointCommand(floatArrayOf(0f, Float.POSITIVE_INFINITY, 0f, 1f), 0, 0f))
+        assertNull(pointCommand(FloatArray(4), 0, 0f))
+    }
+
+    @Test
+    fun poorCompass() {
+        assertTrue(isCompassPoor(SensorManager.SENSOR_STATUS_UNRELIABLE, null, false))
+        assertTrue(isCompassPoor(SensorManager.SENSOR_STATUS_ACCURACY_LOW, null, false))
+        assertTrue(isCompassPoor(SensorManager.SENSOR_STATUS_ACCURACY_HIGH, 0.4f, false))
+        for (status in listOf(SensorManager.SENSOR_STATUS_ACCURACY_MEDIUM, SensorManager.SENSOR_STATUS_ACCURACY_HIGH)) {
+            for (error in listOf(null, -1f, 0.3f)) assertFalse(isCompassPoor(status, error, false))
+            assertTrue(isCompassPoor(status, 0.3f, true))
+            assertFalse(isCompassPoor(status, 0.25f, true))
+        }
+    }
+
     @Test
     fun nightColoursAreRedOnly() {
         val roles =

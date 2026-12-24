@@ -2,6 +2,8 @@ package app.syzygy
 
 import android.Manifest
 import android.graphics.Color
+import android.hardware.Sensor
+import android.hardware.SensorManager
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -9,6 +11,9 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts.RequestPermission
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -34,12 +39,18 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.InputMode
+import androidx.compose.ui.platform.LocalAccessibilityManager
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
@@ -55,6 +66,8 @@ import app.syzygy.engine.Source
 import app.syzygy.engine.TimeJump
 import app.syzygy.engine.TimeState
 import app.syzygy.engine.TonightReport
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import java.time.ZoneId
 import java.util.Optional
 import java.util.concurrent.atomic.AtomicReference
@@ -155,7 +168,15 @@ fun SkyScreen(
     modifier: Modifier = Modifier,
     options: SkyOptions = SkyOptions(),
     onOptions: ((SkyOptions) -> SkyOptions) -> Unit = {},
+    sensor: Sensor? = pointingSensor(LocalContext.current.getSystemService(SensorManager::class.java)),
+    controlsFade: Boolean = !hasAccessibilityService(),
+    isCompassPoor: (Int, Float?, Boolean) -> Boolean = ::isCompassPoor,
 ) {
+    var wantsPointing by rememberSaveable { mutableStateOf(false) }
+    var compassPoor by remember { mutableStateOf(false) }
+    var controlsShown by remember { mutableStateOf(true) }
+    var touches by remember { mutableIntStateOf(0) }
+    val pointing = wantsPointing && sensor != null && !failed
     var panel by rememberSaveable { mutableStateOf<SkyPanel?>(null) }
     var showSources by rememberSaveable { mutableStateOf(false) }
     var sources by remember { mutableStateOf(emptyList<Source>()) }
@@ -194,7 +215,13 @@ fun SkyScreen(
     }
 
     fun centre() {
+        wantsPointing = false
         sky.get()?.centre()
+    }
+
+    fun look(closer: Boolean) {
+        wantsPointing = false
+        sky.get()?.look(closer)
     }
 
     fun pickTonight(
@@ -223,6 +250,26 @@ fun SkyScreen(
         }
     }
 
+    val fadeAfterMs = LocalAccessibilityManager.current?.calculateRecommendedTimeoutMillis(4_000, containsControls = true) ?: 4_000
+    val touching = LocalInputModeManager.current.inputMode == InputMode.Touch
+    val mayFade = pointing && controlsFade && touching && panel == null && !needsTonight
+    LaunchedEffect(mayFade) {
+        snapshotFlow { touches }.collectLatest {
+            controlsShown = true
+            if (mayFade) {
+                delay(fadeAfterMs)
+                controlsShown = false
+            }
+        }
+    }
+
+    if (pointing) {
+        FollowPhone(sensor) { values, status ->
+            if (wantsPointing) sky.get()?.point(values)
+            compassPoor = isCompassPoor(status, values.getOrNull(4), compassPoor)
+        }
+    }
+
     SyzygyTheme(options.night) {
         DimSystemBars(options.night)
         Surface(modifier = modifier.fillMaxSize()) {
@@ -233,6 +280,7 @@ fun SkyScreen(
                     factory = { context ->
                         SkySurfaceView(context, backend, place, onFirstFrame, onError, onSelected, onTime) { sources = it }
                             .also(sky::set)
+                            .apply { onTouched = { touches++ } }
                     },
                     modifier = Modifier.fillMaxSize(),
                     update = { view ->
@@ -283,35 +331,51 @@ fun SkyScreen(
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     shownTime?.let {
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                            TimeChip(it, onClick = { toggle(SkyPanel.TIME) }, modifier = Modifier.weight(1f, fill = false))
-                            FilledTonalIconButton(onClick = {
-                                showTonight = true
-                                searchText = null
-                            }) {
-                                Icon(painterResource(R.drawable.ic_tonight), stringResource(R.string.tonight))
+                        AnimatedVisibility(visible = controlsShown, enter = fadeIn(), exit = fadeOut()) {
+                            Column(modifier = Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    TimeChip(it, onClick = { toggle(SkyPanel.TIME) }, modifier = Modifier.weight(1f, fill = false))
+                                    FilledTonalIconButton(onClick = {
+                                        showTonight = true
+                                        searchText = null
+                                    }) {
+                                        Icon(painterResource(R.drawable.ic_tonight), stringResource(R.string.tonight))
+                                    }
+                                    FilledTonalIconButton(onClick = {
+                                        searchText = ""
+                                        showTonight = false
+                                    }) {
+                                        Icon(painterResource(R.drawable.ic_search), stringResource(R.string.search))
+                                    }
+                                    FilledTonalIconButton(onClick = { toggle(SkyPanel.LAYERS) }) {
+                                        Icon(painterResource(R.drawable.ic_layers), stringResource(R.string.layers))
+                                    }
+                                }
+                                Row(modifier = Modifier.align(Alignment.End), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    if (sensor != null) {
+                                        FilledTonalIconToggleButton(
+                                            checked = pointing,
+                                            onCheckedChange = { point ->
+                                                wantsPointing = point
+                                                if (!point) sky.get()?.stopPointing()
+                                            },
+                                        ) {
+                                            Icon(painterResource(R.drawable.ic_point), stringResource(R.string.point_at_sky))
+                                        }
+                                    }
+                                    FilledTonalIconToggleButton(
+                                        checked = options.night,
+                                        onCheckedChange = { night -> onOptions { it.copy(night = night) } },
+                                        colors =
+                                            IconButtonDefaults.filledTonalIconToggleButtonColors(
+                                                checkedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                                checkedContentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                                            ),
+                                    ) {
+                                        Icon(painterResource(R.drawable.ic_night), stringResource(R.string.night_mode))
+                                    }
+                                }
                             }
-                            FilledTonalIconButton(onClick = {
-                                searchText = ""
-                                showTonight = false
-                            }) {
-                                Icon(painterResource(R.drawable.ic_search), stringResource(R.string.search))
-                            }
-                            FilledTonalIconButton(onClick = { toggle(SkyPanel.LAYERS) }) {
-                                Icon(painterResource(R.drawable.ic_layers), stringResource(R.string.layers))
-                            }
-                        }
-                        FilledTonalIconToggleButton(
-                            checked = options.night,
-                            onCheckedChange = { night -> onOptions { it.copy(night = night) } },
-                            modifier = Modifier.align(Alignment.End),
-                            colors =
-                                IconButtonDefaults.filledTonalIconToggleButtonColors(
-                                    checkedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
-                                    checkedContentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                                ),
-                        ) {
-                            Icon(painterResource(R.drawable.ic_night), stringResource(R.string.night_mode))
                         }
                     }
                     Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.BottomCenter) {
@@ -347,13 +411,14 @@ fun SkyScreen(
                                     modifier = Modifier.fillMaxWidth(),
                                 )
                             }
+                            if (pointing && compassPoor) CompassHint(Modifier.fillMaxWidth())
                             selected?.let {
                                 SelectionCard(
                                     it,
                                     time?.unixMs ?: System.currentTimeMillis(),
                                     Modifier.fillMaxWidth(),
                                     ::centre,
-                                    { closer -> sky.get()?.look(closer) },
+                                    ::look,
                                 )
                             }
                         }

@@ -253,9 +253,10 @@ class TonightPanelTest {
             assertEquals(4, bounds.size)
             assertTrue("$bounds", bounds.zipWithNext().all { (left, right) -> left.right <= right.left })
             assertTrue("$bounds", bounds.first().left >= 0 && bounds.last().right <= 320 * density)
-            val night = Rect().apply(clickable(checkNotNull(node("Night mode")))::getBoundsInScreen)
-            assertTrue("$night, $bounds", night.top >= bounds.last().bottom && night.right <= 320 * density)
-            assertTrue("$bounds", (bounds.drop(1) + night).all { it.width() >= 48 * density - 1 && it.height() >= 48 * density - 1 })
+            val second = listOf("Point at the sky", "Night mode").map { Rect().apply(clickable(checkNotNull(node(it)))::getBoundsInScreen) }
+            assertTrue("$second, $bounds", second.all { it.top >= bounds.last().bottom } && second[0].right <= second[1].left)
+            assertTrue("$second", second[1].right <= 320 * density)
+            assertTrue("$bounds", (bounds.drop(1) + second).all { it.width() >= 48 * density - 1 && it.height() >= 48 * density - 1 })
         }
     }
 

@@ -75,6 +75,10 @@ class SkySurfaceView(
 
     @Volatile private var place: Place? = initialPlace
 
+    @Volatile private var declinationDeg = 0f
+
+    var onTouched: () -> Unit = {}
+
     private val corePack: ByteArray by lazy { context.assets.open(CORE_PACK).use { it.readBytes() } }
     private val gestures =
         ViewConfiguration.get(context).let { config ->
@@ -93,6 +97,7 @@ class SkySurfaceView(
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
         gestures.onTouchEvent(event)
+        onTouched()
         if (event.actionMasked == MotionEvent.ACTION_UP) performClick()
         return true
     }
@@ -128,7 +133,20 @@ class SkySurfaceView(
         if (place == this.place) return
         this.place = place
         send(Command.SetPlace(place))
+        onEngine { engine?.let(::updateDeclination) }
     }
+
+    private fun updateDeclination(engine: SkyEngine) {
+        sendQueued(engine)
+        declinationDeg = declinationDeg(engine.place(), System.currentTimeMillis())
+    }
+
+    fun point(values: FloatArray) {
+        val quarterTurns = display?.rotation ?: return
+        pointCommand(values, quarterTurns, declinationDeg)?.let(::send)
+    }
+
+    fun stopPointing() = send(Command.StopPointing(ValueAnimator.areAnimatorsEnabled()))
 
     fun setOptions(options: SkyOptions) {
         if (options.atmosphere != this.options.atmosphere) send(Command.SetAtmosphere(options.atmosphere))
@@ -286,6 +304,7 @@ class SkySurfaceView(
     private fun open(density: Float): SkyEngine =
         SkyEngine(corePack, System.currentTimeMillis(), place, TimeZone.getDefault().id, density).also {
             engine = it
+            updateDeclination(it)
             val sources = it.sources()
             post { onSources(sources) }
         }
