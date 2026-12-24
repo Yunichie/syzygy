@@ -48,5 +48,5 @@ fn fragment_main(in: Varyings) -> @location(0) vec4<f32> {
     let reach_px = WIDTH_DP * view.pixels_per_dp * 0.5 + 0.5;
     let alpha = view.line_alpha * clamp(reach_px - abs(in.across_px), 0.0, 1.0);
     let color = COLOR_LINEAR * alpha;
-    return vec4<f32>(shown(color), alpha);
+    return vec4<f32>(color, alpha);
 }

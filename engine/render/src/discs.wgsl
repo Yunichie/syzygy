@@ -109,7 +109,7 @@ fn fragment_main(in: Varyings) -> @location(0) vec4<f32> {
     let miss = sqrt(max(ring_radius * ring_radius - sunward * sunward / max(dot(sun, sun), 1e-6), 0.0));
     let in_sun = select(clamp((miss - 1.0) * in.radius_px + 0.5, 0.0, 1.0), 1.0, sunward >= 0.0);
     let ring_lit = in_sun * select(0.3, 1.0, in.sun_body.z * to_viewer.z > 0.0);
-    let ring_color = shown(in.sky_linear + mix(in.night_linear, in.lit_linear, ring_lit) * ring_texel.rgb);
+    let ring_color = in.sky_linear + mix(in.night_linear, in.lit_linear, ring_lit) * ring_texel.rgb;
 
     let surface = on_sphere * vec3<f32>(1.0, 1.0, in.axis_ratio);
     let sun_height = select(-1.0, 1.0, in.sun_body.z >= 0.0) * max(abs(in.sun_body.z), 1e-3);
@@ -122,7 +122,7 @@ fn fragment_main(in: Varyings) -> @location(0) vec4<f32> {
     );
     let map_level = log2(f32(textureDimensions(body_map).x) / (2.0 * PI * in.radius_px));
     let texel = textureSampleLevel(body_map, body_sampler, map_at, map_level).rgb;
-    let color = shown(in.sky_linear + mix(in.night_linear, in.lit_linear, lit) * texel);
+    let color = in.sky_linear + mix(in.night_linear, in.lit_linear, lit) * texel;
     let alpha = in.alpha * coverage;
 
     let planet = vec4<f32>(color * alpha, alpha);

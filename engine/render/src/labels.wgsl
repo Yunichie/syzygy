@@ -34,5 +34,5 @@ fn vertex_main(@builtin(vertex_index) vertex_index: u32, instance: Instance) -> 
 fn fragment_main(in: Varyings) -> @location(0) vec4<f32> {
     let alpha = textureSample(atlas, atlas_sampler, in.atlas_px / vec2<f32>(textureDimensions(atlas))).r;
     let color = in.color_linear * alpha;
-    return vec4<f32>(shown(color), alpha);
+    return vec4<f32>(color, alpha);
 }

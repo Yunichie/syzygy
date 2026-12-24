@@ -1,7 +1,6 @@
 struct View {
     viewport_px: vec2<f32>,
     pixels_per_dp: f32,
-    encode_srgb: f32,
     projection_scale: vec2<f32>,
     atmosphere: f32,
     line_alpha: f32,
@@ -10,29 +9,11 @@ struct View {
     milky_way_alpha: f32,
     star_motion: vec4<f32>,
     daylight: vec4<f32>,
-    night: f32,
     deep_sky_alpha: f32,
     deep_sky_limit_mag: f32,
 }
 
 @group(0) @binding(0) var<uniform> view: View;
-
-fn linear_to_srgb(linear: vec3<f32>) -> vec3<f32> {
-    let low = linear * 12.92;
-    let high = 1.055 * pow(linear, vec3<f32>(1.0 / 2.4)) - 0.055;
-    return select(high, low, linear <= vec3<f32>(0.0031308));
-}
-
-fn shown(linear: vec3<f32>) -> vec3<f32> {
-    var color = linear;
-    if view.night > 0.5 {
-        color = vec3<f32>(dot(linear, vec3<f32>(0.2126, 0.7152, 0.0722)), 0.0, 0.0);
-    }
-    if view.encode_srgb > 0.5 {
-        color = linear_to_srgb(color);
-    }
-    return color;
-}
 
 fn moved(direction: vec3<f32>, motion: vec3<f32>) -> vec3<f32> {
     let beta = view.star_motion.xyz;

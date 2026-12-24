@@ -1,5 +1,6 @@
 mod deep_sky;
 mod discs;
+mod glass;
 mod ground;
 mod labels;
 mod lines;
@@ -10,6 +11,7 @@ mod view;
 
 use deep_sky::DeepSkyPipeline;
 use discs::DiscsPipeline;
+use glass::{GlassPipeline, SKY_FORMAT};
 use ground::GroundPipeline;
 use labels::LabelsPipeline;
 use lines::LinesPipeline;
@@ -257,7 +259,7 @@ impl SurfaceRenderer {
                 .unwrap_or(wgpu::CompositeAlphaMode::Auto),
             view_formats: Vec::new(),
         };
-        let pipelines = Pipelines::new(&gpu.device, &gpu.queue, format, geometry)?;
+        let pipelines = Pipelines::new(&gpu.device, &gpu.queue, format, [1, 1], geometry)?;
         let mut renderer = Self {
             surface,
             config,
@@ -277,6 +279,9 @@ impl SurfaceRenderer {
         self.configured = (1..=max_px).contains(&width_px) && (1..=max_px).contains(&height_px);
         if self.configured {
             self.surface.configure(&self.gpu.device, &self.config);
+            self.pipelines
+                .glass
+                .resize(&self.gpu.device, [width_px, height_px]);
         }
     }
 
@@ -368,6 +373,7 @@ struct Pipelines {
     ground: GroundPipeline,
     marker: MarkerPipeline,
     labels: LabelsPipeline,
+    glass: GlassPipeline,
 }
 
 impl Pipelines {
@@ -375,19 +381,21 @@ impl Pipelines {
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         format: wgpu::TextureFormat,
+        size_px: [u32; 2],
         geometry: Geometry<'_>,
     ) -> Result<Self, RenderError> {
-        let view = ViewUniforms::new(device, format);
-        let discs = DiscsPipeline::new(device, queue, format, view.layout());
+        let view = ViewUniforms::new(device);
+        let discs = DiscsPipeline::new(device, queue, SKY_FORMAT, view.layout());
         Ok(Self {
-            milky_way: MilkyWayPipeline::new(device, format, view.layout(), discs.map_layout()),
-            deep_sky: DeepSkyPipeline::new(device, format, view.layout(), geometry.deep_sky),
-            lines: LinesPipeline::new(device, format, view.layout(), geometry.lines)?,
-            points: PointsPipeline::new(device, format, view.layout(), geometry.points)?,
+            milky_way: MilkyWayPipeline::new(device, SKY_FORMAT, view.layout(), discs.map_layout()),
+            deep_sky: DeepSkyPipeline::new(device, SKY_FORMAT, view.layout(), geometry.deep_sky),
+            lines: LinesPipeline::new(device, SKY_FORMAT, view.layout(), geometry.lines)?,
+            points: PointsPipeline::new(device, SKY_FORMAT, view.layout(), geometry.points)?,
             discs,
-            ground: GroundPipeline::new(device, format, view.layout()),
-            marker: MarkerPipeline::new(device, format, view.layout()),
-            labels: LabelsPipeline::new(device, format, view.layout()),
+            ground: GroundPipeline::new(device, SKY_FORMAT, view.layout()),
+            marker: MarkerPipeline::new(device, SKY_FORMAT, view.layout()),
+            labels: LabelsPipeline::new(device, SKY_FORMAT, view.layout()),
+            glass: GlassPipeline::new(device, format, size_px),
             view,
         })
     }
@@ -399,6 +407,7 @@ impl Pipelines {
         if let Some(marker) = &draw.marker {
             self.marker.write(queue, marker);
         }
+        self.glass.write(queue, draw);
         self.labels.write_labels(queue, &draw.labels)
     }
 }
@@ -495,25 +504,17 @@ fn draw_frame(
         ground,
         marker,
         labels,
+        glass,
     } = pipelines;
     let size = target.texture().size();
     view.write(&gpu.queue, size.width, size.height, pixels_per_dp, draw);
+    let [r, g, b] = draw.sky_linear.map(f64::from);
+    let sky_color = wgpu::Color { r, g, b, a: 1.0 };
     let mut encoder = gpu
         .device
         .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
     {
-        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: target,
-                depth_slice: None,
-                resolve_target: None,
-                ops: wgpu::Operations {
-                    load: wgpu::LoadOp::Clear(view.clear_color(draw)),
-                    store: wgpu::StoreOp::Store,
-                },
-            })],
-            ..wgpu::RenderPassDescriptor::default()
-        });
+        let mut pass = begin_pass(&mut encoder, glass.sky(), sky_color);
         if draw.milky_way_alpha > 0.0
             && let Some(map) = discs.map(MILKY_WAY_MAP)
         {
@@ -536,7 +537,56 @@ fn draw_frame(
         }
         labels.draw(&mut pass, view.bind_group());
     }
+    glass.draw(&mut begin_pass(&mut encoder, target, wgpu::Color::BLACK));
     gpu.queue.submit([encoder.finish()]);
+}
+
+fn begin_pass<'a>(
+    encoder: &'a mut wgpu::CommandEncoder,
+    view: &wgpu::TextureView,
+    clear: wgpu::Color,
+) -> wgpu::RenderPass<'a> {
+    encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+            view,
+            depth_slice: None,
+            resolve_target: None,
+            ops: wgpu::Operations {
+                load: wgpu::LoadOp::Clear(clear),
+                store: wgpu::StoreOp::Store,
+            },
+        })],
+        ..wgpu::RenderPassDescriptor::default()
+    })
+}
+
+fn uniform_layout(
+    device: &wgpu::Device,
+    label: &str,
+    buffer: &wgpu::Buffer,
+) -> (wgpu::BindGroupLayout, wgpu::BindGroup) {
+    let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some(label),
+        entries: &[wgpu::BindGroupLayoutEntry {
+            binding: 0,
+            visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+            ty: wgpu::BindingType::Buffer {
+                ty: wgpu::BufferBindingType::Uniform,
+                has_dynamic_offset: false,
+                min_binding_size: None,
+            },
+            count: None,
+        }],
+    });
+    let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some(label),
+        layout: &layout,
+        entries: &[wgpu::BindGroupEntry {
+            binding: 0,
+            resource: buffer.as_entire_binding(),
+        }],
+    });
+    (layout, bind_group)
 }
 
 fn texture_layout(device: &wgpu::Device, label: &str) -> wgpu::BindGroupLayout {
@@ -818,7 +868,13 @@ mod tests {
             view_formats: &[],
             texture_binding_view_dimension: None,
         });
-        let mut pipelines = Pipelines::new(&gpu.device, &gpu.queue, format, geometry)?;
+        let mut pipelines = Pipelines::new(
+            &gpu.device,
+            &gpu.queue,
+            format,
+            [width_px, height_px],
+            geometry,
+        )?;
         for upload in uploads {
             match *upload {
                 Upload::Label(rect, alpha) => pipelines.labels.upload(&gpu.queue, rect, alpha)?,
@@ -1429,20 +1485,6 @@ mod tests {
         assert!((values[10] - 1.0).abs() < f32::EPSILON, "{values:?}");
     }
 
-    #[test]
-    fn clear_color_encodes_for_linear_surfaces() {
-        for (encode_srgb, expected) in [(true, 0.735_36), (false, 0.5)] {
-            let color = view::clear_color([0.5; 3], false, encode_srgb);
-            for channel in [color.r, color.g, color.b] {
-                assert!(
-                    (channel - expected).abs() < 1e-4,
-                    "{encode_srgb}: {color:?}, render/src/view.wgsl repeats this curve in linear_to_srgb"
-                );
-            }
-            assert!((color.a - 1.0).abs() < f64::EPSILON, "{color:?}");
-        }
-    }
-
     const SKEWED: Camera = Camera {
         view_from_icrs: [[1.0, 2.0, 3.0], [4.0, 5.0, 6.0], [7.0, 8.0, 9.0]],
         fov_rad: std::f32::consts::FRAC_PI_2,
@@ -1463,12 +1505,11 @@ mod tests {
 
     #[test]
     fn uniforms_carry_daylight() {
-        let night = view::uniform_values(200, 100, 2.0, true, &drifting());
+        let night = view::uniform_values(200, 100, 2.0, &drifting());
         let day = view::uniform_values(
             200,
             100,
             2.0,
-            true,
             &DrawList {
                 sky_linear: [0.16, 0.32, 0.75],
                 ground_linear: [0.1, 0.09, 0.07],
@@ -1491,13 +1532,13 @@ mod tests {
 
     #[test]
     fn uniforms_carry_star_motion() {
-        let values = view::uniform_values(200, 100, 2.0, true, &drifting());
+        let values = view::uniform_values(200, 100, 2.0, &drifting());
         let scale = 1.0 / (std::f32::consts::FRAC_PI_2 / 4.0).tan();
         let slice_10 = [
             200.0,
             100.0,
             2.0,
-            1.0,
+            0.0,
             scale / 2.0,
             scale,
             1.0,
@@ -1829,7 +1870,7 @@ mod tests {
             line_alpha: 0.6,
             ..drifting()
         };
-        let values = view::uniform_values(200, 100, 2.0, true, &draw);
+        let values = view::uniform_values(200, 100, 2.0, &draw);
         assert!((values[7] - 0.6).abs() < f32::EPSILON, "{values:?}");
     }
 
@@ -2871,27 +2912,8 @@ mod tests {
             milky_way_alpha: 0.16,
             ..drifting()
         };
-        let values = view::uniform_values(200, 100, 2.0, true, &draw);
+        let values = view::uniform_values(200, 100, 2.0, &draw);
         assert!((values[23] - 0.16).abs() < f32::EPSILON, "{values:?}");
-    }
-
-    #[test]
-    fn uniforms_carry_night() {
-        for (night, expected) in [(true, 1.0), (false, 0.0)] {
-            let draw = DrawList {
-                night,
-                ..drifting()
-            };
-            let values = view::uniform_values(200, 100, 2.0, true, &draw);
-            assert!((values[32] - expected).abs() < f32::EPSILON, "{values:?}");
-        }
-    }
-
-    #[test]
-    fn clear_color_is_red_at_night() {
-        let color = view::clear_color([0.16, 0.32, 0.75], true, false);
-        assert!((color.r - 0.31703).abs() < 1e-5, "{color:?}");
-        assert!(color.g.abs() + color.b.abs() < f64::EPSILON, "{color:?}");
     }
 
     #[test]
@@ -3318,9 +3340,9 @@ mod tests {
             deep_sky_limit_mag: 8.5,
             ..drifting()
         };
-        let values = view::uniform_values(200, 100, 2.0, true, &draw);
+        let values = view::uniform_values(200, 100, 2.0, &draw);
         assert!(
-            (values[33] - 0.25).abs() + (values[34] - 8.5).abs() < f32::EPSILON,
+            (values[32] - 0.25).abs() + (values[33] - 8.5).abs() < f32::EPSILON,
             "{values:?}"
         );
     }

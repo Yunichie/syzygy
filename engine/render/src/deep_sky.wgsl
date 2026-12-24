@@ -71,5 +71,5 @@ fn fragment_main(in: Varyings) -> @location(0) vec4<f32> {
         }
         coverage = clamp(0.5 + half_line_px - from_line_px, 0.0, 1.0);
     }
-    return vec4<f32>(shown(in.color_linear * coverage * haze(view_ray(in.clip))), 1.0);
+    return vec4<f32>(in.color_linear * coverage * haze(view_ray(in.clip)), 1.0);
 }

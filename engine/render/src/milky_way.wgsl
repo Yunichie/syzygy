@@ -24,5 +24,5 @@ fn fragment_main(in: Varyings) -> @location(0) vec4<f32> {
     );
     let strength = view.milky_way_alpha * haze(ray);
     let color = textureSampleLevel(map, map_sampler, at, 0.0).rgb * strength;
-    return vec4<f32>(shown(color), 1.0);
+    return vec4<f32>(color, 1.0);
 }

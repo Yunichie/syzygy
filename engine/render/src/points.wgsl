@@ -42,5 +42,5 @@ fn vertex_main(@builtin(vertex_index) vertex_index: u32, instance: Instance) -> 
 fn fragment_main(in: Varyings) -> @location(0) vec4<f32> {
     let coverage = 1.0 - smoothstep(0.5, 1.0, length(in.corner));
     let color = in.color_linear * coverage;
-    return vec4<f32>(shown(color), 1.0);
+    return vec4<f32>(color, 1.0);
 }

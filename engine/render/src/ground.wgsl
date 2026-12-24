@@ -17,5 +17,5 @@ fn fragment_main(in: Varyings) -> @location(0) vec4<f32> {
         discard;
     }
     let color = view.daylight.xyz;
-    return vec4<f32>(shown(color), 1.0);
+    return vec4<f32>(color, 1.0);
 }
