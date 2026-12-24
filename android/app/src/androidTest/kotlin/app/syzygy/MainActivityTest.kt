@@ -18,11 +18,14 @@ import app.syzygy.engine.TimeJump
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.time.ZoneId
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
 internal fun View.sky(): SkySurfaceView? = this as? SkySurfaceView ?: (this as? ViewGroup)?.children?.firstNotNullOfOrNull { it.sky() }
+
+internal fun Place.here() = SavedPlace(this, null, ZoneId.systemDefault(), chosen = false)
 
 @RunWith(AndroidJUnit4::class)
 class MainActivityTest {

@@ -20,7 +20,7 @@ class SourcesTest {
     fun sourcesListEverythingShipped() {
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             press("Tonight")
-            press("Sources")
+            openSources()
             val missing =
                 mutableListOf(
                     "ESA, Gaia DPAC",
@@ -62,11 +62,11 @@ class SourcesTest {
     fun sourcesOpenFromTheCardAndTonight() {
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             press("Tonight")
-            press("Sources")
+            openSources()
             assertTrue("no Sources from Tonight", eventually { showsSources() })
             press("Close")
-            assertTrue(eventually { find("Moon") != null })
-            press("Close")
+            assertTrue(eventually { find("Drag handle") != null })
+            assertTrue(automation.performGlobalAction(GLOBAL_ACTION_BACK))
             scenario.onActivity { checkNotNull(it.window.decorView.sky()).send(Command.SelectObject(MOON)) }
             assertTrue(eventually { find("Centre") != null })
             val expand = AccessibilityNodeInfo.AccessibilityAction.ACTION_EXPAND.id
@@ -75,6 +75,15 @@ class SourcesTest {
             assertTrue("no Sources from the card", eventually { showsSources() })
         }
     }
+
+    private fun openSources() =
+        assertTrue(
+            "no Sources",
+            eventually {
+                nodes().lastOrNull { it.isScrollable }?.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)
+                find("Sources")?.let(::press) == true
+            },
+        )
 
     private fun showsSources(): Boolean = nodes().any { it.text?.contains("ESA, Gaia DPAC") == true }
 

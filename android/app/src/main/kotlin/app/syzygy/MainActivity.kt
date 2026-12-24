@@ -11,16 +11,23 @@ import androidx.activity.result.contract.ActivityResultContracts.RequestPermissi
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.lifecycleScope
 import app.syzygy.engine.Details
 import app.syzygy.engine.GraphicsBackend
 import app.syzygy.engine.Place
 import app.syzygy.engine.Selected
 import app.syzygy.engine.TimeState
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.time.ZoneId
 
 class MainActivity : ComponentActivity() {
     private var skyFailed by mutableStateOf(false)
     private lateinit var places: Places
-    private var place by mutableStateOf<Place?>(null)
+    private var place by mutableStateOf<SavedPlace?>(null)
+    private var wantsLocation = false
+    private var onLocated: (problem: Int?) -> Unit = {}
     private var firstFrameShown by mutableStateOf(false)
     private var askForLocation by mutableStateOf(false)
     private var selected by mutableStateOf<Selected?>(null)
@@ -30,8 +37,13 @@ class MainActivity : ComponentActivity() {
 
     private val locationPermission =
         registerForActivityResult(RequestPermission()) { granted ->
-            if (granted) locate() else places.declined = true
             askForLocation = false
+            if (granted) {
+                useLocation()
+            } else {
+                places.declined = true
+                answer(R.string.location_refused)
+            }
         }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -51,8 +63,10 @@ class MainActivity : ComponentActivity() {
         val optionsStore = getSharedPreferences("options", MODE_PRIVATE)
         options = optionsStore.skyOptions()
         val located = hasCoarseLocation(this)
-        askForLocation = !located && !places.declined
-        if (located) locate()
+        wantsLocation = place?.chosen != true
+        askForLocation = wantsLocation && !located && !places.declined
+        place?.let(::nameIt)
+        if (located && wantsLocation) locate()
         setContent {
             SkyScreen(
                 failed = skyFailed,
@@ -62,7 +76,15 @@ class MainActivity : ComponentActivity() {
                 selected = selected,
                 details = details,
                 time = time,
-                onUseLocation = { locationPermission.launch(Manifest.permission.ACCESS_COARSE_LOCATION) },
+                onUseLocation = { onDone ->
+                    onLocated = onDone
+                    locationPermission.launch(Manifest.permission.ACCESS_COARSE_LOCATION)
+                },
+                onPlace = {
+                    wantsLocation = false
+                    askForLocation = false
+                    keep(it)
+                },
                 onFirstFrame = {
                     firstFrameShown = true
                     reportFullyDrawn()
@@ -91,10 +113,38 @@ class MainActivity : ComponentActivity() {
         skyFailed = false
     }
 
-    private fun locate() {
-        requestPlace(this) {
-            places.save(it)
-            place = it
+    private fun useLocation() {
+        wantsLocation = true
+        if (!locate()) answer(R.string.location_off)
+    }
+
+    private fun locate(): Boolean = requestPlace(this, ::onLocation)
+
+    internal fun onLocation(found: Place?) {
+        if (!wantsLocation) return
+        if (found == null) return answer(R.string.location_not_found)
+        val name = place?.takeIf { it.isNear(found) }?.name
+        val located = SavedPlace(found, name, ZoneId.systemDefault(), chosen = false)
+        keep(located)
+        nameIt(located)
+        answer(null)
+    }
+
+    private fun answer(problem: Int?) {
+        onLocated(problem)
+        onLocated = {}
+    }
+
+    private fun keep(saved: SavedPlace) {
+        places.save(saved)
+        place = saved
+    }
+
+    private fun nameIt(saved: SavedPlace) {
+        if (saved.chosen || saved.name != null) return
+        lifecycleScope.launch {
+            val near = withContext(Dispatchers.Default) { openCities(this@MainActivity).use { it.near(saved.place) } }
+            if (near != null && place == saved) keep(saved.copy(name = near.name))
         }
     }
 }

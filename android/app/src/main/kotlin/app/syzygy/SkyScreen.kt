@@ -55,7 +55,6 @@ import app.syzygy.engine.Command
 import app.syzygy.engine.Details
 import app.syzygy.engine.GraphicsBackend
 import app.syzygy.engine.Hit
-import app.syzygy.engine.Place
 import app.syzygy.engine.Selected
 import app.syzygy.engine.Source
 import app.syzygy.engine.TimeJump
@@ -73,7 +72,7 @@ import kotlin.math.roundToInt
 private const val WHATS_UP_MAX_AGE_MS = 600_000
 private const val POPOVER_STIFFNESS = 500f
 
-enum class SkyPanel { TIME, LAYERS, SEARCH, TONIGHT }
+enum class SkyPanel { TIME, LAYERS, SEARCH, TONIGHT, PLACE }
 
 private enum class SheetKind(
     @param:StringRes val title: Int?,
@@ -83,23 +82,25 @@ private enum class SheetKind(
     TIME(R.string.time_scrubber, SheetStop.REST),
     SEARCH(R.string.search, SheetStop.FULL),
     TONIGHT(R.string.tonight, SheetStop.FULL),
+    PLACE(R.string.place, SheetStop.FULL),
 }
 
 @Composable
 fun SkyScreen(
     failed: Boolean,
     backend: GraphicsBackend,
-    place: Place?,
+    place: SavedPlace?,
     askForLocation: Boolean,
     selected: Selected?,
     details: Details?,
     time: TimeState?,
-    onUseLocation: () -> Unit,
+    onUseLocation: (onDone: (problem: Int?) -> Unit) -> Unit,
     onFirstFrame: () -> Unit,
     onError: () -> Unit,
     onSelected: (Selected?, Details?) -> Unit,
     onTime: (TimeState) -> Unit,
     modifier: Modifier = Modifier,
+    onPlace: (SavedPlace) -> Unit = {},
     options: SkyOptions = SkyOptions(),
     onOptions: ((SkyOptions) -> SkyOptions) -> Unit = {},
     sensor: Sensor? = pointingSensor(LocalContext.current.getSystemService(SensorManager::class.java)),
@@ -112,6 +113,8 @@ fun SkyScreen(
     var touches by remember { mutableIntStateOf(0) }
     val pointing = wantsPointing && sensor != null && !failed
     var panel by rememberSaveable { mutableStateOf<SkyPanel?>(null) }
+    var locationNotice by remember { mutableStateOf<Int?>(null) }
+    val zone = place?.shownZone ?: ZoneId.systemDefault()
     var showSources by rememberSaveable { mutableStateOf(false) }
     var sources by remember { mutableStateOf(emptyList<Source>()) }
     var searchText by rememberSaveable { mutableStateOf("") }
@@ -119,8 +122,8 @@ fun SkyScreen(
     var whatsUp by remember { mutableStateOf<List<VisibleObject>?>(null) }
     val shownTime = time?.takeUnless { failed }
     val needsTonight = panel == SkyPanel.TONIGHT || panel == SkyPanel.SEARCH
-    val tonight = remember(place, needsTonight, shownTime == null) { mutableStateOf<Optional<TonightReport>?>(null) }
-    var missedJump by remember(place, selected?.`object`) { mutableStateOf(false) }
+    val tonight = remember(place?.place, needsTonight, shownTime == null) { mutableStateOf<Optional<TonightReport>?>(null) }
+    var missedJump by remember(place?.place, selected?.`object`) { mutableStateOf(false) }
     val sky = remember { AtomicReference<SkySurfaceView>() }
     val glass = remember { GlassState { sky.get()?.setGlass(it) } }
     val solidGlass = wantsHighContrast()
@@ -139,7 +142,7 @@ fun SkyScreen(
             if (unixMs == null) {
                 missedJump = true
             } else {
-                send(Command.SetTime(landingTime(unixMs, ZoneId.systemDefault())))
+                send(Command.SetTime(landingTime(unixMs, zone)))
                 onFound()
             }
         }
@@ -149,6 +152,19 @@ fun SkyScreen(
         panel = toggled.takeIf { it != panel }
         searchText = ""
         missedJump = false
+        locationNotice = null
+    }
+
+    fun useLocation() {
+        locationNotice = R.string.location_searching
+        onUseLocation { problem ->
+            locationNotice = problem
+            if (problem != null) {
+                panel = SkyPanel.PLACE
+            } else if (panel == SkyPanel.PLACE) {
+                panel = null
+            }
+        }
     }
 
     fun centre() {
@@ -172,7 +188,7 @@ fun SkyScreen(
         unixMs: Long,
     ) {
         if (shownTime != null && abs(shownTime.rate) > 1) send(Command.SetRate(1.0))
-        send(Command.SetTime(landingTime(unixMs, ZoneId.systemDefault())))
+        send(Command.SetTime(landingTime(unixMs, zone)))
         pick(id)
     }
 
@@ -180,7 +196,7 @@ fun SkyScreen(
         when (jump) {
             Jump.SUNSET -> find(TimeJump.SUNSET)
             Jump.DARKNESS -> find(TimeJump.DARKNESS)
-            Jump.MIDNIGHT -> shownTime?.let { send(Command.SetTime(nextMidnight(it.unixMs, ZoneId.systemDefault()))) }
+            Jump.MIDNIGHT -> shownTime?.let { send(Command.SetTime(nextMidnight(it.unixMs, zone))) }
             Jump.MOONRISE -> find(TimeJump.MOONRISE)
             Jump.HIGHEST -> find(TimeJump.HIGHEST, ::centre)
         }
@@ -200,7 +216,7 @@ fun SkyScreen(
     }
 
     val listsWhatsUp = panel == SkyPanel.SEARCH && searchText.isEmpty() && shownTime != null
-    LaunchedEffect(listsWhatsUp, place, shownTime?.unixMs?.div(WHATS_UP_MAX_AGE_MS)) {
+    LaunchedEffect(listsWhatsUp, place?.place, shownTime?.unixMs?.div(WHATS_UP_MAX_AGE_MS)) {
         if (listsWhatsUp) sky.get()?.whatsUp { if (searchText.isEmpty()) whatsUp = it } else whatsUp = null
     }
 
@@ -224,7 +240,7 @@ fun SkyScreen(
         }
     }
 
-    SyzygyTheme(options.night, glass) {
+    SyzygyTheme(options.night, glass, zone) {
         DimSystemBars(options.night)
         Surface(modifier = modifier.fillMaxSize()) {
             if (failed) {
@@ -232,7 +248,7 @@ fun SkyScreen(
             } else {
                 AndroidView(
                     factory = { context ->
-                        SkySurfaceView(context, backend, place, onFirstFrame, onError, onSelected, onTime) { sources = it }
+                        SkySurfaceView(context, backend, place?.place, onFirstFrame, onError, onSelected, onTime) { sources = it }
                             .also(sky::set)
                             .apply {
                                 onTouched = {
@@ -243,7 +259,7 @@ fun SkyScreen(
                     },
                     modifier = Modifier.fillMaxSize(),
                     update = { view ->
-                        place?.let(view::setPlace)
+                        place?.let { view.setPlace(it.place) }
                         view.setOptions(options)
                         view.setGlassSolid(solidGlass)
                     },
@@ -259,6 +275,7 @@ fun SkyScreen(
                     panel == SkyPanel.TIME -> SheetKind.TIME
                     panel == SkyPanel.SEARCH -> SheetKind.SEARCH
                     panel == SkyPanel.TONIGHT -> SheetKind.TONIGHT
+                    panel == SkyPanel.PLACE -> SheetKind.PLACE
                     selected != null -> SheetKind.CARD
                     else -> null
                 }
@@ -272,9 +289,11 @@ fun SkyScreen(
                     Fading(visible = shownTime != null && controlsShown) { shown ->
                         shownTime?.let {
                             SkyTopBar(
+                                place = place?.let { saved -> placeName(LocalResources.current, saved) },
                                 time = it,
                                 night = options.night,
                                 shown = shown,
+                                onPlace = { toggle(SkyPanel.PLACE) },
                                 onTime = { toggle(SkyPanel.TIME) },
                                 onLayers = { toggle(SkyPanel.LAYERS) },
                                 onNight = { night -> onOptions { it.copy(night = night) } },
@@ -295,7 +314,7 @@ fun SkyScreen(
                         )
                     }
                     if (panel != SkyPanel.LAYERS) {
-                        if (askForLocation) LocationButton(onUseLocation)
+                        if (askForLocation) LocationButton(::useLocation)
                         if (pointing && compassPoor) CompassHint(Modifier.fillMaxWidth())
                     }
                 }
@@ -368,11 +387,23 @@ fun SkyScreen(
                             onClose = close,
                             openKeyboard = !options.night,
                         )
+                    SheetKind.PLACE ->
+                        PlacePanel(
+                            notice = locationNotice,
+                            onUseLocation = ::useLocation,
+                            onPlace = {
+                                panel = null
+                                onPlace(it)
+                            },
+                            onClose = close,
+                        )
                     SheetKind.TONIGHT ->
-                        TonightPanel(lastOf(tonight.value)?.orElse(null), ::pickTonight, close, onSources = {
-                            showSources =
-                                true
-                        })
+                        TonightPanel(
+                            lastOf(tonight.value)?.orElse(null),
+                            ::pickTonight,
+                            close,
+                            onSources = { showSources = true },
+                        )
                 }
             }
             if (showSources) SourcesDialog(sources, onClose = { showSources = false }, dimBars = options.night)

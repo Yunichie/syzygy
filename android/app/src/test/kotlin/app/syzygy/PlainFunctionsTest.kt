@@ -5,6 +5,7 @@ import androidx.compose.material3.ColorScheme
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import app.syzygy.engine.Command
+import app.syzygy.engine.Place
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -44,6 +45,42 @@ class PlainFunctionsTest {
             assertTrue(isCompassPoor(status, 0.3f, true))
             assertFalse(isCompassPoor(status, 0.25f, true))
         }
+    }
+
+    @Test
+    fun coordinatesAreRead() {
+        val jakarta = Place(-6.2, 106.8)
+        val spellings =
+            listOf(
+                "-6.2, 106.8",
+                "6,2 S 106,8 E",
+                " \u22126.2 106.8 ",
+                "-6,2 106,8",
+                "6.2° s; 106.8° e",
+                "106.8 E, 6.2 S",
+                "-6.2,106.8",
+                "-6,2,106,8",
+            )
+        for (text in spellings) assertEquals(text, jakarta, coordinatesIn(text))
+        assertEquals(Place(6.0, 106.0), coordinatesIn("6,106"))
+        assertEquals(Place(90.0, -180.0), coordinatesIn("90 -180"))
+        val refused =
+            listOf(
+                "91, 0",
+                "0, 181",
+                "12 Mile",
+                "12",
+                "",
+                "-6.2",
+                "-6.2 S 106.8 E",
+                "6 S 106 S",
+                "1e1 5",
+                "NaN 0",
+                "1 2 3",
+                "\u0666 \u0667",
+                "9".repeat(64),
+            )
+        for (text in refused) assertNull(text, coordinatesIn(text))
     }
 
     @Test

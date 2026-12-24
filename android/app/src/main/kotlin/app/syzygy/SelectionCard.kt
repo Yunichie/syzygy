@@ -181,7 +181,8 @@ private fun nextEventText(
     locale: Locale,
 ): String {
     val resources = LocalResources.current
-    val time = { unixMs: Long -> eventTime(unixMs, shownUnixMs, locale, ZoneId.systemDefault(), resources) }
+    val zone = LocalPlaceZone.current
+    val time = { unixMs: Long -> eventTime(unixMs, shownUnixMs, locale, zone, resources) }
     val rise = selected.riseUnixMs
     val set = selected.setUnixMs
     return when {

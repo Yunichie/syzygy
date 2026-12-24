@@ -1,5 +1,7 @@
 package app.syzygy
 
+import android.icu.text.DateFormat
+import android.icu.util.TimeZone
 import androidx.annotation.StringRes
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -50,7 +52,9 @@ import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import java.time.format.DecimalStyle
 import java.time.format.FormatStyle
+import java.time.format.TextStyle
 import java.time.temporal.ChronoUnit
+import java.util.Date
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.ln
@@ -96,6 +100,16 @@ fun timeText(
         .withZone(zone)
         .withDecimalStyle(DecimalStyle.of(locale))
         .format(Instant.ofEpochMilli(unixMs))
+
+fun shortTimeText(
+    unixMs: Long,
+    locale: Locale,
+    zone: ZoneId,
+): String =
+    DateFormat
+        .getInstanceForSkeleton("MMMdjmm", locale)
+        .apply { timeZone = TimeZone.getTimeZone(zone.id) }
+        .format(Date(unixMs))
 
 fun dateText(
     unixMs: Long,
@@ -225,9 +239,16 @@ fun TimePanel(
     modifier: Modifier = Modifier,
 ) {
     val locale = LocalConfiguration.current.locales[0]
-    val zone = ZoneId.systemDefault()
+    val zone = LocalPlaceZone.current
+    val date = dateText(time.unixMs, locale, zone)
+    val details =
+        if (zone == ZoneId.systemDefault()) {
+            date
+        } else {
+            stringResource(R.string.joined_texts, date, zone.getDisplayName(TextStyle.FULL, locale))
+        }
     Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        SheetHead(clockTime(time.unixMs, locale, zone), dateText(time.unixMs, locale, zone), onClose)
+        SheetHead(clockTime(time.unixMs, locale, zone), details, onClose)
         TimeScrubber(shownText = timeText(time.unixMs, locale, zone), onShift = { onCommand(Command.ShiftTime(it)) })
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             for ((name, byMs) in SHIFTS) {

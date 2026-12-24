@@ -31,6 +31,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
@@ -43,7 +44,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import app.syzygy.engine.TimeState
-import java.time.ZoneId
 
 private const val DIM = 0.4f
 private const val LAYERS_PER_ROW = 4
@@ -73,9 +73,11 @@ private fun BarIcon(
 
 @Composable
 fun SkyTopBar(
+    place: String?,
     time: TimeState,
     night: Boolean,
     shown: () -> Float,
+    onPlace: () -> Unit,
     onTime: () -> Unit,
     onLayers: () -> Unit,
     onNight: (Boolean) -> Unit,
@@ -91,12 +93,40 @@ fun SkyTopBar(
                         R.string.time_now,
                     )
                 } else {
-                    timeText(time.unixMs, LocalConfiguration.current.locales[0], ZoneId.systemDefault())
+                    timeText(time.unixMs, LocalConfiguration.current.locales[0], LocalPlaceZone.current)
                 },
             )
         Capsule(shown, Modifier.weight(1f, fill = false)) {
+            val placeName = place ?: stringResource(R.string.choose_a_place)
+            val spokenPlace = place?.let { stringResource(R.string.place_chip_description, it) } ?: placeName
+            Row(
+                Modifier
+                    .weight(1f, fill = false)
+                    .clickable(role = Role.Button, onClick = onPlace)
+                    .heightIn(min = 48.dp)
+                    .widthIn(min = 48.dp)
+                    .padding(start = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                BarIcon(R.drawable.ic_place, null)
+                Text(
+                    placeName,
+                    Modifier.semantics { contentDescription = spokenPlace },
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.titleSmall,
+                )
+            }
             Box(
-                Modifier.clickable(role = Role.Button, onClick = onTime).heightIn(min = 48.dp).padding(horizontal = 14.dp),
+                Modifier
+                    .layout { measurable, constraints ->
+                        val maxWidth = (constraints.maxWidth - 48.dp.roundToPx()).coerceAtLeast(0)
+                        val placeable = measurable.measure(constraints.copy(maxWidth = maxWidth))
+                        layout(placeable.width, placeable.height) { placeable.place(0, 0) }
+                    }.clickable(role = Role.Button, onClick = onTime)
+                    .heightIn(min = 48.dp)
+                    .padding(horizontal = 14.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
@@ -125,9 +155,9 @@ private const val BAR_OFF = 0.74f
 @Composable
 private fun barTime(time: TimeState): String {
     val locale = LocalConfiguration.current.locales[0]
-    val zone = ZoneId.systemDefault()
+    val zone = LocalPlaceZone.current
     val isToday = nearestMinute(time.unixMs, zone).toLocalDate() == nearestMinute(System.currentTimeMillis(), zone).toLocalDate()
-    return if (time.live || isToday) clockTime(time.unixMs, locale, zone) else timeText(time.unixMs, locale, zone)
+    return if (time.live || isToday) clockTime(time.unixMs, locale, zone) else shortTimeText(time.unixMs, locale, zone)
 }
 
 @Composable
@@ -262,7 +292,7 @@ private const val PREVIEW_MS = 1_797_885_000_000L
 private fun BarsPreview(night: Boolean = false) {
     SyzygyTheme(night) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            SkyTopBar(TimeState(PREVIEW_MS, 1.0, live = false, atLimit = false), night, { 1f }, {}, {}, {})
+            SkyTopBar("Mountain View", TimeState(PREVIEW_MS, 1.0, live = false, atLimit = false), night, { 1f }, {}, {}, {}, {})
             LayersPopover(SkyOptions(atmosphere = false, night = night), {})
             SkyBottomBar(pointing = false, { 1f }, {}, {}, {})
         }

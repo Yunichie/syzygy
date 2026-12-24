@@ -338,13 +338,21 @@ fun SheetHead(
                 Text(details, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyLarge)
             }
         }
-        IconButton(onClick = onClose) {
-            Icon(
-                painterResource(R.drawable.ic_close),
-                stringResource(R.string.close),
-                Modifier.background(MaterialTheme.colorScheme.secondaryContainer, CircleShape).padding(8.dp).size(16.dp),
-            )
-        }
+        CloseButton(onClose)
+    }
+}
+
+@Composable
+fun CloseButton(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    IconButton(onClick, modifier) {
+        Icon(
+            painterResource(R.drawable.ic_close),
+            stringResource(R.string.close),
+            Modifier.background(MaterialTheme.colorScheme.secondaryContainer, CircleShape).padding(8.dp).size(16.dp),
+        )
     }
 }
 

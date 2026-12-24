@@ -254,12 +254,17 @@ class SkyOptionsTest {
             click("Tonight")
             assertTrue(eventually { chip("Moon") != null })
             assertRed("Tonight")
-            click("Sources")
-            assertTrue(eventually { chip("MPL-2.0") != null || chip("Moon") == null })
+            assertTrue(
+                eventually {
+                    root()?.first { it.isScrollable }?.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)
+                    chip("Sources")?.let(::press) == true
+                },
+            )
+            assertTrue(eventually { root() != null && chip("Drag handle") == null })
             assertRed("Sources")
             click("Close")
-            assertTrue(eventually { chip("Moon") != null })
-            click("Close")
+            assertTrue(eventually { chip("Drag handle") != null })
+            assertTrue(instrumentation.uiAutomation.performGlobalAction(GLOBAL_ACTION_BACK))
             click("Search the sky")
             type("moon")
             assertTrue(eventually { chip("Moon") != null })

@@ -8,7 +8,6 @@ import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.width
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
@@ -317,7 +316,7 @@ class SelectionCardTest {
                         LocalResources provides context.resources,
                         LocalLayoutDirection provides LayoutDirection.Rtl,
                     ) {
-                        MaterialTheme { SelectionDetails(star(20.0, null, null), details.copy(curve = curve), SHOWN_MS, {}) }
+                        SyzygyTheme { SelectionDetails(star(20.0, null, null), details.copy(curve = curve), SHOWN_MS, {}) }
                     }
                 }
             }
@@ -510,7 +509,7 @@ class SelectionCardTest {
     ) {
         val british = Configuration(LocalConfiguration.current).apply { setLocale(Locale.UK) }
         CompositionLocalProvider(LocalConfiguration provides british) {
-            MaterialTheme {
+            SyzygyTheme {
                 Column {
                     SelectionCard(selected, details, SHOWN_MS, {}, onCentre = onCentre, onLook = onLook)
                     SelectionDetails(selected, details, SHOWN_MS, {})

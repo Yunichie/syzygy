@@ -8,12 +8,15 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import androidx.compose.material3.TextField
+import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
@@ -21,14 +24,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringArrayResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.syzygy.engine.BodyKind
 import app.syzygy.engine.Designation
@@ -64,33 +69,14 @@ fun SearchPanel(
     val focus = remember { FocusRequester() }
     LaunchedEffect(focus) { if (openKeyboard) focus.requestFocus() }
     Column(modifier) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            OutlinedTextField(
-                value = text,
-                onValueChange = { onText(it.take(MAX_SEARCH_CHARS)) },
-                modifier = Modifier.weight(1f).focusRequester(focus),
-                label = { Text(stringResource(R.string.search)) },
-                keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, imeAction = ImeAction.Done),
-                singleLine = true,
-            )
-            TextButton(onClick = onClose) { Text(stringResource(R.string.close)) }
-        }
+        SearchField(text, onText, R.string.search_the_sky, onClose, Modifier.focusRequester(focus))
         val nothing =
             when {
                 text.isEmpty() && whatsUp?.isEmpty() == true -> R.string.whats_up_none
                 text.isNotEmpty() && hits?.isEmpty() == true -> R.string.search_none
                 else -> null
             }
-        if (nothing != null) {
-            Text(
-                text = stringResource(nothing),
-                modifier = Modifier.padding(8.dp).semantics { liveRegion = LiveRegionMode.Polite },
-            )
-        }
+        if (nothing != null) Notice(nothing)
         if (text.isEmpty()) {
             for (highlight in highlights) HighlightRow(highlight, onPickHighlight)
             if (!whatsUp.isNullOrEmpty()) SectionTitle(R.string.whats_up)
@@ -124,23 +110,61 @@ fun SearchPanel(
 }
 
 @Composable
+fun SearchField(
+    text: String,
+    onText: (String) -> Unit,
+    @StringRes hint: Int,
+    onClose: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val fill = MaterialTheme.colorScheme.secondaryContainer
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        TextField(
+            value = text,
+            onValueChange = { onText(it.take(MAX_SEARCH_CHARS)) },
+            modifier = modifier.weight(1f),
+            placeholder = { Text(stringResource(hint), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+            leadingIcon = { Icon(painterResource(R.drawable.ic_search), null, Modifier.size(22.dp)) },
+            keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, imeAction = ImeAction.Done),
+            singleLine = true,
+            shape = CircleShape,
+            colors =
+                TextFieldDefaults.colors(
+                    focusedContainerColor = fill,
+                    unfocusedContainerColor = fill,
+                    focusedIndicatorColor = Color.Transparent,
+                    unfocusedIndicatorColor = Color.Transparent,
+                ),
+        )
+        CloseButton(onClose)
+    }
+}
+
+@Composable
 fun PanelRow(
     title: String,
     details: String,
     onClick: (() -> Unit)?,
     modifier: Modifier = Modifier,
+    inset: Dp = 0.dp,
+    between: @Composable () -> Unit = {},
 ) {
     val action = if (onClick == null) Modifier.semantics(mergeDescendants = true) {} else Modifier.clickable(onClick = onClick)
     Column(
         modifier =
             modifier
                 .fillMaxWidth()
-                .heightIn(min = 48.dp)
+                .heightIn(min = 56.dp)
                 .then(action)
-                .padding(8.dp),
+                .padding(vertical = 8.dp, horizontal = inset),
         verticalArrangement = Arrangement.Center,
     ) {
         Text(title, style = MaterialTheme.typography.titleMedium)
+        between()
         Text(text = details, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
     }
 }

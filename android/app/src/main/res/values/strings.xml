@@ -3,6 +3,19 @@
     <string name="app_name">Syzygy</string>
     <string name="sky_unavailable">The sky can\'t be shown on this device.</string>
     <string name="use_my_location">Use my location</string>
+    <string name="use_my_location_details">Approximate, and it stays on this phone</string>
+    <string name="location_refused">Syzygy may not use your location. Search for a city instead.</string>
+    <string name="location_searching">Looking for your location…</string>
+    <string name="location_not_found">Your location couldn\'t be found. Search for a city instead.</string>
+    <string name="location_off">Location is turned off on this phone. Search for a city instead.</string>
+    <string name="place">Place</string>
+    <string name="place_chip_description">Place: %1$s</string>
+    <string name="choose_a_place">Choose a place</string>
+    <string name="search_for_a_city">Search for a city</string>
+    <string name="place_area">%1$s, %2$s</string>
+    <string name="place_near">Near %1$s</string>
+    <string name="place_spot">Exactly this spot</string>
+    <string name="coordinates">%1$s° %2$s, %3$s° %4$s</string>
     <string name="kind_star">Star</string>
     <string-array name="stars">
         <item>Blue star</item>
@@ -195,6 +208,7 @@
     <string name="tonight_needs_telescope">needs a telescope</string>
     <string name="tonight_no_planets">No planets tonight</string>
     <string name="highlights">Highlights</string>
+    <string name="planets">Planets</string>
     <string name="highlight_meeting">\u2068%1$s\u2069 \u2068%2$s°\u2069 from \u2068%3$s\u2069</string>
     <string name="highlight_covered">\u2068%1$s\u2069 passes in front of \u2068%2$s\u2069</string>
     <string name="highlight_shower">Meteor shower peaks tonight</string>

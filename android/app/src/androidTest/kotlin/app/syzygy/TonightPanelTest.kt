@@ -294,7 +294,7 @@ class TonightPanelTest {
                         LocalDensity provides Density(LocalDensity.current.density, 2f),
                     ) {
                         Box(Modifier.width(width)) {
-                            SkyScreen(false, GraphicsBackend.AUTO, GREENWICH, false, null, null, time, {}, {}, {}, { _, _ -> }, {
+                            SkyScreen(false, GraphicsBackend.AUTO, GREENWICH.here(), false, null, null, time, {}, {}, {}, { _, _ -> }, {
                                 time =
                                     it
                             })

@@ -27,7 +27,6 @@ import app.syzygy.engine.TimeSpan
 import app.syzygy.engine.TonightReport
 import java.text.NumberFormat
 import java.time.Duration
-import java.time.ZoneId
 
 @Composable
 fun TonightPanel(
@@ -111,7 +110,7 @@ private fun Fact(text: String) {
 
 @Composable
 private fun eveningDate(report: TonightReport): String =
-    dateText((report.sunDown ?: report.window).fromUnixMs, LocalConfiguration.current.locales[0], ZoneId.systemDefault())
+    dateText((report.sunDown ?: report.window).fromUnixMs, LocalConfiguration.current.locales[0], LocalPlaceZone.current)
 
 @Composable
 private fun sunText(report: TonightReport): String {
@@ -127,7 +126,7 @@ private fun sunText(report: TonightReport): String {
 @Composable
 private fun darknessText(dark: TimeSpan?): String {
     if (dark == null) return stringResource(R.string.tonight_not_dark)
-    val zone = ZoneId.systemDefault()
+    val zone = LocalPlaceZone.current
     val length = Duration.between(nearestMinute(dark.fromUnixMs, zone), nearestMinute(dark.untilUnixMs, zone))
     val number = NumberFormat.getInstance(LocalConfiguration.current.locales[0])
     return stringResource(
@@ -176,7 +175,7 @@ private fun spanText(span: TimeSpan): String =
     stringResource(R.string.tonight_from_until, clockTime(span.fromUnixMs), clockTime(span.untilUnixMs))
 
 @Composable
-private fun clockTime(unixMs: Long): String = clockTime(unixMs, LocalConfiguration.current.locales[0], ZoneId.systemDefault())
+private fun clockTime(unixMs: Long): String = clockTime(unixMs, LocalConfiguration.current.locales[0], LocalPlaceZone.current)
 
 @Composable
 private fun joined(parts: List<String>): String =

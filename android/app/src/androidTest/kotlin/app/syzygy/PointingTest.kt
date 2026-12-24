@@ -228,7 +228,7 @@ class PointingTest {
         SkyScreen(
             failed = false,
             backend = GraphicsBackend.AUTO,
-            place = SYDNEY,
+            place = SYDNEY.here(),
             askForLocation = false,
             selected = null,
             details = null,

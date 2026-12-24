@@ -44,7 +44,6 @@ import java.math.BigDecimal
 import java.math.MathContext
 import java.math.RoundingMode
 import java.text.NumberFormat
-import java.time.ZoneId
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -123,7 +122,8 @@ fun SelectionDetails(
     Column(modifier.padding(top = 14.dp)) {
         if (details != null) {
             val locale = LocalConfiguration.current.locales[0]
-            val time = { unixMs: Long? -> unixMs?.let { clockTime(it, locale, ZoneId.systemDefault()) } }
+            val zone = LocalPlaceZone.current
+            val time = { unixMs: Long? -> unixMs?.let { clockTime(it, locale, zone) } }
             details.curve?.let { HeightCurve(it, selected.altitudeDeg, shownUnixMs, { unixMs -> time(unixMs).orEmpty() }) }
             FlowRow(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 14.dp), horizontalArrangement = Arrangement.SpaceBetween) {
                 time(details.riseUnixMs)?.let { PassTime(R.string.card_rise, it, Alignment.Start) }

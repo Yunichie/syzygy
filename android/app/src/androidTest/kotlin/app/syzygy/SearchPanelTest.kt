@@ -162,7 +162,7 @@ class SearchPanelTest {
                     SkyScreen(
                         false,
                         GraphicsBackend.AUTO,
-                        place,
+                        place.here(),
                         false,
                         null,
                         null,

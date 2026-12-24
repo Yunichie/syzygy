@@ -900,7 +900,7 @@ class TimeControlsTest {
             scenario.onActivity {
                 it.setContent {
                     val onSky = { shown: Selected?, _: Details? -> onSelected(shown) }
-                    SkyScreen(failed, GraphicsBackend.AUTO, place, false, selected, null, time, {}, {}, {}, onSky, { time = it })
+                    SkyScreen(failed, GraphicsBackend.AUTO, place.here(), false, selected, null, time, {}, {}, {}, onSky, { time = it })
                     val shown = place to selected
                     SideEffect { composed = shown }
                 }

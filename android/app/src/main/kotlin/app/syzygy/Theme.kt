@@ -20,6 +20,7 @@ import androidx.compose.ui.window.DialogWindowProvider
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import java.time.ZoneId
 
 private val black = Color.Black
 private val red = Color.Red
@@ -104,9 +105,10 @@ val nightColors =
 fun SyzygyTheme(
     night: Boolean = false,
     glass: GlassState? = null,
+    zone: ZoneId = ZoneId.systemDefault(),
     content: @Composable () -> Unit,
 ) {
-    CompositionLocalProvider(LocalGlass provides glass) {
+    CompositionLocalProvider(LocalGlass provides glass, LocalPlaceZone provides zone) {
         MaterialTheme(colorScheme = if (night) nightColors else dayColors, content = content)
     }
 }
