@@ -17,7 +17,7 @@ OLDER_ZONES = {
     "America/Coyhaique": "America/Punta_Arenas",
 }
 CITY_COUNT = range(30_000, 35_001)
-OTHER_NAMES_FROM = 100_000
+OTHER_NAMES_FROM = 30_000
 SEPARATOR = "|"
 LATIN = re.compile(r"[A-Za-zÀ-ɏḀ-ỿ' ’.-]{3,40}")
 CODE = re.compile(r"[A-Z]{3,4}")

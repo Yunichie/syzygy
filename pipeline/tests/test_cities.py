@@ -64,7 +64,7 @@ class ReadTest(unittest.TestCase):
         )
 
     def test_small_cities_have_no_other_names(self) -> None:
-        self.assertEqual(self.read(geonames_row(population="99999"))[0].other_names, ())
+        self.assertEqual(self.read(geonames_row(population="29999"))[0].other_names, ())
 
     def test_neighbourhoods_are_left_out(self) -> None:
         rows = [geonames_row(code=code) for code in ("PPLX", "PPLH", "PPLQ", "PPLW", "PPLCH")]
@@ -121,6 +121,20 @@ class ReferenceTest(unittest.TestCase):
             cities.validate(known, {"Europe/Berlin"})
         with self.assertRaisesRegex(SystemExit, "cities"):
             cities.validate(known[:100], {city.zone for city in known})
+
+    def test_smaller_famous_places_have_their_local_names(self) -> None:
+        others = {
+            (name, city.name, city.country)
+            for city in cities.read_cities(REFERENCE)
+            for name in city.other_names
+        }
+        for known in (
+            ("Venezia", "Venice", "IT"),
+            ("Rodos", "Rhodes", "GR"),
+            ("Lucerne", "Luzern", "CH"),
+        ):
+            with self.subTest(known):
+                self.assertIn(known, others)
 
     @unittest.skipUnless((DOWNLOADED / "geonames-cities15000.zip").exists(), "not downloaded")
     def test_cities_are_reproducible(self) -> None:
