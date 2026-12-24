@@ -133,6 +133,7 @@
     <string name="moon_waning_crescent">Waning crescent</string>
     <string name="sources">Sources</string>
     <string name="close">Close</string>
+    <string name="sheet_handle">Drag handle</string>
     <string name="licence_data">Sky data, except galaxies, nebulae and clusters: CC BY-NC 4.0, creativecommons.org/licenses/by-nc/4.0</string>
     <string name="licence_deep_sky">Galaxies, nebulae and clusters: CC BY-SA 4.0, creativecommons.org/licenses/by-sa/4.0</string>
     <string name="licence_code">App code: MPL-2.0, mozilla.org/MPL/2.0</string>
