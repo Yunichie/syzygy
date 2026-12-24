@@ -128,7 +128,7 @@ impl Labels {
             .peekable();
         let limit_mag = label_limit_mag(camera.fov_rad).min(scene.limit_mag);
         let centre_px = [camera.width_px, camera.height_px].map(|side_px| f64::from(side_px) / 2.0);
-        let near = scene.near(core, camera, centre_px, centre_px[0].hypot(centre_px[1]));
+        let near = scene.near(camera, centre_px, centre_px[0].hypot(centre_px[1]));
         let mut stars = core
             .names
             .iter()
@@ -136,7 +136,11 @@ impl Labels {
                 let v_mag = core.star_v_mag(index).filter(|&v_mag| v_mag <= limit_mag)?;
                 Some((index, v_mag))
             })
-            .filter(|&(index, _)| near(index))
+            .filter(|&(index, _)| {
+                core.stars
+                    .get(index)
+                    .is_some_and(|star| near(star.position))
+            })
             .filter_map(|(index, v_mag)| {
                 Some((
                     u32::try_from(BODY_COUNT + index).ok()?,

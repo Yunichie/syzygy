@@ -5,7 +5,7 @@ use astro::rotate;
 use crate::atmosphere;
 use crate::bodies::{BODY_COUNT, Bodies, BodyPlace};
 use crate::camera::{Camera, rotate_back};
-use crate::{Core, STAR_EPOCH_JD, StarEpoch};
+use crate::{STAR_EPOCH_JD, StarEpoch};
 
 const MAX_CATALOGUE_OFFSET_RAD: f64 = PI / 90.0;
 
@@ -60,13 +60,12 @@ impl Scene {
         }
     }
 
-    pub(crate) fn near<'a>(
+    pub(crate) fn near(
         &self,
-        core: &'a Core,
         camera: &Camera,
         centre_px: [f64; 2],
         radius_px: f64,
-    ) -> impl Fn(usize) -> bool + use<'a> {
+    ) -> impl Fn([f64; 3]) -> bool + use<> {
         let cone = camera
             .unproject(centre_px)
             .zip(camera.pixels_per_unit())
@@ -75,11 +74,8 @@ impl Scene {
                 let centre_icrs = rotate_back(&self.horizontal_from_icrs, centre);
                 (centre_icrs, reach_rad.min(PI).cos())
             });
-        move |index| {
-            cone.zip(core.star_vectors(index))
-                .is_some_and(|(([x, y, z], cos_reach), star)| {
-                    x * star.position[0] + y * star.position[1] + z * star.position[2] >= cos_reach
-                })
+        move |direction| {
+            cone.is_some_and(|(centre, cos_reach)| astro::dot(centre, direction) >= cos_reach)
         }
     }
 

@@ -235,9 +235,7 @@ impl Sky {
                     self.refresh_scene();
                 }
                 let radius_px = SELECT_RADIUS_DP * self.camera.pixels_per_dp;
-                let near = self
-                    .scene
-                    .near(&self.core, &self.camera, [x_px, y_px], radius_px);
+                let near = self.scene.near(&self.camera, [x_px, y_px], radius_px);
                 let bodies = astro::Body::ALL
                     .into_iter()
                     .zip(self.scene.places)
@@ -251,9 +249,10 @@ impl Sky {
                         };
                         Some((Target::Body(body), place.direction, place.v_mag, reach_px))
                     });
-                let stars = (0..self.core.star_count())
-                    .filter(|&index| near(index))
-                    .filter_map(|index| {
+                let stars = (0..)
+                    .zip(&self.core.stars)
+                    .filter(|(_, star)| near(star.position))
+                    .filter_map(|(index, _)| {
                         let v_mag = self
                             .core
                             .star_v_mag(index)
