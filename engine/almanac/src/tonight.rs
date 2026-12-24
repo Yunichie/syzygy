@@ -71,7 +71,7 @@ pub struct Night {
 }
 
 pub fn night(ephemeris: &Ephemeris, observer: Observer, shown_ms: i64) -> Option<Night> {
-    let window = window(ephemeris, observer, shown_ms)?;
+    let (window, _) = window(ephemeris, observer, shown_ms)?;
     let sun_down = sun_below(ephemeris, observer, SUN_MOON_RISE_RAD, window);
     Some(Night {
         window,
@@ -82,7 +82,11 @@ pub fn night(ephemeris: &Ephemeris, observer: Observer, shown_ms: i64) -> Option
     })
 }
 
-fn window(ephemeris: &Ephemeris, observer: Observer, shown_ms: i64) -> Option<Span> {
+pub(crate) fn window(
+    ephemeris: &Ephemeris,
+    observer: Observer,
+    shown_ms: i64,
+) -> Option<(Span, Span)> {
     let transit = |from_ms, until_ms| solar_noon(ephemeris, observer, from_ms, until_ms);
     let until_ms = transit(shown_ms, shown_ms.saturating_add(WINDOW_MS))?;
     let from_ms = solar_noon_near(ephemeris, observer, until_ms - DAY_MS)?;
@@ -93,13 +97,22 @@ fn window(ephemeris: &Ephemeris, observer: Observer, shown_ms: i64) -> Option<Sp
         Crossing::Rising,
         from_ms,
     );
-    if sunrise_ms.is_some_and(|sunrise_ms| sunrise_ms <= shown_ms) {
-        return Some(Span {
+    if let Some(sunrise_ms) = sunrise_ms.filter(|&sunrise_ms| sunrise_ms <= shown_ms) {
+        let next = Span {
             from_ms: until_ms,
             until_ms: transit(until_ms, until_ms + WINDOW_MS)?,
-        });
+        };
+        let morning = Span {
+            from_ms: sunrise_ms,
+            until_ms,
+        };
+        return Some((next, morning));
     }
-    Some(Span { from_ms, until_ms })
+    let until_sunrise = Span {
+        from_ms,
+        until_ms: sunrise_ms.map_or(until_ms, |sunrise_ms| sunrise_ms.min(until_ms)),
+    };
+    Some((Span { from_ms, until_ms }, until_sunrise))
 }
 
 fn solar_noon(
@@ -175,6 +188,14 @@ fn moon_night(
         set_ms: found.set_ms.filter(inside),
         up_ms,
     })
+}
+
+pub fn tonights_moon_phase(
+    ephemeris: &Ephemeris,
+    observer: Observer,
+    shown_ms: i64,
+) -> Option<MoonPhase> {
+    moon_phase(ephemeris, window(ephemeris, observer, shown_ms)?.0)
 }
 
 fn moon_phase(ephemeris: &Ephemeris, window: Span) -> Option<MoonPhase> {

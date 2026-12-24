@@ -9,6 +9,7 @@ use crate::bodies::BodyPlace;
 use crate::camera::{Camera, azimuth_rad};
 use crate::clock::{Clock, TimeState};
 use crate::deep_sky;
+use crate::details::Outlook;
 use crate::discs::{self, Drawn};
 use crate::grids;
 use crate::labels::{self, LabelStyle, LabelText, Labels, Surroundings};
@@ -139,6 +140,7 @@ pub struct Sky {
     selection: Option<Target>,
     held: Option<(Target, [f64; 2])>,
     events: Option<(Target, i64, Events)>,
+    pub(crate) outlook: Option<Outlook>,
     index: Option<search::Index>,
     core: Core,
     draw: render::DrawList,
@@ -182,6 +184,7 @@ impl Sky {
             selection: None,
             held: None,
             events: None,
+            outlook: None,
             index: None,
             maps: Maps::new(&core.maps),
             core,
@@ -761,7 +764,11 @@ impl Sky {
         self.camera.is_gliding() || self.camera.is_travelling()
     }
 
-    fn place(&self, target: Target) -> Option<([f64; 3], Option<f64>)> {
+    pub(crate) fn selection(&self) -> Option<Target> {
+        self.selection
+    }
+
+    pub(crate) fn place(&self, target: Target) -> Option<([f64; 3], Option<f64>)> {
         match target {
             Target::Body(body) => {
                 let place = self.body_place(body)?;
@@ -801,7 +808,7 @@ impl Sky {
         }
     }
 
-    fn body_place(&self, body: astro::Body) -> Option<BodyPlace> {
+    pub(crate) fn body_place(&self, body: astro::Body) -> Option<BodyPlace> {
         let index = astro::Body::ALL.iter().position(|&each| each == body)?;
         self.scene.places[index]
     }
@@ -827,6 +834,10 @@ impl Sky {
             self.observer,
             self.scene.switches,
         );
+    }
+
+    pub(crate) fn events_from_ms(&self) -> Option<i64> {
+        self.events.map(|(_, from_ms, _)| from_ms)
     }
 
     fn refresh_events(&mut self, shown_ms: i64) {
@@ -905,7 +916,7 @@ pub(crate) mod tests {
     const FRAME_NS: u64 = 16_700_000;
     const EVENING_UNIX_MS: i64 = 1_796_760_000_000;
 
-    fn wall_at(now_ns: u64) -> i64 {
+    pub(crate) fn wall_at(now_ns: u64) -> i64 {
         let Some(wall_ms) = i64::try_from(now_ns / 1_000_000)
             .ok()
             .and_then(|ms| EVENING_UNIX_MS.checked_add(ms))

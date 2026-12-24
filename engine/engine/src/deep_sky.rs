@@ -38,17 +38,11 @@ pub struct DeepSkyIdentity<'a> {
 
 impl DeepSky {
     pub(crate) fn from_pack(pack: &DeepSkyPack<'_>) -> Self {
-        let owned = |texts: &[(usize, &str)]| {
-            texts
-                .iter()
-                .map(|&(object, text)| (object, text.into()))
-                .collect()
-        };
         let mut deep_sky = Self {
             instances: pack.objects().iter().map(instance).collect(),
             objects: pack.objects().to_vec(),
-            names: owned(pack.names()),
-            designations: owned(pack.designations()),
+            names: crate::owned(pack.names()),
+            designations: crate::owned(pack.designations()),
             ..Self::default()
         };
         (deep_sky.candidate_objects, deep_sky.candidates) = (0..deep_sky.objects.len())

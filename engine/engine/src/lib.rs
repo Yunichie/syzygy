@@ -6,6 +6,7 @@ mod camera;
 mod clock;
 mod constellations;
 mod deep_sky;
+mod details;
 mod discs;
 mod grids;
 mod labels;
@@ -16,12 +17,13 @@ mod search;
 mod select;
 mod sky;
 
-pub use almanac::{Events, Highlight, MoonNight, MoonPhase, Night, PlanetNight, Span};
+pub use almanac::{Curve, Events, Highlight, MoonNight, MoonPhase, Night, PlanetNight, Span};
 use bodies::{BODY_COUNT, Bodies};
 pub use clock::TimeState;
 use constellations::Constellations;
 use deep_sky::DeepSky;
 pub use deep_sky::DeepSkyIdentity;
+pub use details::{Details, Distance};
 pub use grids::GridMark;
 pub use labels::{LabelStyle, LabelText};
 pub use select::{Hit, Selected, Target, Visible};
@@ -29,7 +31,7 @@ pub use sky::{Command, Sky, TimeJump};
 pub use skydata::{DeepSkyKind, Designation, Magnitude, PackError};
 
 use render::{LineInstance, PointInstance};
-use skydata::{DeepSkyPack, Pack, Source};
+use skydata::{DeepSkyPack, Pack, Source, StarFacts};
 
 pub const DEFAULT_OBSERVER: astro::Observer = astro::Observer {
     latitude_rad: 51.4769_f64.to_radians(),
@@ -50,6 +52,9 @@ pub struct Core {
     designations: Vec<Designation>,
     names: Vec<(usize, Box<str>)>,
     nicknames: Vec<(usize, Box<str>)>,
+    star_designations: Vec<(usize, Box<str>)>,
+    star_facts: Vec<StarFacts>,
+    spectral_types: Vec<Box<str>>,
     constellations: Constellations,
     shower_names: Vec<Box<str>>,
     showers: Vec<almanac::Shower>,
@@ -223,15 +228,14 @@ pub fn open_core(
             v_mags,
             bodies,
             designations: pack.designations().collect(),
-            names: pack
-                .names()
+            names: owned(pack.names()),
+            nicknames: owned(pack.nicknames()),
+            star_designations: owned(pack.star_designations()),
+            star_facts: pack.star_facts().to_vec(),
+            spectral_types: pack
+                .spectral_types()
                 .iter()
-                .map(|&(star, name)| (star, name.into()))
-                .collect(),
-            nicknames: pack
-                .nicknames()
-                .iter()
-                .map(|&(object, name)| (object, name.into()))
+                .map(|&name| name.into())
                 .collect(),
             constellations: Constellations::from_pack(&pack),
             shower_names,
@@ -242,6 +246,13 @@ pub fn open_core(
         },
         observer,
     ))
+}
+
+pub(crate) fn owned(names: &[(usize, &str)]) -> Vec<(usize, Box<str>)> {
+    names
+        .iter()
+        .map(|&(object, name)| (object, name.into()))
+        .collect()
 }
 
 fn credits(sources: &[Source<'_>]) -> impl Iterator<Item = (Box<str>, Box<str>)> {
@@ -272,7 +283,7 @@ pub(crate) fn to_i32(value: f64) -> i32 {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     #[test]

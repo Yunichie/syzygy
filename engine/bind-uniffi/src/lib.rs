@@ -676,6 +676,63 @@ fn to_selected(core: &engine::Core, selected: engine::Selected) -> Option<Select
     })
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, uniffi::Enum)]
+pub enum Distance {
+    LightYears { value: f64, exact: bool },
+    Kilometres { value: f64 },
+}
+
+#[derive(Clone, Debug, PartialEq, uniffi::Record)]
+pub struct Curve {
+    pub from_unix_ms: i64,
+    pub until_unix_ms: i64,
+    pub altitudes_deg: Vec<f64>,
+}
+
+#[derive(Clone, Debug, PartialEq, uniffi::Record)]
+pub struct Details {
+    pub ra_deg: f64,
+    pub dec_deg: f64,
+    pub distance: Option<Distance>,
+    pub spectral_type: Option<String>,
+    pub size_arcsec: Option<f64>,
+    pub lit: Option<f64>,
+    pub phase: Option<MoonPhase>,
+    pub other_names: Vec<String>,
+    pub rise_unix_ms: Option<i64>,
+    pub transit_unix_ms: Option<i64>,
+    pub set_unix_ms: Option<i64>,
+    pub curve: Option<Curve>,
+}
+
+impl From<engine::Details<'_>> for Details {
+    fn from(details: engine::Details<'_>) -> Self {
+        Self {
+            ra_deg: details.ra_rad.to_degrees(),
+            dec_deg: details.dec_rad.to_degrees(),
+            distance: details.distance.map(|distance| match distance {
+                engine::Distance::LightYears { value, exact } => {
+                    Distance::LightYears { value, exact }
+                }
+                engine::Distance::Kilometres(value) => Distance::Kilometres { value },
+            }),
+            spectral_type: details.spectral_type.map(str::to_owned),
+            size_arcsec: details.size_rad.map(|size| size.to_degrees() * 3_600.0),
+            lit: details.lit,
+            phase: details.phase.map(MoonPhase::from),
+            other_names: details.other_names,
+            rise_unix_ms: details.pass.rise_ms,
+            transit_unix_ms: details.pass.transit_ms,
+            set_unix_ms: details.pass.set_ms,
+            curve: details.curve.map(|curve| Curve {
+                from_unix_ms: curve.span.from_ms,
+                until_unix_ms: curve.span.until_ms,
+                altitudes_deg: curve.altitudes_rad.map(f64::to_degrees).to_vec(),
+            }),
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
 pub enum MoonPhase {
     New,
@@ -1056,6 +1113,10 @@ impl SkyEngine {
         Ok(sky
             .selected()
             .and_then(|selected| to_selected(sky.core(), selected)))
+    }
+
+    pub fn details(&self) -> Result<Option<Details>, SkyError> {
+        Ok(self.sky()?.details().map(Details::from))
     }
 
     pub fn frame(&self, now_ns: u64, utc_unix_ms: i64) -> Result<FrameOutcome, SkyError> {
@@ -1475,6 +1536,54 @@ mod tests {
         ] {
             assert_eq!(engine::TimeJump::from(jump), expected);
         }
+    }
+
+    #[test]
+    fn details_convert_to_foreign_records() {
+        let details = |distance| engine::Details {
+            ra_rad: std::f64::consts::PI,
+            dec_rad: -std::f64::consts::FRAC_PI_4,
+            distance: Some(distance),
+            spectral_type: Some("M2Ib"),
+            size_rad: Some(std::f64::consts::PI / 648_000.0),
+            lit: Some(0.5),
+            phase: Some(engine::MoonPhase::Full),
+            other_names: vec!["HD 1".to_owned()],
+            pass: engine::Events {
+                rise_ms: Some(1),
+                transit_ms: Some(2),
+                set_ms: None,
+            },
+            curve: None,
+        };
+        let light = engine::Distance::LightYears {
+            value: 498.0,
+            exact: false,
+        };
+        let found = Details::from(details(light));
+        assert!((found.ra_deg - 180.0).abs() < 1e-9 && (found.dec_deg + 45.0).abs() < 1e-9);
+        assert!(
+            found
+                .size_arcsec
+                .is_some_and(|size| (size - 1.0).abs() < 1e-9)
+        );
+        assert_eq!(
+            found.distance,
+            Some(Distance::LightYears {
+                value: 498.0,
+                exact: false
+            })
+        );
+        assert_eq!(found.spectral_type.as_deref(), Some("M2Ib"));
+        assert_eq!((found.lit, found.phase), (Some(0.5), Some(MoonPhase::Full)));
+        assert_eq!(
+            (found.rise_unix_ms, found.transit_unix_ms, found.set_unix_ms),
+            (Some(1), Some(2), None)
+        );
+        assert_eq!(
+            Details::from(details(engine::Distance::Kilometres(5.0))).distance,
+            Some(Distance::Kilometres { value: 5.0 })
+        );
     }
 
     #[test]

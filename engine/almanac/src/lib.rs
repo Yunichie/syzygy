@@ -9,11 +9,13 @@ use astro::{
 };
 
 pub use highlights::{Candidate, Highlight, Shower, highlights};
-pub use tonight::{MoonNight, MoonPhase, Night, PlanetNight, Span, night};
+pub use tonight::{MoonNight, MoonPhase, Night, PlanetNight, Span, night, tonights_moon_phase};
 
 pub const WINDOW_MS: i64 = 95_040_000;
 const STEP_MS: i64 = 600_000;
 const PRECISION_MS: i64 = 500;
+const HALF_DAY_MS: i64 = 43_200_000;
+pub const CURVE_POINTS: usize = 61;
 pub const SUN_MOON_RISE_RAD: f64 = (-50.0_f64 / 60.0).to_radians();
 const RISE_RAD: f64 = (-34.0_f64 / 60.0).to_radians();
 pub const ASTRONOMICAL_RAD: f64 = (-18.0_f64).to_radians();
@@ -91,6 +93,81 @@ pub fn highest(
     let transit_ms = events(ephemeris, sight, observer, from_ms).transit_ms?;
     let altitude_rad = altitude_and_west(ephemeris, sight, observer, transit_ms)?[ALTITUDE];
     (altitude_rad > rise_level_rad(sight)).then_some(transit_ms)
+}
+
+pub fn pass(ephemeris: &Ephemeris, sight: Sight, observer: Observer, shown_ms: i64) -> Events {
+    let from = |from_ms| events(ephemeris, sight, observer, from_ms);
+    let next = from(shown_ms);
+    let is_up = altitude_and_west(ephemeris, sight, observer, shown_ms)
+        .is_some_and(|seen| seen[ALTITUDE] >= rise_level_rad(sight));
+    if !is_up {
+        return match next.rise_ms {
+            Some(rise_ms) if next.set_ms.is_some_and(|set_ms| set_ms > rise_ms) => next,
+            Some(rise_ms) => Events {
+                rise_ms: Some(rise_ms),
+                ..from(rise_ms)
+            },
+            None => Events::default(),
+        };
+    }
+    let mut pass = next;
+    pass.rise_ms = None;
+    let mut found = from(shown_ms.saturating_sub(WINDOW_MS));
+    while let Some(rise_ms) = found.rise_ms.filter(|&rise_ms| rise_ms <= shown_ms) {
+        found = from(rise_ms);
+        pass.rise_ms = Some(rise_ms);
+        pass.transit_ms = found.transit_ms;
+    }
+    pass.transit_ms = pass
+        .transit_ms
+        .filter(|&transit_ms| pass.set_ms.is_none_or(|set_ms| transit_ms < set_ms));
+    pass
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Curve {
+    pub span: Span,
+    pub fits: Span,
+    pub altitudes_rad: [f64; CURVE_POINTS],
+}
+
+pub fn curve(
+    ephemeris: &Ephemeris,
+    sight: Sight,
+    observer: Observer,
+    shown_ms: i64,
+) -> Option<Curve> {
+    let (noons, day_and_night) = tonight::window(ephemeris, observer, shown_ms)?;
+    let night = (sight != Sight::Body(Body::Sun))
+        .then(|| tonight::sun_below(ephemeris, observer, SUN_MOON_RISE_RAD, noons))
+        .flatten();
+    let (span, fits) = night.map_or_else(
+        || {
+            let is_morning = shown_ms - noons.from_ms > HALF_DAY_MS;
+            let noon_ms = if is_morning {
+                noons.until_ms
+            } else {
+                noons.from_ms
+            };
+            let day = Span {
+                from_ms: noon_ms - HALF_DAY_MS,
+                until_ms: noon_ms + HALF_DAY_MS,
+            };
+            (day, day)
+        },
+        |night| (night, day_and_night),
+    );
+    let mut altitudes_rad = [0.0; CURVE_POINTS];
+    for (index, altitude_rad) in (0..).zip(&mut altitudes_rad) {
+        let last = CURVE_POINTS as i64 - 1;
+        let unix_ms = span.from_ms + (span.until_ms - span.from_ms) * index / last;
+        *altitude_rad = altitude_and_west(ephemeris, sight, observer, unix_ms)?[ALTITUDE];
+    }
+    Some(Curve {
+        span,
+        fits,
+        altitudes_rad,
+    })
 }
 
 pub fn sun_crossing(
@@ -349,6 +426,149 @@ mod tests {
             epoch_jd: 2_457_389.0,
         }
     }
+
+    #[test]
+    fn a_pass_holds_the_shown_moment_or_comes_next() {
+        let ephemeris = case_ephemeris("0");
+        let hour = 3_600_000;
+        for sight in [
+            sirius(),
+            Sight::Body(Body::Moon),
+            Sight::Body(Body::Jupiter),
+        ] {
+            for step in 0..60 {
+                let shown_ms = CASE_MS + step * hour;
+                let Events {
+                    rise_ms: Some(rise_ms),
+                    transit_ms: Some(transit_ms),
+                    set_ms: Some(set_ms),
+                } = pass(&ephemeris, sight, GREENWICH, shown_ms)
+                else {
+                    panic!("{sight:?} has no pass at {shown_ms}");
+                };
+                let is_up = altitude_and_west(&ephemeris, sight, GREENWICH, shown_ms).unwrap()
+                    [ALTITUDE]
+                    >= rise_level_rad(sight);
+                assert_eq!(rise_ms <= shown_ms, is_up, "{sight:?} {step}");
+                assert!(
+                    rise_ms < transit_ms && transit_ms < set_ms,
+                    "{sight:?} {step}"
+                );
+                assert!(
+                    shown_ms < set_ms && set_ms - rise_ms < 20 * hour,
+                    "{sight:?} {step}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_circumpolar_star_has_no_rise_or_set() {
+        let ephemeris = case_ephemeris("0");
+        let south = Observer {
+            latitude_rad: -1.2,
+            ..GREENWICH
+        };
+        let up = pass(&ephemeris, southern_star(), south, CASE_MS);
+        assert!(up.rise_ms.is_none() && up.set_ms.is_none() && up.transit_ms.is_some());
+        let never = pass(&ephemeris, southern_star(), GREENWICH, CASE_MS);
+        assert_eq!(never, Events::default());
+    }
+
+    #[test]
+    fn the_curve_covers_the_night() {
+        let ephemeris = case_ephemeris("0");
+        let night = night(&ephemeris, GREENWICH, CASE_MS).unwrap();
+        let Curve {
+            span,
+            fits,
+            altitudes_rad,
+        } = curve(&ephemeris, sirius(), GREENWICH, CASE_MS).unwrap();
+        assert_eq!(Some(span), night.sun_down);
+        assert!((fits.from_ms..fits.until_ms).contains(&CASE_MS));
+        let pass = pass(&ephemeris, sirius(), GREENWICH, CASE_MS);
+        let highest = altitudes_rad.iter().copied().fold(f64::MIN, f64::max);
+        let top = altitude_and_west(&ephemeris, sirius(), GREENWICH, pass.transit_ms.unwrap());
+        assert!((highest - top.unwrap()[ALTITUDE]).abs() < 0.01);
+    }
+
+    #[test]
+    fn a_curve_is_worked_out_twice_a_day_at_most() {
+        let ephemeris = case_ephemeris("0");
+        for latitude_deg in [-35.0_f64, 0.0, 51.5, 69.6, 85.0] {
+            let observer = Observer {
+                latitude_rad: latitude_deg.to_radians(),
+                longitude_east_rad: 0.3,
+            };
+            for sight in [sirius(), Sight::Body(Body::Moon), Sight::Body(Body::Sun)] {
+                let mut known: Option<Curve> = None;
+                let mut changes = 0;
+                for hour in 0..96 {
+                    let shown_ms = CASE_MS + hour * 3_600_000;
+                    let inside = |span: Span| (span.from_ms..span.until_ms).contains(&shown_ms);
+                    let now = curve(&ephemeris, sight, observer, shown_ms).unwrap();
+                    assert!(inside(now.fits), "{latitude_deg} {sight:?} {hour} {now:?}");
+                    if let Some(known) = known.filter(|known| inside(known.fits)) {
+                        assert!((known.span.from_ms - now.span.from_ms).abs() < 2_000);
+                    } else {
+                        changes += 1;
+                    }
+                    known = Some(now);
+                }
+                assert!(changes <= 10, "{latitude_deg} {sight:?} {changes}");
+            }
+        }
+    }
+
+    #[test]
+    fn highest_belongs_to_the_pass_that_is_up() {
+        let ephemeris = case_ephemeris("0");
+        let mut long_passes = 0;
+        for latitude_deg in 60..70 {
+            let observer = Observer {
+                latitude_rad: f64::from(latitude_deg).to_radians(),
+                ..GREENWICH
+            };
+            for step in 0..48 {
+                let shown_ms = CASE_MS + step * 7_200_000;
+                let pass = pass(&ephemeris, Sight::Body(Body::Moon), observer, shown_ms);
+                long_passes += usize::from(pass.rise_ms.is_none() && pass.set_ms.is_some());
+                if let (Some(transit_ms), Some(set_ms)) = (pass.transit_ms, pass.set_ms) {
+                    assert!(transit_ms < set_ms, "{latitude_deg} {step} {pass:?}");
+                }
+            }
+        }
+        assert!(long_passes > 0);
+    }
+
+    #[test]
+    fn midsummer_and_the_sun_get_a_day_around_noon() {
+        let ephemeris = case_ephemeris("0");
+        let antarctic = Observer {
+            latitude_rad: -1.4,
+            ..GREENWICH
+        };
+        for (body, observer) in [(Body::Moon, antarctic), (Body::Sun, GREENWICH)] {
+            for hour in 0..24 {
+                let shown_ms = CASE_MS + hour * 3_600_000;
+                let sight = Sight::Body(body);
+                let Curve { span, fits, .. } =
+                    curve(&ephemeris, sight, observer, shown_ms).unwrap();
+                assert_eq!(span, fits);
+                assert_eq!(span.until_ms - span.from_ms, 86_400_000);
+                assert!((span.from_ms - 60_000..=span.until_ms + 60_000).contains(&shown_ms));
+                let noon_ms = span.from_ms + HALF_DAY_MS;
+                let seen = altitude_and_west(&ephemeris, Sight::Body(Body::Sun), observer, noon_ms);
+                assert!(seen.unwrap()[WEST].abs() < 1e-3);
+            }
+        }
+    }
+
+    const CASE_MS: i64 = 1_797_811_200_000;
+    const GREENWICH: Observer = Observer {
+        latitude_rad: 0.898_441_3,
+        longitude_east_rad: 0.0,
+    };
 
     struct EventRow {
         case: &'static str,

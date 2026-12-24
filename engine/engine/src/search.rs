@@ -1,4 +1,4 @@
-use skydata::Designation;
+use skydata::{Designation, StarFacts};
 
 use crate::{BODY_COUNT, Core};
 
@@ -38,6 +38,7 @@ struct Name {
     word_starts: Vec<usize>,
     greek: bool,
     numbered: bool,
+    star_designation: bool,
 }
 
 impl Name {
@@ -55,7 +56,19 @@ impl Name {
             word_starts,
             greek: is_greek(&folded),
             numbered: folded.contains(char::is_numeric),
+            star_designation: false,
         }
+    }
+
+    fn star_designation(id: u32, text: &str) -> Self {
+        Self {
+            star_designation: true,
+            ..Self::new(id, text)
+        }
+    }
+
+    fn order(&self, rank: usize) -> (bool, usize) {
+        (self.star_designation && rank > 0, rank)
     }
 
     fn rank(&self, query: &str) -> Option<usize> {
@@ -101,7 +114,12 @@ impl Index {
             .chain(&core.deep_sky.designations);
         let first = core.star_count() + core.constellations.names.len();
         let deep_sky = deep_sky.filter_map(|(index, name)| Some((id(first + index)?, &**name)));
-        Self::of(constellations.chain(others).chain(deep_sky))
+        let mut index = Self::of(constellations.chain(others).chain(deep_sky));
+        let stars = core.star_designations.iter();
+        index
+            .names
+            .extend(stars.filter_map(|(at, name)| Some(Name::star_designation(id(*at)?, name))));
+        index
     }
 
     fn of<'a>(names: impl Iterator<Item = (u32, &'a str)>) -> Self {
@@ -128,16 +146,19 @@ impl Index {
         }) {
             return u32::try_from(BODY_COUNT + star).into_iter().collect();
         }
+        if let Some(star) = catalogue_star(core, folded) {
+            return u32::try_from(BODY_COUNT + star).into_iter().collect();
+        }
         let greek = is_greek(folded);
         let query = catalogue_spelling(folded.split(' ').collect());
         if query.is_empty() {
             return Vec::new();
         }
         let best = |rank: &dyn Fn(&Name) -> Option<usize>| {
-            let mut hits: Vec<(usize, u32)> = bodies
+            let mut hits: Vec<((bool, usize), u32)> = bodies
                 .iter()
                 .chain(&self.names)
-                .filter_map(|name| Some((rank(name)?, name.id)))
+                .filter_map(|name| Some((name.order(rank(name)?), name.id)))
                 .collect();
             hits.sort_by_key(|&(rank, _)| rank);
             let mut found = Vec::new();
@@ -179,6 +200,20 @@ fn designation(folded: &str) -> Option<Designation> {
     let number = folded.strip_prefix("gaia")?.trim();
     let number = number.strip_prefix("dr3").unwrap_or(number).trim();
     Some(Designation::GaiaDr3(number.parse().ok()?))
+}
+
+fn catalogue_star(core: &Core, folded: &str) -> Option<usize> {
+    let of = |name| folded.strip_prefix(name)?.trim().parse::<u32>().ok();
+    let position =
+        |is_wanted: &dyn Fn(&StarFacts) -> bool| core.star_facts.iter().position(is_wanted);
+    if let Some(number) = of("hd").filter(|&number| number > 0) {
+        return position(&|facts| facts.hd == number);
+    }
+    if let Some(number) = of("hr").filter(|&number| number > 0) {
+        return position(&|facts| u32::from(facts.hr) == number);
+    }
+    let number = of("sao").filter(|&number| number > 0)?;
+    position(&|facts| facts.sao == number)
 }
 
 fn catalogue_spelling(mut query: String) -> String {
@@ -350,7 +385,7 @@ mod tests {
         assert_eq!(
             ids,
             [
-                13, 14, 9, 10, 9, 14, 15, 16, 18, 15, 15, 16, 16, 16, 17, 18, 19
+                13, 14, 9, 10, 9, 14, 15, 16, 18, 15, 15, 16, 16, 16, 17, 18, 19, 9, 9
             ]
         );
     }
@@ -362,6 +397,20 @@ mod tests {
         }
         for text in ["TYC 4628-237-1", "tyc4628 237 1"] {
             assert_eq!(find(text), [11], "{text}");
+        }
+        for text in [
+            "HD 48915",
+            "hr2491",
+            "SAO 151881",
+            "α CMa",
+            "alpha cma",
+            "9 CMa",
+        ] {
+            assert_eq!(find(text), [9], "{text}");
+        }
+        assert_eq!(find("HD 7"), [11]);
+        for text in ["HD 0", "HR 0", "SAO 0", "HD", "HD 8"] {
+            assert_eq!(find(text), Vec::<u32>::new(), "{text}");
         }
         for text in ["gaia dr3 3", "Gaia 3", "GaiaDR3 3"] {
             assert_eq!(find(text), [12], "{text}");
@@ -443,6 +492,19 @@ mod tests {
         for text in ["sir1us", "srs", "xyzzy"] {
             assert_eq!(find(text), [0_u32; 0], "{text}");
         }
+    }
+
+    #[test]
+    fn a_bare_number_finds_catalogue_objects_before_flamsteed_stars() {
+        let mut index = Index::of([(30, "M 42"), (40, "NGC 42")].into_iter());
+        let stars = [(10, "42 Orionis"), (20, "χ Per"), (10, "42 Ori")];
+        let stars = stars.map(|(id, text)| Name::star_designation(id, text));
+        index.names.splice(0..0, stars);
+        index.names.push(Name::new(50, "Chi Persei Cluster"));
+        let core = golden();
+        assert_eq!(index.find(&core, "42", &[]), [30, 40, 10]);
+        assert_eq!(index.find(&core, "42 ori", &[]), [10]);
+        assert_eq!(index.find(&core, "chi per", &[]), [20, 50]);
     }
 
     #[test]

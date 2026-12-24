@@ -44,6 +44,11 @@ const POLE_ARCMIN: i16 = 5_400;
 const MAX_HIPPARCOS: u32 = 120_416;
 const MAX_TYCHO_REGION: u16 = 9_537;
 const MAX_GAIA_DR3: u64 = (1 << 63) - 1;
+const STAR_FACTS_LEN: usize = 16;
+const MAX_HD: u32 = 359_083;
+const MAX_SAO: u32 = 258_997;
+const MAX_HR: u16 = 9_110;
+const EXACT_DISTANCE: u16 = 1 << 15;
 const MANIFEST: u32 = 1;
 const STARS: u32 = 2;
 const STAR_COLOURS: u32 = 3;
@@ -59,6 +64,9 @@ const METEOR_SHOWERS: u32 = 12;
 const BODY_MAPS: u32 = 13;
 const DEEP_SKY: u32 = 14;
 const DEEP_SKY_DESIGNATIONS: u32 = 15;
+const STAR_FACTS: u32 = 16;
+const SPECTRAL_TYPES: u32 = 17;
+const STAR_DESIGNATIONS: u32 = 18;
 const UNKNOWN_B_V: i16 = i16::MIN;
 const SUN_B_V_MAG: f64 = 0.65;
 const RAD_PER_UNIT: f64 = TAU / 4_294_967_296.0;
@@ -168,6 +176,16 @@ pub struct MeteorShower<'a> {
     pub zenithal_hourly_rate: u16,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct StarFacts {
+    pub hd: u32,
+    pub sao: u32,
+    pub hr: u16,
+    pub distance_ly: Option<f32>,
+    pub exact: bool,
+    pub spectral_type: Option<u16>,
+}
+
 #[derive(Clone, Debug)]
 pub struct Pack<'a> {
     sources: Vec<Source<'a>>,
@@ -186,6 +204,9 @@ pub struct Pack<'a> {
     nicknames: Vec<(usize, &'a str)>,
     meteor_showers: Vec<MeteorShower<'a>>,
     body_maps: Vec<(u32, &'a [u8])>,
+    star_facts: Vec<StarFacts>,
+    spectral_types: Vec<&'a str>,
+    star_designations: Vec<(usize, &'a str)>,
 }
 
 impl<'a> Pack<'a> {
@@ -206,6 +227,9 @@ impl<'a> Pack<'a> {
                 NICKNAMES,
                 METEOR_SHOWERS,
                 BODY_MAPS,
+                STAR_FACTS,
+                SPECTRAL_TYPES,
+                STAR_DESIGNATIONS,
             ],
         )?;
         let (stars, remainder) = section(STARS)?.as_chunks::<STAR_LEN>();
@@ -241,6 +265,7 @@ impl<'a> Pack<'a> {
             section(NICKNAMES)?,
             stars.len() + constellations.len(),
         )?;
+        let spectral_types = read_spectral_types(section(SPECTRAL_TYPES)?)?;
         Ok(Self {
             sources: read_sources(section(MANIFEST)?)?,
             stars,
@@ -258,6 +283,13 @@ impl<'a> Pack<'a> {
             nicknames,
             meteor_showers: read_meteor_showers(section(METEOR_SHOWERS)?)?,
             body_maps: read_body_maps(section(BODY_MAPS)?)?,
+            star_facts: read_star_facts(section(STAR_FACTS)?, stars.len(), spectral_types.len())?,
+            spectral_types,
+            star_designations: read_names(
+                STAR_DESIGNATIONS,
+                section(STAR_DESIGNATIONS)?,
+                stars.len(),
+            )?,
         })
     }
 
@@ -277,6 +309,18 @@ impl<'a> Pack<'a> {
 
     pub fn names(&self) -> &[(usize, &'a str)] {
         &self.names
+    }
+
+    pub fn star_facts(&self) -> &[StarFacts] {
+        &self.star_facts
+    }
+
+    pub fn spectral_types(&self) -> &[&'a str] {
+        &self.spectral_types
+    }
+
+    pub fn star_designations(&self) -> &[(usize, &'a str)] {
+        &self.star_designations
     }
 
     pub fn nicknames(&self) -> &[(usize, &'a str)] {
@@ -631,6 +675,62 @@ fn read_designation(record: &[u8; DESIGNATION_LEN]) -> Option<Designation> {
     }
 }
 
+fn read_spectral_types(section: &[u8]) -> Result<Vec<&str>, PackError> {
+    let types = read_names(SPECTRAL_TYPES, section, usize::from(u16::MAX))?;
+    if types
+        .iter()
+        .enumerate()
+        .any(|(at, &(index, _))| at != index)
+    {
+        return Err(bad_section(
+            SPECTRAL_TYPES,
+            "types are not numbered in order",
+        ));
+    }
+    Ok(types.into_iter().map(|(_, name)| name).collect())
+}
+
+fn read_star_facts(
+    section: &[u8],
+    star_count: usize,
+    type_count: usize,
+) -> Result<Vec<StarFacts>, PackError> {
+    let (records, remainder) = section.as_chunks::<STAR_FACTS_LEN>();
+    if records.len() != star_count || !remainder.is_empty() {
+        return Err(bad_section(
+            STAR_FACTS,
+            "length does not match the star count",
+        ));
+    }
+    records
+        .iter()
+        .map(|record| {
+            let hr = u16::from_le_bytes(field(record, 12)?);
+            let distance_ly = f32::from_le_bytes(field(record, 8)?);
+            let facts = StarFacts {
+                hd: u32::from_le_bytes(field(record, 0)?),
+                sao: u32::from_le_bytes(field(record, 4)?),
+                hr: hr & !EXACT_DISTANCE,
+                distance_ly: (distance_ly > 0.0).then_some(distance_ly),
+                exact: hr & EXACT_DISTANCE != 0,
+                spectral_type: u16::from_le_bytes(field(record, 14)?).checked_sub(1),
+            };
+            let in_range = facts.hd <= MAX_HD
+                && facts.sao <= MAX_SAO
+                && facts.hr <= MAX_HR
+                && distance_ly.is_finite()
+                && distance_ly >= 0.0
+                && (facts.distance_ly.is_some() || !facts.exact)
+                && facts
+                    .spectral_type
+                    .is_none_or(|index| usize::from(index) < type_count);
+            in_range
+                .then_some(facts)
+                .ok_or_else(|| bad_section(STAR_FACTS, "a value is out of range"))
+        })
+        .collect()
+}
+
 fn read_constellations(section: &[u8]) -> Result<Vec<Constellation<'_>>, PackError> {
     let bad = |reason| bad_section(CONSTELLATIONS, reason);
     let (records, remainder) = section.as_chunks::<CONSTELLATION_LEN>();
@@ -912,29 +1012,35 @@ mod tests {
     const COLOURS_ENTRY_KIND: usize = 32 + 2 * 24;
     const STARS_ENTRY_LENGTH: usize = STARS_ENTRY_KIND + 16;
     const COLOURS_ENTRY_OFFSET: usize = COLOURS_ENTRY_KIND + 8;
-    const STAR_RECORDS: usize = 0x1C0;
-    const COLOURS: usize = 0x210;
-    const UNKNOWN_SECTION: usize = 0x248;
-    const EPHEMERIS_SECTION: usize = 600;
+    const STAR_RECORDS: usize = 0x208;
+    const COLOURS: usize = 0x258;
+    const UNKNOWN_SECTION: usize = 0x290;
+    const EPHEMERIS_SECTION: usize = 672;
     const EPHEMERIS_ENTRY_KIND: usize = 32 + 4 * 24;
-    const TIME_ZONES_SECTION: usize = 1056;
+    const TIME_ZONES_SECTION: usize = 1128;
     const TIME_ZONES_ENTRY_KIND: usize = 32 + 5 * 24;
-    const DESIGNATIONS_SECTION: usize = 1216;
+    const DESIGNATIONS_SECTION: usize = 1288;
     const DESIGNATIONS_ENTRY_KIND: usize = 32 + 6 * 24;
-    const NAMES_SECTION: usize = 1264;
+    const NAMES_SECTION: usize = 1336;
     const NAMES_ENTRY_KIND: usize = 32 + 7 * 24;
-    const LINES_SECTION: usize = 1320;
+    const LINES_SECTION: usize = 1392;
     const LINES_ENTRY_KIND: usize = 32 + 8 * 24;
-    const CONSTELLATIONS_SECTION: usize = 1344;
+    const CONSTELLATIONS_SECTION: usize = 1416;
     const CONSTELLATIONS_ENTRY_KIND: usize = 32 + 9 * 24;
-    const BOUNDARIES_SECTION: usize = 1416;
+    const BOUNDARIES_SECTION: usize = 1488;
     const BOUNDARIES_ENTRY_KIND: usize = 32 + 10 * 24;
-    const NICKNAMES_SECTION: usize = 1440;
+    const NICKNAMES_SECTION: usize = 1512;
     const NICKNAMES_ENTRY_KIND: usize = 32 + 11 * 24;
-    const METEOR_SHOWERS_SECTION: usize = 1488;
+    const METEOR_SHOWERS_SECTION: usize = 1560;
     const METEOR_SHOWERS_ENTRY_KIND: usize = 32 + 12 * 24;
-    const BODY_MAPS_SECTION: usize = 1568;
+    const BODY_MAPS_SECTION: usize = 1640;
     const BODY_MAPS_ENTRY_KIND: usize = 32 + 13 * 24;
+    const STAR_FACTS_SECTION: usize = 1680;
+    const STAR_FACTS_ENTRY_KIND: usize = 32 + 14 * 24;
+    const SPECTRAL_TYPES_SECTION: usize = 1744;
+    const SPECTRAL_TYPES_ENTRY_KIND: usize = 32 + 15 * 24;
+    const STAR_DESIGNATIONS_SECTION: usize = 1784;
+    const STAR_DESIGNATIONS_ENTRY_KIND: usize = 32 + 16 * 24;
     const SERIES_LEN: usize = 44;
 
     pub fn assert_near(actual: f64, expected: f64, tolerance: f64) {
@@ -990,6 +1096,83 @@ mod tests {
     }
 
     #[test]
+    fn reads_star_facts() {
+        let pack = Pack::open(GOLDEN).unwrap();
+        let nothing = StarFacts::default();
+        assert_eq!(
+            pack.star_facts(),
+            [
+                StarFacts {
+                    hd: 48_915,
+                    sao: 151_881,
+                    hr: 2_491,
+                    distance_ly: Some(8.5),
+                    exact: true,
+                    spectral_type: Some(0),
+                },
+                StarFacts {
+                    distance_ly: Some(500.0),
+                    spectral_type: Some(1),
+                    ..nothing
+                },
+                StarFacts {
+                    hd: 7,
+                    spectral_type: Some(0),
+                    ..nothing
+                },
+                nothing,
+            ]
+        );
+        assert_eq!(pack.spectral_types(), ["A0m", "M4"]);
+        assert_eq!(pack.star_designations(), [(0, "α CMa"), (0, "9 CMa")]);
+    }
+
+    #[test]
+    fn rejects_bad_star_facts() {
+        let bad = |reason: &str| Some(bad_section(STAR_FACTS, reason));
+        let record = STAR_FACTS_SECTION;
+        for bytes in [
+            (record, 359_084_u32.to_le_bytes()),
+            (record + 4, 258_998_u32.to_le_bytes()),
+            (record + 8, f32::NAN.to_le_bytes()),
+            (record + 8, (-1.0_f32).to_le_bytes()),
+            (record + 8, 0.0_f32.to_le_bytes()),
+            (record + 12, [0x97, 0x23, 0, 0]),
+            (record + 12, [0, 0, 3, 0]),
+        ] {
+            let pack = resealed(patched(bytes.0, &bytes.1), 14);
+            assert_eq!(
+                Pack::open(&pack).err(),
+                bad("a value is out of range"),
+                "{bytes:?}"
+            );
+        }
+        let short = patched(STAR_FACTS_ENTRY_KIND + 16, &48_u64.to_le_bytes());
+        assert_eq!(
+            Pack::open(&resealed(short, 14)).err(),
+            bad("length does not match the star count")
+        );
+        let gap = patched(SPECTRAL_TYPES_SECTION + 8, &1_u32.to_le_bytes());
+        assert_eq!(
+            Pack::open(&resealed(gap, 15)).err(),
+            Some(bad_section(
+                SPECTRAL_TYPES,
+                "types are not numbered in order"
+            ))
+        );
+        for (entry, kind) in [
+            (STAR_FACTS_ENTRY_KIND, STAR_FACTS),
+            (SPECTRAL_TYPES_ENTRY_KIND, SPECTRAL_TYPES),
+            (STAR_DESIGNATIONS_ENTRY_KIND, STAR_DESIGNATIONS),
+        ] {
+            assert_eq!(
+                Pack::open(&patched(entry, &98_u32.to_le_bytes())).err(),
+                Some(PackError::MissingSection { kind })
+            );
+        }
+    }
+
+    #[test]
     fn colour_lookup_interpolates_and_clamps() {
         let pack = Pack::open(GOLDEN).unwrap();
         assert_colour_near(pack.star_colour(Some(0.0)), [0.0, 0.5, 0.5]);
@@ -1010,7 +1193,13 @@ mod tests {
     fn flipped_bytes_never_panic() {
         for (index, byte) in GOLDEN.iter().enumerate() {
             let pack = patched(index, &[byte ^ 0xFF]);
-            let pack = if index >= BODY_MAPS_SECTION {
+            let pack = if index >= STAR_DESIGNATIONS_SECTION {
+                resealed(pack, 16)
+            } else if index >= SPECTRAL_TYPES_SECTION {
+                resealed(pack, 15)
+            } else if index >= STAR_FACTS_SECTION {
+                resealed(pack, 14)
+            } else if index >= BODY_MAPS_SECTION {
                 resealed(pack, 13)
             } else if index >= METEOR_SHOWERS_SECTION {
                 resealed(pack, 12)
@@ -1050,6 +1239,23 @@ mod tests {
                 assert!(colour.iter().all(|channel| (0.0..=1.0).contains(channel)));
             }
             assert_eq!(pack.designations().len(), pack.stars().len());
+            assert_eq!(pack.star_facts().len(), pack.stars().len());
+            for facts in pack.star_facts() {
+                assert!(
+                    facts
+                        .distance_ly
+                        .is_none_or(|distance| distance.is_finite())
+                );
+                let types = pack.spectral_types();
+                assert!(
+                    facts
+                        .spectral_type
+                        .is_none_or(|index| usize::from(index) < types.len())
+                );
+            }
+            for &(star, name) in pack.star_designations() {
+                assert!(star < pack.stars().len() && !name.is_empty());
+            }
             for &(star, name) in pack.names() {
                 assert!(star < pack.stars().len() && !name.is_empty());
             }
@@ -1118,11 +1324,11 @@ mod tests {
                 bad_colours("a value is outside [0, 1]"),
             ),
             (
-                patched(COLOURS_ENTRY_OFFSET, &0x1FC_u64.to_le_bytes()),
+                patched(COLOURS_ENTRY_OFFSET, &0x244_u64.to_le_bytes()),
                 Some(bad_layout("section 3 is not 8-byte aligned")),
             ),
             (
-                patched(COLOURS_ENTRY_OFFSET, &0x1F0_u64.to_le_bytes()),
+                patched(COLOURS_ENTRY_OFFSET, &0x238_u64.to_le_bytes()),
                 Some(bad_layout("section 3 overlaps its predecessor")),
             ),
         ];
