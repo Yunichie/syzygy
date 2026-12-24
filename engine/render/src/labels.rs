@@ -96,7 +96,7 @@ impl LabelsPipeline {
             device,
             "atlas",
             &atlas_layout,
-            &atlas,
+            &atlas.create_view(&wgpu::TextureViewDescriptor::default()),
             wgpu::AddressMode::ClampToEdge,
         );
         let labels = device.create_buffer(&wgpu::BufferDescriptor {

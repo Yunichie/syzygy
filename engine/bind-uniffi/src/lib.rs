@@ -799,6 +799,47 @@ struct Attached {
     _window: Box<dyn Send + Sync>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, uniffi::Record)]
+pub struct GlassLens {
+    pub left_px: f32,
+    pub top_px: f32,
+    pub width_px: f32,
+    pub height_px: f32,
+    pub radius_px: f32,
+    pub edge_dp: f32,
+    pub alpha: f32,
+    pub panel: bool,
+}
+
+fn to_lenses(lenses: &[GlassLens]) -> Result<Vec<render::LensInstance>, SkyError> {
+    let usable = |lens: &GlassLens| {
+        [lens.left_px, lens.top_px].iter().all(|px| px.is_finite())
+            && [lens.width_px, lens.height_px, lens.radius_px, lens.edge_dp]
+                .iter()
+                .all(|size| size.is_finite() && *size > 0.0)
+            && (0.0..=1.0).contains(&lens.alpha)
+    };
+    if lenses.len() >= render::MAX_LENSES || !lenses.iter().all(usable) {
+        return Err(SkyError::InvalidArgument {
+            reason: format!("unusable glass: {lenses:?}"),
+        });
+    }
+    Ok(lenses
+        .iter()
+        .map(|lens| render::LensInstance {
+            rect_px: [lens.left_px, lens.top_px, lens.width_px, lens.height_px],
+            radius_px: lens.radius_px,
+            edge_dp: lens.edge_dp,
+            alpha: lens.alpha,
+            kind: if lens.panel {
+                render::LensKind::Panel
+            } else {
+                render::LensKind::Bar
+            },
+        })
+        .collect())
+}
+
 #[derive(uniffi::Object)]
 pub struct SkyEngine {
     sky: Mutex<Sky>,
@@ -850,6 +891,12 @@ impl SkyEngine {
 
     pub fn send(&self, command: Command) -> Result<(), SkyError> {
         self.sky()?.handle(to_engine(command)?);
+        Ok(())
+    }
+
+    pub fn set_glass(&self, lenses: Vec<GlassLens>, solid: bool) -> Result<(), SkyError> {
+        let lenses = to_lenses(&lenses)?;
+        self.sky()?.set_glass(lenses, solid);
         Ok(())
     }
 
@@ -2089,6 +2136,43 @@ mod tests {
             open_packs(GOLDEN, GOLDEN).map(|_| ()),
             Err(SkyError::CorruptPack { .. })
         ));
+    }
+
+    #[test]
+    fn bad_glass_is_refused() {
+        let good = GlassLens {
+            left_px: -4.0,
+            top_px: 0.0,
+            width_px: 100.0,
+            height_px: 50.0,
+            radius_px: 25.0,
+            edge_dp: 16.0,
+            alpha: 1.0,
+            panel: true,
+        };
+        let engine = golden_engine();
+        assert!(engine.set_glass(vec![good; 7], false).is_ok());
+        for bad in [
+            vec![good; 8],
+            vec![GlassLens {
+                left_px: f32::NAN,
+                ..good
+            }],
+            vec![GlassLens {
+                width_px: -1.0,
+                ..good
+            }],
+            vec![GlassLens {
+                edge_dp: 0.0,
+                ..good
+            }],
+            vec![GlassLens { alpha: 1.5, ..good }],
+        ] {
+            assert!(matches!(
+                engine.set_glass(bad, false),
+                Err(SkyError::InvalidArgument { .. })
+            ));
+        }
     }
 
     #[test]

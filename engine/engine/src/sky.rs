@@ -195,6 +195,9 @@ impl Sky {
                 ground: true,
                 marker: None,
                 night: false,
+                lenses: Vec::new(),
+                glass_shade: 0.0,
+                glass_solid: false,
             },
             labels: Labels::new(),
             dirty: true,
@@ -363,6 +366,14 @@ impl Sky {
         }
     }
 
+    pub fn set_glass(&mut self, lenses: Vec<render::LensInstance>, solid: bool) {
+        if self.draw.lenses != lenses || self.draw.glass_solid != solid {
+            self.draw.lenses = lenses;
+            self.draw.glass_solid = solid;
+            self.dirty = true;
+        }
+    }
+
     pub fn frame(&mut self, now_ns: u64, wall_unix_ms: i64) -> Option<&render::DrawList> {
         self.dirty |= self.camera.step_glide(now_ns) || self.camera.is_travelling();
         let shown_ms = self.clock.advance(wall_unix_ms);
@@ -433,8 +444,11 @@ impl Sky {
         let drawn = self.core.deep_sky.drawn_to(scene, deep_sky_limit_mag);
         self.draw.deep_sky_count = u32::try_from(drawn.len()).unwrap_or(0);
         self.draw.limit_mag = to_f32(scene.limit_mag);
-        self.draw.sky_linear = atmosphere::sky_linear(scene.sun_altitude_rad).map(to_f32);
-        self.draw.ground_linear = atmosphere::ground_linear(scene.sun_altitude_rad).map(to_f32);
+        let sky_linear = atmosphere::sky_linear(scene.sun_altitude_rad);
+        let ground_linear = atmosphere::ground_linear(scene.sun_altitude_rad);
+        self.draw.sky_linear = sky_linear.map(to_f32);
+        self.draw.ground_linear = ground_linear.map(to_f32);
+        self.draw.glass_shade = to_f32(atmosphere::glass_shade(sky_linear, ground_linear));
         self.draw.line_alpha = to_f32(scene.line_alpha());
         self.draw.atmosphere = scene.switches.atmosphere;
         self.draw.ground = scene.switches.ground;
@@ -941,6 +955,29 @@ pub(crate) mod tests {
         };
         assert_eq!(buffers(draw), before);
         assert_eq!(draw.bodies.len() + draw.discs.len(), BODY_COUNT);
+    }
+
+    #[test]
+    fn glass_redraws_only_when_it_changes() {
+        let bar = |left_px| render::LensInstance {
+            rect_px: [left_px, 40.0, 300.0, 126.0],
+            radius_px: 63.0,
+            edge_dp: 16.0,
+            alpha: 1.0,
+            kind: render::LensKind::Bar,
+        };
+        let mut sky = phone();
+        assert!(draw_at(&mut sky, 0));
+        sky.set_glass(vec![bar(10.0)], false);
+        let drawn = sky.frame(1, wall_at(1)).map(|draw| draw.lenses.clone());
+        assert_eq!(drawn, Some(vec![bar(10.0)]));
+        sky.set_glass(vec![bar(10.0)], false);
+        assert!(!draw_at(&mut sky, 2));
+        sky.set_glass(vec![bar(11.0)], false);
+        assert!(draw_at(&mut sky, 3));
+        sky.set_glass(vec![bar(11.0)], true);
+        assert!(draw_at(&mut sky, 4));
+        assert!(!draw_at(&mut sky, 5));
     }
 
     #[test]

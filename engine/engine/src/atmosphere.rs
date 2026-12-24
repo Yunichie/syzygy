@@ -10,6 +10,10 @@ const LINE_ALPHA: f64 = 0.6;
 const LINES_FROM_LIMIT_MAG: f64 = 4.0;
 const MILKY_WAY_ALPHA: f64 = 0.16;
 const DARK_FROM_LIMIT_MAG: f64 = 6.0;
+const TEXT_CONTRAST: f64 = 4.5;
+const QUIET_TEXT_ALPHA: f64 = 0.74;
+const GLASS_SHADE_SRGB: [f64; 3] = [0.055, 0.053, 0.05];
+const GLASS_LIFT_SRGB: f64 = 0.028;
 
 pub(crate) fn display_limit(sun_altitude_rad: f64) -> f64 {
     NIGHT_LIMIT_MAG + naked_eye_limit(sky_brightness(sun_altitude_rad))
@@ -45,6 +49,43 @@ pub(crate) fn ground_linear(sun_altitude_rad: f64) -> [f64; 3] {
     [0, 1, 2].map(|axis| {
         GROUND_NIGHT_LINEAR[axis] + (GROUND_DAY_LINEAR[axis] - GROUND_NIGHT_LINEAR[axis]) * t
     })
+}
+
+pub(crate) fn glass_shade(sky_linear: [f64; 3], ground_linear: [f64; 3]) -> f64 {
+    (0..=100)
+        .map(|percent| f64::from(percent) / 100.0)
+        .find(|&shade| {
+            [sky_linear, ground_linear]
+                .iter()
+                .all(|&behind| text_contrast(behind, shade) >= TEXT_CONTRAST)
+        })
+        .unwrap_or(1.0)
+}
+
+fn text_contrast(behind_linear: [f64; 3], shade: f64) -> f64 {
+    let glass = [0, 1, 2].map(|axis| {
+        let behind = linear_to_srgb(behind_linear[axis]);
+        behind + (GLASS_SHADE_SRGB[axis] - behind) * shade + GLASS_LIFT_SRGB
+    });
+    let text = glass.map(|channel| channel + (1.0 - channel) * QUIET_TEXT_ALPHA);
+    let [glass, text] = [glass, text].map(|color| luminance(color.map(srgb_to_linear)));
+    (text + 0.05) / (glass + 0.05)
+}
+
+fn linear_to_srgb(linear: f64) -> f64 {
+    if linear <= 0.003_130_8 {
+        linear * 12.92
+    } else {
+        1.055 * linear.powf(1.0 / 2.4) - 0.055
+    }
+}
+
+fn srgb_to_linear(encoded: f64) -> f64 {
+    if encoded <= 0.040_45 {
+        encoded / 12.92
+    } else {
+        ((encoded + 0.055) / 1.055).powf(2.4)
+    }
 }
 
 fn luminance([r, g, b]: [f64; 3]) -> f64 {
@@ -151,6 +192,26 @@ mod tests {
                     altitude.to_degrees()
                 );
             }
+        }
+    }
+
+    #[test]
+    fn night_glass_has_no_shade() {
+        let night = sun(-18.0);
+        assert!(glass_shade(sky_linear(night), ground_linear(night)) <= 0.0);
+    }
+
+    #[test]
+    fn text_on_glass_is_readable_at_every_sun_height() {
+        for degrees in -18..=90 {
+            let altitude = sun(f64::from(degrees));
+            let (sky, ground) = (sky_linear(altitude), ground_linear(altitude));
+            let shade = glass_shade(sky, ground);
+            for behind in [sky, ground] {
+                let contrast = text_contrast(behind, shade);
+                assert!(contrast >= 4.5, "{degrees}°: {contrast}:1 at shade {shade}");
+            }
+            assert!(shade < 0.6, "{degrees}°: {shade}");
         }
     }
 

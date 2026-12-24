@@ -27,6 +27,7 @@ pub const MAX_MAPS: usize = 16;
 pub const MILKY_WAY_MAP: usize = 10;
 pub const ATLAS_SIZE_PX: u32 = 2048;
 pub const MAX_LABELS: usize = 72;
+pub const MAX_LENSES: usize = 8;
 const ADDED: wgpu::BlendState = {
     let component = wgpu::BlendComponent {
         src_factor: wgpu::BlendFactor::One,
@@ -79,6 +80,25 @@ pub struct DrawList {
     pub ground: bool,
     pub marker: Option<MarkerInstance>,
     pub night: bool,
+    pub lenses: Vec<LensInstance>,
+    pub glass_shade: f32,
+    pub glass_solid: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LensKind {
+    Bar,
+    Panel,
+    Ring,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LensInstance {
+    pub rect_px: [f32; 4],
+    pub radius_px: f32,
+    pub edge_dp: f32,
+    pub alpha: f32,
+    pub kind: LensKind,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -289,7 +309,8 @@ impl SurfaceRenderer {
         if !self.configured {
             return Ok(false);
         }
-        self.pipelines.write(&self.gpu.queue, draw)?;
+        self.pipelines
+            .write(&self.gpu.queue, self.pixels_per_dp, draw)?;
         for _ in 0..2 {
             let frame = match self.surface.get_current_texture() {
                 wgpu::CurrentSurfaceTexture::Success(frame) => frame,
@@ -400,14 +421,19 @@ impl Pipelines {
         })
     }
 
-    fn write(&mut self, queue: &wgpu::Queue, draw: &DrawList) -> Result<(), RenderError> {
+    fn write(
+        &mut self,
+        queue: &wgpu::Queue,
+        pixels_per_dp: f32,
+        draw: &DrawList,
+    ) -> Result<(), RenderError> {
         self.deep_sky.check(draw.deep_sky_count)?;
         self.points.write_bodies(queue, &draw.bodies)?;
         self.discs.write(queue, &draw.discs, draw.sky_linear)?;
         if let Some(marker) = &draw.marker {
             self.marker.write(queue, marker);
         }
-        self.glass.write(queue, draw);
+        self.glass.write(queue, pixels_per_dp, draw)?;
         self.labels.write_labels(queue, &draw.labels)
     }
 }
@@ -537,6 +563,7 @@ fn draw_frame(
         }
         labels.draw(&mut pass, view.bind_group());
     }
+    glass.soften(&mut encoder);
     glass.draw(&mut begin_pass(&mut encoder, target, wgpu::Color::BLACK));
     gpu.queue.submit([encoder.finish()]);
 }
@@ -617,10 +644,9 @@ fn texture_group(
     device: &wgpu::Device,
     label: &str,
     layout: &wgpu::BindGroupLayout,
-    texture: &wgpu::Texture,
+    view: &wgpu::TextureView,
     address_mode_u: wgpu::AddressMode,
 ) -> wgpu::BindGroup {
-    let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
     let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
         label: Some(label),
         address_mode_u,
@@ -636,7 +662,7 @@ fn texture_group(
         entries: &[
             wgpu::BindGroupEntry {
                 binding: 0,
-                resource: wgpu::BindingResource::TextureView(&view),
+                resource: wgpu::BindingResource::TextureView(view),
             },
             wgpu::BindGroupEntry {
                 binding: 1,
@@ -737,6 +763,9 @@ mod tests {
             ground: true,
             marker: None,
             night: false,
+            lenses: Vec::new(),
+            glass_shade: 0.0,
+            glass_solid: false,
         }
     }
 
@@ -852,22 +881,6 @@ mod tests {
     ) -> Result<Vec<u8>, RenderError> {
         check_pixels_per_dp(pixels_per_dp)?;
         let (gpu, _) = open_gpu(backend, &|_| Ok(None))?;
-        let size = wgpu::Extent3d {
-            width: width_px,
-            height: height_px,
-            depth_or_array_layers: 1,
-        };
-        let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
-            label: None,
-            size,
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
-            view_formats: &[],
-            texture_binding_view_dimension: None,
-        });
         let mut pipelines = Pipelines::new(
             &gpu.device,
             &gpu.queue,
@@ -889,9 +902,43 @@ mod tests {
                 }
             }
         }
+        pipelines.write(&gpu.queue, pixels_per_dp, draw)?;
+        Ok(read_frame(
+            &gpu,
+            &pipelines,
+            format,
+            [width_px, height_px],
+            pixels_per_dp,
+            draw,
+        ))
+    }
+
+    fn read_frame(
+        gpu: &Gpu,
+        pipelines: &Pipelines,
+        format: wgpu::TextureFormat,
+        [width_px, height_px]: [u32; 2],
+        pixels_per_dp: f32,
+        draw: &DrawList,
+    ) -> Vec<u8> {
+        let size = wgpu::Extent3d {
+            width: width_px,
+            height: height_px,
+            depth_or_array_layers: 1,
+        };
+        let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
+            label: None,
+            size,
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+            texture_binding_view_dimension: None,
+        });
         let target = texture.create_view(&wgpu::TextureViewDescriptor::default());
-        pipelines.write(&gpu.queue, draw)?;
-        draw_frame(&gpu, &pipelines, &target, pixels_per_dp, draw);
+        draw_frame(gpu, pipelines, &target, pixels_per_dp, draw);
 
         let bytes_per_row = (width_px * 4).next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
         let readback = gpu.device.create_buffer(&wgpu::BufferDescriptor {
@@ -920,15 +967,14 @@ mod tests {
         gpu.device
             .poll(wgpu::PollType::wait_indefinitely())
             .unwrap();
-        let image = readback
+        readback
             .slice(..)
             .get_mapped_range()
             .unwrap()
             .chunks(bytes_per_row as usize)
             .flat_map(|row| &row[..(width_px * 4) as usize])
             .copied()
-            .collect();
-        Ok(image)
+            .collect()
     }
 
     fn pixel(image: &[u8], width_px: u32, x: u32, y: u32) -> [u8; 4] {
@@ -2940,8 +2986,17 @@ mod tests {
         let glow_upload = [Upload::Map(MILKY_WAY_MAP, MAP_PX, &map)];
         let galaxy = [ellipse(0.0, 0.0, [10.0, 5.0], 30.0)];
         let cluster = [symbol(DeepSkyShape::GlobularCluster, 1.0)];
-        let parts: [(&str, Geometry<'_>, &[Upload<'_>], DrawList); 9] = [
+        let glass = DrawList {
+            lenses: vec![
+                lens(LensKind::Bar, [8.0, 8.0, 48.0, 48.0]),
+                lens(LensKind::Panel, [8.0, 64.0, 112.0, 60.0]),
+                lens(LensKind::Ring, [64.0, 8.0, 48.0, 48.0]),
+            ],
+            ..day.clone()
+        };
+        let parts: [(&str, Geometry<'_>, &[Upload<'_>], DrawList); 10] = [
             ("sky and ground", stars(&[]), &[], day),
+            ("glass", stars(&[]), &[], glass),
             ("star", stars(&star), &[], list(IDENTITY, &[])),
             (
                 "line",
@@ -3367,5 +3422,208 @@ mod tests {
             );
         }
         assert!(discs::check_map(2048, MAX_MAPS - 1, [2048, 1024], 2048 * 1024 * 4).is_ok());
+    }
+
+    #[test]
+    fn resizing_keeps_the_picture() {
+        let star = [point([0.0, 0.0, -1.0], 8.0)];
+        let format = wgpu::TextureFormat::Rgba8UnormSrgb;
+        let (portrait, landscape) = ([100, 200], [200, 100]);
+        for backend in BOTH_BACKENDS {
+            let (gpu, _) = open_gpu(backend, &|_| Ok(None)).unwrap();
+            let mut pipelines =
+                Pipelines::new(&gpu.device, &gpu.queue, format, portrait, stars(&star)).unwrap();
+            let draw = DrawList {
+                sky_linear: [0.1; 3],
+                lenses: vec![lens(LensKind::Panel, [20.0, 80.0, 60.0, 60.0])],
+                ..list(IDENTITY, &[])
+            };
+            pipelines.write(&gpu.queue, 1.0, &draw).unwrap();
+            let first = read_frame(&gpu, &pipelines, format, portrait, 1.0, &draw);
+            pipelines.glass.resize(&gpu.device, landscape);
+            pipelines.write(&gpu.queue, 1.0, &draw).unwrap();
+            read_frame(&gpu, &pipelines, format, landscape, 1.0, &draw);
+            pipelines.glass.resize(&gpu.device, portrait);
+            pipelines.write(&gpu.queue, 1.0, &draw).unwrap();
+            let last = read_frame(&gpu, &pipelines, format, portrait, 1.0, &draw);
+            assert!(first == last, "{backend:?}");
+        }
+    }
+
+    fn lens(kind: LensKind, rect_px: [f32; 4]) -> LensInstance {
+        LensInstance {
+            rect_px,
+            radius_px: rect_px[2].min(rect_px[3]) / 2.0,
+            edge_dp: 4.0,
+            alpha: 1.0,
+            kind,
+        }
+    }
+
+    fn horizon() -> DrawList {
+        DrawList {
+            sky_linear: [1.0; 3],
+            ..list(
+                Camera {
+                    zenith_view: [0.0, 1.0, 0.0],
+                    ..IDENTITY
+                },
+                &[],
+            )
+        }
+    }
+
+    fn through(
+        backend: Backend,
+        pixels_per_dp: f32,
+        lens: LensInstance,
+        draw: DrawList,
+    ) -> Vec<u8> {
+        let draw = DrawList {
+            lenses: vec![lens],
+            ..draw
+        };
+        render_offscreen(backend, 256, 256, pixels_per_dp, &[], &draw).unwrap()
+    }
+
+    #[test]
+    fn a_clear_lens_changes_nothing() {
+        for backend in BOTH_BACKENDS {
+            let bare = render_offscreen(backend, 256, 256, 2.0, &[], &horizon()).unwrap();
+            let clear = LensInstance {
+                alpha: 0.0,
+                ..lens(LensKind::Panel, [40.0, 40.0, 160.0, 160.0])
+            };
+            assert!(
+                bare == through(backend, 2.0, clear, horizon()),
+                "{backend:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_middle_of_a_lens_does_not_bend() {
+        for backend in BOTH_BACKENDS {
+            let bare = render_offscreen(backend, 256, 256, 2.0, &[], &horizon()).unwrap();
+            let ring = lens(LensKind::Ring, [88.0, 88.0, 80.0, 80.0]);
+            let bent = through(backend, 2.0, ring, horizon());
+            for y in 124..132 {
+                assert_eq!(
+                    pixel(&bare, 256, 128, y),
+                    pixel(&bent, 256, 128, y),
+                    "{backend:?}"
+                );
+            }
+            assert!(bare != bent, "{backend:?}");
+        }
+    }
+
+    #[test]
+    fn the_edge_bends_as_snell_says() {
+        for backend in BOTH_BACKENDS {
+            for (below_horizon_px, red_lit, blue_lit) in
+                [(20, true, true), (23, false, true), (26, false, false)]
+            {
+                let y = 128 + below_horizon_px;
+                let bottom_px = y as f32 + 0.5 + 16.0;
+                let bar = LensInstance {
+                    radius_px: 96.0,
+                    edge_dp: 16.0,
+                    ..lens(LensKind::Bar, [8.0, bottom_px - 200.0, 240.0, 200.0])
+                };
+                let [red, _, blue, _] = pixel(&through(backend, 4.0, bar, horizon()), 256, 128, y);
+                assert_eq!(
+                    (red > 188, blue > 188),
+                    (red_lit, blue_lit),
+                    "{backend:?} {below_horizon_px} px: {red} {blue}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_panel_blurs_more_than_a_bar_and_a_ring_not_at_all() {
+        for backend in BOTH_BACKENDS {
+            let below_horizon = |kind| {
+                let lens = lens(kind, [40.0, 40.0, 176.0, 176.0]);
+                pixel(&through(backend, 2.4, lens, horizon()), 256, 128, 131)[0]
+            };
+            let [ring, bar, panel] =
+                [LensKind::Ring, LensKind::Bar, LensKind::Panel].map(below_horizon);
+            assert_eq!(ring, 0, "{backend:?}");
+            assert!(panel > bar + 20, "{backend:?}: {bar} {panel}");
+        }
+    }
+
+    #[test]
+    fn shade_darkens_glass_and_zero_adds_nothing() {
+        let grey = DrawList {
+            sky_linear: [0.2; 3],
+            ground: false,
+            ..list(IDENTITY, &[])
+        };
+        let encoded = 1.055 * 0.2_f32.powf(1.0 / 2.4) - 0.055;
+        for backend in BOTH_BACKENDS {
+            for (glass_shade, expected) in [
+                (0.0, encoded + 0.028),
+                (0.5, (encoded + 0.055) / 2.0 + 0.028),
+            ] {
+                let draw = DrawList {
+                    glass_shade,
+                    ..grey.clone()
+                };
+                let panel = lens(LensKind::Panel, [40.0, 40.0, 176.0, 176.0]);
+                let red = pixel(&through(backend, 1.0, panel, draw), 256, 128, 128)[0];
+                assert!(
+                    (f32::from(red) - expected * 255.0).abs() < 1.5,
+                    "{backend:?} {glass_shade}: {red}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn solid_glass_hides_the_sky() {
+        for backend in BOTH_BACKENDS {
+            let draw = DrawList {
+                glass_solid: true,
+                ..horizon()
+            };
+            let panel = lens(LensKind::Panel, [40.0, 40.0, 176.0, 176.0]);
+            let image = through(backend, 1.0, panel, draw);
+            for y in [100, 156] {
+                let [red, green, blue, _] = pixel(&image, 256, 128, y);
+                assert!(
+                    red.abs_diff(22) + green.abs_diff(21) + blue.abs_diff(20) <= 2,
+                    "{backend:?}: {red} {green} {blue}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_lens_partly_off_screen_is_drawn() {
+        for backend in BOTH_BACKENDS {
+            for rect_px in [
+                [-88.0, -88.0, 176.0, 176.0],
+                [168.0, 168.0, 176.0, 176.0],
+                [300.0, 300.0, 40.0, 40.0],
+            ] {
+                let image = through(backend, 1.0, lens(LensKind::Panel, rect_px), horizon());
+                let bare = render_offscreen(backend, 256, 256, 1.0, &[], &horizon()).unwrap();
+                let on_screen = rect_px[0] < 256.0;
+                assert_eq!(image != bare, on_screen, "{backend:?} {rect_px:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn too_many_lenses_are_refused() {
+        let draw = DrawList {
+            lenses: vec![lens(LensKind::Bar, [0.0, 0.0, 9.0, 9.0]); MAX_LENSES + 1],
+            ..list(IDENTITY, &[])
+        };
+        let result = render_offscreen(Backend::Vulkan, 64, 64, 1.0, &[], &draw);
+        assert!(matches!(result, Err(RenderError::InvalidArgument { .. })));
     }
 }

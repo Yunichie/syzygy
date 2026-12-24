@@ -252,5 +252,11 @@ fn map_group(
             },
         );
     }
-    texture_group(device, "map", layout, &texture, wgpu::AddressMode::Repeat)
+    texture_group(
+        device,
+        "map",
+        layout,
+        &texture.create_view(&wgpu::TextureViewDescriptor::default()),
+        wgpu::AddressMode::Repeat,
+    )
 }
