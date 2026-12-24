@@ -1,8 +1,10 @@
 #![forbid(unsafe_code)]
 
 mod crc32;
+mod deep_sky;
 
 pub use crc32::crc32;
+pub use deep_sky::{DeepSkyKind, DeepSkyObject, DeepSkyPack, Magnitude};
 use std::collections::BTreeMap;
 use std::f64::consts::{PI, TAU};
 
@@ -55,6 +57,8 @@ const CONSTELLATION_BOUNDARIES: u32 = 10;
 const NICKNAMES: u32 = 11;
 const METEOR_SHOWERS: u32 = 12;
 const BODY_MAPS: u32 = 13;
+const DEEP_SKY: u32 = 14;
+const DEEP_SKY_DESIGNATIONS: u32 = 15;
 const UNKNOWN_B_V: i16 = i16::MIN;
 const SUN_B_V_MAG: f64 = 0.65;
 const RAD_PER_UNIT: f64 = TAU / 4_294_967_296.0;
@@ -909,7 +913,7 @@ mod tests {
     const BODY_MAPS_ENTRY_KIND: usize = 32 + 13 * 24;
     const SERIES_LEN: usize = 44;
 
-    fn assert_near(actual: f64, expected: f64, tolerance: f64) {
+    pub fn assert_near(actual: f64, expected: f64, tolerance: f64) {
         assert!(
             (actual - expected).abs() <= tolerance,
             "{actual} is not within {tolerance} of {expected}"
@@ -928,7 +932,7 @@ mod tests {
         pack
     }
 
-    fn resealed(mut pack: Vec<u8>, entry: usize) -> Vec<u8> {
+    pub fn resealed(mut pack: Vec<u8>, entry: usize) -> Vec<u8> {
         let entry = 32 + 24 * entry;
         let read =
             |at: usize| usize::try_from(u64::from_le_bytes(field(&pack, at).unwrap())).unwrap();
