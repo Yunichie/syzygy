@@ -12,6 +12,7 @@ __pycache__/
 
 *.syzp
 !/engine/skydata/tests/data/golden.syzp
+!/engine/skydata/tests/data/golden-deep-sky.syzp
 
 .idea/
 .vscode/

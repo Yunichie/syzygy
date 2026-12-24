@@ -9,14 +9,17 @@ from pathlib import Path
 import numpy as np
 
 from syzygy_pipeline.constellations import BoundaryRow
+from syzygy_pipeline.deep_sky import DeepSkyObject
 from syzygy_pipeline.showers import MeteorShower
 
 MANIFEST, STARS, STAR_COLOURS, EPHEMERIS, TIME_ZONES = 1, 2, 3, 4, 5
 DESIGNATIONS, NAMES, CONSTELLATION_LINES = 6, 7, 8
 CONSTELLATIONS, CONSTELLATION_BOUNDARIES, NICKNAMES = 9, 10, 11
 METEOR_SHOWERS, BODY_MAPS = 12, 13
+DEEP_SKY, DEEP_SKY_DESIGNATIONS = 14, 15
 HIPPARCOS, TYCHO2, GAIA_DR3 = 1, 2, 3
-UNKNOWN_B_V = -32768
+UNKNOWN_B_V = UNKNOWN_MAG = -32768
+UNKNOWN_ANGLE = 255
 
 HEADER = struct.Struct("<4sHH16sII")
 TOC_ENTRY = struct.Struct("<IIQQ")
@@ -35,12 +38,14 @@ BOUNDARY = struct.Struct("<IIhBx")
 METEOR_SHOWER = struct.Struct("<24sIiIH2x")
 MAPS_HEADER = struct.Struct("<I4x")
 MAP_ENTRY = struct.Struct("<II")
+DEEP_SKY_RECORD = struct.Struct("<IiHHhhBBBx")
 MAX_MAPS, MAX_MAP_BYTES = 16, 2**20
 MAX_NAME_BYTES = 64
 FULL_TURN = 2**32
 I16, I32 = (-(2**15), 2**15 - 1), (-(2**31), 2**31 - 1)
 LATITUDE_ARCSEC, LONGITUDE_ARCSEC = (-324_000, 324_000), (-648_000, 648_000)
 HOURLY_RATES = (1, 2**16 - 1)
+DEEP_SKY_SIZES, DEEP_SKY_KINDS, POSITION_ANGLES = (1, 2**16 - 1), (1, 10), (0, 179)
 HIP_NUMBERS, GAIA_DR3_IDS = (1, 120_416), (1, 2**63 - 1)
 
 
@@ -230,6 +235,35 @@ def encode_maps(maps: Sequence[tuple[int, bytes]]) -> bytes:
         raise ValueError(f"each map must be 1-{MAX_MAP_BYTES} bytes")
     entries = [MAP_ENTRY.pack(map_id, len(data)) for map_id, data in maps]
     return MAPS_HEADER.pack(len(maps)) + b"".join(entries + [data for _, data in maps])
+
+
+def _encode_deep_sky(each: DeepSkyObject) -> bytes:
+    major, minor = (
+        0 if size is None else _integer(size * 100, DEEP_SKY_SIZES)
+        for size in (each.major_arcmin, each.minor_arcmin)
+    )
+    if minor > major:
+        raise ValueError(f"{each.designations[0]} is wider than it is long")
+    return DEEP_SKY_RECORD.pack(
+        *_direction(each.ra_deg, each.dec_deg),
+        major,
+        minor,
+        UNKNOWN_MAG if each.mag is None else _integer(each.mag * 1000, (UNKNOWN_MAG + 1, I16[1])),
+        _integer(each.display_mag * 1000, I16),
+        _integer(each.kind, DEEP_SKY_KINDS),
+        each.band,
+        UNKNOWN_ANGLE
+        if each.position_angle_deg is None
+        else _integer(each.position_angle_deg, POSITION_ANGLES),
+    )
+
+
+def encode_deep_sky(objects: Iterable[DeepSkyObject]) -> bytes:
+    return b"".join(map(_encode_deep_sky, objects))
+
+
+def encode_labels(rows: Iterable[Sequence[str]]) -> bytes:
+    return _encode_name_entries((index, name) for index, row in enumerate(rows) for name in row)
 
 
 def encode_colours(

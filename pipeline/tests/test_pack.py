@@ -9,12 +9,14 @@ import numpy as np
 
 from syzygy_pipeline import pack
 from syzygy_pipeline.__main__ import main, read_stars
+from syzygy_pipeline.deep_sky import DeepSkyObject
 from syzygy_pipeline.showers import MeteorShower
 
 GOLDEN_STARS = Path(__file__).parent / "data" / "golden-stars.csv"
 CHECKED_IN_GOLDEN = (
     Path(__file__).parent / ".." / ".." / "engine" / "skydata" / "tests" / "data" / "golden.syzp"
 )
+CHECKED_IN_DEEP_SKY = CHECKED_IN_GOLDEN.with_name("golden-deep-sky.syzp")
 RECORD = struct.Struct("<Iiiihh")
 
 
@@ -245,6 +247,52 @@ class MapsSectionTest(unittest.TestCase):
         ):
             with self.subTest(len(maps)), self.assertRaises(ValueError):
                 pack.encode_maps(maps)
+
+
+class DeepSkySectionTest(unittest.TestCase):
+    GALAXY = DeepSkyObject(90, -45, 1, 120.5, 40.25, 35, 3.75, 1, 3.75, ("M 202",), (), "Vir")
+
+    def test_checked_in_golden_matches_generator(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            out = Path(directory) / "golden.syzp"
+            main(["golden-deep-sky", "--out", str(out)])
+            self.assertEqual(out.read_bytes(), CHECKED_IN_DEEP_SKY.read_bytes())
+
+    def test_encode_deep_sky_layout(self) -> None:
+        unknown = replace(
+            self.GALAXY,
+            kind=9,
+            major_arcmin=None,
+            minor_arcmin=None,
+            position_angle_deg=None,
+            mag=None,
+            band=0,
+            display_mag=8.0,
+        )
+        self.assertEqual(
+            pack.encode_deep_sky([self.GALAXY, unknown]),
+            struct.pack("<IiHHhhBBBx", 2**30, -(2**29), 12050, 4025, 3750, 3750, 1, 1, 35)
+            + struct.pack("<IiHHhhBBBx", 2**30, -(2**29), 0, 0, -32768, 8000, 9, 0, 255),
+        )
+
+    def test_encode_deep_sky_rejects(self) -> None:
+        for change in (
+            {"major_arcmin": 655.36},
+            {"minor_arcmin": 180.0},
+            {"major_arcmin": None},
+            {"position_angle_deg": 180},
+            {"kind": 0},
+            {"kind": 11},
+            {"display_mag": float("nan")},
+        ):
+            with self.subTest(change), self.assertRaises(ValueError):
+                pack.encode_deep_sky([replace(self.GALAXY, **change)])
+
+    def test_labels_keep_their_object(self) -> None:
+        self.assertEqual(
+            pack.encode_labels([("M 31", "NGC 224"), (), ("B 33",)]),
+            struct.pack("<I4x9I", 3, 0, 0, 4, 0, 4, 7, 2, 11, 4) + b"M 31NGC 224B 33",
+        )
 
 
 class LinesSectionTest(unittest.TestCase):

@@ -7,7 +7,17 @@ from pathlib import Path
 
 import numpy as np
 
-from syzygy_pipeline import colours, constellations, ephemeris, merge, names, pack, stars, zones
+from syzygy_pipeline import (
+    colours,
+    constellations,
+    deep_sky,
+    ephemeris,
+    merge,
+    names,
+    pack,
+    stars,
+    zones,
+)
 from syzygy_pipeline.fetch import fetch
 from syzygy_pipeline.maps import MAPS, RING, prepare, prepare_ring
 from syzygy_pipeline.milky_way import (
@@ -142,6 +152,55 @@ def golden(stars: Path, out: Path) -> None:
                 ),
             ),
             (pack.BODY_MAPS, pack.encode_maps([(4, b"Jupiter"), (9, b"ring")])),
+        ],
+    )
+
+
+def _write_deep_sky(
+    out: Path,
+    pack_id: str,
+    manifest: Sequence[tuple[str, str]],
+    objects: Sequence[deep_sky.DeepSkyObject],
+) -> None:
+    pack.write_pack(
+        out,
+        pack_id,
+        1,
+        [
+            (pack.MANIFEST, pack.encode_manifest(manifest)),
+            (pack.DEEP_SKY, pack.encode_deep_sky(objects)),
+            (
+                pack.DEEP_SKY_DESIGNATIONS,
+                pack.encode_labels(each.designations for each in objects),
+            ),
+            (pack.NAMES, pack.encode_labels(each.names for each in objects)),
+        ],
+    )
+
+
+def golden_deep_sky(out: Path) -> None:
+    _write_deep_sky(
+        out,
+        "golden-deep-sky",
+        [
+            ("pack", "golden-deep-sky"),
+            ("licence", "CC0-1.0"),
+            ("source", "Test objects, CC0 1.0"),
+            ("credit", "Syzygy"),
+        ],
+        [
+            deep_sky.DeepSkyObject(*row, constellation="")
+            for row in (
+                (60, 20, 3, 100, None, None, 2.0, 1, 2.0, ("M 201", "NGC 9001"), ("Test Cluster",)),
+                (
+                    *(10, 40, 1, 180, 60, 35, 3.5, 1, 3.5),
+                    ("M 202", "NGC 9002", "M 203"),
+                    ("Test Galaxy",),
+                ),
+                (200, -30, 4, 20, 20, None, 6.0, 1, 6.0, ("NGC 9003",), ()),
+                (85, -2, 9, None, None, None, None, 0, 8.0, ("B 901",), ("Test Darkness",)),
+                (190, 12, 1, 2, 1, 90, 12.76, 2, 12.0, ("NGC 9004",), ()),
+            )
         ],
     )
 
@@ -307,6 +366,31 @@ def build_core(cache: Path, out: Path) -> None:
     print(f"{len(core)} stars, V {core[0].v_mag:.3f} to {core[-1].v_mag:.3f}, {out}")
 
 
+def build_deep_sky(cache: Path, out: Path) -> None:
+    sources = _sources()
+    objects, left_over = deep_sky.read_objects(
+        [fetch(sources[name], cache) for name in ("openngc", "openngc_addendum")]
+    )
+    deep_sky.validate(objects, left_over)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    _write_deep_sky(
+        out,
+        "deep-sky",
+        [
+            ("pack", "deep-sky"),
+            ("licence", sources["openngc"]["licence"]),
+            (
+                "source",
+                "Galaxies, nebulae and clusters: OpenNGC (github.com/mattiaverga/OpenNGC),"
+                " adapted, CC BY-SA 4.0, creativecommons.org/licenses/by-sa/4.0",
+            ),
+            ("credit", sources["openngc"]["credit"]),
+        ],
+        objects,
+    )
+    print(f"{len(objects)} objects, second names without one: {left_over}, {out}")
+
+
 def main(argv: Sequence[str] | None = None) -> None:
     parser = argparse.ArgumentParser(prog="syzygy_pipeline")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -328,6 +412,14 @@ def main(argv: Sequence[str] | None = None) -> None:
     )
     milky_way_parser.add_argument("--cache", type=Path, required=True)
     milky_way_parser.add_argument("--out", type=Path, required=True)
+    deep_sky_parser = commands.add_parser(
+        "build-deep-sky", help="build the deep-sky pack from OpenNGC"
+    )
+    deep_sky_parser.add_argument("--cache", type=Path, required=True)
+    deep_sky_parser.add_argument("--out", type=Path, required=True)
+    commands.add_parser("golden-deep-sky", help="write the tiny golden deep-sky pack").add_argument(
+        "--out", type=Path, required=True
+    )
     arguments = parser.parse_args(argv)
     if arguments.command == "golden":
         golden(arguments.stars, arguments.out)
@@ -335,6 +427,10 @@ def main(argv: Sequence[str] | None = None) -> None:
         write_names(arguments.cache, arguments.out)
     elif arguments.command == "milky-way":
         write_milky_way(arguments.cache, arguments.out)
+    elif arguments.command == "build-deep-sky":
+        build_deep_sky(arguments.cache, arguments.out)
+    elif arguments.command == "golden-deep-sky":
+        golden_deep_sky(arguments.out)
     else:
         build_core(arguments.cache, arguments.out)
 
