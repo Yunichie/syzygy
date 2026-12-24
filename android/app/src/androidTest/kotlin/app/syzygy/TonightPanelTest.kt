@@ -47,6 +47,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.time.Instant
+import java.time.ZoneId
 import java.util.Locale
 import java.util.TimeZone
 import java.util.concurrent.CopyOnWriteArrayList
@@ -68,7 +69,7 @@ class TonightPanelTest {
     }
 
     @Test
-    fun highlightsComeFirst() {
+    fun highlightsFollowTheMoon() {
         val picked = CopyOnWriteArrayList<Pair<UInt, Long>>()
         withPanel(REPORT.copy(highlights = HIGHLIGHTS), onPick = { id, unixMs -> picked.add(id to unixMs) }) {
             row(MEETING_TITLE, joined("Best at 21:20"))
@@ -76,7 +77,7 @@ class TonightPanelTest {
             val ursids = listOf("Best at 06:00", "Meteors come from \u2068Ursa Minor\u2069", "Moonlight will hide the faint ones")
             row("Ursids", joined("Meteor shower peaks tonight", *ursids.toTypedArray()))
             assertTrue(checkNotNull(node("Highlights")).isHeading)
-            val inOrder = listOf("Highlights", MEETING_TITLE, "Geminids", "Ursids", DARK_TEXT, "Moon")
+            val inOrder = listOf(DARK_TEXT, "Moon", "Highlights", MEETING_TITLE, "Geminids", "Ursids", "Planets")
             assertEquals(inOrder, nodes().mapNotNull { it.text?.toString() }.filter { it in inOrder })
             for (title in listOf(MEETING_TITLE, "Geminids")) assertTrue(title, eventually { press(title) })
             assertTrue(picked.toString(), eventually { picked.size == 2 })
@@ -129,6 +130,53 @@ class TonightPanelTest {
             row("Uranus", joined("17:20 – 03:30", "needs binoculars"))
             row("Neptune", joined("18:00 – 21:10", "needs a telescope"))
         }
+    }
+
+    @Test
+    fun planetBarsAreReadAloud() {
+        withPanel(REPORT) {
+            for (planet in REPORT.planets) {
+                assertTrue(
+                    eventually {
+                        node(
+                            planet.body.name
+                                .lowercase()
+                                .replaceFirstChar(Char::uppercase),
+                        ) !=
+                            null
+                    },
+                )
+            }
+            assertTrue(checkNotNull(node("Planets")).isHeading)
+            assertTrue(row("Jupiter", joined("21:40 – 07:15")).isClickable)
+            assertTrue(
+                "a bar without words",
+                nodes().filter { it.isScreenReaderFocusable }.all {
+                    withDescendants(it).any {
+                        it.text != null ||
+                            it.contentDescription != null
+                    }
+                },
+            )
+        }
+    }
+
+    @Test
+    fun aNightWithoutDarknessSaysSo() {
+        withPanel(REPORT.copy(dark = null)) {
+            row(joined("Sunset 15:53", "Sunrise 08:04"))
+            row("It doesn't get fully dark")
+            row("Jupiter", joined("21:40 – 07:15"))
+        }
+    }
+
+    @Test
+    fun midsummerWithoutSunsetStillDraws() {
+        withPanel(REPORT.copy(sunDown = null, dark = null)) {
+            row("The Sun doesn't set")
+            row("Jupiter", joined("21:40 – 07:15"))
+        }
+        withPanel(REPORT.copy(sunDown = TimeSpan(5, 5), dark = null)) { row("Jupiter", joined("21:40 – 07:15")) }
     }
 
     @Test
@@ -264,7 +312,12 @@ class TonightPanelTest {
                 scenario.onActivity { density = it.resources.displayMetrics.density }
                 val rows =
                     listOf(
-                        listOf(chip(), node("Layers"), node("Night mode")),
+                        listOf(
+                            nodes().first { it.contentDescription?.startsWith("Place: ") == true },
+                            chip(),
+                            node("Layers"),
+                            node("Night mode"),
+                        ),
                         listOf(node("Tonight"), node(SEARCH), node("Point at the sky")),
                     )
                 for (row in rows) {
@@ -359,8 +412,17 @@ class TonightPanelTest {
                 scenario.onActivity {
                     it.setContent {
                         val localized = Configuration(LocalConfiguration.current).apply { setLocale(locale) }
-                        CompositionLocalProvider(LocalConfiguration provides localized) {
-                            MaterialTheme { TonightPanel(report, onPick, {}, {}, Modifier.verticalScroll(rememberScrollState())) }
+                        CompositionLocalProvider(LocalConfiguration provides localized, LocalPlaceZone provides ZoneId.of(zone)) {
+                            MaterialTheme {
+                                TonightPanel(
+                                    report,
+                                    ms("2026-12-21T22:00:00Z"),
+                                    onPick,
+                                    {},
+                                    {},
+                                    Modifier.verticalScroll(rememberScrollState()),
+                                )
+                            }
                         }
                     }
                 }

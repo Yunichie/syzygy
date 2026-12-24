@@ -400,6 +400,7 @@ fun SkyScreen(
                     SheetKind.TONIGHT ->
                         TonightPanel(
                             lastOf(tonight.value)?.orElse(null),
+                            shownUnixMs,
                             ::pickTonight,
                             close,
                             onSources = { showSources = true },

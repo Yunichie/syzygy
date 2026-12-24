@@ -1,19 +1,31 @@
 package app.syzygy
 
 import androidx.annotation.StringRes
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import app.syzygy.engine.BodyKind
 import app.syzygy.engine.DeepSkyKind
@@ -31,6 +43,7 @@ import java.time.Duration
 @Composable
 fun TonightPanel(
     report: TonightReport?,
+    shownUnixMs: Long,
     onPick: (id: UInt, unixMs: Long) -> Unit,
     onClose: () -> Unit,
     onSources: () -> Unit,
@@ -41,10 +54,16 @@ fun TonightPanel(
         if (report == null) {
             Fact(stringResource(R.string.tonight_unavailable))
         } else {
-            if (report.highlights.isNotEmpty()) {
-                SectionTitle(R.string.highlights)
-                for (highlight in report.highlights) HighlightRow(highlight, onPick)
-                HorizontalDivider(modifier = Modifier.padding(8.dp))
+            report.sunDown?.let {
+                NightBar(
+                    it,
+                    report.dark,
+                    shownUnixMs,
+                    Color.Black.copy(alpha = 0.6f),
+                    36.dp,
+                    36.dp,
+                    Modifier.padding(top = 16.dp, bottom = 4.dp),
+                )
             }
             Fact(sunText(report))
             Fact(darknessText(report.dark))
@@ -53,16 +72,59 @@ fun TonightPanel(
                 details = moonText(report.moon, sunGoesDown = report.sunDown != null),
                 onClick = report.moon.upUnixMs?.let { { onPick(report.moon.id, it) } },
             )
+            if (report.highlights.isNotEmpty()) {
+                SectionTitle(R.string.highlights)
+                for (highlight in report.highlights) HighlightRow(highlight, onPick)
+            }
+            if (report.planets.isEmpty()) {
+                Fact(stringResource(R.string.tonight_no_planets))
+            } else {
+                SectionTitle(R.string.planets)
+            }
             for (planet in report.planets) {
+                val aid = planetAid(planet.body)
                 PanelRow(
                     title = stringResource(bodyName(planet.body)),
-                    details = planetText(planet),
+                    details = joined(listOfNotNull(spanText(planet.seen), aid?.let { stringResource(it) })),
                     onClick = { onPick(planet.id, planet.bestUnixMs) },
-                )
+                ) {
+                    val ink = MaterialTheme.colorScheme.onSurface.copy(alpha = if (aid == null) 1f else 0.45f)
+                    NightBar(report.sunDown ?: report.window, planet.seen, shownUnixMs, ink, 20.dp, 10.dp)
+                }
             }
-            if (report.planets.isEmpty()) Fact(stringResource(R.string.tonight_no_planets))
         }
         TextButton(onSources) { Text(stringResource(R.string.sources)) }
+    }
+}
+
+@Composable
+private fun NightBar(
+    night: TimeSpan,
+    part: TimeSpan?,
+    shownUnixMs: Long,
+    partColour: Color,
+    height: Dp,
+    thickness: Dp,
+    modifier: Modifier = Modifier,
+) {
+    val track = MaterialTheme.colorScheme.outlineVariant
+    val ink = MaterialTheme.colorScheme.onSurface
+    Canvas(modifier.fillMaxWidth().height(height)) {
+        val corner = CornerRadius(minOf(thickness / 2, 12.dp).toPx())
+        val top = (height - thickness).toPx() / 2
+        val lengthMs = (night.untilUnixMs - night.fromUnixMs).coerceAtLeast(1)
+        val x = { unixMs: Long -> size.width * ((unixMs - night.fromUnixMs).toFloat() / lengthMs).coerceIn(0f, 1f) }
+        scale(if (layoutDirection == LayoutDirection.Ltr) 1f else -1f, 1f) {
+            drawRoundRect(track, Offset(0f, top), Size(size.width, thickness.toPx()), corner)
+            if (part != null) {
+                val from = x(part.fromUnixMs)
+                drawRoundRect(partColour, Offset(from, top), Size(x(part.untilUnixMs) - from, thickness.toPx()), corner)
+            }
+            if (shownUnixMs in night.fromUnixMs..night.untilUnixMs) {
+                val now = x(shownUnixMs)
+                drawLine(ink, Offset(now, 0f), Offset(now, size.height), 2.dp.toPx())
+            }
+        }
     }
 }
 
@@ -100,12 +162,13 @@ fun HighlightRow(
                 title to listOfNotNull(stringResource(kindName(event.`object`)), best, aid)
             }
         }
-    PanelRow(title, joined(details), onClick = { onPick(highlight.id, highlight.bestUnixMs) }, modifier)
+    val card = modifier.padding(vertical = 4.dp).clip(RoundedCornerShape(20.dp)).background(MaterialTheme.colorScheme.secondaryContainer)
+    PanelRow(title, joined(details), onClick = { onPick(highlight.id, highlight.bestUnixMs) }, card, inset = 16.dp)
 }
 
 @Composable
 private fun Fact(text: String) {
-    Text(text = text, modifier = Modifier.padding(8.dp), style = MaterialTheme.typography.bodyLarge)
+    Text(text = text, modifier = Modifier.padding(vertical = 4.dp), style = MaterialTheme.typography.bodyLarge)
 }
 
 @Composable
@@ -159,16 +222,13 @@ private fun moonText(
     )
 }
 
-@Composable
-private fun planetText(planet: PlanetNight): String {
-    val aid =
-        when (planet.body) {
-            BodyKind.URANUS -> stringResource(R.string.tonight_needs_binoculars)
-            BodyKind.NEPTUNE -> stringResource(R.string.tonight_needs_telescope)
-            else -> null
-        }
-    return joined(listOfNotNull(spanText(planet.seen), aid))
-}
+@StringRes
+private fun planetAid(body: BodyKind): Int? =
+    when (body) {
+        BodyKind.URANUS -> R.string.tonight_needs_binoculars
+        BodyKind.NEPTUNE -> R.string.tonight_needs_telescope
+        else -> null
+    }
 
 @Composable
 private fun spanText(span: TimeSpan): String =
@@ -234,7 +294,7 @@ private val midnightSun =
 
 @Composable
 private fun PanelPreview(report: TonightReport?) {
-    SyzygyTheme { Surface { TonightPanel(report, { _, _ -> }, {}, {}) } }
+    SyzygyTheme { Surface { TonightPanel(report, hour(9), { _, _ -> }, {}, {}) } }
 }
 
 @Preview
