@@ -11,8 +11,10 @@ import android.view.Surface
 import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.view.ViewConfiguration
+import android.view.animation.AnimationUtils
 import app.syzygy.engine.BodyKind
 import app.syzygy.engine.Command
+import app.syzygy.engine.GlassLens
 import app.syzygy.engine.GraphicsBackend
 import app.syzygy.engine.Hit
 import app.syzygy.engine.LabelText
@@ -68,6 +70,10 @@ class SkySurfaceView(
     private var selected: Selected? = null
     private var shownMinute: TimeState? = null
     private var options = SkyOptions()
+
+    @Volatile private var glass = emptyList<GlassLens>()
+
+    @Volatile private var glassSolid = false
     private val framePending = AtomicBoolean(false)
     private val commands = ConcurrentLinkedQueue<Command>()
     private val tick = Runnable { requestFrame() }
@@ -160,6 +166,23 @@ class SkySurfaceView(
         this.options = options
     }
 
+    fun setGlass(lenses: List<GlassLens>) {
+        glass = lenses
+        drawNow()
+    }
+
+    fun setGlassSolid(solid: Boolean) {
+        if (solid == glassSolid) return
+        glassSolid = solid
+        drawNow()
+    }
+
+    private fun drawNow() {
+        if (!framePending.compareAndSet(false, true)) return
+        val frameTimeNanos = AnimationUtils.currentAnimationTimeMillis() * 1_000_000
+        onEngine { drawFrame(frameTimeNanos) }
+    }
+
     fun send(command: Command) {
         commands.add(command)
         requestFrame()
@@ -229,6 +252,7 @@ class SkySurfaceView(
         framePending.set(false)
         val engine = engine?.takeIf { stage != Stage.DETACHED } ?: return
         sendQueued(engine)
+        engine.setGlass(glass, glassSolid)
         val frameUnixMs = System.currentTimeMillis() - (System.nanoTime() - frameTimeNanos) / 1_000_000
         val outcome = engine.frame(frameTimeNanos.toULong(), frameUnixMs)
         if (outcome.drew && stage == Stage.ATTACHED) {

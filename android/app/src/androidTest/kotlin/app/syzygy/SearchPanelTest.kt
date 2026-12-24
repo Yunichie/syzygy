@@ -343,7 +343,7 @@ class SearchPanelTest {
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             openSearch()
             type("jupiter")
-            assertTrue(eventually { "Jupiter" in texts() && "Saturn" !in texts() })
+            assertTrue(eventually { texts().let { "Jupiter" in it && "What's up" !in it } })
             var height = 0
             scenario.onActivity { height = it.window.decorView.height }
             val bounds = Rect()

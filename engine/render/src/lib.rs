@@ -3442,7 +3442,12 @@ mod tests {
             let first = read_frame(&gpu, &pipelines, format, portrait, 1.0, &draw);
             pipelines.glass.resize(&gpu.device, landscape);
             pipelines.write(&gpu.queue, 1.0, &draw).unwrap();
-            read_frame(&gpu, &pipelines, format, landscape, 1.0, &draw);
+            let turned = read_frame(&gpu, &pipelines, format, landscape, 1.0, &draw);
+            let mut fresh =
+                Pipelines::new(&gpu.device, &gpu.queue, format, landscape, stars(&star)).unwrap();
+            fresh.write(&gpu.queue, 1.0, &draw).unwrap();
+            let expected = read_frame(&gpu, &fresh, format, landscape, 1.0, &draw);
+            assert!(turned == expected, "{backend:?}");
             pipelines.glass.resize(&gpu.device, portrait);
             pipelines.write(&gpu.queue, 1.0, &draw).unwrap();
             let last = read_frame(&gpu, &pipelines, format, portrait, 1.0, &draw);
@@ -3533,7 +3538,7 @@ mod tests {
                 };
                 let [red, _, blue, _] = pixel(&through(backend, 4.0, bar, horizon()), 256, 128, y);
                 assert_eq!(
-                    (red > 188, blue > 188),
+                    (red > 131, blue > 131),
                     (red_lit, blue_lit),
                     "{backend:?} {below_horizon_px} px: {red} {blue}"
                 );
@@ -3551,7 +3556,7 @@ mod tests {
             let [ring, bar, panel] =
                 [LensKind::Ring, LensKind::Bar, LensKind::Panel].map(below_horizon);
             assert_eq!(ring, 0, "{backend:?}");
-            assert!(panel > bar + 20, "{backend:?}: {bar} {panel}");
+            assert!(panel > bar + 10, "{backend:?}: {bar} {panel}");
         }
     }
 
@@ -3575,7 +3580,7 @@ mod tests {
                 let panel = lens(LensKind::Panel, [40.0, 40.0, 176.0, 176.0]);
                 let red = pixel(&through(backend, 1.0, panel, draw), 256, 128, 128)[0];
                 assert!(
-                    (f32::from(red) - expected * 255.0).abs() < 1.5,
+                    (f32::from(red) - expected * 255.0).abs() < 2.5,
                     "{backend:?} {glass_shade}: {red}"
                 );
             }

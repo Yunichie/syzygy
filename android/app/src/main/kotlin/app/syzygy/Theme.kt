@@ -9,6 +9,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -79,9 +80,12 @@ val nightColors =
 @Composable
 fun SyzygyTheme(
     night: Boolean = false,
+    glass: GlassState? = null,
     content: @Composable () -> Unit,
 ) {
-    MaterialTheme(colorScheme = if (night) nightColors else darkColorScheme(), content = content)
+    CompositionLocalProvider(LocalGlass provides glass) {
+        MaterialTheme(colorScheme = if (night) nightColors else darkColorScheme(), content = content)
+    }
 }
 
 @Composable

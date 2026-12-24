@@ -51,24 +51,28 @@ pub(crate) fn ground_linear(sun_altitude_rad: f64) -> [f64; 3] {
     })
 }
 
-pub(crate) fn glass_shade(sky_linear: [f64; 3], ground_linear: [f64; 3]) -> f64 {
+pub(crate) fn glass_shade(sky_linear: [f64; 3], ground_linear: [f64; 3], night: bool) -> f64 {
     (0..=100)
         .map(|percent| f64::from(percent) / 100.0)
         .find(|&shade| {
             [sky_linear, ground_linear]
                 .iter()
-                .all(|&behind| text_contrast(behind, shade) >= TEXT_CONTRAST)
+                .all(|&behind| text_contrast(behind, shade, night) >= TEXT_CONTRAST)
         })
         .unwrap_or(1.0)
 }
 
-fn text_contrast(behind_linear: [f64; 3], shade: f64) -> f64 {
+fn text_contrast(behind_linear: [f64; 3], shade: f64, night: bool) -> f64 {
     let glass = [0, 1, 2].map(|axis| {
         let behind = linear_to_srgb(behind_linear[axis]);
         behind + (GLASS_SHADE_SRGB[axis] - behind) * shade + GLASS_LIFT_SRGB
     });
     let text = glass.map(|channel| channel + (1.0 - channel) * QUIET_TEXT_ALPHA);
-    let [glass, text] = [glass, text].map(|color| luminance(color.map(srgb_to_linear)));
+    let [mut glass, mut text] = [glass, text].map(|color| luminance(color.map(srgb_to_linear)));
+    if night {
+        text = luminance([1.0, 0.0, 0.0]);
+        glass *= text;
+    }
     (text + 0.05) / (glass + 0.05)
 }
 
@@ -198,7 +202,9 @@ mod tests {
     #[test]
     fn night_glass_has_no_shade() {
         let night = sun(-18.0);
-        assert!(glass_shade(sky_linear(night), ground_linear(night)) <= 0.0);
+        for red in [false, true] {
+            assert!(glass_shade(sky_linear(night), ground_linear(night), red) <= 0.0);
+        }
     }
 
     #[test]
@@ -206,12 +212,17 @@ mod tests {
         for degrees in -18..=90 {
             let altitude = sun(f64::from(degrees));
             let (sky, ground) = (sky_linear(altitude), ground_linear(altitude));
-            let shade = glass_shade(sky, ground);
-            for behind in [sky, ground] {
-                let contrast = text_contrast(behind, shade);
-                assert!(contrast >= 4.5, "{degrees}°: {contrast}:1 at shade {shade}");
+            for (night, most) in [(false, 0.6), (true, 0.8)] {
+                let shade = glass_shade(sky, ground, night);
+                for behind in [sky, ground] {
+                    let contrast = text_contrast(behind, shade, night);
+                    assert!(
+                        contrast >= 4.5,
+                        "{degrees}° {night}: {contrast}:1 at {shade}"
+                    );
+                }
+                assert!(shade < most, "{degrees}° {night}: {shade}");
             }
-            assert!(shade < 0.6, "{degrees}°: {shade}");
         }
     }
 

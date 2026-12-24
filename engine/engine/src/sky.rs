@@ -448,7 +448,11 @@ impl Sky {
         let ground_linear = atmosphere::ground_linear(scene.sun_altitude_rad);
         self.draw.sky_linear = sky_linear.map(to_f32);
         self.draw.ground_linear = ground_linear.map(to_f32);
-        self.draw.glass_shade = to_f32(atmosphere::glass_shade(sky_linear, ground_linear));
+        self.draw.glass_shade = to_f32(atmosphere::glass_shade(
+            sky_linear,
+            ground_linear,
+            self.draw.night,
+        ));
         self.draw.line_alpha = to_f32(scene.line_alpha());
         self.draw.atmosphere = scene.switches.atmosphere;
         self.draw.ground = scene.switches.ground;

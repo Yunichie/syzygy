@@ -192,6 +192,8 @@ fun SkyScreen(
     val tonight = remember(place, needsTonight, shownTime == null) { mutableStateOf<Optional<TonightReport>?>(null) }
     var missedJump by remember(place, selected?.`object`) { mutableStateOf(false) }
     val sky = remember { AtomicReference<SkySurfaceView>() }
+    val glass = remember { GlassState { sky.get()?.setGlass(it) } }
+    val solidGlass = wantsHighContrast()
 
     fun send(command: Command) {
         missedJump = false
@@ -279,7 +281,7 @@ fun SkyScreen(
         }
     }
 
-    SyzygyTheme(options.night) {
+    SyzygyTheme(options.night, glass) {
         DimSystemBars(options.night)
         Surface(modifier = modifier.fillMaxSize()) {
             if (failed) {
@@ -295,6 +297,7 @@ fun SkyScreen(
                     update = { view ->
                         place?.let(view::setPlace)
                         view.setOptions(options)
+                        view.setGlassSolid(solidGlass)
                     },
                 )
             }

@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -208,11 +207,7 @@ fun SelectionCard(
     val kind = stringResource(kindName(sky))
     val deepSky = sky as? SkyObject.DeepSky
     val direction = stringArrayResource(R.array.compass_points)[compassPoint(selected.azimuthDeg)]
-    Surface(
-        modifier = modifier.semantics { liveRegion = LiveRegionMode.Polite },
-        shape = MaterialTheme.shapes.large,
-        color = MaterialTheme.colorScheme.surfaceContainer,
-    ) {
+    GlassPanel(modifier.semantics { liveRegion = LiveRegionMode.Polite }) {
         Column(modifier = Modifier.padding(16.dp)) {
             Text(
                 text = objectTitle(resources, sky),

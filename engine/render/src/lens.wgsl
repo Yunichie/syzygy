@@ -33,12 +33,12 @@ fn vertex_main(@builtin(vertex_index) vertex_index: u32, lens: Lens) -> Varyings
     return out;
 }
 
-fn blurred(at_px: vec2<f32>, blur: f32) -> vec3<f32> {
+fn encoded_sky(at_px: vec2<f32>, blur: f32) -> vec3<f32> {
     let at = at_px / glass.size_px;
     if blur <= 0.0 {
-        return textureSampleLevel(sky, sky_sampler, at, 0.0).rgb;
+        return linear_to_srgb(textureSampleLevel(sky, sky_sampler, at, 0.0).rgb);
     }
-    let level = max(blur + log2(glass.pixels_per_dp / 2.4), 0.0);
+    let level = max(blur + log2(glass.pixels_per_dp / 2.4), 1.0);
     let reach = 0.8 * exp2(level) / glass.size_px;
     var sum = 2.0 * textureSampleLevel(sky, sky_sampler, at, level).rgb;
     for (var tap = 0u; tap < TAPS; tap++) {
@@ -78,17 +78,16 @@ fn fragment_main(in: Varyings) -> @location(0) vec4<f32> {
     var color = vec3<f32>(0.085, 0.082, 0.08);
     if !is_body || glass.solid < 0.5 {
         let rim = 1.0 - clamp(-outside / in.edge, 0.0, 1.0);
-        let fall = 1.0 - pow(rim, 4.0);
+        let fall = max(1.0 - pow(rim, 4.0), 1e-4);
         let height = in.edge * (pow(fall, 0.25) + 0.9);
-        let slope = pow(rim, 3.0) * pow(max(fall, 1e-4), -0.75);
+        let slope = pow(rim, 3.0) * pow(fall, -0.75);
         let normal = normalize(vec3<f32>(outward * slope, 1.0));
         let blur = select(select(BAR_BLUR, PANEL_BLUR, in.kind == PANEL), 0.0, !is_body) * in.alpha;
         for (var channel = 0u; channel < 3u; channel++) {
             let ray = refract(vec3<f32>(0.0, 0.0, -1.0), normal, 1.0 / (1.47 + 0.035 * f32(channel)));
             let bend = -ray.xy / ray.z * height * BEND * in.alpha * glass.pixels_per_dp;
-            color[channel] = blurred(in.position.xy + bend, blur)[channel];
+            color[channel] = encoded_sky(in.position.xy + bend, blur)[channel];
         }
-        color = linear_to_srgb(color);
         if is_body {
             color = mix(color, vec3<f32>(0.055, 0.053, 0.05), glass.shade) + 0.028;
         }

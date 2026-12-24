@@ -247,11 +247,7 @@ fun TimePanel(
     modifier: Modifier = Modifier,
 ) {
     var expanded by rememberSaveable { mutableStateOf(false) }
-    Surface(
-        modifier = modifier,
-        shape = MaterialTheme.shapes.large,
-        color = MaterialTheme.colorScheme.surfaceContainer,
-    ) {
+    GlassPanel(modifier) {
         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             TimeScrubber(
                 shownText = timeText(time.unixMs, LocalConfiguration.current.locales[0], ZoneId.systemDefault()),

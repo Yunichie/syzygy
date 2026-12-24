@@ -21,5 +21,7 @@ fn vertex_main(@builtin(vertex_index) vertex_index: u32, lens: Lens) -> Varyings
 
 @fragment
 fn fragment_main(in: Varyings) -> @location(0) vec4<f32> {
-    return textureSampleLevel(sky, sky_sampler, in.at, 0.0);
+    let color = textureSampleLevel(sky, sky_sampler, in.at, 0.0).rgb;
+    let is_encoded = f32(textureDimensions(sky).x) < glass.size_px.x;
+    return vec4<f32>(select(linear_to_srgb(color), color, is_encoded), 1.0);
 }
