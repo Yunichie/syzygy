@@ -13,12 +13,15 @@ use crate::maps::Maps;
 use crate::pointing::view_from_phone;
 use crate::scene::{Scene, Switches, apparent_horizontal};
 use crate::search;
-use crate::select::{self, Hit, Selected, Target};
+use crate::select::{self, Hit, Selected, Target, Visible};
 use crate::{BODY_COUNT, Core, STAR_EPOCH_JD, atmosphere, to_f32};
 
 const EARTH_ROTATION_RAD_PER_S: f64 = 7.292_115_146_706_979e-5;
 const TICK_PX: f64 = 0.5;
 const SELECT_RADIUS_DP: f64 = 24.0;
+const MAX_LISTED: usize = 20;
+const FAINTEST_LISTED_BODY_MAG: f64 = 5.0;
+const FAINTEST_LISTED_STAR_MAG: f64 = 1.5;
 pub(crate) const RING_LINEAR: [f64; 3] = [0.75; 3];
 const EVENTS_MAX_AGE_MS: i64 = almanac::WINDOW_MS - 86_400_000;
 const REVERSE_EVENTS_INTERVAL_MS: f64 = 250.0;
@@ -439,10 +442,7 @@ impl Sky {
     pub fn selected(&self) -> Option<Selected> {
         let target = self.selection?;
         let (icrs, v_mag) = self.place(target)?;
-        let [azimuth_rad, altitude_rad] = azimuth_altitude_rad(apparent_horizontal(rotate(
-            self.scene.horizontal_from_icrs,
-            icrs,
-        )));
+        let [azimuth_rad, altitude_rad] = self.apparent_direction(icrs);
         Some(Selected {
             target,
             v_mag,
@@ -477,6 +477,43 @@ impl Sky {
                 Some(Hit { id, target, up })
             })
             .collect()
+    }
+
+    pub fn whats_up(&mut self) -> Vec<Visible> {
+        if self.dirty {
+            self.refresh_scene();
+        }
+        let bodies = astro::Body::ALL
+            .into_iter()
+            .filter(|&body| {
+                self.body_place(body).is_some_and(|place| {
+                    body == astro::Body::Sun || !discs::is_covered(&self.scene, &place)
+                })
+            })
+            .map(|body| (Target::Body(body), FAINTEST_LISTED_BODY_MAG));
+        let stars = self
+            .core
+            .names
+            .iter()
+            .map(|&(index, _)| (Target::Star(index), FAINTEST_LISTED_STAR_MAG));
+        let mut seen: Vec<(f64, Visible)> = bodies
+            .chain(stars)
+            .filter_map(|(target, faintest_mag)| {
+                let (icrs, v_mag) = self.place(target)?;
+                let v_mag = v_mag.filter(|&v_mag| v_mag <= faintest_mag)?;
+                let [azimuth_rad, altitude_rad] = self.apparent_direction(icrs);
+                let visible = Visible {
+                    id: self.core.id(target)?,
+                    target,
+                    altitude_rad,
+                    azimuth_rad,
+                };
+                (altitude_rad > 0.0 && self.scene.visible(icrs, v_mag)).then_some((v_mag, visible))
+            })
+            .collect();
+        seen.sort_by(|a, b| a.0.total_cmp(&b.0));
+        seen.truncate(MAX_LISTED);
+        seen.into_iter().map(|(_, visible)| visible).collect()
     }
 
     pub fn time(&self) -> TimeState {
@@ -626,6 +663,13 @@ impl Sky {
     fn body_place(&self, body: astro::Body) -> Option<BodyPlace> {
         let index = astro::Body::ALL.iter().position(|&each| each == body)?;
         self.scene.places[index]
+    }
+
+    fn apparent_direction(&self, icrs: [f64; 3]) -> [f64; 2] {
+        azimuth_altitude_rad(apparent_horizontal(rotate(
+            self.scene.horizontal_from_icrs,
+            icrs,
+        )))
     }
 
     fn is_up(&self, target: Target, icrs: [f64; 3]) -> Option<bool> {
@@ -3390,6 +3434,116 @@ pub(crate) mod tests {
             }
         }
         panic!("no hour had the wanted Sun and Sirius");
+    }
+
+    fn night() -> Sky {
+        sky_when(|sun_z, sirius_z| sun_z < -0.2 && sirius_z > 0.1).0
+    }
+
+    fn listed(sky: &mut Sky) -> Vec<Target> {
+        sky.whats_up().iter().map(|seen| seen.target).collect()
+    }
+
+    #[test]
+    fn whats_up_is_brightest_first() {
+        let mut sky = night();
+        let seen = sky.whats_up();
+        assert!(seen.iter().any(|seen| seen.target == Target::Star(0)));
+        assert!(seen.iter().all(|seen| seen.altitude_rad > 0.0));
+        let mags: Vec<f64> = seen
+            .iter()
+            .filter_map(|seen| sky.place(seen.target)?.1)
+            .collect();
+        assert!(mags.len() == seen.len() && mags.is_sorted(), "{mags:?}");
+    }
+
+    #[test]
+    fn whats_up_agrees_with_the_card() {
+        let mut sky = night();
+        for seen in sky.whats_up() {
+            sky.handle(Command::SelectObject { id: seen.id });
+            let Some(card) = sky.selected() else {
+                panic!("{:?} has no card", seen.target);
+            };
+            assert_eq!(card.target, seen.target);
+            assert_near(
+                [seen.azimuth_rad, seen.altitude_rad],
+                [card.azimuth_rad, card.altitude_rad],
+                1e-12,
+            );
+        }
+    }
+
+    #[test]
+    fn by_day_only_what_shows() {
+        let seen = listed(&mut noon());
+        assert_eq!(seen.first(), Some(&Target::Body(astro::Body::Sun)));
+        assert!(
+            seen.iter().all(|target| matches!(target, Target::Body(_))),
+            "{seen:?}"
+        );
+    }
+
+    #[test]
+    fn whats_up_follows_the_shown_time() {
+        let mut sky = noon();
+        assert!(listed(&mut sky).contains(&Target::Body(astro::Body::Sun)));
+        sky.handle(Command::ShiftTime { by_ms: 43_200_000 });
+        assert!(!listed(&mut sky).contains(&Target::Body(astro::Body::Sun)));
+    }
+
+    #[test]
+    fn faint_and_unnamed_things_are_left_out() {
+        let mut sky = night();
+        let sirius = Target::Star(0);
+        assert!(listed(&mut sky).contains(&sirius));
+        for (v_mag, wanted) in [(5.0, true), (5.1, false)] {
+            let Some(uranus) = &mut sky.scene.places[6] else {
+                panic!("Uranus has no place");
+            };
+            uranus.v_mag = v_mag;
+            let uranus = Target::Body(astro::Body::Uranus);
+            assert_eq!(listed(&mut sky).contains(&uranus), wanted, "{v_mag}");
+        }
+        let v_mag = std::mem::replace(&mut sky.core.v_mags[0], 2.0);
+        assert!(!listed(&mut sky).contains(&sirius), "too faint");
+        sky.core.v_mags[0] = v_mag;
+        sky.core.names.clear();
+        assert!(!listed(&mut sky).contains(&sirius), "unnamed");
+    }
+
+    #[test]
+    fn a_covered_planet_is_not_listed() {
+        let mut sky = night();
+        let uranus = Target::Body(astro::Body::Uranus);
+        assert!(listed(&mut sky).contains(&uranus));
+        let Some(mut cover) = sky.scene.places[6] else {
+            panic!("Uranus has no place");
+        };
+        cover.distance_au /= 2.0;
+        cover.radius_rad *= 2.0;
+        sky.scene.places[8] = Some(cover);
+        assert!(!listed(&mut sky).contains(&uranus));
+    }
+
+    #[test]
+    fn an_eclipsed_sun_is_still_listed() {
+        let mut sky = noon();
+        let Some(mut moon) = sky.scene.places[0] else {
+            panic!("the Sun has no place");
+        };
+        moon.distance_au /= 2.0;
+        moon.radius_rad *= 2.0;
+        moon.v_mag = 0.0;
+        sky.scene.places[8] = Some(moon);
+        assert!(listed(&mut sky).contains(&Target::Body(astro::Body::Sun)));
+    }
+
+    #[test]
+    fn whats_up_stops_at_twenty() {
+        let mut sky = night();
+        sky.core.names = vec![(0, "Sirius".into()); 30];
+        assert_eq!(sky.whats_up().len(), 20);
     }
 
     fn noon() -> Sky {

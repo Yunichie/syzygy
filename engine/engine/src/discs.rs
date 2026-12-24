@@ -41,21 +41,24 @@ pub(crate) fn drawn(scene: &Scene, camera: &Camera, body: usize) -> Drawn {
             radius_px: radius_px.max(MIN_RADIUS_DP * camera.pixels_per_dp),
         };
     }
-    let covered = [SUN, MOON]
-        .into_iter()
-        .filter_map(|cover| scene.places[cover])
-        .any(|cover| {
-            cover.distance_au < place.distance_au
-                && separation_rad(cover.direction, place.direction) + place.radius_rad
-                    < cover.radius_rad
-        });
-    if covered {
+    if is_covered(scene, &place) {
         Drawn::Hidden
     } else if radius_px > f64::from(appearance(place.v_mag).0) / 2.0 * camera.pixels_per_dp {
         Drawn::Disc { radius_px }
     } else {
         Drawn::Dot
     }
+}
+
+pub(crate) fn is_covered(scene: &Scene, place: &BodyPlace) -> bool {
+    [SUN, MOON]
+        .into_iter()
+        .filter_map(|cover| scene.places[cover])
+        .any(|cover| {
+            cover.distance_au < place.distance_au
+                && separation_rad(cover.direction, place.direction) + place.radius_rad
+                    < cover.radius_rad
+        })
 }
 
 pub(crate) fn reach_px(body: usize, radius_px: f64) -> f64 {

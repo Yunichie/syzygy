@@ -485,6 +485,14 @@ pub enum SkyObject {
 }
 
 #[derive(Clone, Debug, PartialEq, uniffi::Record)]
+pub struct VisibleObject {
+    pub id: u32,
+    pub object: SkyObject,
+    pub altitude_deg: f64,
+    pub azimuth_deg: f64,
+}
+
+#[derive(Clone, Debug, PartialEq, uniffi::Record)]
 pub struct Hit {
     pub id: u32,
     pub object: SkyObject,
@@ -832,6 +840,22 @@ impl SkyEngine {
                     id: hit.id,
                     object: to_object(sky.core(), hit.target)?,
                     up: hit.up,
+                })
+            })
+            .collect())
+    }
+
+    pub fn whats_up(&self) -> Result<Vec<VisibleObject>, SkyError> {
+        let mut sky = self.sky()?;
+        let seen = sky.whats_up();
+        Ok(seen
+            .into_iter()
+            .filter_map(|seen| {
+                Some(VisibleObject {
+                    id: seen.id,
+                    object: to_object(sky.core(), seen.target)?,
+                    altitude_deg: seen.altitude_rad.to_degrees(),
+                    azimuth_deg: seen.azimuth_rad.to_degrees(),
                 })
             })
             .collect())
@@ -1349,6 +1373,21 @@ mod tests {
                 }
             )]
         );
+    }
+
+    #[test]
+    fn visible_objects_are_in_degrees() -> Result<(), SkyError> {
+        let engine = golden_engine();
+        let seen = engine.whats_up()?;
+        assert!(!seen.is_empty());
+        for object in seen {
+            engine.send(Command::SelectObject { id: object.id })?;
+            let card = engine.selected()?.expect("a card");
+            assert_eq!(card.object, object.object);
+            assert!((card.altitude_deg - object.altitude_deg).abs() <= 1e-9);
+            assert!((card.azimuth_deg - object.azimuth_deg).abs() <= 1e-9);
+        }
+        Ok(())
     }
 
     #[test]

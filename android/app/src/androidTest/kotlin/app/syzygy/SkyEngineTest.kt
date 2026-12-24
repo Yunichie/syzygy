@@ -29,6 +29,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.time.Instant
+import kotlin.math.cos
 
 @RunWith(AndroidJUnit4::class)
 class SkyEngineTest {
@@ -341,6 +342,44 @@ class SkyEngineTest {
             assertEquals(wanted, found)
             for (text in listOf("beta orionis", "β Orionis", "eta carinae", "alpha lyrae", "β Cygni")) {
                 assertEquals(text, emptyList<Hit>(), engine.search(text, bodies))
+            }
+        }
+    }
+
+    @Test
+    fun whatsUpOnTheRealPack() {
+        val wanted =
+            mapOf(
+                "MOON" to (115.844 to 50.144),
+                "JUPITER" to (119.281 to 47.845),
+                "Sirius" to (151.831 to 17.560),
+                "Vega" to (340.061 to 3.267),
+                "Capella" to (141.123 to 83.222),
+                "Rigel" to (173.795 to 30.196),
+                "Procyon" to (128.501 to 32.297),
+                "Betelgeuse" to (158.184 to 44.104),
+                "Aldebaran" to (186.978 to 54.938),
+                "SATURN" to (256.800 to 6.020),
+                "Pollux" to (109.299 to 50.176),
+                "Deneb" to (321.552 to 18.635),
+                "Regulus" to (91.166 to 16.183),
+                "Adhara" to (152.799 to 5.068),
+            )
+        SkyEngine(corePack(), GREENWICH_2026_01_03_22H_MS, null, "Etc/UTC", 1f).use { engine ->
+            engine.send(Command.SetPlace(Place(51.4769, -0.0005)))
+            val resources = InstrumentationRegistry.getInstrumentation().targetContext.resources
+            val seen =
+                engine.whatsUp().associateBy {
+                    when (val sky = it.`object`) {
+                        is SkyObject.Body -> sky.body.name
+                        else -> objectTitle(resources, sky)
+                    }
+                }
+            assertEquals(wanted.keys, seen.keys)
+            for ((name, direction) in wanted) {
+                val found = checkNotNull(seen[name])
+                assertEquals(name, direction.second, found.altitudeDeg, 0.1)
+                assertEquals(name, direction.first, found.azimuthDeg, 0.1 / cos(Math.toRadians(found.altitudeDeg)))
             }
         }
     }
@@ -706,6 +745,7 @@ class SkyEngineTest {
         const val SIZE_PX = 64u
         const val FRAME_NS = 16_700_000uL
         const val OPEN_MS = 1_796_760_000_000L
+        const val GREENWICH_2026_01_03_22H_MS = 1_767_477_600_000L
         const val MOONLIT_EVENING_MS = 1_797_534_000_000L
         const val MINUTE_MS = 60_000L
         const val DAY_MS = 86_400_000L

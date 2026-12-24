@@ -19,7 +19,7 @@ use bodies::{BODY_COUNT, Bodies};
 pub use clock::TimeState;
 use constellations::Constellations;
 pub use labels::LabelText;
-pub use select::{Hit, Selected, Target};
+pub use select::{Hit, Selected, Target, Visible};
 pub use sky::{Command, Sky, TimeJump};
 pub use skydata::{Designation, PackError};
 

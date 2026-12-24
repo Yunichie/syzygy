@@ -13,6 +13,14 @@ pub struct Hit {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Visible {
+    pub id: u32,
+    pub target: Target,
+    pub altitude_rad: f64,
+    pub azimuth_rad: f64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Selected {
     pub target: Target,
     pub v_mag: Option<f64>,
