@@ -515,6 +515,29 @@ class TimeControlsTest {
     }
 
     @Test
+    fun pickingTheSuggestionShowsIt() {
+        withoutAnimations {
+            withPausedSky(GREENWICH, PLANETS_MS, { selected = it }) { sky ->
+                assertTrue(eventually { !ValueAnimator.areAnimatorsEnabled() })
+                sky.post { sky.send(Command.SetDeepSky(false)) }
+                val report = CompletableFuture<TonightReport?>()
+                sky.tonight(report::complete)
+                val suggestion = checkNotNull(report.get(30, TimeUnit.SECONDS)).highlights.last()
+                val wanted = (suggestion.event as SkyEvent.WellPlaced).`object`
+                val resources = InstrumentationRegistry.getInstrumentation().targetContext.resources
+                openTonight()
+                click(objectTitle(resources, wanted))
+                chipShows(suggestion.bestUnixMs)
+                node(objectTitle(resources, wanted))
+                assertTrue(eventually { queued(sky).isEmpty() })
+                val shown = checkNotNull(selected)
+                assertEquals(wanted, shown.`object`)
+                assertEquals(shown.constellation, selectedAt(sky, 0)?.constellation)
+            }
+        }
+    }
+
+    @Test
     fun highlightsArriveBeforeTheFirstResults() {
         withPausedSky(GREENWICH, GEMINIDS_MS) { sky ->
             val shown = checkNotNull(time)

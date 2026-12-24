@@ -18,6 +18,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.paneTitle
@@ -25,11 +26,13 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import app.syzygy.engine.BodyKind
+import app.syzygy.engine.DeepSkyKind
 import app.syzygy.engine.Highlight
 import app.syzygy.engine.MoonNight
 import app.syzygy.engine.MoonPhase
 import app.syzygy.engine.PlanetNight
 import app.syzygy.engine.SkyEvent
+import app.syzygy.engine.SkyObject
 import app.syzygy.engine.TimeSpan
 import app.syzygy.engine.TonightReport
 import java.text.NumberFormat
@@ -124,6 +127,11 @@ fun HighlightRow(
                 val moonlight = if (event.moonlit) stringResource(R.string.highlight_moonlit) else null
                 val from = stringResource(R.string.highlight_from, event.constellation)
                 event.name to listOfNotNull(stringResource(R.string.highlight_shower), best, from, moonlight)
+            }
+            is SkyEvent.WellPlaced -> {
+                val aid = if (event.needsAid) stringResource(R.string.tonight_needs_binoculars) else null
+                val title = objectTitle(LocalResources.current, event.`object`)
+                title to listOfNotNull(stringResource(kindName(event.`object`)), best, aid)
             }
         }
     PanelRow(title, joined(details), onClick = { onPick(highlight.id, highlight.bestUnixMs) }, modifier)
@@ -239,11 +247,14 @@ private fun hours(
     until: Int,
 ) = TimeSpan(hour(from), hour(until))
 
+private val previewGalaxy = SkyObject.DeepSky(DeepSkyKind.GALAXY, "Andromeda Galaxy", listOf("M 31"), 177.8, 69.7, null)
+
 internal val previewHighlights =
     listOf(
         Highlight(6u, hour(15), SkyEvent.Meeting(BodyKind.MOON, BodyKind.JUPITER, 2.1, covered = false)),
         Highlight(7u, hour(16), SkyEvent.Meeting(BodyKind.MOON, BodyKind.SATURN, 0.1, covered = true)),
         Highlight(50_085u, hour(18), SkyEvent.Shower("Ursids", "Ursa Minor", moonlit = true)),
+        Highlight(50_101u, hour(9), SkyEvent.WellPlaced(previewGalaxy, needsAid = false)),
     )
 private val winterNight =
     TonightReport(

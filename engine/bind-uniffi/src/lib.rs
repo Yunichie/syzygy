@@ -687,6 +687,10 @@ pub enum SkyEvent {
         constellation: String,
         moonlit: bool,
     },
+    WellPlaced {
+        object: SkyObject,
+        needs_aid: bool,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, uniffi::Record)]
@@ -725,6 +729,15 @@ fn to_highlight(sky: &Sky, highlight: engine::Highlight) -> Option<Highlight> {
                 moonlit,
             };
             (engine::Target::Constellation(constellation), best_ms, event)
+        }
+        engine::Highlight::WellPlaced {
+            index,
+            needs_aid,
+            best_ms,
+        } => {
+            let target = engine::Target::DeepSky(sky.core().candidate_object(index)?);
+            let object = to_object(sky.core(), target)?;
+            (target, best_ms, SkyEvent::WellPlaced { object, needs_aid })
         }
     };
     Some(Highlight {
@@ -1705,6 +1718,37 @@ mod tests {
             ],
         };
         assert_eq!(to_tonight(&sky, night, highlights), Some(expected));
+    }
+
+    #[test]
+    fn a_suggestion_carries_its_object() {
+        let engine = golden_engine();
+        let highlight = {
+            let sky = engine.sky.lock().expect("sky");
+            let suggest = |index| {
+                let highlight = engine::Highlight::WellPlaced {
+                    index,
+                    needs_aid: true,
+                    best_ms: 21,
+                };
+                to_highlight(&sky, highlight)
+            };
+            assert_eq!(suggest(2), None);
+            suggest(1).expect("a suggestion")
+        };
+        assert_eq!(highlight.best_unix_ms, 21);
+        engine
+            .send(Command::SelectObject { id: highlight.id })
+            .expect("select");
+        let object = engine
+            .selected()
+            .expect("sky")
+            .map(|selected| selected.object);
+        let Some(object @ SkyObject::DeepSky { .. }) = object else {
+            panic!("{object:?}");
+        };
+        let needs_aid = true;
+        assert_eq!(highlight.event, SkyEvent::WellPlaced { object, needs_aid });
     }
 
     #[test]

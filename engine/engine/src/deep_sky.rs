@@ -1,7 +1,8 @@
 use std::f64::consts::{FRAC_PI_2, FRAC_PI_4};
 
+use almanac::Candidate;
 use render::{DeepSkyInstance, DeepSkyShape};
-use skydata::{DeepSkyKind, DeepSkyObject, DeepSkyPack};
+use skydata::{DeepSkyKind, DeepSkyObject, DeepSkyPack, Magnitude};
 
 use crate::camera::Camera;
 use crate::constellations::direction;
@@ -15,6 +16,8 @@ const SYMBOL_LINEAR: [f64; 3] = [0.30, 0.36, 0.48];
 const UNKNOWN_SIZE_RAD: f64 = 1e-6;
 const UNKNOWN_SIZE_STRENGTH: f64 = 0.06;
 const SMALLEST_RADIUS_DP: f64 = 7.0;
+const EASY_V_MAG: f64 = 7.0;
+const EASY_SURFACE_BRIGHTNESS: f64 = 14.0;
 
 #[derive(Debug, Default)]
 pub(crate) struct DeepSky {
@@ -22,6 +25,8 @@ pub(crate) struct DeepSky {
     pub objects: Vec<DeepSkyObject>,
     pub names: Vec<(usize, Box<str>)>,
     pub designations: Vec<(usize, Box<str>)>,
+    pub candidates: Vec<Candidate>,
+    pub candidate_objects: Vec<usize>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -39,12 +44,45 @@ impl DeepSky {
                 .map(|&(object, text)| (object, text.into()))
                 .collect()
         };
-        Self {
+        let mut deep_sky = Self {
             instances: pack.objects().iter().map(instance).collect(),
             objects: pack.objects().to_vec(),
             names: owned(pack.names()),
             designations: owned(pack.designations()),
-        }
+            ..Self::default()
+        };
+        (deep_sky.candidate_objects, deep_sky.candidates) = (0..deep_sky.objects.len())
+            .filter_map(|index| Some((index, deep_sky.candidate(index)?)))
+            .unzip();
+        deep_sky
+    }
+
+    fn candidate(&self, index: usize) -> Option<Candidate> {
+        let DeepSkyIdentity {
+            object,
+            name,
+            designations,
+        } = self.identity(index)?;
+        let Some(Magnitude::Visual(v_mag)) = object.magnitude else {
+            return None;
+        };
+        let known = name.is_some() || designations.iter().any(|text| text.starts_with("M "));
+        let major_rad = object.major_rad?;
+        let glows = !matches!(
+            object.kind,
+            DeepSkyKind::OpenCluster | DeepSkyKind::StarGroup | DeepSkyKind::GlobularCluster
+        );
+        let brightness =
+            surface_brightness(v_mag, major_rad, object.minor_rad.unwrap_or(major_rad));
+        (known
+            && v_mag <= EASY_V_MAG
+            && object.kind != DeepSkyKind::DarkNebula
+            && !(glows && brightness > EASY_SURFACE_BRIGHTNESS))
+            .then_some(Candidate {
+                direction: direction(object.ra_rad, object.dec_rad),
+                v_mag,
+                glows,
+            })
     }
 
     pub(crate) fn drawn_to(&self, scene: &Scene, limit_mag: f64) -> &[DeepSkyObject] {
@@ -286,6 +324,56 @@ mod tests {
                 ..galaxy(0.0, 0.0, None)
             };
             assert_eq!(instance(&object).shape, shape, "{kind:?}");
+        }
+    }
+
+    #[test]
+    fn candidates_are_easy_objects() {
+        let pack = DeepSkyPack::open(crate::tests::GOLDEN_DEEP_SKY).unwrap();
+        let deep_sky = DeepSky::from_pack(&pack);
+        assert_eq!(deep_sky.candidate_objects, [0, 1]);
+        let easy = |mag, major, kind, name: Option<&str>, text: &str| {
+            let object = DeepSkyObject {
+                kind,
+                major_rad: major,
+                minor_rad: None,
+                magnitude: mag,
+                ..galaxy(0.0, 0.0, None)
+            };
+            let deep_sky = DeepSky {
+                objects: vec![object],
+                names: name.map(|name| (0, name.into())).into_iter().collect(),
+                designations: vec![(0, text.into())],
+                ..DeepSky::default()
+            };
+            deep_sky.candidate(0).map(|candidate| candidate.glows)
+        };
+        let seven = Some(Magnitude::Visual(7.0));
+        let (small, wide) = (Some(arcmin(20.0)), Some(arcmin(40.0)));
+        let (cluster, glow) = (DeepSkyKind::OpenCluster, DeepSkyKind::Galaxy);
+        for (found, expected) in [
+            (easy(seven, small, cluster, None, "M 1"), Some(false)),
+            (easy(seven, small, glow, None, "M 1"), Some(true)),
+            (easy(seven, small, glow, Some("Swirl"), "NGC 1"), Some(true)),
+            (easy(seven, wide, cluster, None, "M 1"), Some(false)),
+            (easy(seven, wide, glow, None, "M 1"), None),
+            (easy(seven, small, glow, None, "NGC 1"), None),
+            (easy(seven, None, cluster, None, "M 1"), None),
+            (
+                easy(Some(Magnitude::Visual(7.1)), small, cluster, None, "M 1"),
+                None,
+            ),
+            (
+                easy(Some(Magnitude::Blue(6.0)), small, cluster, None, "M 1"),
+                None,
+            ),
+            (easy(None, small, cluster, None, "M 1"), None),
+            (
+                easy(seven, small, DeepSkyKind::DarkNebula, None, "M 1"),
+                None,
+            ),
+        ] {
+            assert_eq!(found, expected);
         }
     }
 }

@@ -1,10 +1,12 @@
 use std::f64::consts::{PI, TAU};
 
-use astro::{Body, Ephemeris, Observer, Utc, radius_rad, separation_rad};
+use astro::{
+    Body, Ephemeris, Observer, Utc, extinction_mag, radius_rad, refraction_rad, separation_rad,
+};
 
 use crate::tonight::{
-    DAY_MS, MIN_ALTITUDE_RAD, MIN_SPELL_MS, Sighting, sighting_at, sightings_and_spells, skies,
-    solar_noon_near, sun_below,
+    DAY_MS, MIN_ALTITUDE_RAD, MIN_SPELL_MS, OPTICAL_AID_MAG, Sighting, sighting_at,
+    sightings_and_spells, skies, solar_noon_near, sun_below,
 };
 use crate::{
     ALTITUDE, ASTRONOMICAL_RAD, Night, STEP_MS, SUN_MOON_RISE_RAD, Sight, Span, altitude_and_west,
@@ -23,12 +25,21 @@ const MOON_MEETING_RAD: f64 = 5.0_f64.to_radians();
 const PLANET_MEETING_RAD: f64 = 2.0_f64.to_radians();
 const TOP_HOURLY_RATE: f64 = 100.0;
 const MAX_HIGHLIGHTS: usize = 5;
+const WELL_PLACED_RAD: f64 = 30.0_f64.to_radians();
+const MAX_IN_TURN: usize = 7;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Shower {
     pub direction: [f64; 3],
     pub peak_longitude_rad: f64,
     pub zenithal_hourly_rate: f64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Candidate {
+    pub direction: [f64; 3],
+    pub v_mag: f64,
+    pub glows: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -45,12 +56,19 @@ pub enum Highlight {
         moonlit: bool,
         best_ms: i64,
     },
+    WellPlaced {
+        index: usize,
+        needs_aid: bool,
+        best_ms: i64,
+    },
 }
 
 impl Highlight {
     fn best_ms(&self) -> i64 {
         match *self {
-            Highlight::Meeting { best_ms, .. } | Highlight::Shower { best_ms, .. } => best_ms,
+            Highlight::Meeting { best_ms, .. }
+            | Highlight::Shower { best_ms, .. }
+            | Highlight::WellPlaced { best_ms, .. } => best_ms,
         }
     }
 
@@ -62,6 +80,7 @@ impl Highlight {
                 ..
             } => 1.0 - separation_rad / meeting_limit_rad(bodies),
             Highlight::Shower { hourly_rate, .. } => (hourly_rate / TOP_HOURLY_RATE).min(1.0),
+            Highlight::WellPlaced { .. } => 0.0,
         }
     }
 }
@@ -71,6 +90,7 @@ pub fn highlights(
     observer: Observer,
     night: &Night,
     showers: &[Shower],
+    candidates: &[Candidate],
 ) -> Vec<Highlight> {
     let mut found = night
         .sun_down
@@ -87,7 +107,54 @@ pub fn highlights(
         best_first.then(a.best_ms().cmp(&b.best_ms()))
     });
     found.truncate(MAX_HIGHLIGHTS);
+    if found.len() < MAX_HIGHLIGHTS {
+        found.extend(well_placed(ephemeris, observer, night, candidates));
+    }
     found
+}
+
+fn well_placed(
+    ephemeris: &Ephemeris,
+    observer: Observer,
+    night: &Night,
+    candidates: &[Candidate],
+) -> Option<Highlight> {
+    let moments = skies(ephemeris, observer, night.dark?)?
+        .into_iter()
+        .map(|sky| {
+            let moonlit = moonlit(ephemeris, observer, night, sky.unix_ms)?;
+            Some((sky, moonlit))
+        })
+        .collect::<Option<Vec<_>>>()?;
+    let mut best: Vec<(f64, Highlight)> = candidates
+        .iter()
+        .enumerate()
+        .filter_map(|(index, candidate)| {
+            let (altitude_rad, best_ms) = moments
+                .iter()
+                .filter(|(_, moonlit)| !(candidate.glows && *moonlit))
+                .map(|(sky, _)| {
+                    let place = altitude_west(sky.horizontal_from_icrs, candidate.direction);
+                    (place[ALTITUDE], sky.unix_ms)
+                })
+                .max_by(|(a_rad, _), (b_rad, _)| a_rad.total_cmp(b_rad))
+                .filter(|&(altitude_rad, _)| altitude_rad >= WELL_PLACED_RAD)?;
+            let dimming_mag = extinction_mag(altitude_rad + refraction_rad(altitude_rad));
+            let highlight = Highlight::WellPlaced {
+                index,
+                needs_aid: candidate.v_mag > OPTICAL_AID_MAG,
+                best_ms,
+            };
+            Some((candidate.v_mag + dimming_mag, highlight))
+        })
+        .collect();
+    best.sort_by(|(a_mag, _), (b_mag, _)| a_mag.total_cmp(b_mag));
+    best.truncate(MAX_IN_TURN);
+    let count = i64::try_from(best.len()).ok()?;
+    let day = night.window.from_ms.div_euclid(DAY_MS);
+    let turn = usize::try_from(day.checked_rem_euclid(count)?).ok()?;
+    let (_, highlight) = best.get(turn)?;
+    Some(*highlight)
 }
 
 fn meetings(ephemeris: &Ephemeris, observer: Observer, sun_down: Span) -> Option<Vec<Highlight>> {
@@ -199,13 +266,17 @@ fn peak(
     if altitude_rad < MIN_ALTITUDE_RAD || !peaks_between(nearest_from_ms, nearest_until_ms)? {
         return None;
     }
-    let moon = altitude_and_west(ephemeris, Sight::Body(Body::Moon), observer, best_ms)?;
     Some(Highlight::Shower {
         index,
         hourly_rate: shower.zenithal_hourly_rate * altitude_rad.sin(),
-        moonlit: moon[ALTITUDE] >= SUN_MOON_RISE_RAD && night.moon.illuminated > 0.5,
+        moonlit: moonlit(ephemeris, observer, night, best_ms)?,
         best_ms,
     })
+}
+
+fn moonlit(ephemeris: &Ephemeris, observer: Observer, night: &Night, unix_ms: i64) -> Option<bool> {
+    let moon = altitude_and_west(ephemeris, Sight::Body(Body::Moon), observer, unix_ms)?;
+    Some(moon[ALTITUDE] >= SUN_MOON_RISE_RAD && night.moon.illuminated > 0.5)
 }
 
 fn best_moment(
@@ -244,7 +315,7 @@ mod tests {
 
     fn found(case: &Case, showers: &[Shower]) -> Vec<Highlight> {
         let night = case.night(case.shown_ms);
-        highlights(&case.ephemeris, case.observer, &night, showers)
+        highlights(&case.ephemeris, case.observer, &night, showers, &[])
     }
 
     fn meetings(case: &Case) -> Vec<([Body; 2], f64, bool, i64)> {
@@ -257,7 +328,7 @@ mod tests {
                     covered,
                     best_ms,
                 } => (bodies, separation_rad, covered, best_ms),
-                Highlight::Shower { .. } => panic!("{highlight:?}"),
+                _ => panic!("{highlight:?}"),
             })
             .collect()
     }
@@ -706,7 +777,7 @@ mod tests {
                 .into_iter()
                 .find_map(|highlight| match highlight {
                     Highlight::Shower { moonlit, .. } => Some(moonlit),
-                    Highlight::Meeting { .. } => None,
+                    _ => None,
                 })
         };
         let half = &cases[6];
@@ -737,8 +808,8 @@ mod tests {
         let order: Vec<Option<usize>> = found(case, &showers)
             .into_iter()
             .map(|highlight| match highlight {
-                Highlight::Meeting { .. } => None,
                 Highlight::Shower { index, .. } => Some(index),
+                _ => None,
             })
             .collect();
         assert_eq!(order, [Some(3), Some(1), Some(2), None, Some(4)]);
@@ -753,6 +824,199 @@ mod tests {
             let shower = culminating(case, middle_ms, 90.0, 100.0);
             assert_eq!(case.expected.dark, None);
             assert_eq!(found(case, &[shower]), []);
+        }
+    }
+
+    const NEW_MOON_CASE: usize = 5;
+    const MOONSET_CASE: usize = 6;
+    const FULL_MOON_CASE: usize = 7;
+    const CRESCENT_CASE: usize = 10;
+
+    fn candidate(
+        case: &Case,
+        unix_ms: i64,
+        altitude_deg: f64,
+        v_mag: f64,
+        glows: bool,
+    ) -> Candidate {
+        Candidate {
+            direction: culminating(case, unix_ms, altitude_deg, 0.0).direction,
+            v_mag,
+            glows,
+        }
+    }
+
+    fn suggested(case: &Case, candidates: &[Candidate]) -> Option<(usize, bool, i64)> {
+        let night = case.night(case.shown_ms);
+        match highlights(&case.ephemeris, case.observer, &night, &[], candidates).pop() {
+            Some(Highlight::WellPlaced {
+                index,
+                needs_aid,
+                best_ms,
+            }) => Some((index, needs_aid, best_ms)),
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn the_highest_moment_is_best() {
+        let case = &cases()[NEW_MOON_CASE];
+        for hours in [-2, 0, 3] {
+            let highest_ms = dark_middle_ms(case) + hours * HOUR_MS;
+            let found = suggested(case, &[candidate(case, highest_ms, 70.0, 5.0, true)]);
+            let (_, _, best_ms) = found.unwrap();
+            assert!((best_ms - highest_ms).abs() <= STEP_MS, "{hours}");
+        }
+    }
+
+    #[test]
+    fn twilight_does_not_count() {
+        let case = &cases()[NEW_MOON_CASE];
+        let dark_ms = case.night(case.shown_ms).dark.unwrap().from_ms;
+        let early = candidate(case, dark_ms - HOUR_MS, 80.0, 3.0, false);
+        assert_eq!(suggested(case, &[early]).unwrap().2, dark_ms);
+    }
+
+    #[test]
+    fn low_objects_are_left_out() {
+        let case = &cases()[NEW_MOON_CASE];
+        for (altitude_deg, is_found) in [(29.0, false), (31.0, true)] {
+            let low = candidate(case, dark_middle_ms(case), altitude_deg, 5.0, false);
+            assert_eq!(suggested(case, &[low]).is_some(), is_found);
+        }
+    }
+
+    #[test]
+    fn no_darkness_no_suggestion() {
+        let cases = cases();
+        for case in [&cases[3], &cases[12]] {
+            let Span { from_ms, until_ms } = case.expected.window;
+            let middle_ms = i64::midpoint(from_ms, until_ms);
+            assert_eq!(case.expected.dark, None);
+            let overhead = candidate(case, middle_ms, 90.0, 1.0, false);
+            assert_eq!(suggested(case, &[overhead]), None);
+        }
+    }
+
+    #[test]
+    fn moonlight_leaves_clusters() {
+        let cases = cases();
+        let full = &cases[FULL_MOON_CASE];
+        let middle_ms = dark_middle_ms(full);
+        let galaxy = candidate(full, middle_ms, 80.0, 3.0, true);
+        let cluster = candidate(full, middle_ms, 80.0, 6.0, false);
+        assert_eq!(suggested(full, &[galaxy]), None);
+        assert_eq!(suggested(full, &[galaxy, cluster]).unwrap().0, 1);
+
+        let half = &cases[MOONSET_CASE];
+        let moonset_ms = half.expected.moon.set_ms.unwrap();
+        let highest_ms = moonset_ms - HOUR_MS;
+        let after_moonset = suggested(half, &[candidate(half, highest_ms, 80.0, 3.0, true)]);
+        let wait_ms = after_moonset.unwrap().2 - moonset_ms;
+        assert!((0..=STEP_MS).contains(&wait_ms), "{wait_ms}");
+
+        let crescent = &cases[CRESCENT_CASE];
+        let highest_ms = crescent.expected.moon.rise_ms.unwrap() + 2 * HOUR_MS;
+        let found = suggested(
+            crescent,
+            &[candidate(crescent, highest_ms, 80.0, 3.0, true)],
+        );
+        assert!((found.unwrap().2 - highest_ms).abs() <= STEP_MS);
+    }
+
+    #[test]
+    fn seven_take_turns() {
+        let case = &cases()[NEW_MOON_CASE];
+        let middle_ms = dark_middle_ms(case);
+        let mags = [6.9, 1.0, 5.0, 3.0, 6.8, 2.0, 4.0, 4.5, 5.5];
+        let candidates = mags.map(|v_mag| candidate(case, middle_ms, 80.0, v_mag, false));
+        let mut night = case.night(case.shown_ms);
+        for first_day_ms in [night.window.from_ms, -4 * DAY_MS] {
+            let turns: Vec<usize> = (0..9)
+                .map(|day| {
+                    night.window.from_ms = first_day_ms + day * DAY_MS;
+                    let found = well_placed(&case.ephemeris, case.observer, &night, &candidates);
+                    let Some(Highlight::WellPlaced { index, .. }) = found else {
+                        panic!("{found:?}");
+                    };
+                    index
+                })
+                .collect();
+            let brightest = [1, 5, 3, 6, 7, 2, 8];
+            let first = brightest
+                .iter()
+                .position(|index| *index == turns[0])
+                .unwrap();
+            let expected: Vec<usize> = (first..first + 9).map(|turn| brightest[turn % 7]).collect();
+            assert_eq!(turns, expected);
+        }
+    }
+
+    #[test]
+    fn dim_air_counts_against_a_candidate() {
+        let case = &cases()[NEW_MOON_CASE];
+        let middle_ms = dark_middle_ms(case);
+        let high = candidate(case, middle_ms, 90.0, 5.0, false);
+        let mut candidates = [high; 8];
+        candidates[0] = candidate(case, middle_ms, 31.0, 4.95, false);
+        let mut night = case.night(case.shown_ms);
+        for _ in 0..7 {
+            night.window.from_ms += DAY_MS;
+            let found = well_placed(&case.ephemeris, case.observer, &night, &candidates);
+            let Some(Highlight::WellPlaced { index, .. }) = found else {
+                panic!("{found:?}");
+            };
+            assert_ne!(index, 0);
+        }
+    }
+
+    #[test]
+    fn one_suggestion_for_the_whole_night() {
+        let case = &cases()[NEW_MOON_CASE];
+        let middle_ms = dark_middle_ms(case);
+        let candidates = [3.0, 4.0, 5.0].map(|v_mag| candidate(case, middle_ms, 80.0, v_mag, true));
+        let sun_down = case.expected.sun_down.unwrap();
+        let hours = usize::try_from(HOUR_MS).unwrap();
+        let found: Vec<_> = (sun_down.from_ms..sun_down.until_ms)
+            .step_by(hours)
+            .map(|shown_ms| {
+                let night = case.night(shown_ms);
+                well_placed(&case.ephemeris, case.observer, &night, &candidates)
+            })
+            .collect();
+        assert!(found.len() > 12 && found[0].is_some());
+        assert!(found.iter().all(|other| *other == found[0]), "{found:?}");
+    }
+
+    #[test]
+    fn events_come_first() {
+        let case = &cases()[9];
+        let middle_ms = dark_middle_ms(case);
+        let cluster = candidate(case, middle_ms, 80.0, 1.0, false);
+        let shower = culminating(case, middle_ms, 90.0, 1.0);
+        let night = case.night(case.shown_ms);
+        for (showers, is_suggested) in [(3, true), (4, false)] {
+            let found = highlights(
+                &case.ephemeris,
+                case.observer,
+                &night,
+                &vec![shower; showers],
+                &[cluster],
+            );
+            assert_eq!(found.len(), 5);
+            let suggested =
+                |highlight: &Highlight| matches!(highlight, Highlight::WellPlaced { .. });
+            assert_eq!(found.last().is_some_and(suggested), is_suggested);
+            assert!(!found[..4].iter().any(suggested));
+        }
+    }
+
+    #[test]
+    fn binoculars_from_magnitude_four() {
+        let case = &cases()[NEW_MOON_CASE];
+        for (v_mag, needs_aid) in [(4.0, false), (4.1, true)] {
+            let one = candidate(case, dark_middle_ms(case), 80.0, v_mag, false);
+            assert_eq!(suggested(case, &[one]).unwrap().1, needs_aid);
         }
     }
 }

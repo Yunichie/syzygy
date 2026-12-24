@@ -8,6 +8,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import app.syzygy.engine.BodyKind
 import app.syzygy.engine.Command
+import app.syzygy.engine.DeepSkyKind
 import app.syzygy.engine.Designation
 import app.syzygy.engine.FrameOutcome
 import app.syzygy.engine.GraphicsBackend
@@ -29,6 +30,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneOffset
 import kotlin.math.cos
 
 @RunWith(AndroidJUnit4::class)
@@ -624,7 +627,7 @@ class SkyEngineTest {
     fun highlightsOnTheRealPack() {
         val meetingMs = Instant.parse("2027-01-23T18:00:00Z").toEpochMilli()
         SkyEngine(corePack(), deepSkyPack(), meetingMs, GREENWICH, "Etc/UTC", 1f).use { engine ->
-            val meeting = checkNotNull(engine.tonight()).highlights.single()
+            val meeting = checkNotNull(engine.tonight()).highlights.single { it.event !is SkyEvent.WellPlaced }
             val event = meeting.event as SkyEvent.Meeting
             assertEquals(BodyKind.MOON to BodyKind.JUPITER, event.body to event.near)
             assertEquals(1.771, event.separationDeg, 0.005)
@@ -634,7 +637,7 @@ class SkyEngineTest {
             assertEquals(SkyObject.Body(BodyKind.JUPITER), engine.selected()?.`object`)
         }
         val coveredMs = Instant.parse("2027-03-19T09:00:00Z").toEpochMilli()
-        SkyEngine(corePack(), deepSkyPack(), coveredMs, Place(-33.8568, 151.2153), "Etc/UTC", 1f).use { engine ->
+        SkyEngine(corePack(), deepSkyPack(), coveredMs, SYDNEY, "Etc/UTC", 1f).use { engine ->
             val event = checkNotNull(engine.tonight()).highlights.first().event as SkyEvent.Meeting
             assertEquals(BodyKind.MOON to BodyKind.JUPITER, event.body to event.near)
             assertEquals(0.018, event.separationDeg, 0.005)
@@ -642,11 +645,55 @@ class SkyEngineTest {
         }
         val ursidsMs = Instant.parse("2026-12-22T20:00:00Z").toEpochMilli()
         SkyEngine(corePack(), deepSkyPack(), ursidsMs, GREENWICH, "Etc/UTC", 1f).use { engine ->
-            val shower = checkNotNull(engine.tonight()).highlights.single()
+            val shower = checkNotNull(engine.tonight()).highlights.single { it.event !is SkyEvent.WellPlaced }
             assertEquals(SkyEvent.Shower("Ursids", "Ursa Minor", moonlit = true), shower.event)
             assertEquals(1_798_005_586_900.0, shower.bestUnixMs.toDouble(), 5.0 * MINUTE_MS)
             engine.send(Command.SelectObject(shower.id))
             assertEquals(SkyObject.Constellation("Ursa Minor"), engine.selected()?.`object`)
+        }
+    }
+
+    @Test
+    fun realSuggestionsHoldUp() {
+        for (place in listOf(GREENWICH, JAKARTA, SYDNEY)) {
+            var darkNights = 0
+            var suggestions = 0
+            SkyEngine(corePack(), deepSkyPack(), OPEN_MS, place, "Etc/UTC", 1f).use { engine ->
+                engine.attach(window(), SIZE_PX, SIZE_PX, GraphicsBackend.GLES)
+                var nowNs = 0uL
+                val altitudeOf = { id: UInt ->
+                    engine.send(Command.SelectObject(id))
+                    checkNotNull(engine.selected())
+                }
+                val sunId = engine.search("Sun", BodyKind.entries.map { it.name }).first().id
+                for (month in 1..12) {
+                    for (day in listOf(1, 15)) {
+                        val evening = LocalDate.of(2027, month, day).atTime(18, 0).toInstant(ZoneOffset.UTC)
+                        val eveningMs = evening.toEpochMilli() - (place.longitudeEastDeg * DAY_MS / 360).toLong()
+                        engine.send(Command.SetTime(eveningMs))
+                        val night = checkNotNull(engine.tonight())
+                        if (night.dark != null) darkNights++
+                        val found = night.highlights.filter { it.event is SkyEvent.WellPlaced }
+                        assertTrue("$found", found.size <= 1)
+                        val suggestion = found.singleOrNull() ?: continue
+                        suggestions++
+                        val name = "${place.latitudeDeg} on 2027-$month-$day: $suggestion"
+                        assertEquals(name, suggestion, night.highlights.last())
+                        engine.send(Command.SetTime(suggestion.bestUnixMs))
+                        nowNs += FRAME_NS
+                        assertTrue(engine.frameAt(nowNs).drew)
+                        val shown = altitudeOf(suggestion.id)
+                        val event = suggestion.event as SkyEvent.WellPlaced
+                        assertEquals(name, event.`object`, shown.`object`)
+                        assertTrue("$name is at ${shown.altitudeDeg}", shown.altitudeDeg >= 29.9)
+                        assertTrue(name, altitudeOf(sunId).altitudeDeg <= -17.3)
+                        val moonlit = night.moon.illuminated > 0.5 && altitudeOf(night.moon.id).altitudeDeg > 0
+                        val cluster = (event.`object` as SkyObject.DeepSky).kind in STAR_CLUSTERS
+                        assertTrue("$name in moonlight", cluster || !moonlit)
+                    }
+                }
+            }
+            assertTrue("$place: $suggestions of $darkNights", darkNights > 12 && suggestions * 2 >= darkNights)
         }
     }
 
@@ -780,6 +827,9 @@ class SkyEngineTest {
         const val LABEL_ROUNDS = 10
         val GREENWICH = Place(51.4769, -0.0005)
         val TROMSO = Place(69.65, 18.96)
+        val JAKARTA = Place(-6.2, 106.8)
+        val SYDNEY = Place(-33.8568, 151.2153)
+        val STAR_CLUSTERS = setOf(DeepSkyKind.OPEN_CLUSTER, DeepSkyKind.GLOBULAR_CLUSTER, DeepSkyKind.STAR_GROUP)
         val SIRIUS_DUE_SOUTH_AT_30_DEG = Place(43.3, 84.0)
         val SIRIUS_LABEL = LabelText.Name("Sirius")
     }

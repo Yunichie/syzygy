@@ -8,7 +8,7 @@ use astro::{
     moved_direction, rotate,
 };
 
-pub use highlights::{Highlight, Shower, highlights};
+pub use highlights::{Candidate, Highlight, Shower, highlights};
 pub use tonight::{MoonNight, MoonPhase, Night, PlanetNight, Span, night};
 
 pub const WINDOW_MS: i64 = 95_040_000;

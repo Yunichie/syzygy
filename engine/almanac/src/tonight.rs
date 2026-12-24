@@ -25,7 +25,7 @@ const PLANETS: [Body; 7] = [
 ];
 pub(crate) const MIN_ALTITUDE_RAD: f64 = 10.0_f64.to_radians();
 pub(crate) const MIN_SPELL_MS: i64 = 600_000;
-const OPTICAL_AID_MAG: f64 = 4.0;
+pub(crate) const OPTICAL_AID_MAG: f64 = 4.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Span {

@@ -26,6 +26,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import app.syzygy.engine.BodyKind
 import app.syzygy.engine.Command
+import app.syzygy.engine.DeepSkyKind
 import app.syzygy.engine.GraphicsBackend
 import app.syzygy.engine.Highlight
 import app.syzygy.engine.MoonNight
@@ -33,6 +34,7 @@ import app.syzygy.engine.MoonPhase
 import app.syzygy.engine.Place
 import app.syzygy.engine.PlanetNight
 import app.syzygy.engine.SkyEvent
+import app.syzygy.engine.SkyObject
 import app.syzygy.engine.TimeSpan
 import app.syzygy.engine.TimeState
 import app.syzygy.engine.TonightReport
@@ -86,6 +88,21 @@ class TonightPanelTest {
         val covered = Highlight(6u, ms("2026-12-21T21:20:00Z"), SkyEvent.Meeting(BodyKind.MOON, BodyKind.JUPITER, 0.02, covered = true))
         withPanel(REPORT.copy(highlights = listOf(covered))) {
             row(joined("\u2068Moon\u2069 passes in front of \u2068Jupiter\u2069"), joined("Around 21:20"))
+        }
+    }
+
+    @Test
+    fun aSuggestionRow() {
+        val globular = SkyObject.DeepSky(DeepSkyKind.GLOBULAR_CLUSTER, "Hercules Globular Cluster", listOf("M 13"), 20.0, 20.0, null)
+        val pleiades = SkyObject.DeepSky(DeepSkyKind.OPEN_CLUSTER, "Pleiades", listOf("M 45"), 150.0, 150.0, null)
+        val suggestions =
+            listOf(
+                Highlight(50_090u, ms("2026-12-21T22:40:00Z"), SkyEvent.WellPlaced(globular, needsAid = true)),
+                Highlight(50_091u, ms("2026-12-21T22:50:00Z"), SkyEvent.WellPlaced(pleiades, needsAid = false)),
+            )
+        withPanel(REPORT.copy(highlights = suggestions)) {
+            row("Hercules Globular Cluster", joined("Globular cluster", "Best at 22:40", "needs binoculars"))
+            row("Pleiades", joined("Open cluster", "Best at 22:50"))
         }
     }
 
@@ -295,7 +312,7 @@ class TonightPanelTest {
 
     private fun openTonight() {
         assertTrue("no Tonight button", eventually { press("Tonight") })
-        assertTrue("no report", eventually { node("Moon") != null })
+        assertTrue("no report", eventually { node("Close") != null })
     }
 
     private fun scrollTo(title: String) {

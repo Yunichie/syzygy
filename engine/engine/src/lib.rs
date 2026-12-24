@@ -116,6 +116,10 @@ impl Core {
         self.constellations.name(index)
     }
 
+    pub fn candidate_object(&self, index: usize) -> Option<usize> {
+        self.deep_sky.candidate_objects.get(index).copied()
+    }
+
     pub fn deep_sky(&self, index: usize) -> Option<DeepSkyIdentity<'_>> {
         self.deep_sky.identity(index)
     }

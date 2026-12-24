@@ -584,6 +584,7 @@ impl Sky {
             self.observer,
             night,
             &self.core.showers,
+            &self.core.deep_sky.candidates,
         )
     }
 
