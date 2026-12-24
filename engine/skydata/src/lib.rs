@@ -3,6 +3,7 @@
 mod crc32;
 
 pub use crc32::crc32;
+use std::collections::BTreeMap;
 use std::f64::consts::{PI, TAU};
 
 const MAGIC: &[u8] = b"SYZP";
@@ -179,101 +180,25 @@ pub struct Pack<'a> {
 
 impl<'a> Pack<'a> {
     pub fn open(bytes: &'a [u8]) -> Result<Self, PackError> {
-        if bytes.get(..MAGIC.len()) != Some(MAGIC) {
-            return Err(PackError::NotAPack);
-        }
-        let major = u16::from_le_bytes(field(bytes, 4)?);
-        if major != 0 {
-            return Err(PackError::UnsupportedFormat { major });
-        }
-        let section_count = usize::try_from(u32::from_le_bytes(field(bytes, 28)?))
-            .map_err(|_| bad_layout("section count does not fit in memory"))?;
-        let toc_end = section_count
-            .checked_mul(TOC_ENTRY_LEN)
-            .and_then(|toc_len| toc_len.checked_add(HEADER_LEN))
-            .ok_or_else(|| bad_layout("table of contents is too long"))?;
-        let toc = bytes.get(HEADER_LEN..toc_end).ok_or(PackError::Truncated)?;
-
-        let mut previous_end = toc_end;
-        let mut manifest = None;
-        let mut stars = None;
-        let mut colours = None;
-        let mut ephemeris = None;
-        let mut zones = None;
-        let mut designations = None;
-        let mut names = None;
-        let mut lines = None;
-        let mut constellations = None;
-        let mut boundaries = None;
-        let mut nicknames = None;
-        let mut meteor_showers = None;
-        let mut body_maps = None;
-        for entry in toc.as_chunks::<TOC_ENTRY_LEN>().0 {
-            let kind = u32::from_le_bytes(field(entry, 0)?);
-            let offset = usize::try_from(u64::from_le_bytes(field(entry, 8)?))
-                .map_err(|_| bad_layout("section offset does not fit in memory"))?;
-            let length = usize::try_from(u64::from_le_bytes(field(entry, 16)?))
-                .map_err(|_| bad_layout("section length does not fit in memory"))?;
-            if offset % 8 != 0 {
-                return Err(bad_layout(format!("section {kind} is not 8-byte aligned")));
-            }
-            if offset < previous_end {
-                return Err(bad_layout(format!(
-                    "section {kind} overlaps its predecessor"
-                )));
-            }
-            let end = offset
-                .checked_add(length)
-                .ok_or_else(|| bad_layout(format!("section {kind} is too long")))?;
-            let section = bytes.get(offset..end).ok_or(PackError::Truncated)?;
-            previous_end = end;
-
-            let slot = match kind {
-                MANIFEST => &mut manifest,
-                STARS => &mut stars,
-                STAR_COLOURS => &mut colours,
-                EPHEMERIS => &mut ephemeris,
-                TIME_ZONES => &mut zones,
-                DESIGNATIONS => &mut designations,
-                NAMES => &mut names,
-                CONSTELLATION_LINES => &mut lines,
-                CONSTELLATIONS => &mut constellations,
-                CONSTELLATION_BOUNDARIES => &mut boundaries,
-                NICKNAMES => &mut nicknames,
-                METEOR_SHOWERS => &mut meteor_showers,
-                BODY_MAPS => &mut body_maps,
-                _ => continue,
-            };
-            if crc32(section) != u32::from_le_bytes(field(entry, 4)?) {
-                return Err(PackError::BadChecksum { kind });
-            }
-            if slot.replace(section).is_some() {
-                return Err(PackError::DuplicateSection { kind });
-            }
-        }
-
-        let manifest = manifest.ok_or(PackError::MissingSection { kind: MANIFEST })?;
-        let stars = stars.ok_or(PackError::MissingSection { kind: STARS })?;
-        let colours = colours.ok_or(PackError::MissingSection { kind: STAR_COLOURS })?;
-        let ephemeris = ephemeris.ok_or(PackError::MissingSection { kind: EPHEMERIS })?;
-        let zones = zones.ok_or(PackError::MissingSection { kind: TIME_ZONES })?;
-        let designations = designations.ok_or(PackError::MissingSection { kind: DESIGNATIONS })?;
-        let names = names.ok_or(PackError::MissingSection { kind: NAMES })?;
-        let lines = lines.ok_or(PackError::MissingSection {
-            kind: CONSTELLATION_LINES,
-        })?;
-        let constellations = constellations.ok_or(PackError::MissingSection {
-            kind: CONSTELLATIONS,
-        })?;
-        let boundaries = boundaries.ok_or(PackError::MissingSection {
-            kind: CONSTELLATION_BOUNDARIES,
-        })?;
-        let nicknames = nicknames.ok_or(PackError::MissingSection { kind: NICKNAMES })?;
-        let meteor_showers = meteor_showers.ok_or(PackError::MissingSection {
-            kind: METEOR_SHOWERS,
-        })?;
-        let body_maps = body_maps.ok_or(PackError::MissingSection { kind: BODY_MAPS })?;
-        let (stars, remainder) = stars.as_chunks::<STAR_LEN>();
+        let section = sections(
+            bytes,
+            &[
+                MANIFEST,
+                STARS,
+                STAR_COLOURS,
+                EPHEMERIS,
+                TIME_ZONES,
+                DESIGNATIONS,
+                NAMES,
+                CONSTELLATION_LINES,
+                CONSTELLATIONS,
+                CONSTELLATION_BOUNDARIES,
+                NICKNAMES,
+                METEOR_SHOWERS,
+                BODY_MAPS,
+            ],
+        )?;
+        let (stars, remainder) = section(STARS)?.as_chunks::<STAR_LEN>();
         if !remainder.is_empty() {
             return Err(bad_section(
                 STARS,
@@ -286,20 +211,24 @@ impl<'a> Pack<'a> {
         }) {
             return Err(bad_section(STARS, "a declination is past a pole"));
         }
-        let (colour_start_mag, colour_step_mag, colours) = read_colours(colours)?;
-        let (earth_moon_mass_ratio, series) = read_ephemeris(ephemeris)?;
-        let zones = read_zones(zones)?;
-        let designations = read_designations(designations, stars.len())?;
-        let names = read_names(NAMES, names, stars.len())?;
+        let (colour_start_mag, colour_step_mag, colours) = read_colours(section(STAR_COLOURS)?)?;
+        let (earth_moon_mass_ratio, series) = read_ephemeris(section(EPHEMERIS)?)?;
+        let zones = read_zones(section(TIME_ZONES)?)?;
+        let designations = read_designations(section(DESIGNATIONS)?, stars.len())?;
+        let names = read_names(NAMES, section(NAMES)?, stars.len())?;
         if names.windows(2).any(|pair| pair[0].0 == pair[1].0) {
             return Err(bad_section(NAMES, "a star has two names"));
         }
-        let lines = read_lines(lines, stars.len())?;
-        let constellations = read_constellations(constellations)?;
-        let boundaries = read_boundaries(boundaries, constellations.len())?;
-        let nicknames = read_names(NICKNAMES, nicknames, stars.len() + constellations.len())?;
+        let lines = read_lines(section(CONSTELLATION_LINES)?, stars.len())?;
+        let constellations = read_constellations(section(CONSTELLATIONS)?)?;
+        let boundaries = read_boundaries(section(CONSTELLATION_BOUNDARIES)?, constellations.len())?;
+        let nicknames = read_names(
+            NICKNAMES,
+            section(NICKNAMES)?,
+            stars.len() + constellations.len(),
+        )?;
         Ok(Self {
-            sources: read_sources(manifest)?,
+            sources: read_sources(section(MANIFEST)?)?,
             stars,
             colour_start_mag,
             colour_step_mag,
@@ -313,8 +242,8 @@ impl<'a> Pack<'a> {
             constellations,
             boundaries,
             nicknames,
-            meteor_showers: read_meteor_showers(meteor_showers)?,
-            body_maps: read_body_maps(body_maps)?,
+            meteor_showers: read_meteor_showers(section(METEOR_SHOWERS)?)?,
+            body_maps: read_body_maps(section(BODY_MAPS)?)?,
         })
     }
 
@@ -397,6 +326,65 @@ impl<'a> Pack<'a> {
         };
         [0, 1, 2].map(|channel| from[channel] + (to[channel] - from[channel]) * fraction)
     }
+}
+
+fn sections<'a>(
+    bytes: &'a [u8],
+    known: &[u32],
+) -> Result<impl Fn(u32) -> Result<&'a [u8], PackError> + use<'a>, PackError> {
+    if bytes.get(..MAGIC.len()) != Some(MAGIC) {
+        return Err(PackError::NotAPack);
+    }
+    let major = u16::from_le_bytes(field(bytes, 4)?);
+    if major != 0 {
+        return Err(PackError::UnsupportedFormat { major });
+    }
+    let section_count = usize::try_from(u32::from_le_bytes(field(bytes, 28)?))
+        .map_err(|_| bad_layout("section count does not fit in memory"))?;
+    let toc_end = section_count
+        .checked_mul(TOC_ENTRY_LEN)
+        .and_then(|toc_len| toc_len.checked_add(HEADER_LEN))
+        .ok_or_else(|| bad_layout("table of contents is too long"))?;
+    let toc = bytes.get(HEADER_LEN..toc_end).ok_or(PackError::Truncated)?;
+
+    let mut previous_end = toc_end;
+    let mut sections = BTreeMap::new();
+    for entry in toc.as_chunks::<TOC_ENTRY_LEN>().0 {
+        let kind = u32::from_le_bytes(field(entry, 0)?);
+        let offset = usize::try_from(u64::from_le_bytes(field(entry, 8)?))
+            .map_err(|_| bad_layout("section offset does not fit in memory"))?;
+        let length = usize::try_from(u64::from_le_bytes(field(entry, 16)?))
+            .map_err(|_| bad_layout("section length does not fit in memory"))?;
+        if offset % 8 != 0 {
+            return Err(bad_layout(format!("section {kind} is not 8-byte aligned")));
+        }
+        if offset < previous_end {
+            return Err(bad_layout(format!(
+                "section {kind} overlaps its predecessor"
+            )));
+        }
+        let end = offset
+            .checked_add(length)
+            .ok_or_else(|| bad_layout(format!("section {kind} is too long")))?;
+        let section = bytes.get(offset..end).ok_or(PackError::Truncated)?;
+        previous_end = end;
+
+        if !known.contains(&kind) {
+            continue;
+        }
+        if crc32(section) != u32::from_le_bytes(field(entry, 4)?) {
+            return Err(PackError::BadChecksum { kind });
+        }
+        if sections.insert(kind, section).is_some() {
+            return Err(PackError::DuplicateSection { kind });
+        }
+    }
+    Ok(move |kind| {
+        sections
+            .get(&kind)
+            .copied()
+            .ok_or(PackError::MissingSection { kind })
+    })
 }
 
 fn field<const N: usize>(bytes: &[u8], offset: usize) -> Result<[u8; N], PackError> {
