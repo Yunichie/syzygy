@@ -213,6 +213,9 @@ pub enum Command {
     SetConstellations {
         on: bool,
     },
+    SetNames {
+        on: bool,
+    },
     SetMilkyWay {
         on: bool,
     },
@@ -228,6 +231,7 @@ pub enum Command {
     SelectObject {
         id: u32,
     },
+    Deselect,
     LookCloser {
         animated: bool,
     },
@@ -320,6 +324,7 @@ fn to_engine(command: Command) -> Result<engine::Command, SkyError> {
         Command::Now => return Ok(engine::Command::Now),
         Command::SetAtmosphere { on } => return Ok(engine::Command::SetAtmosphere { on }),
         Command::SetGround { on } => return Ok(engine::Command::SetGround { on }),
+        Command::SetNames { on } => return Ok(engine::Command::SetNames { on }),
         Command::SetMilkyWay { on } => return Ok(engine::Command::SetMilkyWay { on }),
         Command::SetDeepSky { on } => return Ok(engine::Command::SetDeepSky { on }),
         Command::SetNight { on } => return Ok(engine::Command::SetNight { on }),
@@ -327,6 +332,7 @@ fn to_engine(command: Command) -> Result<engine::Command, SkyError> {
             return Ok(engine::Command::SetConstellations { on });
         }
         Command::SelectObject { id } => return Ok(engine::Command::SelectObject { id }),
+        Command::Deselect => return Ok(engine::Command::Deselect),
         Command::Centre { animated } => return Ok(engine::Command::Centre { animated }),
         Command::LookCloser { animated } => return Ok(engine::Command::LookCloser { animated }),
         Command::LookWide { animated } => return Ok(engine::Command::LookWide { animated }),
@@ -1243,6 +1249,7 @@ mod tests {
             Ok(engine::Command::SelectObject { id: 7 })
         );
         assert_eq!(to_engine(Command::Now), Ok(engine::Command::Now));
+        assert_eq!(to_engine(Command::Deselect), Ok(engine::Command::Deselect));
         for on in [true, false] {
             assert_eq!(
                 to_engine(Command::SetAtmosphere { on }),
@@ -1259,6 +1266,10 @@ mod tests {
             assert_eq!(
                 to_engine(Command::SetMilkyWay { on }),
                 Ok(engine::Command::SetMilkyWay { on })
+            );
+            assert_eq!(
+                to_engine(Command::SetNames { on }),
+                Ok(engine::Command::SetNames { on })
             );
             assert_eq!(
                 to_engine(Command::SetDeepSky { on }),

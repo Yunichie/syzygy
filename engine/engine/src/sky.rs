@@ -77,6 +77,9 @@ pub enum Command {
     SetGround {
         on: bool,
     },
+    SetNames {
+        on: bool,
+    },
     SetConstellations {
         on: bool,
     },
@@ -95,6 +98,7 @@ pub enum Command {
     SelectObject {
         id: u32,
     },
+    Deselect,
     LookCloser {
         animated: bool,
     },
@@ -157,6 +161,7 @@ impl Sky {
                 constellations: true,
                 milky_way: true,
                 deep_sky: true,
+                names: true,
             },
         );
         Self {
@@ -312,6 +317,10 @@ impl Sky {
                 self.scene.switches.ground = on;
                 self.dirty = true;
             }
+            Command::SetNames { on } => {
+                self.scene.switches.names = on;
+                self.dirty = true;
+            }
             Command::SetConstellations { on } => {
                 self.scene.switches.constellations = on;
                 self.dirty = true;
@@ -335,6 +344,12 @@ impl Sky {
                     self.events = None;
                     self.dirty = true;
                 }
+            }
+            Command::Deselect => {
+                self.selection = None;
+                self.camera.hold(None);
+                self.events = None;
+                self.dirty = true;
             }
             Command::Centre { animated } => {
                 if self.selection.is_some() {
@@ -3462,6 +3477,44 @@ pub(crate) mod tests {
         assert!(!sky.label_requests().contains(&13));
         switch(&mut sky, Command::SetConstellations { on: true });
         assert_eq!(name_labels(&sky).len(), 1);
+    }
+
+    #[test]
+    fn deselecting_closes_the_selection() {
+        let (mut sky, now_ns) = labelled_sky();
+        sky.handle(Command::SelectObject { id: 9 });
+        assert!(draw_at(&mut sky, now_ns));
+        assert!(sky.selected().is_some() && sky.draw.marker.is_some());
+        sky.handle(Command::Deselect);
+        assert!(draw_at(&mut sky, now_ns));
+        assert!(sky.selected().is_none() && sky.draw.marker.is_none());
+    }
+
+    fn set_names(sky: &mut Sky, now_ns: u64, on: bool) -> usize {
+        sky.handle(Command::SetNames { on });
+        assert!(draw_at(sky, now_ns));
+        sky.draw.labels.len()
+    }
+
+    #[test]
+    fn names_switch_off_and_on() {
+        let mut sky = sky_with_orion_in_the_middle(sky_at_the_tap(), TAP_NS);
+        let shown = sky.draw.labels.len();
+        assert!(shown > 0);
+        assert_eq!(set_names(&mut sky, TAP_NS, false), 0);
+        assert!(sky.label_requests().is_empty());
+        assert_eq!(set_names(&mut sky, TAP_NS, true), shown);
+    }
+
+    #[test]
+    fn the_selected_name_stays() {
+        let (mut sky, now_ns) = labelled_sky();
+        sky.handle(Command::SelectObject { id: 9 });
+        assert_eq!(set_names(&mut sky, now_ns, false), 1);
+        sirius_label(&sky);
+        let mut sky = sky_with_orion_in_the_middle(sky_at_the_tap(), TAP_NS);
+        sky.handle(Command::SelectObject { id: ORION });
+        assert_eq!(set_names(&mut sky, TAP_NS, false), 1);
     }
 
     #[test]

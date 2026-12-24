@@ -6,6 +6,7 @@ import android.os.Build
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
@@ -37,6 +38,7 @@ import java.util.TimeZone
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import kotlin.math.ceil
 
 @RunWith(AndroidJUnit4::class)
 class SelectionCardTest {
@@ -211,7 +213,7 @@ class SelectionCardTest {
                 val density = resources.displayMetrics.density
                 for (text in listOf("Andromeda Galaxy", "Galaxy", "3.0° × 1.2° across", numbers, "Centre", "Look closer")) {
                     val bounds = Rect().also(checkNotNull(shown()?.first { it.text?.toString() == text }, { text })::getBoundsInScreen)
-                    assertTrue("$direction $text $bounds", bounds.height() > 0 && bounds.width() in 1..(260 * density).toInt())
+                    assertTrue("$direction $text $bounds", bounds.height() > 0 && bounds.width() in 1..ceil(260 * density).toInt())
                 }
             }
         }
@@ -356,7 +358,12 @@ class SelectionCardTest {
     ) {
         val british = Configuration(LocalConfiguration.current).apply { setLocale(Locale.UK) }
         CompositionLocalProvider(LocalConfiguration provides british) {
-            MaterialTheme { SelectionCard(selected, SHOWN_MS, onCentre = onCentre, onLook = onLook) }
+            MaterialTheme {
+                Column {
+                    SelectionCard(selected, SHOWN_MS, {}, onCentre = onCentre, onLook = onLook)
+                    SelectionDetails(selected, {})
+                }
+            }
         }
     }
 

@@ -25,6 +25,29 @@ private val black = Color.Black
 private val red = Color.Red
 private val dark = Color(0xFF2A0000)
 
+private val ink = Color(0xFF111111)
+private val quiet = Color.White.copy(alpha = 0.74f)
+private val fill = Color.White.copy(alpha = 0.13f)
+private val solid = Color(0xFF161514)
+
+private val dayColors =
+    darkColorScheme(
+        primary = Color.White,
+        onPrimary = ink,
+        secondaryContainer = fill,
+        onSecondaryContainer = Color.White,
+        background = black,
+        onBackground = Color.White,
+        surface = black,
+        onSurface = Color.White,
+        onSurfaceVariant = quiet,
+        outline = quiet,
+        outlineVariant = Color.White.copy(alpha = 0.12f),
+        surfaceContainer = solid,
+        surfaceContainerHigh = solid,
+        surfaceContainerHighest = Color(0xFF2B2A29),
+    )
+
 val nightColors =
     darkColorScheme(
         primary = red,
@@ -84,7 +107,7 @@ fun SyzygyTheme(
     content: @Composable () -> Unit,
 ) {
     CompositionLocalProvider(LocalGlass provides glass) {
-        MaterialTheme(colorScheme = if (night) nightColors else darkColorScheme(), content = content)
+        MaterialTheme(colorScheme = if (night) nightColors else dayColors, content = content)
     }
 }
 

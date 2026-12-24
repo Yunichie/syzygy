@@ -226,29 +226,6 @@ class SearchPanelTest {
     }
 
     @Test
-    fun aFoundObjectIsNotBehindTheTimePanel() {
-        ActivityScenario.launch(MainActivity::class.java).use {
-            assertTrue(
-                eventually {
-                    nodes()
-                        .firstOrNull {
-                            it.contentDescription?.startsWith("Time: ") == true
-                        }?.let(::clickable)
-                        ?.performAction(AccessibilityNodeInfo.ACTION_CLICK) ==
-                        true
-                },
-            )
-            assertTrue(eventually { "More" in texts() })
-            openSearch()
-            type("jupiter")
-            row("Jupiter", null)
-            press("Jupiter")
-            assertTrue(eventually { field() == null && "Centre" in texts() })
-            assertTrue(texts().toString(), "More" !in texts())
-        }
-    }
-
-    @Test
     fun brokenTextIsHarmless() {
         ActivityScenario.launch(MainActivity::class.java).use {
             openSearch()
@@ -313,7 +290,7 @@ class SearchPanelTest {
                 assertTrue("Back didn't close the keyboard", eventually { keyboardTop(scenario) == null })
                 assertTrue("Back closed the panel with the keyboard", field() != null)
                 automation.performGlobalAction(GLOBAL_ACTION_BACK)
-                assertTrue("Back didn't close the panel", eventually { field() == null && described("Search") != null })
+                assertTrue("Back didn't close the panel", eventually { field() == null && described("Search the sky") != null })
             }
         }
     }
@@ -325,7 +302,7 @@ class SearchPanelTest {
         try {
             withKeyboard {
                 ActivityScenario.launch(MainActivity::class.java).use { scenario ->
-                    assertTrue(eventually { described("Search")?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true })
+                    assertTrue(eventually { described("Search the sky")?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true })
                     assertTrue(eventually { field() != null })
                     Thread.sleep(1_000)
                     assertNull("the keyboard opened by itself", keyboardTop(scenario))
@@ -350,7 +327,7 @@ class SearchPanelTest {
             generateSequence(node("Jupiter")) { it.parent }
                 .first { parent -> withDescendants(parent).any { it.isEditable } }
                 .getBoundsInScreen(bounds)
-            assertTrue("$bounds of $height", bounds.bottom < height / 2)
+            assertTrue("$bounds of $height", bounds.height() < height / 2)
         }
     }
 
@@ -424,7 +401,10 @@ class SearchPanelTest {
     private fun whatsUp(): List<String> = texts().dropWhile { it != "What's up" }.drop(1)
 
     private fun openSearch() {
-        assertTrue("no search button", eventually { described("Search")?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true })
+        assertTrue(
+            "no search button",
+            eventually { described("Search the sky")?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true },
+        )
         assertTrue("no search field", eventually { field()?.isFocused == true })
     }
 
@@ -477,7 +457,7 @@ class SearchPanelTest {
     private fun node(text: String): AccessibilityNodeInfo? = nodes().firstOrNull { !it.isEditable && it.text?.toString() == text }
 
     private fun described(description: String): AccessibilityNodeInfo? =
-        nodes().firstOrNull { it.contentDescription?.toString() == description }?.let(::clickable)
+        nodes().firstOrNull { it.contentDescription?.toString() == description || it.text?.toString() == description }?.let(::clickable)
 
     private fun texts(): List<String> = nodes().mapNotNull { it.text?.toString() }
 

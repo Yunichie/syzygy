@@ -6,6 +6,7 @@ import android.view.accessibility.AccessibilityNodeInfo
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import app.syzygy.engine.Command
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -18,9 +19,8 @@ class SourcesTest {
     @Test
     fun sourcesListEverythingShipped() {
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
-            val layers = { nodes().firstOrNull { it.contentDescription?.toString() == "Layers" } }
-            assertTrue("no Layers button", eventually { layers()?.let(::press) == true })
-            assertTrue("no Sources button", eventually { nodes().firstOrNull { it.text?.toString() == "Sources" }?.let(::press) == true })
+            press("Tonight")
+            press("Sources")
             val missing =
                 mutableListOf(
                     "ESA, Gaia DPAC",
@@ -57,6 +57,31 @@ class SourcesTest {
         }
     }
 
+    @Test
+    fun sourcesOpenFromTheCardAndTonight() {
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            press("Tonight")
+            press("Sources")
+            assertTrue("no Sources from Tonight", eventually { showsSources() })
+            press("Close")
+            assertTrue(eventually { find("Moon") != null })
+            press("Close")
+            scenario.onActivity { checkNotNull(it.window.decorView.sky()).send(Command.SelectObject(MOON)) }
+            assertTrue(eventually { find("Centre") != null })
+            val expand = AccessibilityNodeInfo.AccessibilityAction.ACTION_EXPAND.id
+            assertTrue(eventually { find("Drag handle")?.performAction(expand) == true })
+            press("Sources")
+            assertTrue("no Sources from the card", eventually { showsSources() })
+        }
+    }
+
+    private fun showsSources(): Boolean = nodes().any { it.text?.contains("ESA, Gaia DPAC") == true }
+
+    private fun find(text: String): AccessibilityNodeInfo? =
+        nodes().firstOrNull { it.text?.toString() == text || it.contentDescription?.toString() == text }
+
+    private fun press(text: String) = assertTrue("no $text", eventually { find(text)?.let(::press) == true })
+
     private fun isTimeChip(node: AccessibilityNodeInfo): Boolean = node.contentDescription?.startsWith("Time: ") == true
 
     private fun press(node: AccessibilityNodeInfo): Boolean =
@@ -76,4 +101,8 @@ class SourcesTest {
 
     private fun withDescendants(node: AccessibilityNodeInfo): List<AccessibilityNodeInfo> =
         listOf(node) + (0 until node.childCount).mapNotNull { node.getChild(it) }.flatMap(::withDescendants)
+
+    private companion object {
+        const val MOON = 8u
+    }
 }

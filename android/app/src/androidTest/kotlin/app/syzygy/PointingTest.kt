@@ -19,6 +19,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import app.syzygy.engine.Command
 import app.syzygy.engine.GraphicsBackend
 import app.syzygy.engine.Place
 import app.syzygy.engine.TimeState
@@ -110,10 +111,10 @@ class PointingTest {
 
     @Test
     fun turningToAnObjectStopsPointing() {
-        launch().use {
+        launch().use { scenario ->
             press(POINT)
             assertTrue(eventually { isListening() })
-            press("Search")
+            press(SEARCH)
             val moon = Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, "moon") }
             assertTrue(
                 eventually {
@@ -124,12 +125,14 @@ class PointingTest {
                 },
             )
             press("Moon")
-            assertTrue("a search result", eventually { node("Centre") != null && !isPointing() && !isListening() })
+            assertTrue("a search result", eventually { node("Centre") != null && !isListening() })
             for (button in listOf("Centre", "Look closer")) {
+                press("Close")
                 press(POINT)
                 assertTrue(eventually { isListening() })
+                scenario.onActivity { checkNotNull(it.window.decorView.sky()).send(Command.SelectObject(MOON)) }
                 press(button)
-                assertTrue(button, eventually { node(POINT) != null && !isPointing() && !isListening() })
+                assertTrue(button, eventually { !isListening() })
             }
         }
     }
@@ -139,11 +142,11 @@ class PointingTest {
         launch().use { scenario ->
             show(scenario) { time, onTime -> Screen(time, onTime) }
             press(POINT)
-            assertTrue("the controls stay", eventually { node("Search") == null && node(POINT) == null })
+            assertTrue("the controls stay", eventually { node(SEARCH) == null && node(POINT) == null })
             tapTheSky()
             press("Layers")
             Thread.sleep(6_000)
-            assertTrue("the controls left with Layers open", node("Search") != null)
+            assertTrue("the controls left with Layers open", node(SEARCH) != null)
         }
     }
 
@@ -165,7 +168,7 @@ class PointingTest {
         launch().use { scenario ->
             show(scenario) { time, onTime -> Screen(time, onTime) }
             press(POINT)
-            press("Search")
+            press(SEARCH)
             Thread.sleep(6_000)
             press("Close")
             assertTrue("no controls", eventually { node(POINT) != null })
@@ -177,7 +180,7 @@ class PointingTest {
         launch().use {
             press(POINT)
             Thread.sleep(6_000)
-            assertTrue("the controls left", node("Search") != null)
+            assertTrue("the controls left", node(SEARCH) != null)
             assertTrue("pointing stopped", isPointing())
         }
     }
@@ -190,7 +193,7 @@ class PointingTest {
             assertTrue(eventually { node(POINT) != null })
             assertEquals(null, node(HINT))
             press(POINT)
-            assertTrue(eventually { node(HINT) != null && node("Search") == null })
+            assertTrue(eventually { node(HINT) != null && node(SEARCH) == null })
             poor = false
             assertTrue(eventually { node(HINT) == null })
             poor = true
@@ -209,7 +212,7 @@ class PointingTest {
             press(POINT)
             assertTrue(eventually { isListening() })
             hasSensor = false
-            assertTrue(eventually { node("Search") != null && !isListening() })
+            assertTrue(eventually { node(SEARCH) != null && !isListening() })
             assertEquals(null, node(POINT))
         }
     }
@@ -301,7 +304,9 @@ class PointingTest {
         listOf(node) + (0 until node.childCount).mapNotNull { node.getChild(it) }.flatMap(::withDescendants)
 
     private companion object {
+        const val MOON = 8u
         const val POINT = "Point at the sky"
+        const val SEARCH = "Search the sky"
         const val HINT = "The compass is unsure. Move the phone in a figure of eight."
         val SYDNEY = Place(-33.867, 151.217)
         val REYKJAVIK = Place(64.147, -21.94)

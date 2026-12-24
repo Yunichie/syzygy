@@ -85,7 +85,7 @@ class MainActivityTest {
                 val origin = IntArray(2).also(sky::getLocationOnScreen)
                 val bottomInset = sky.rootWindowInsets.getInsets(WindowInsets.Type.systemBars()).bottom
                 val density = sky.resources.displayMetrics.density
-                point = floatArrayOf(origin[0] + 24 * density, origin[1] + sky.height - bottomInset - 20 * density)
+                point = floatArrayOf(origin[0] + 7 * density, origin[1] + sky.height - bottomInset - 20 * density)
             }
             tap(point[0], point[1])
             assertTrue("a tap beside the bottom controls never reached the sky", tapped.await(30, TimeUnit.SECONDS))

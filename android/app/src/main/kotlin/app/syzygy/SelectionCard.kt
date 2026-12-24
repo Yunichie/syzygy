@@ -5,14 +5,13 @@ import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalResources
@@ -195,6 +194,7 @@ private fun nextEventText(
 fun SelectionCard(
     selected: Selected,
     shownUnixMs: Long,
+    onClose: () -> Unit,
     modifier: Modifier = Modifier,
     onCentre: () -> Unit = {},
     onLook: (Boolean) -> Unit = {},
@@ -207,25 +207,13 @@ fun SelectionCard(
     val kind = stringResource(kindName(sky))
     val deepSky = sky as? SkyObject.DeepSky
     val direction = stringArrayResource(R.array.compass_points)[compassPoint(selected.azimuthDeg)]
-    GlassPanel(modifier.semantics { liveRegion = LiveRegionMode.Polite }) {
-        Column(modifier = Modifier.padding(16.dp)) {
-            Text(
-                text = objectTitle(resources, sky),
-                style = MaterialTheme.typography.titleLarge,
-            )
-            Text(
-                text =
-                    selected.vMag?.let { stringResource(R.string.card_kind_magnitude, kind, magnitude.format(it)) }
-                        ?: deepSky?.blueMag?.let { stringResource(R.string.card_kind_blue_magnitude, kind, magnitude.format(it)) }
-                        ?: kind,
-                style = MaterialTheme.typography.bodyMedium,
-            )
-            deepSky?.majorArcmin?.let {
-                Text(text = sizeText(resources, it, deepSky.minorArcmin, locale), style = MaterialTheme.typography.bodyMedium)
-            }
-            selected.constellation?.let {
-                Text(text = stringResource(R.string.card_in_constellation, it), style = MaterialTheme.typography.bodyMedium)
-            }
+    val details =
+        selected.vMag?.let { stringResource(R.string.card_kind_magnitude, kind, magnitude.format(it)) }
+            ?: deepSky?.blueMag?.let { stringResource(R.string.card_kind_blue_magnitude, kind, magnitude.format(it)) }
+            ?: kind
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        SheetHead(objectTitle(resources, sky), details, onClose, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+        Column {
             Text(
                 text =
                     if (selected.up) {
@@ -233,23 +221,42 @@ fun SelectionCard(
                     } else {
                         stringResource(R.string.card_below, direction)
                     },
-                style = MaterialTheme.typography.bodyMedium,
+                style = MaterialTheme.typography.bodyLarge,
             )
-            Text(text = nextEventText(selected, shownUnixMs, locale), style = MaterialTheme.typography.bodyMedium)
-            otherDesignations(resources, sky)?.let {
-                Text(text = it, style = MaterialTheme.typography.bodyMedium)
-            }
-            FlowRow(modifier = Modifier.align(Alignment.End), horizontalArrangement = Arrangement.End) {
-                TextButton(onClick = onCentre, modifier = Modifier.heightIn(min = 48.dp)) {
-                    Text(stringResource(R.string.card_centre))
-                }
-                if (selected.close || sky is SkyObject.Body || deepSky != null) {
-                    TextButton(onClick = { onLook(!selected.close) }, modifier = Modifier.heightIn(min = 48.dp)) {
-                        Text(stringResource(if (selected.close) R.string.card_zoom_out else R.string.card_look_closer))
-                    }
-                }
+            Text(text = nextEventText(selected, shownUnixMs, locale), style = MaterialTheme.typography.bodyLarge)
+        }
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            SheetButton(stringResource(R.string.card_centre), onCentre, Modifier.weight(1f))
+            if (selected.close || sky is SkyObject.Body || deepSky != null) {
+                SheetButton(
+                    stringResource(if (selected.close) R.string.card_zoom_out else R.string.card_look_closer),
+                    { onLook(!selected.close) },
+                    Modifier.weight(1f),
+                )
             }
         }
+    }
+}
+
+@Composable
+fun SelectionDetails(
+    selected: Selected,
+    onSources: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val resources = LocalResources.current
+    val locale = LocalConfiguration.current.locales[0]
+    val sky = selected.`object`
+    val deepSky = sky as? SkyObject.DeepSky
+    val facts =
+        listOfNotNull(
+            deepSky?.majorArcmin?.let { sizeText(resources, it, deepSky.minorArcmin, locale) },
+            selected.constellation?.let { stringResource(R.string.card_in_constellation, it) },
+            otherDesignations(resources, sky),
+        )
+    Column(modifier.padding(top = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        for (fact in facts) Text(fact, style = MaterialTheme.typography.bodyLarge)
+        TextButton(onSources) { Text(stringResource(R.string.sources)) }
     }
 }
 
@@ -259,7 +266,12 @@ private fun CardPreview(
     night: Boolean = false,
 ) {
     SyzygyTheme(night) {
-        SelectionCard(selected, PREVIEW_MS)
+        Surface {
+            Column {
+                SelectionCard(selected, PREVIEW_MS, {})
+                SelectionDetails(selected, {})
+            }
+        }
     }
 }
 

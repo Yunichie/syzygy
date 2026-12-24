@@ -186,7 +186,9 @@ impl Labels {
         let ring_clear_px = selection.map_or(0.0, |target| {
             discs::ring_radius_px(core, scene, camera, target) + LABEL_GAP_DP * camera.pixels_per_dp
         });
-        let shown = candidates.filter_map(|(id, icrs, v_mag, color_linear)| {
+        let is_named = |id: u32| scene.switches.names || ringed == Some(id);
+        let named = candidates.filter(|candidate| is_named(candidate.0));
+        let shown = named.filter_map(|(id, icrs, v_mag, color_linear)| {
             Some((
                 id,
                 icrs,
@@ -228,7 +230,9 @@ impl Labels {
                     let anchor_px = on_screen(scene, camera, icrs)?;
                     let from_centre_px =
                         (anchor_px[0] - centre_px[0]).hypot(anchor_px[1] - centre_px[1]);
-                    let id = core.id(Target::Constellation(index))?;
+                    let id = core
+                        .id(Target::Constellation(index))
+                        .filter(|&id| is_named(id))?;
                     let candidate = Candidate {
                         id,
                         icrs,

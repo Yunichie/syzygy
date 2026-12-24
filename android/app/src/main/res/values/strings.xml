@@ -62,8 +62,6 @@
     <string name="body_neptune">Neptune</string>
     <string name="time_now">Now</string>
     <string name="time_minus_day">−1 day</string>
-    <string name="time_minus_hour">−1 hour</string>
-    <string name="time_plus_hour">+1 hour</string>
     <string name="time_plus_day">+1 day</string>
     <string name="time_rate_back_hour">−1 h/s</string>
     <string name="time_rate_back_minute">−1 min/s</string>
@@ -75,8 +73,8 @@
     <string name="time_scrubber">Time</string>
     <string name="time_later">10 minutes later</string>
     <string name="time_earlier">10 minutes earlier</string>
-    <string name="time_more">More</string>
-    <string name="time_less">Less</string>
+    <string name="time_jump">Jump to</string>
+    <string name="time_speed">Speed</string>
     <string name="time_limit">The sky can be shown only from 1900 to 2100.</string>
     <string name="jump_sunset">Sunset</string>
     <string name="jump_darkness">Darkness</string>
@@ -90,11 +88,13 @@
     <string name="layers">Layers</string>
     <string name="option_atmosphere">Atmosphere</string>
     <string name="option_ground">Ground</string>
-    <string name="option_constellations">Constellations</string>
+    <string name="option_names">Names</string>
+    <string name="option_lines">Lines</string>
+    <string name="option_clusters">Clusters</string>
     <string name="option_milky_way">Milky Way</string>
-    <string name="option_deep_sky">Deep sky</string>
     <string name="joined_texts">%1$s · %2$s</string>
     <string name="search">Search</string>
+    <string name="search_the_sky">Search the sky</string>
     <string name="search_up">Up now</string>
     <string name="search_down">Below the horizon</string>
     <string name="search_none">Nothing found</string>
@@ -132,8 +132,8 @@
     <string name="moon_last_quarter">Last quarter</string>
     <string name="moon_waning_crescent">Waning crescent</string>
     <string name="sources">Sources</string>
-    <string name="close">Close</string>
     <string name="sheet_handle">Drag handle</string>
+    <string name="close">Close</string>
     <string name="licence_data">Sky data, except galaxies, nebulae and clusters: CC BY-NC 4.0, creativecommons.org/licenses/by-nc/4.0</string>
     <string name="licence_deep_sky">Galaxies, nebulae and clusters: CC BY-SA 4.0, creativecommons.org/licenses/by-sa/4.0</string>
     <string name="licence_code">App code: MPL-2.0, mozilla.org/MPL/2.0</string>

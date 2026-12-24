@@ -5,12 +5,9 @@ import android.content.Context
 import android.os.Build
 import android.view.accessibility.AccessibilityManager
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
@@ -25,7 +22,6 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.dp
 import app.syzygy.engine.GlassLens
 
 private const val HIGH_CONTRAST = 0.5f
@@ -88,16 +84,6 @@ fun Modifier.glass(
         this.alpha = shown()
         glass.change(key) { it?.copy(alpha = shown()) }
     }.clip(shape)
-}
-
-@Composable
-fun GlassPanel(
-    modifier: Modifier = Modifier,
-    content: @Composable () -> Unit,
-) {
-    Box(modifier.glass(GlassKind.PANEL, corner = 28.dp, edge = 18.dp), propagateMinConstraints = true) {
-        CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface, content = content)
-    }
 }
 
 @Composable

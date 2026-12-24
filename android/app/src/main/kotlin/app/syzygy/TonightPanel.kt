@@ -1,28 +1,18 @@
 package app.syzygy
 
-import androidx.activity.compose.BackHandler
 import androidx.annotation.StringRes
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.paneTitle
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import app.syzygy.engine.BodyKind
@@ -37,66 +27,43 @@ import app.syzygy.engine.TimeSpan
 import app.syzygy.engine.TonightReport
 import java.text.NumberFormat
 import java.time.Duration
-import java.time.Instant
 import java.time.ZoneId
-import java.time.format.DateTimeFormatter
-import java.time.format.DecimalStyle
-import java.time.format.FormatStyle
 
 @Composable
 fun TonightPanel(
     report: TonightReport?,
     onPick: (id: UInt, unixMs: Long) -> Unit,
     onClose: () -> Unit,
+    onSources: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    BackHandler(onBack = onClose)
-    val title = stringResource(R.string.tonight)
-    Surface(modifier = modifier.semantics { paneTitle = title }, shape = MaterialTheme.shapes.medium, tonalElevation = 3.dp) {
-        Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(modifier = Modifier.weight(1f).padding(8.dp).semantics(mergeDescendants = true) { heading() }) {
-                    Text(stringResource(R.string.tonight), style = MaterialTheme.typography.titleLarge)
-                    report?.let { Text(eveningDate(it), style = MaterialTheme.typography.bodyMedium) }
-                }
-                TextButton(onClick = onClose) { Text(stringResource(R.string.close)) }
+    Column(modifier) {
+        SheetHead(stringResource(R.string.tonight), report?.let { eveningDate(it) }, onClose)
+        if (report == null) {
+            Fact(stringResource(R.string.tonight_unavailable))
+        } else {
+            if (report.highlights.isNotEmpty()) {
+                SectionTitle(R.string.highlights)
+                for (highlight in report.highlights) HighlightRow(highlight, onPick)
+                HorizontalDivider(modifier = Modifier.padding(8.dp))
             }
-            Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
-                if (report == null) {
-                    Fact(stringResource(R.string.tonight_unavailable))
-                } else {
-                    if (report.highlights.isNotEmpty()) {
-                        Text(
-                            text = stringResource(R.string.highlights),
-                            modifier = Modifier.padding(8.dp).semantics { heading() },
-                            color = MaterialTheme.colorScheme.primary,
-                            style = MaterialTheme.typography.titleSmall,
-                        )
-                        for (highlight in report.highlights) HighlightRow(highlight, onPick)
-                        HorizontalDivider(modifier = Modifier.padding(8.dp))
-                    }
-                    Fact(sunText(report))
-                    Fact(darknessText(report.dark))
-                    PanelRow(
-                        title = stringResource(bodyName(BodyKind.MOON)),
-                        details = moonText(report.moon, sunGoesDown = report.sunDown != null),
-                        onClick = report.moon.upUnixMs?.let { { onPick(report.moon.id, it) } },
-                    )
-                    for (planet in report.planets) {
-                        PanelRow(
-                            title = stringResource(bodyName(planet.body)),
-                            details = planetText(planet),
-                            onClick = { onPick(planet.id, planet.bestUnixMs) },
-                        )
-                    }
-                    if (report.planets.isEmpty()) Fact(stringResource(R.string.tonight_no_planets))
-                }
+            Fact(sunText(report))
+            Fact(darknessText(report.dark))
+            PanelRow(
+                title = stringResource(bodyName(BodyKind.MOON)),
+                details = moonText(report.moon, sunGoesDown = report.sunDown != null),
+                onClick = report.moon.upUnixMs?.let { { onPick(report.moon.id, it) } },
+            )
+            for (planet in report.planets) {
+                PanelRow(
+                    title = stringResource(bodyName(planet.body)),
+                    details = planetText(planet),
+                    onClick = { onPick(planet.id, planet.bestUnixMs) },
+                )
             }
+            if (report.planets.isEmpty()) Fact(stringResource(R.string.tonight_no_planets))
         }
+        TextButton(onSources) { Text(stringResource(R.string.sources)) }
     }
 }
 
@@ -143,15 +110,8 @@ private fun Fact(text: String) {
 }
 
 @Composable
-private fun eveningDate(report: TonightReport): String {
-    val locale = LocalConfiguration.current.locales[0]
-    return DateTimeFormatter
-        .ofLocalizedDate(FormatStyle.MEDIUM)
-        .withLocale(locale)
-        .withZone(ZoneId.systemDefault())
-        .withDecimalStyle(DecimalStyle.of(locale))
-        .format(Instant.ofEpochMilli((report.sunDown ?: report.window).fromUnixMs))
-}
+private fun eveningDate(report: TonightReport): String =
+    dateText((report.sunDown ?: report.window).fromUnixMs, LocalConfiguration.current.locales[0], ZoneId.systemDefault())
 
 @Composable
 private fun sunText(report: TonightReport): String {
@@ -275,7 +235,7 @@ private val midnightSun =
 
 @Composable
 private fun PanelPreview(report: TonightReport?) {
-    SyzygyTheme { TonightPanel(report, { _, _ -> }, {}) }
+    SyzygyTheme { Surface { TonightPanel(report, { _, _ -> }, {}, {}) } }
 }
 
 @Preview

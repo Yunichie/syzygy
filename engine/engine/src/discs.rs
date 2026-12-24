@@ -275,6 +275,7 @@ mod tests {
             constellations: true,
             milky_way: true,
             deep_sky: true,
+            names: true,
         };
         let mut scene = Scene::new(
             &golden_core().bodies,

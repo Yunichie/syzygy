@@ -27,6 +27,7 @@ pub(crate) struct Switches {
     pub constellations: bool,
     pub milky_way: bool,
     pub deep_sky: bool,
+    pub names: bool,
 }
 
 impl Scene {

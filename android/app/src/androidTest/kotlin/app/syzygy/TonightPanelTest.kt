@@ -8,8 +8,9 @@ import android.os.Build
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -18,8 +19,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -47,8 +50,6 @@ import java.time.Instant
 import java.util.Locale
 import java.util.TimeZone
 import java.util.concurrent.CopyOnWriteArrayList
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
 
 @RunWith(AndroidJUnit4::class)
 class TonightPanelTest {
@@ -115,8 +116,9 @@ class TonightPanelTest {
     }
 
     @Test
-    fun thePanelIsAnnouncedByItsTitle() {
-        withPanel(REPORT) {
+    fun theSheetIsAnnouncedByItsTitle() {
+        ActivityScenario.launch(MainActivity::class.java).use {
+            openTonight()
             assertTrue("no pane title", eventually { nodes().any { it.paneTitle?.toString() == "Tonight" } })
         }
     }
@@ -169,8 +171,15 @@ class TonightPanelTest {
             for (title in listOf("Moon", "Jupiter")) assertTrue(title, eventually { press(title) })
             assertTrue(picked.toString(), eventually { picked.size == 2 })
             assertEquals(listOf(2u to ms("2026-12-21T15:53:00Z"), 6u to ms("2026-12-22T02:30:00Z")), picked)
-            val clickable = nodes().filter { it.isClickable }.map { row -> withDescendants(row).firstNotNullOf { it.text }.toString() }
-            assertEquals(setOf("Close", "Moon", "Venus", "Jupiter", "Uranus", "Neptune"), clickable.toSet())
+            val clickable =
+                nodes().filter { it.isClickable }.map { row ->
+                    withDescendants(row)
+                        .firstNotNullOf {
+                            it.text
+                                ?: it.contentDescription
+                        }.toString()
+                }
+            assertEquals(setOf("Close", "Moon", "Venus", "Jupiter", "Uranus", "Neptune", "Sources"), clickable.toSet())
         }
     }
 
@@ -215,32 +224,20 @@ class TonightPanelTest {
     }
 
     @Test
-    fun closeStaysWhileTheListScrolls() {
-        val closed = CountDownLatch(1)
-        withPanel(REPORT, height = 280.dp, fontScale = 2f, onClose = closed::countDown) {
-            row("Tonight", "21 Dec 2026")
-            scrollTo("Neptune")
-            assertTrue(shows("Close"))
-            assertTrue(eventually { press("Close") })
-            assertTrue(closed.await(30, TimeUnit.SECONDS))
-        }
-    }
-
-    @Test
-    fun backClosesTonight() {
+    fun backClosesTheSheet() {
         ActivityScenario.launch(MainActivity::class.java).use {
             openTonight()
             assertTrue(automation.performGlobalAction(GLOBAL_ACTION_BACK))
-            assertTrue("Back didn't close the panel", eventually { chip() != null && node("Moon") == null })
+            assertTrue("Back didn't close the sheet", eventually { node(SEARCH) != null && node("Moon") == null })
         }
     }
 
     @Test
-    fun tonightSurvivesRotation() {
+    fun rotationKeepsTheOpenSheet() {
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             openTonight()
             turnToLandscape(scenario)
-            assertTrue("rotation closed the panel", shows("Close") && chip() == null)
+            assertTrue("rotation closed the panel", shows("Close") && node(SEARCH) == null)
             scenario.recreate()
             assertTrue("recreation closed the panel", eventually { shows("Moon") && shows("Close") })
         }
@@ -253,41 +250,54 @@ class TonightPanelTest {
             openTonight()
             assertFalse(shows("Neptune"))
             scrollTo("Neptune")
-            assertTrue(shows("Close"))
-            assertTrue(eventually { press("Close") })
-            assertTrue(eventually { chip() != null && node("Moon") == null })
+            assertTrue(automation.performGlobalAction(GLOBAL_ACTION_BACK))
+            assertTrue(eventually { node(SEARCH) != null && node("Moon") == null })
         }
     }
 
     @Test
-    fun theButtonsFitBesideALongDate() {
-        withLargeText(width = 320.dp) { scenario ->
-            assertTrue(eventually { chip()?.contentDescription?.contains("2025") == true })
-            var density = 0f
-            scenario.onActivity { density = it.resources.displayMetrics.density }
-            val controls = listOfNotNull(chip(), node("Tonight"), node("Search"), node("Layers"))
-            val bounds = controls.map { Rect().apply(clickable(it)::getBoundsInScreen) }
-            assertEquals(4, bounds.size)
-            assertTrue("$bounds", bounds.zipWithNext().all { (left, right) -> left.right <= right.left })
-            assertTrue("$bounds", bounds.first().left >= 0 && bounds.last().right <= 320 * density)
-            val second = listOf("Point at the sky", "Night mode").map { Rect().apply(clickable(checkNotNull(node(it)))::getBoundsInScreen) }
-            assertTrue("$second, $bounds", second.all { it.top >= bounds.last().bottom } && second[0].right <= second[1].left)
-            assertTrue("$second", second[1].right <= 320 * density)
-            assertTrue("$bounds", (bounds.drop(1) + second).all { it.width() >= 48 * density - 1 && it.height() >= 48 * density - 1 })
+    fun barsFitASmallPhone() {
+        for (locale in listOf(Locale.UK, Locale.forLanguageTag("ar-EG"))) {
+            withLargeText(width = 360.dp, locale = locale) { scenario ->
+                assertTrue(eventually { chip()?.contentDescription?.contains("Time: Now") == false })
+                var density = 0f
+                scenario.onActivity { density = it.resources.displayMetrics.density }
+                val rows =
+                    listOf(
+                        listOf(chip(), node("Layers"), node("Night mode")),
+                        listOf(node("Tonight"), node(SEARCH), node("Point at the sky")),
+                    )
+                for (row in rows) {
+                    val bounds = row.map { Rect().apply(clickable(checkNotNull(it))::getBoundsInScreen) }.sortedBy { it.left }
+                    assertTrue("$bounds", bounds.zipWithNext().all { (left, right) -> left.right <= right.left })
+                    assertTrue("$bounds", bounds.first().left >= 0 && bounds.last().right <= 360 * density)
+                    assertTrue("$bounds", bounds.all { it.width() >= 48 * density - 1 && it.height() >= 48 * density - 1 })
+                }
+            }
         }
     }
 
     private fun withLargeText(
         width: Dp = Dp.Unspecified,
+        locale: Locale = Locale.UK,
         test: (ActivityScenario<MainActivity>) -> Unit,
     ) {
         var time by mutableStateOf<TimeState?>(null)
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             scenario.onActivity {
                 it.setContent {
-                    CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, 2f)) {
+                    val localized = Configuration(LocalConfiguration.current).apply { setLocale(locale) }
+                    val direction = if (locale.language == "ar") LayoutDirection.Rtl else LayoutDirection.Ltr
+                    CompositionLocalProvider(
+                        LocalConfiguration provides localized,
+                        LocalLayoutDirection provides direction,
+                        LocalDensity provides Density(LocalDensity.current.density, 2f),
+                    ) {
                         Box(Modifier.width(width)) {
-                            SkyScreen(false, GraphicsBackend.AUTO, GREENWICH, false, null, time, {}, {}, {}, {}, { time = it })
+                            SkyScreen(false, GraphicsBackend.AUTO, GREENWICH, false, null, time, {}, {}, {}, {}, {
+                                time =
+                                    it
+                            })
                         }
                     }
                 }
@@ -338,11 +348,8 @@ class TonightPanelTest {
     private fun withPanel(
         report: TonightReport?,
         onPick: (UInt, Long) -> Unit = { _, _ -> },
-        onClose: () -> Unit = {},
         zone: String = "UTC",
         locale: Locale = Locale.UK,
-        height: Dp = Dp.Unspecified,
-        fontScale: Float = 1f,
         test: () -> Unit,
     ) {
         val before = TimeZone.getDefault()
@@ -352,9 +359,8 @@ class TonightPanelTest {
                 scenario.onActivity {
                     it.setContent {
                         val localized = Configuration(LocalConfiguration.current).apply { setLocale(locale) }
-                        val density = Density(LocalDensity.current.density, fontScale)
-                        CompositionLocalProvider(LocalConfiguration provides localized, LocalDensity provides density) {
-                            MaterialTheme { Box(Modifier.height(height)) { TonightPanel(report, onPick, onClose) } }
+                        CompositionLocalProvider(LocalConfiguration provides localized) {
+                            MaterialTheme { TonightPanel(report, onPick, {}, {}, Modifier.verticalScroll(rememberScrollState())) }
                         }
                     }
                 }
@@ -396,6 +402,7 @@ class TonightPanelTest {
         listOf(node) + (0 until node.childCount).mapNotNull { node.getChild(it) }.flatMap(::withDescendants)
 
     private companion object {
+        const val SEARCH = "Search the sky"
         const val DARK_TEXT = "Fully dark \u206817:57 – 06:00\u2069 (\u206812 h 3 min\u2069)"
 
         const val MEETING_TITLE = "\u2068\u2068Moon\u2069 \u20682.1°\u2069 from \u2068Jupiter\u2069\u2069"

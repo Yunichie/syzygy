@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
@@ -81,43 +82,34 @@ class TimeControlsTest {
     fun panelSendsCommands() {
         val commands = CopyOnWriteArrayList<Command>()
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
-            scenario.onActivity { it.setContent { MaterialTheme { TimePanel(LIVE, false, false, { commands.add(it) }, {}) } } }
-            openMore()
-            click("+1 hour")
+            scenario.onActivity { it.setContent { MaterialTheme { TimePanels(LIVE, onCommand = { commands.add(it) }) } } }
+            click("+1 day")
             click("−1 day")
             click("1 h/s")
             assertTrue(commands.toString(), eventually { commands.size >= 3 })
-            assertEquals(listOf(Command.ShiftTime(3_600_000), Command.ShiftTime(-86_400_000), Command.SetRate(3600.0)), commands)
+            assertEquals(listOf(Command.ShiftTime(86_400_000), Command.ShiftTime(-86_400_000), Command.SetRate(3600.0)), commands)
         }
     }
 
     @Test
     fun nowIsDisabledWhenLive() {
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
-            scenario.onActivity { it.setContent { MaterialTheme { TimePanel(LIVE, false, false, {}, {}) } } }
+            scenario.onActivity { it.setContent { MaterialTheme { TimePanels(LIVE) } } }
             assertTrue(eventually { !clickable(node("Now")).isEnabled })
-            scenario.onActivity { it.setContent { MaterialTheme { TimePanel(LIVE.copy(live = false), false, false, {}, {}) } } }
+            scenario.onActivity { it.setContent { MaterialTheme { TimePanels(LIVE.copy(live = false)) } } }
             assertTrue(eventually { clickable(node("Now")).isEnabled })
         }
     }
 
     @Test
-    fun timePanelStartsShort() {
-        withTimePanel(LIVE) {
+    fun theTimeSheetStartsLow() {
+        ActivityScenario.launch(MainActivity::class.java).use {
+            clickTimeChip()
             node("Now")
-            node("More")
-            for (hidden in listOf("−1 day", "Pause", "Sunset")) assertEquals(null, find(hidden))
-        }
-    }
-
-    @Test
-    fun moreShowsEveryControl() {
-        val controls = listOf("−1 day", "−1 hour", "+1 hour", "+1 day", "−1 h/s", "Pause", "1 h/s", "Sunset", "Highest")
-        withTimePanel(LIVE) {
+            node("−1 day")
+            for (hidden in listOf("Pause", "Sunset")) assertEquals(null, find(hidden))
             openMore()
-            controls.forEach(::node)
-            click("Less")
-            assertTrue(eventually { find("More") != null && controls.all { find(it) == null } })
+            for (shown in listOf("Pause", "1 h/s", "Sunset", "Highest")) node(shown)
         }
     }
 
@@ -125,18 +117,16 @@ class TimeControlsTest {
     fun noticesShowWhileShort() {
         val limit = InstrumentationRegistry.getInstrumentation().targetContext.getString(R.string.time_limit)
         withTimePanel(TimeState(SHOWN_MS, 0.0, live = false, atLimit = true), missedJump = true) {
-            node("More")
             node(limit)
             node(MISSED)
         }
     }
 
     @Test
-    fun aMissedJumpIsReportedUnderTheJumps() {
+    fun aMissedJumpIsReportedAboveTheJumps() {
         withTimePanel(LIVE, missedJump = true) {
-            openMore()
             val (jump, notice) = listOf("Darkness", MISSED).map { Rect().also(node(it)::getBoundsInScreen) }
-            assertTrue("$notice is above $jump", notice.top >= jump.bottom)
+            assertTrue("$notice is below $jump", notice.bottom <= jump.top)
         }
     }
 
@@ -144,7 +134,6 @@ class TimeControlsTest {
     fun nowStopsFastForwardWhileShort() {
         val commands = CopyOnWriteArrayList<Command>()
         withTimePanel(TimeState(SHOWN_MS, 3600.0, live = false, atLimit = false), onCommand = commands::add) {
-            node("More")
             click("Now")
             assertTrue(eventually { commands == listOf(Command.Now) })
         }
@@ -152,13 +141,11 @@ class TimeControlsTest {
 
     @Test
     fun scrubbingLeavesHalfTheSkyVisible() {
-        selected = SIRIUS
         withPausedSky(GREENWICH, SHOWN_MS) { sky ->
-            click("Less")
-            node("Centre")
-            assertTrue(eventually { find("More") != null })
-            val top = Rect().also(scrubber()::getBoundsInScreen).top - 16 * sky.resources.displayMetrics.density
-            assertTrue("the panel starts at $top of ${sky.height}", top > sky.height / 2f)
+            val handle = node("Drag handle")
+            assertTrue(handle.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_COLLAPSE.id))
+            val half = sky.height / 2f
+            assertTrue("the sheet covers half the sky", eventually { Rect().also(node("Drag handle")::getBoundsInScreen).top > half })
         }
     }
 
@@ -166,8 +153,15 @@ class TimeControlsTest {
     fun jumpChipsReport() {
         val jumps = CopyOnWriteArrayList<Jump>()
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
-            scenario.onActivity { it.setContent { MaterialTheme { TimePanel(LIVE, true, false, {}, { jump -> jumps.add(jump) }) } } }
-            openMore()
+            scenario.onActivity {
+                it.setContent {
+                    MaterialTheme {
+                        TimePanels(LIVE, hasSelection = true, onJump = { jump ->
+                            jumps.add(jump)
+                        })
+                    }
+                }
+            }
             for (text in listOf("Sunset", "Darkness", "Midnight", "Moonrise", "Highest")) click(text)
             assertTrue(jumps.toString(), eventually { jumps.size >= 5 })
             assertEquals(listOf(Jump.SUNSET, Jump.DARKNESS, Jump.MIDNIGHT, Jump.MOONRISE, Jump.HIGHEST), jumps)
@@ -178,8 +172,7 @@ class TimeControlsTest {
     fun highestNeedsSelection() {
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             var hasSelection by mutableStateOf(false)
-            scenario.onActivity { it.setContent { MaterialTheme { TimePanel(LIVE, hasSelection, false, {}, {}) } } }
-            openMore()
+            scenario.onActivity { it.setContent { MaterialTheme { TimePanels(LIVE, hasSelection) } } }
             for (selected in listOf(false, true)) {
                 hasSelection = selected
                 assertTrue(eventually { clickable(node("Highest")).isEnabled == selected })
@@ -190,7 +183,7 @@ class TimeControlsTest {
     @Test
     fun missedJumpNotice() {
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
-            scenario.onActivity { it.setContent { MaterialTheme { TimePanel(LIVE, false, true, {}, {}) } } }
+            scenario.onActivity { it.setContent { MaterialTheme { TimePanels(LIVE, missedJump = true) } } }
             assertEquals(View.ACCESSIBILITY_LIVE_REGION_POLITE, node(MISSED).liveRegion)
         }
     }
@@ -349,7 +342,7 @@ class TimeControlsTest {
             assertEquals(null, find(MISSED))
             click("Darkness")
             node(MISSED)
-            click("+1 hour")
+            click("+1 day")
             assertTrue(eventually { find(MISSED) == null })
         }
     }
@@ -361,7 +354,7 @@ class TimeControlsTest {
             click("Darkness")
             node(MISSED)
             selected = SIRIUS.copy(altitudeDeg = 12.0, setUnixMs = MIDSUMMER_MS)
-            node("12° above the horizon in the south")
+            assertTrue(eventually { composed == place to selected })
             node(MISSED)
             for (change in listOf({ selected = VEGA }, { place = SVALBARD })) {
                 change()
@@ -412,12 +405,27 @@ class TimeControlsTest {
     }
 
     @Test
+    fun closingTheTimeSheetBringsTheCardBack() {
+        withoutAnimations {
+            selected = SIRIUS
+            withPausedSky(GREENWICH, SHOWN_MS) {
+                repeat(2) { drag(10, 0f, 10 * DENSITY) }
+                isGone("Now")
+                node("Centre")
+            }
+        }
+    }
+
+    @Test
     fun centreJumpsWithoutAnimations() {
         withSiriusOffCentre { sky ->
+            clickTimeChip()
+            node("Centre")
             val held = hold(sky)
             click("Centre")
             assertTrue(eventually { queued(sky).lastOrNull() == Command.Centre(animated = false) })
             held.countDown()
+            openTime()
             shownAfter("+1 day")
             assertEquals(SIRIUS.`object`, objectAt(sky, 0))
         }
@@ -426,7 +434,7 @@ class TimeControlsTest {
     @Test
     fun highestTurnsToTheObject() {
         withSiriusOffCentre { sky ->
-            shownAfter("+1 hour")
+            shownAfter("+1 day")
             shownAfter("Highest")
             shownAfter("+1 day")
             assertEquals(SIRIUS.`object`, objectAt(sky, 0))
@@ -438,7 +446,7 @@ class TimeControlsTest {
         withSiriusOffCentre { sky ->
             for (jump in listOf("Sunset", "Midnight")) {
                 shownAfter(jump)
-                shownAfter("+1 hour")
+                shownAfter("+1 day")
                 sky.post { sky.send(Command.SetTime(SIRIUS_TRANSIT_MS)) }
                 shownAfter("+1 day")
                 assertEquals(jump, SIRIUS.`object`, objectAt(sky, OFF_CENTRE_DP))
@@ -466,19 +474,19 @@ class TimeControlsTest {
                 openMore()
                 click("Pause")
                 openTonight()
-                assertEquals(null, find("Pause"))
+                isGone("Pause")
                 click("Moon")
                 chipShows(moonUpMs)
                 node("Centre")
                 node("Moon")
-                assertEquals(null, find("More"))
+                isGone("Now")
                 openTonight()
-                assertEquals(null, find("Centre"))
+                isGone("Centre")
                 click("Jupiter")
                 chipShows(night.planets.first { it.body == BodyKind.JUPITER }.bestUnixMs)
                 node("Centre")
                 node("Jupiter")
-                assertEquals(null, find("Moon"))
+                isGone("Moon")
                 assertTrue(eventually { queued(sky).isEmpty() })
                 assertEquals(SkyObject.Body(BodyKind.JUPITER), objectAt(sky, 0))
             }
@@ -500,13 +508,11 @@ class TimeControlsTest {
                         sky.send(Command.SelectObject(night.moon.id))
                         sky.centre()
                     }
-                    node("Centre")
                     chipShows(GEMINIDS_MS)
                     open()
                     click("Geminids")
                     chipShows(bestMs)
                     node("Gemini")
-                    assertEquals(null, find("More"))
                     assertTrue(eventually { queued(sky).isEmpty() })
                     assertEquals("Gemini", selectedAt(sky, 0)?.constellation)
                 }
@@ -549,19 +555,21 @@ class TimeControlsTest {
                         engineThread.submit(job).get(30, TimeUnit.SECONDS)
                         awaitFrames()
                     }
-                    assertTrue("the results came first", find("Geminids") != null)
+                    assertTrue(
+                        "the results came first",
+                        find("Geminids") != null,
+                    )
                 }
                 repeat(2) {
                     openSearch()
                     resultsComeAfterHighlights()
                     click("Close")
-                    assertTrue(eventually { chipText() != null })
                 }
                 openSearch()
                 resultsComeAfterHighlights()
                 time = null
                 awaitFrames()
-                assertEquals("results stayed without a time", null, find("What's up"))
+                isGone("What's up")
                 time = shown
                 resultsComeAfterHighlights()
             }
@@ -603,7 +611,6 @@ class TimeControlsTest {
             val held = hold(sky)
             place = TROMSO
             assertTrue("the old report stayed", eventually { root() != null && find("Moon") == null })
-            assertEquals(null, chipText())
             held.countDown()
             node(MIDNIGHT_SUN)
         }
@@ -615,9 +622,10 @@ class TimeControlsTest {
             val instrumentation = InstrumentationRegistry.getInstrumentation()
             var held = hold(sky)
             openTonight()
+            Thread.sleep(1_000)
             assertEquals("a sentence came before the answer", null, find("Close"))
             goBack()
-            assertTrue("Back didn't close the panel", eventually { chipText() != null })
+            Thread.sleep(1_000)
             val later = CompletableFuture<TonightReport?>()
             sky.tonight(later::complete)
             held.countDown()
@@ -629,6 +637,7 @@ class TimeControlsTest {
             held.countDown()
             node("Moon")
             goBack()
+            isGone("Close")
             held = hold(sky)
             openTonight()
             instrumentation.waitForIdleSync()
@@ -659,7 +668,7 @@ class TimeControlsTest {
             node("Moon")
             failed = true
             node("The sky can't be shown on this device.")
-            assertEquals(null, find("Moon"))
+            isGone("Moon")
             goBack()
             val lifecycle = (sky.context as MainActivity).lifecycle
             assertTrue("Back didn't leave the app", eventually { !lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) })
@@ -673,12 +682,36 @@ class TimeControlsTest {
         test: () -> Unit,
     ) {
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
-            scenario.onActivity { it.setContent { MaterialTheme { TimePanel(time, false, missedJump, onCommand, {}) } } }
+            scenario.onActivity { it.setContent { MaterialTheme { TimePanels(time, missedJump = missedJump, onCommand = onCommand) } } }
             test()
         }
     }
 
-    private fun openMore() = click("More")
+    private fun openMore() {
+        node("Now")
+        val expand = AccessibilityNodeInfo.AccessibilityAction.ACTION_EXPAND
+        assertTrue("no handle", eventually { find("Drag handle")?.takeIf { expand in it.actionList }?.performAction(expand.id) == true })
+    }
+
+    private fun openTime() {
+        clickTimeChip()
+        openMore()
+        node("Pause")
+    }
+
+    @Composable
+    private fun TimePanels(
+        time: TimeState,
+        hasSelection: Boolean = false,
+        missedJump: Boolean = false,
+        onCommand: (Command) -> Unit = {},
+        onJump: (Jump) -> Unit = {},
+    ) {
+        Column {
+            TimePanel(time, missedJump, onCommand, {})
+            MoreTimeControls(time, hasSelection, onCommand, onJump)
+        }
+    }
 
     private fun withScrubber(
         layoutDirection: LayoutDirection = LayoutDirection.Ltr,
@@ -692,7 +725,7 @@ class TimeControlsTest {
                     CompositionLocalProvider(LocalLayoutDirection provides layoutDirection, LocalDensity provides Density(DENSITY)) {
                         MaterialTheme {
                             Column(modifier) {
-                                TimePanel(LIVE, false, false, { command -> shifts.add((command as Command.ShiftTime).byMs) }, {})
+                                TimePanels(LIVE, onCommand = { command -> shifts.add((command as Command.ShiftTime).byMs) })
                             }
                         }
                     }
@@ -766,15 +799,26 @@ class TimeControlsTest {
 
     private fun openTonight() = open("Tonight")
 
-    private fun openSearch() = open("Search")
+    private fun openSearch() = open("Search the sky")
+
+    private fun closeSheet() =
+        assertTrue(
+            "the sheet stayed",
+            eventually {
+                val close = find("Close")
+                close?.let(::clickable)?.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                root() != null && close == null
+            },
+        )
+
+    private fun isGone(text: String) = assertTrue("$text stayed", eventually { root() != null && find(text) == null })
 
     private fun open(panel: String) {
+        closeSheet()
         val press = {
-            val button = root()?.first { it.contentDescription?.toString() == panel }
-            button?.let(::clickable)?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true
+            find(panel)?.let(::clickable)?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true
         }
         assertTrue("no $panel button", eventually(press))
-        assertTrue("the time stayed", eventually { root() != null && chipText() == null })
     }
 
     private fun withSiriusOffCentre(test: (SkySurfaceView) -> Unit) {
@@ -782,7 +826,7 @@ class TimeControlsTest {
             withPausedSky(SIRIUS_DUE_SOUTH_AT_30_DEG, SIRIUS_TRANSIT_MS, { selected = it }) { sky ->
                 assertTrue(eventually { !ValueAnimator.areAnimatorsEnabled() })
                 sky.post { sky.send(Command.Select(sky.width / 2f, sky.height / 2f)) }
-                node("Sirius")
+                assertTrue(eventually { selected != null })
                 sky.post {
                     sky.send(Command.DragStart(sky.width / 2f, sky.height / 2f))
                     sky.send(Command.DragTo(sky.width / 2f, below(sky, OFF_CENTRE_DP)))
@@ -969,7 +1013,11 @@ class TimeControlsTest {
         throw AssertionError("no node reads \"$text\"")
     }
 
-    private fun find(text: String): AccessibilityNodeInfo? = root()?.first { it.text?.toString() == text }
+    private fun find(text: String): AccessibilityNodeInfo? =
+        root()?.first {
+            it.text?.toString() == text ||
+                it.contentDescription?.toString() == text
+        }
 
     private fun root(): AccessibilityNodeInfo? {
         val automation = InstrumentationRegistry.getInstrumentation().uiAutomation

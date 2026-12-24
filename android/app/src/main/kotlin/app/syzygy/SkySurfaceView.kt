@@ -157,6 +157,7 @@ class SkySurfaceView(
     fun stopPointing() = send(Command.StopPointing(ValueAnimator.areAnimatorsEnabled()))
 
     fun setOptions(options: SkyOptions) {
+        if (options.names != this.options.names) send(Command.SetNames(options.names))
         if (options.atmosphere != this.options.atmosphere) send(Command.SetAtmosphere(options.atmosphere))
         if (options.ground != this.options.ground) send(Command.SetGround(options.ground))
         if (options.constellations != this.options.constellations) send(Command.SetConstellations(options.constellations))

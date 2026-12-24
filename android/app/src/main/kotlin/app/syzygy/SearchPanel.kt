@@ -1,6 +1,5 @@
 package app.syzygy
 
-import androidx.activity.compose.BackHandler
 import androidx.annotation.StringRes
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -8,11 +7,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -30,7 +25,6 @@ import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringArrayResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
@@ -69,75 +63,62 @@ fun SearchPanel(
 ) {
     val focus = remember { FocusRequester() }
     LaunchedEffect(focus) { if (openKeyboard) focus.requestFocus() }
-    BackHandler(onBack = onClose)
-    Surface(modifier = modifier.imePadding(), shape = MaterialTheme.shapes.medium, tonalElevation = 3.dp) {
-        Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                OutlinedTextField(
-                    value = text,
-                    onValueChange = { onText(it.take(MAX_SEARCH_CHARS)) },
-                    modifier = Modifier.weight(1f).focusRequester(focus),
-                    label = { Text(stringResource(R.string.search)) },
-                    keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, imeAction = ImeAction.Done),
-                    singleLine = true,
+    Column(modifier) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            OutlinedTextField(
+                value = text,
+                onValueChange = { onText(it.take(MAX_SEARCH_CHARS)) },
+                modifier = Modifier.weight(1f).focusRequester(focus),
+                label = { Text(stringResource(R.string.search)) },
+                keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, imeAction = ImeAction.Done),
+                singleLine = true,
+            )
+            TextButton(onClick = onClose) { Text(stringResource(R.string.close)) }
+        }
+        val nothing =
+            when {
+                text.isEmpty() && whatsUp?.isEmpty() == true -> R.string.whats_up_none
+                text.isNotEmpty() && hits?.isEmpty() == true -> R.string.search_none
+                else -> null
+            }
+        if (nothing != null) {
+            Text(
+                text = stringResource(nothing),
+                modifier = Modifier.padding(8.dp).semantics { liveRegion = LiveRegionMode.Polite },
+            )
+        }
+        if (text.isEmpty()) {
+            for (highlight in highlights) HighlightRow(highlight, onPickHighlight)
+            if (!whatsUp.isNullOrEmpty()) SectionTitle(R.string.whats_up)
+            for (seen in whatsUp.orEmpty()) {
+                val direction = stringArrayResource(R.array.compass_points)[compassPoint(seen.azimuthDeg)]
+                PanelRow(
+                    title = objectTitle(LocalResources.current, seen.`object`),
+                    details =
+                        stringResource(
+                            R.string.joined_texts,
+                            stringResource(kindName(seen.`object`)),
+                            stringResource(heightText(seen.altitudeDeg), direction),
+                        ),
+                    onClick = { onPick(seen.id) },
                 )
-                TextButton(onClick = onClose) { Text(stringResource(R.string.close)) }
             }
-            val nothing =
-                when {
-                    text.isEmpty() && whatsUp?.isEmpty() == true -> R.string.whats_up_none
-                    text.isNotEmpty() && hits?.isEmpty() == true -> R.string.search_none
-                    else -> null
-                }
-            if (nothing != null) {
-                Text(
-                    text = stringResource(nothing),
-                    modifier = Modifier.padding(8.dp).semantics { liveRegion = LiveRegionMode.Polite },
-                )
-            }
-            LazyColumn(state = remember(hits) { LazyListState() }) {
-                if (text.isEmpty()) {
-                    items(highlights) { HighlightRow(it, onPickHighlight) }
-                    if (!whatsUp.isNullOrEmpty()) {
-                        item {
-                            Text(
-                                text = stringResource(R.string.whats_up),
-                                modifier = Modifier.padding(8.dp).semantics { heading() },
-                                style = MaterialTheme.typography.titleMedium,
-                            )
-                        }
-                    }
-                    items(whatsUp.orEmpty()) { seen ->
-                        val direction = stringArrayResource(R.array.compass_points)[compassPoint(seen.azimuthDeg)]
-                        PanelRow(
-                            title = objectTitle(LocalResources.current, seen.`object`),
-                            details =
-                                stringResource(
-                                    R.string.joined_texts,
-                                    stringResource(kindName(seen.`object`)),
-                                    stringResource(heightText(seen.altitudeDeg), direction),
-                                ),
-                            onClick = { onPick(seen.id) },
-                        )
-                    }
-                }
-                items(if (text.isEmpty()) emptyList() else hits.orEmpty()) { hit ->
-                    PanelRow(
-                        title = objectTitle(LocalResources.current, hit.`object`),
-                        details =
-                            stringResource(
-                                R.string.joined_texts,
-                                stringResource(kindName(hit.`object`)),
-                                stringResource(if (hit.up) R.string.search_up else R.string.search_down),
-                            ),
-                        onClick = { onPick(hit.id) },
-                    )
-                }
-            }
+        }
+        for (hit in if (text.isEmpty()) emptyList() else hits.orEmpty()) {
+            PanelRow(
+                title = objectTitle(LocalResources.current, hit.`object`),
+                details =
+                    stringResource(
+                        R.string.joined_texts,
+                        stringResource(kindName(hit.`object`)),
+                        stringResource(if (hit.up) R.string.search_up else R.string.search_down),
+                    ),
+                onClick = { onPick(hit.id) },
+            )
         }
     }
 }
@@ -179,7 +160,7 @@ private fun PanelPreview(
     whatsUp: List<VisibleObject>? = null,
     night: Boolean = false,
 ) {
-    SyzygyTheme(night) { SearchPanel(text, hits, highlights, whatsUp, {}, {}, { _, _ -> }, {}) }
+    SyzygyTheme(night) { Surface { SearchPanel(text, hits, highlights, whatsUp, {}, {}, { _, _ -> }, {}) } }
 }
 
 @Preview
