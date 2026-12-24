@@ -80,7 +80,8 @@ class SkySurfaceView(
 
     var onTouched: () -> Unit = {}
 
-    private val corePack: ByteArray by lazy { context.assets.open(CORE_PACK).use { it.readBytes() } }
+    private val corePack: ByteArray by lazy { readPack(CORE_PACK) }
+    private val deepSkyPack: ByteArray by lazy { readPack(DEEP_SKY_PACK) }
     private val gestures =
         ViewConfiguration.get(context).let { config ->
             SkyGestures(
@@ -311,8 +312,10 @@ class SkySurfaceView(
         engineThread.shutdown()
     }
 
+    private fun readPack(name: String): ByteArray = context.assets.open(name).use { it.readBytes() }
+
     private fun open(density: Float): SkyEngine =
-        SkyEngine(corePack, System.currentTimeMillis(), place, TimeZone.getDefault().id, density).also {
+        SkyEngine(corePack, deepSkyPack, System.currentTimeMillis(), place, TimeZone.getDefault().id, density).also {
             engine = it
             updateDeclination(it)
             val sources = it.sources()
@@ -349,6 +352,7 @@ class SkySurfaceView(
     private companion object {
         const val TAG = "Syzygy"
         const val CORE_PACK = "core.syzp"
+        const val DEEP_SKY_PACK = "deep-sky.syzp"
         const val LABEL_TEXT_SP = 14f
         const val MINUTE_MS = 60_000L
     }

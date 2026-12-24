@@ -57,18 +57,20 @@ ktlint {
 private val rustWorkspace = rootProject.layout.projectDirectory.dir("../engine")
 private val packAssets = rootProject.layout.projectDirectory.dir("../pipeline/build/assets")
 
-val checkCorePack =
-    tasks.register("checkCorePack") {
-        val corePack = packAssets.file("core.syzp").asFile
+val checkPacks =
+    tasks.register("checkPacks") {
+        val packs = listOf("core", "deep-sky").associateWith { packAssets.file("$it.syzp").asFile }
         doLast {
-            check(corePack.isFile) {
-                "core.syzp is missing: run \"cd pipeline && uv run python -m syzygy_pipeline build-core " +
-                    "--cache build/cache --out build/assets/core.syzp\""
+            for ((name, file) in packs) {
+                check(file.isFile) {
+                    "$name.syzp is missing: run \"cd pipeline && uv run python -m syzygy_pipeline build-$name " +
+                        "--cache build/cache --out build/assets/$name.syzp\""
+                }
             }
         }
     }
 
-tasks.named("preBuild") { dependsOn(checkCorePack) }
+tasks.named("preBuild") { dependsOn(checkPacks) }
 
 abstract class CargoNdkBuild : DefaultTask() {
     @get:Internal abstract val workspaceDir: DirectoryProperty
@@ -133,7 +135,7 @@ androidComponents {
         val name = variant.name.replaceFirstChar(Char::uppercase)
         val cargo =
             tasks.register<CargoNdkBuild>("cargoNdkBuild$name") {
-                dependsOn(checkCorePack)
+                dependsOn(checkPacks)
                 workspaceDir.set(rustWorkspace)
                 ndkDir.set(androidComponents.sdkComponents.ndkDirectory)
                 abis.set(android.defaultConfig.ndk.abiFilters)

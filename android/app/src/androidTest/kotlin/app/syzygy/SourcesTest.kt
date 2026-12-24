@@ -28,7 +28,9 @@ class SourcesTest {
                     "IAU and Sky & Telescope",
                     "Jenniskens 1994",
                     "Jenniskens et al. 2016",
-                    "CC BY-NC 4.0, creative",
+                    "Mattia Verga, OpenNGC",
+                    "except galaxies, nebulae and clusters: CC BY-NC 4.0, creative",
+                    "Galaxies, nebulae and clusters: CC BY-SA 4.0, creative",
                     "MPL-2.0",
                 )
             assertTrue(

@@ -51,16 +51,20 @@ class SkyEngineTest {
         emptiedReader().use { block(NativeWindows.fromSurface(it.surface).toULong()) }
     }
 
-    private fun corePack(): ByteArray =
+    private fun corePack(): ByteArray = pack("core.syzp")
+
+    private fun deepSkyPack(): ByteArray = pack("deep-sky.syzp")
+
+    private fun pack(name: String): ByteArray =
         InstrumentationRegistry
             .getInstrumentation()
             .targetContext.assets
-            .open("core.syzp")
+            .open(name)
             .use { it.readBytes() }
 
     @Test
     fun drawsOnVulkan() {
-        SkyEngine(corePack(), OPEN_MS, null, "Etc/UTC", 1f).use { engine ->
+        SkyEngine(corePack(), deepSkyPack(), OPEN_MS, null, "Etc/UTC", 1f).use { engine ->
             val gpu = engine.attach(window(), SIZE_PX, SIZE_PX, GraphicsBackend.VULKAN)
             engine.frameAt(0uL)
             assertEquals(GraphicsBackend.VULKAN, gpu.backend)
@@ -69,7 +73,7 @@ class SkyEngineTest {
 
     @Test
     fun drawsOnGles() {
-        SkyEngine(corePack(), OPEN_MS, null, "Etc/UTC", 1f).use { engine ->
+        SkyEngine(corePack(), deepSkyPack(), OPEN_MS, null, "Etc/UTC", 1f).use { engine ->
             val gpu = engine.attach(window(), SIZE_PX, SIZE_PX, GraphicsBackend.GLES)
             engine.frameAt(0uL)
             assertEquals(GraphicsBackend.GLES, gpu.backend)
@@ -78,14 +82,14 @@ class SkyEngineTest {
 
     @Test
     fun autoSettlesOnARealBackend() {
-        SkyEngine(corePack(), OPEN_MS, null, "Etc/UTC", 1f).use { engine ->
+        SkyEngine(corePack(), deepSkyPack(), OPEN_MS, null, "Etc/UTC", 1f).use { engine ->
             assertNotEquals(GraphicsBackend.AUTO, engine.attach(window(), SIZE_PX, SIZE_PX, GraphicsBackend.AUTO).backend)
         }
     }
 
     @Test
     fun zeroSizedWindowDrawsAfterResize() {
-        SkyEngine(corePack(), OPEN_MS, null, "Etc/UTC", 1f).use { engine ->
+        SkyEngine(corePack(), deepSkyPack(), OPEN_MS, null, "Etc/UTC", 1f).use { engine ->
             engine.attach(window(), 0u, 0u, GraphicsBackend.AUTO)
             engine.frameAt(0uL)
             engine.resize(SIZE_PX, SIZE_PX)
@@ -95,7 +99,7 @@ class SkyEngineTest {
 
     @Test
     fun idleViewWaitsForTheClock() {
-        SkyEngine(corePack(), OPEN_MS, null, "Etc/UTC", 1f).use { engine ->
+        SkyEngine(corePack(), deepSkyPack(), OPEN_MS, null, "Etc/UTC", 1f).use { engine ->
             engine.attach(window(), SIZE_PX, SIZE_PX, GraphicsBackend.AUTO)
             val first = engine.frameAt(0uL)
             assertTrue(first.drew)
@@ -119,7 +123,7 @@ class SkyEngineTest {
 
     @Test
     fun dragRedrawsAndFlingAnimates() {
-        SkyEngine(corePack(), OPEN_MS, null, "Etc/UTC", 1f).use { engine ->
+        SkyEngine(corePack(), deepSkyPack(), OPEN_MS, null, "Etc/UTC", 1f).use { engine ->
             engine.attach(window(), SIZE_PX, SIZE_PX, GraphicsBackend.AUTO)
             engine.frameAt(0uL)
             engine.send(Command.DragStart(10f, 10f))
@@ -132,7 +136,7 @@ class SkyEngineTest {
 
     @Test
     fun frameRejectsTimeOutsideSupportedYears() {
-        SkyEngine(corePack(), OPEN_MS, null, "Etc/UTC", 1f).use { engine ->
+        SkyEngine(corePack(), deepSkyPack(), OPEN_MS, null, "Etc/UTC", 1f).use { engine ->
             engine.attach(window(), SIZE_PX, SIZE_PX, GraphicsBackend.AUTO)
             assertThrows(SkyException.InvalidArgument::class.java) {
                 engine.frame(0uL, Long.MAX_VALUE)
@@ -142,7 +146,7 @@ class SkyEngineTest {
 
     @Test
     fun rejectsNanCommand() {
-        SkyEngine(corePack(), OPEN_MS, null, "Etc/UTC", 1f).use { engine ->
+        SkyEngine(corePack(), deepSkyPack(), OPEN_MS, null, "Etc/UTC", 1f).use { engine ->
             engine.attach(window(), SIZE_PX, SIZE_PX, GraphicsBackend.AUTO)
             assertThrows(SkyException.InvalidArgument::class.java) {
                 engine.send(Command.Zoom(Float.NaN))
@@ -155,7 +159,7 @@ class SkyEngineTest {
 
     @Test
     fun pointingMovesTheRealSkyThenRests() {
-        SkyEngine(corePack(), OPEN_MS, null, "Etc/UTC", 1f).use { engine ->
+        SkyEngine(corePack(), deepSkyPack(), OPEN_MS, null, "Etc/UTC", 1f).use { engine ->
             engine.attach(window(), SIZE_PX, SIZE_PX, GraphicsBackend.AUTO)
             engine.frameAt(0uL)
             val uprightFacingEast = Command.Point(0.5f, -0.5f, -0.5f, 0.5f, 0u, 0f)
@@ -175,7 +179,7 @@ class SkyEngineTest {
 
     @Test
     fun setPlaceRedraws() {
-        SkyEngine(corePack(), OPEN_MS, null, "Etc/UTC", 1f).use { engine ->
+        SkyEngine(corePack(), deepSkyPack(), OPEN_MS, null, "Etc/UTC", 1f).use { engine ->
             engine.attach(window(), SIZE_PX, SIZE_PX, GraphicsBackend.AUTO)
             engine.frameAt(0uL)
             engine.frameAt(FRAME_NS)
@@ -186,21 +190,21 @@ class SkyEngineTest {
 
     @Test
     fun rejectsPlaceOutOfRange() {
-        SkyEngine(corePack(), OPEN_MS, null, "Etc/UTC", 1f).use { engine ->
+        SkyEngine(corePack(), deepSkyPack(), OPEN_MS, null, "Etc/UTC", 1f).use { engine ->
             engine.attach(window(), SIZE_PX, SIZE_PX, GraphicsBackend.AUTO)
             assertThrows(SkyException.InvalidArgument::class.java) {
                 engine.send(Command.SetPlace(Place(91.0, 0.0)))
             }
         }
         assertThrows(SkyException.InvalidArgument::class.java) {
-            SkyEngine(corePack(), OPEN_MS, Place(Double.NaN, 0.0), "Etc/UTC", 1f)
+            SkyEngine(corePack(), deepSkyPack(), OPEN_MS, Place(Double.NaN, 0.0), "Etc/UTC", 1f)
         }
     }
 
     @Test
     fun opensForAnyTimeZoneName() {
         for (timeZone in listOf("Australia/Sydney", "", "Not/A_Zone")) {
-            SkyEngine(corePack(), OPEN_MS, null, timeZone, 1f).use { engine ->
+            SkyEngine(corePack(), deepSkyPack(), OPEN_MS, null, timeZone, 1f).use { engine ->
                 engine.attach(window(), SIZE_PX, SIZE_PX, GraphicsBackend.AUTO)
                 assertTrue(engine.frameAt(0uL).drew)
             }
@@ -209,7 +213,7 @@ class SkyEngineTest {
 
     @Test
     fun rejectsMissingWindow() {
-        SkyEngine(corePack(), OPEN_MS, null, "Etc/UTC", 1f).use { engine ->
+        SkyEngine(corePack(), deepSkyPack(), OPEN_MS, null, "Etc/UTC", 1f).use { engine ->
             assertThrows(SkyException.InvalidArgument::class.java) {
                 engine.attach(0uL, SIZE_PX, SIZE_PX, GraphicsBackend.AUTO)
             }
@@ -219,14 +223,17 @@ class SkyEngineTest {
     @Test
     fun rejectsZeroDensity() {
         assertThrows(SkyException.InvalidArgument::class.java) {
-            SkyEngine(corePack(), OPEN_MS, null, "Etc/UTC", 0f)
+            SkyEngine(corePack(), deepSkyPack(), OPEN_MS, null, "Etc/UTC", 0f)
         }
     }
 
     @Test
-    fun rejectsCorruptPack() {
+    fun rejectsCorruptPacks() {
         assertThrows(SkyException.CorruptPack::class.java) {
-            SkyEngine("nope".toByteArray(), OPEN_MS, null, "Etc/UTC", 1f)
+            SkyEngine("nope".toByteArray(), deepSkyPack(), OPEN_MS, null, "Etc/UTC", 1f)
+        }
+        assertThrows(SkyException.CorruptPack::class.java) {
+            SkyEngine(corePack(), "nope".toByteArray(), OPEN_MS, null, "Etc/UTC", 1f)
         }
     }
 
@@ -235,7 +242,7 @@ class SkyEngineTest {
         val pack = corePack()
         pack[EPHEMERIS_KIND_OFFSET] = 98
         assertThrows(SkyException.CorruptPack::class.java) {
-            SkyEngine(pack, OPEN_MS, null, "Etc/UTC", 1f)
+            SkyEngine(pack, deepSkyPack(), OPEN_MS, null, "Etc/UTC", 1f)
         }
     }
 
@@ -244,7 +251,7 @@ class SkyEngineTest {
         val pack = corePack()
         pack[TIME_ZONES_KIND_OFFSET] = 98
         assertThrows(SkyException.CorruptPack::class.java) {
-            SkyEngine(pack, OPEN_MS, null, "Etc/UTC", 1f)
+            SkyEngine(pack, deepSkyPack(), OPEN_MS, null, "Etc/UTC", 1f)
         }
     }
 
@@ -253,14 +260,14 @@ class SkyEngineTest {
         val pack = corePack()
         pack[DESIGNATIONS_KIND_OFFSET] = 98
         assertThrows(SkyException.CorruptPack::class.java) {
-            SkyEngine(pack, OPEN_MS, null, "Etc/UTC", 1f)
+            SkyEngine(pack, deepSkyPack(), OPEN_MS, null, "Etc/UTC", 1f)
         }
     }
 
     @Test
     fun rejectsTimeOutsideSupportedYears() {
         assertThrows(SkyException.InvalidArgument::class.java) {
-            SkyEngine(corePack(), Long.MAX_VALUE, null, "Etc/UTC", 1f)
+            SkyEngine(corePack(), deepSkyPack(), Long.MAX_VALUE, null, "Etc/UTC", 1f)
         }
     }
 
@@ -273,7 +280,7 @@ class SkyEngineTest {
 
     @Test
     fun reattachesToANewSurface() {
-        SkyEngine(corePack(), OPEN_MS, null, "Etc/UTC", 1f).use { engine ->
+        SkyEngine(corePack(), deepSkyPack(), OPEN_MS, null, "Etc/UTC", 1f).use { engine ->
             engine.attach(window(), SIZE_PX, SIZE_PX, GraphicsBackend.AUTO)
             assertTrue(engine.frameAt(0uL).drew)
             engine.detach()
@@ -287,7 +294,7 @@ class SkyEngineTest {
 
     @Test
     fun flingSurvivesReattach() {
-        SkyEngine(corePack(), OPEN_MS, null, "Etc/UTC", 1f).use { engine ->
+        SkyEngine(corePack(), deepSkyPack(), OPEN_MS, null, "Etc/UTC", 1f).use { engine ->
             engine.attach(window(), SIZE_PX, SIZE_PX, GraphicsBackend.AUTO)
             engine.frameAt(0uL)
             engine.send(Command.DragStart(10f, 10f))
@@ -330,7 +337,7 @@ class SkyEngineTest {
                 "teapot" to "Sagittarius",
                 "the sun" to "SUN",
             )
-        SkyEngine(corePack(), OPEN_MS, null, "Etc/UTC", 1f).use { engine ->
+        SkyEngine(corePack(), deepSkyPack(), OPEN_MS, null, "Etc/UTC", 1f).use { engine ->
             val resources = InstrumentationRegistry.getInstrumentation().targetContext.resources
             val found =
                 wanted.mapValues { (text, _) ->
@@ -365,7 +372,7 @@ class SkyEngineTest {
                 "Regulus" to (91.166 to 16.183),
                 "Adhara" to (152.799 to 5.068),
             )
-        SkyEngine(corePack(), GREENWICH_2026_01_03_22H_MS, null, "Etc/UTC", 1f).use { engine ->
+        SkyEngine(corePack(), deepSkyPack(), GREENWICH_2026_01_03_22H_MS, null, "Etc/UTC", 1f).use { engine ->
             engine.send(Command.SetPlace(Place(51.4769, -0.0005)))
             val resources = InstrumentationRegistry.getInstrumentation().targetContext.resources
             val seen =
@@ -386,7 +393,7 @@ class SkyEngineTest {
 
     @Test
     fun centreAnimatesThenSettles() {
-        SkyEngine(corePack(), OPEN_MS, SIRIUS_DUE_SOUTH_AT_30_DEG, "Etc/UTC", 1f).use { engine ->
+        SkyEngine(corePack(), deepSkyPack(), OPEN_MS, SIRIUS_DUE_SOUTH_AT_30_DEG, "Etc/UTC", 1f).use { engine ->
             engine.attach(window(), SIZE_PX, SIZE_PX, GraphicsBackend.AUTO)
             engine.frameAt(0uL)
             engine.send(Command.Select(SIZE_PX.toFloat() / 2, SIZE_PX.toFloat() / 2))
@@ -402,7 +409,7 @@ class SkyEngineTest {
 
     @Test
     fun lookCloserOnTheRealPack() {
-        SkyEngine(corePack(), OPEN_MS, GREENWICH, "Etc/UTC", 1f).use { engine ->
+        SkyEngine(corePack(), deepSkyPack(), OPEN_MS, GREENWICH, "Etc/UTC", 1f).use { engine ->
             engine.attach(window(), SIZE_PX, SIZE_PX, GraphicsBackend.AUTO)
             engine.send(Command.SelectObject(4u))
             for ((step, command) in listOf(Command.LookCloser(false), Command.LookWide(false)).withIndex()) {
@@ -425,7 +432,7 @@ class SkyEngineTest {
     @Test
     fun mapsLoadOnTheRealPack() {
         for (backend in listOf(GraphicsBackend.VULKAN, GraphicsBackend.GLES)) {
-            SkyEngine(corePack(), MOONLIT_EVENING_MS, GREENWICH, "Etc/UTC", 1f).use { engine ->
+            SkyEngine(corePack(), deepSkyPack(), MOONLIT_EVENING_MS, GREENWICH, "Etc/UTC", 1f).use { engine ->
                 engine.attach(window(), SIZE_PX, SIZE_PX, backend)
                 engine.send(Command.SetAtmosphere(false))
                 var nowNs = 0uL
@@ -446,7 +453,7 @@ class SkyEngineTest {
 
     @Test
     fun everyMapInTheRealPackDecodes() {
-        SkyEngine(corePack(), OPEN_MS, null, "Etc/UTC", 1f).use { engine ->
+        SkyEngine(corePack(), deepSkyPack(), OPEN_MS, null, "Etc/UTC", 1f).use { engine ->
             val sizes =
                 (0u..10u).associateWith { id ->
                     engine.mapImage(id)?.let(::decodeMap)?.let { it.widthPx to it.heightPx }
@@ -459,7 +466,7 @@ class SkyEngineTest {
     @Test
     fun theMilkyWayLoadsAtNight() {
         for (backend in listOf(GraphicsBackend.VULKAN, GraphicsBackend.GLES)) {
-            SkyEngine(corePack(), MOONLIT_EVENING_MS, GREENWICH, "Etc/UTC", 1f).use { engine ->
+            SkyEngine(corePack(), deepSkyPack(), MOONLIT_EVENING_MS, GREENWICH, "Etc/UTC", 1f).use { engine ->
                 engine.attach(window(), SIZE_PX, SIZE_PX, backend)
                 assertEquals(listOf(10u), engine.frameAt(0uL).mapRequests)
                 val pixels = checkNotNull(decodeMap(checkNotNull(engine.mapImage(10u))))
@@ -474,7 +481,7 @@ class SkyEngineTest {
 
     @Test
     fun aBrokenMapLeavesThePlainDisc() {
-        SkyEngine(corePack(), MOONLIT_EVENING_MS, GREENWICH, "Etc/UTC", 1f).use { engine ->
+        SkyEngine(corePack(), deepSkyPack(), MOONLIT_EVENING_MS, GREENWICH, "Etc/UTC", 1f).use { engine ->
             engine.attach(window(), SIZE_PX, SIZE_PX, GraphicsBackend.AUTO)
             engine.send(Command.SetAtmosphere(false))
             assertEquals(listOf(8u), engine.closeUpOf(8u, 0uL))
@@ -488,7 +495,7 @@ class SkyEngineTest {
 
     @Test
     fun selectionSurvivesReattach() {
-        SkyEngine(corePack(), OPEN_MS, SIRIUS_DUE_SOUTH_AT_30_DEG, "Etc/UTC", 1f).use { engine ->
+        SkyEngine(corePack(), deepSkyPack(), OPEN_MS, SIRIUS_DUE_SOUTH_AT_30_DEG, "Etc/UTC", 1f).use { engine ->
             engine.attach(window(), SIZE_PX, SIZE_PX, GraphicsBackend.AUTO)
             engine.frameAt(0uL)
             engine.send(Command.Zoom(8f))
@@ -508,7 +515,7 @@ class SkyEngineTest {
 
     @Test
     fun timeSurvivesReattach() {
-        SkyEngine(corePack(), OPEN_MS, null, "Etc/UTC", 1f).use { engine ->
+        SkyEngine(corePack(), deepSkyPack(), OPEN_MS, null, "Etc/UTC", 1f).use { engine ->
             engine.attach(window(), SIZE_PX, SIZE_PX, GraphicsBackend.AUTO)
             engine.frameAt(0uL)
             engine.send(Command.ShiftTime(DAY_MS))
@@ -530,7 +537,7 @@ class SkyEngineTest {
 
     @Test
     fun pausedEngineSchedulesNoTicks() {
-        SkyEngine(corePack(), OPEN_MS, null, "Etc/UTC", 1f).use { engine ->
+        SkyEngine(corePack(), deepSkyPack(), OPEN_MS, null, "Etc/UTC", 1f).use { engine ->
             engine.attach(window(), SIZE_PX, SIZE_PX, GraphicsBackend.AUTO)
             engine.frameAt(0uL)
             engine.send(Command.SetRate(0.0))
@@ -542,7 +549,7 @@ class SkyEngineTest {
 
     @Test
     fun findTimeOnTheRealPack() {
-        SkyEngine(corePack(), OPEN_MS, null, "Etc/UTC", 1f).use { engine ->
+        SkyEngine(corePack(), deepSkyPack(), OPEN_MS, null, "Etc/UTC", 1f).use { engine ->
             val sunsetMs = checkNotNull(engine.findTime(TimeJump.SUNSET))
             assertTrue(sunsetMs.toString(), sunsetMs in OPEN_MS + 1..OPEN_MS + JUMP_WINDOW_MS)
         }
@@ -550,7 +557,7 @@ class SkyEngineTest {
 
     @Test
     fun darknessIsMissingUnderTheMidnightSun() {
-        SkyEngine(corePack(), MIDSUMMER_MS, TROMSO, "Etc/UTC", 1f).use { engine ->
+        SkyEngine(corePack(), deepSkyPack(), MIDSUMMER_MS, TROMSO, "Etc/UTC", 1f).use { engine ->
             assertEquals(null, engine.findTime(TimeJump.DARKNESS))
         }
     }
@@ -569,7 +576,7 @@ class SkyEngineTest {
     @Test
     fun tonightOnTheRealPack() {
         val eveningMs = Instant.parse("2025-01-21T18:00:00Z").toEpochMilli()
-        SkyEngine(corePack(), eveningMs, GREENWICH, "Etc/UTC", 1f).use { engine ->
+        SkyEngine(corePack(), deepSkyPack(), eveningMs, GREENWICH, "Etc/UTC", 1f).use { engine ->
             val report = checkNotNull(engine.tonight())
             assertAt("2025-01-21T12:11:00Z", report.window.fromUnixMs)
             assertAt("2025-01-22T12:12:00Z", report.window.untilUnixMs)
@@ -601,7 +608,7 @@ class SkyEngineTest {
     @Test
     fun highlightsOnTheRealPack() {
         val meetingMs = Instant.parse("2027-01-23T18:00:00Z").toEpochMilli()
-        SkyEngine(corePack(), meetingMs, GREENWICH, "Etc/UTC", 1f).use { engine ->
+        SkyEngine(corePack(), deepSkyPack(), meetingMs, GREENWICH, "Etc/UTC", 1f).use { engine ->
             val meeting = checkNotNull(engine.tonight()).highlights.single()
             val event = meeting.event as SkyEvent.Meeting
             assertEquals(BodyKind.MOON to BodyKind.JUPITER, event.body to event.near)
@@ -612,14 +619,14 @@ class SkyEngineTest {
             assertEquals(SkyObject.Body(BodyKind.JUPITER), engine.selected()?.`object`)
         }
         val coveredMs = Instant.parse("2027-03-19T09:00:00Z").toEpochMilli()
-        SkyEngine(corePack(), coveredMs, Place(-33.8568, 151.2153), "Etc/UTC", 1f).use { engine ->
+        SkyEngine(corePack(), deepSkyPack(), coveredMs, Place(-33.8568, 151.2153), "Etc/UTC", 1f).use { engine ->
             val event = checkNotNull(engine.tonight()).highlights.first().event as SkyEvent.Meeting
             assertEquals(BodyKind.MOON to BodyKind.JUPITER, event.body to event.near)
             assertEquals(0.018, event.separationDeg, 0.005)
             assertTrue(event.covered)
         }
         val ursidsMs = Instant.parse("2026-12-22T20:00:00Z").toEpochMilli()
-        SkyEngine(corePack(), ursidsMs, GREENWICH, "Etc/UTC", 1f).use { engine ->
+        SkyEngine(corePack(), deepSkyPack(), ursidsMs, GREENWICH, "Etc/UTC", 1f).use { engine ->
             val shower = checkNotNull(engine.tonight()).highlights.single()
             assertEquals(SkyEvent.Shower("Ursids", "Ursa Minor", moonlit = true), shower.event)
             assertEquals(1_798_005_586_900.0, shower.bestUnixMs.toDouble(), 5.0 * MINUTE_MS)
@@ -655,7 +662,7 @@ class SkyEngineTest {
 
     @Test
     fun labelsAreRequestedThenDrawn() {
-        SkyEngine(corePack(), OPEN_MS, SIRIUS_DUE_SOUTH_AT_30_DEG, "Etc/UTC", 1f).use { engine ->
+        SkyEngine(corePack(), deepSkyPack(), OPEN_MS, SIRIUS_DUE_SOUTH_AT_30_DEG, "Etc/UTC", 1f).use { engine ->
             engine.attach(window(), SIZE_PX, SIZE_PX, GraphicsBackend.AUTO)
             val nowNs = engine.drawAllLabels(0uL)
             assertFalse(engine.frameAt(nowNs + FRAME_NS).drew)
@@ -664,7 +671,7 @@ class SkyEngineTest {
 
     @Test
     fun constellationNamesAreRequested() {
-        SkyEngine(corePack(), OPEN_MS, SIRIUS_DUE_SOUTH_AT_30_DEG, "Etc/UTC", 1f).use { engine ->
+        SkyEngine(corePack(), deepSkyPack(), OPEN_MS, SIRIUS_DUE_SOUTH_AT_30_DEG, "Etc/UTC", 1f).use { engine ->
             engine.attach(window(), SIZE_PX, SIZE_PX, GraphicsBackend.AUTO)
             val requested = mutableListOf<LabelText>()
             repeat(LABEL_ROUNDS) { round ->
@@ -678,7 +685,7 @@ class SkyEngineTest {
 
     @Test
     fun labelsReturnAfterReattach() {
-        SkyEngine(corePack(), OPEN_MS, SIRIUS_DUE_SOUTH_AT_30_DEG, "Etc/UTC", 1f).use { engine ->
+        SkyEngine(corePack(), deepSkyPack(), OPEN_MS, SIRIUS_DUE_SOUTH_AT_30_DEG, "Etc/UTC", 1f).use { engine ->
             engine.attach(window(), SIZE_PX, SIZE_PX, GraphicsBackend.AUTO)
             val nowNs = engine.drawAllLabels(0uL)
             engine.detach()
@@ -692,7 +699,7 @@ class SkyEngineTest {
 
     @Test
     fun mapsReturnAfterReattach() {
-        SkyEngine(corePack(), MOONLIT_EVENING_MS, GREENWICH, "Etc/UTC", 1f).use { engine ->
+        SkyEngine(corePack(), deepSkyPack(), MOONLIT_EVENING_MS, GREENWICH, "Etc/UTC", 1f).use { engine ->
             engine.attach(window(), SIZE_PX, SIZE_PX, GraphicsBackend.AUTO)
             engine.send(Command.SetAtmosphere(false))
             assertEquals(listOf(8u), engine.closeUpOf(8u, 0uL))
@@ -709,7 +716,7 @@ class SkyEngineTest {
 
     @Test
     fun survivesManyAttachCycles() {
-        SkyEngine(corePack(), OPEN_MS, null, "Etc/UTC", 1f).use { engine ->
+        SkyEngine(corePack(), deepSkyPack(), OPEN_MS, null, "Etc/UTC", 1f).use { engine ->
             for (cycle in 0uL until 20uL) {
                 withNewWindow { window ->
                     engine.attach(window, SIZE_PX, SIZE_PX, GraphicsBackend.AUTO)
@@ -722,7 +729,7 @@ class SkyEngineTest {
 
     @Test
     fun failedAttachLeavesEngineUsable() {
-        SkyEngine(corePack(), OPEN_MS, null, "Etc/UTC", 1f).use { engine ->
+        SkyEngine(corePack(), deepSkyPack(), OPEN_MS, null, "Etc/UTC", 1f).use { engine ->
             assertThrows(SkyException.InvalidArgument::class.java) {
                 engine.attach(0uL, SIZE_PX, SIZE_PX, GraphicsBackend.AUTO)
             }
@@ -733,7 +740,7 @@ class SkyEngineTest {
 
     @Test
     fun closeWhileAttached() {
-        val engine = SkyEngine(corePack(), OPEN_MS, null, "Etc/UTC", 1f)
+        val engine = SkyEngine(corePack(), deepSkyPack(), OPEN_MS, null, "Etc/UTC", 1f)
         engine.attach(window(), SIZE_PX, SIZE_PX, GraphicsBackend.AUTO)
         engine.frameAt(0uL)
         engine.close()

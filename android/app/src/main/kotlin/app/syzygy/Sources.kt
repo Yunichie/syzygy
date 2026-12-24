@@ -40,6 +40,7 @@ fun SourcesDialog(
                     }
                 }
                 Text(stringResource(R.string.licence_data))
+                Text(stringResource(R.string.licence_deep_sky))
                 Text(stringResource(R.string.licence_code))
             }
         },

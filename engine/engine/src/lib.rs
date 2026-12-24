@@ -24,7 +24,7 @@ pub use sky::{Command, Sky, TimeJump};
 pub use skydata::{Designation, PackError};
 
 use render::{LineInstance, PointInstance};
-use skydata::Pack;
+use skydata::{DeepSkyPack, Pack, Source};
 
 pub const DEFAULT_OBSERVER: astro::Observer = astro::Observer {
     latitude_rad: 51.4769_f64.to_radians(),
@@ -65,6 +65,12 @@ pub struct StarIdentity<'a> {
 }
 
 impl Core {
+    pub fn add_deep_sky(&mut self, pack: &[u8]) -> Result<(), PackError> {
+        let pack = DeepSkyPack::open(pack)?;
+        self.sources.extend(credits(pack.sources()));
+        Ok(())
+    }
+
     pub fn star(&self, index: usize) -> Option<StarIdentity<'_>> {
         let designation = *self.designations.get(index)?;
         let name = self
@@ -213,15 +219,17 @@ pub fn open_core(
             constellations: Constellations::from_pack(&pack),
             shower_names,
             showers,
-            sources: pack
-                .sources()
-                .iter()
-                .map(|source| (source.title.into(), source.credit.into()))
-                .collect(),
+            sources: credits(pack.sources()).collect(),
             maps,
         },
         observer,
     ))
+}
+
+fn credits(sources: &[Source<'_>]) -> impl Iterator<Item = (Box<str>, Box<str>)> {
+    sources
+        .iter()
+        .map(|source| (source.title.into(), source.credit.into()))
 }
 
 fn appearance(v_mag: f64) -> (f32, f64) {
@@ -279,6 +287,23 @@ mod tests {
             open_core(b"nope", "Etc/UTC"),
             Err(PackError::NotAPack)
         ));
+    }
+
+    pub(crate) const GOLDEN_DEEP_SKY: &[u8] =
+        include_bytes!("../../skydata/tests/data/golden-deep-sky.syzp");
+
+    #[test]
+    fn deep_sky_adds_its_credit() {
+        let Ok((mut core, _)) = open_core(GOLDEN, "Etc/UTC") else {
+            panic!("the golden pack did not read");
+        };
+        assert_eq!(core.add_deep_sky(b"nope"), Err(PackError::NotAPack));
+        assert_eq!(core.sources.len(), 1);
+        assert_eq!(core.add_deep_sky(GOLDEN_DEEP_SKY), Ok(()));
+        assert_eq!(
+            core.sources.last(),
+            Some(&("Test objects, CC0 1.0".into(), "Syzygy".into()))
+        );
     }
 
     #[test]

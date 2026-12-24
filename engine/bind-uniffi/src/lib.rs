@@ -64,11 +64,11 @@ pub enum SkyError {
     NoGpu { backend: GraphicsBackend },
     #[error("graphics setup failed: {reason}")]
     GraphicsSetup { reason: String },
-    #[error("corrupt star pack: {reason}")]
+    #[error("corrupt sky data pack: {reason}")]
     CorruptPack { reason: String },
 }
 
-const MAX_CORE_PACK_BYTES: usize = 64 * 1024 * 1024;
+const MAX_PACK_BYTES: usize = 64 * 1024 * 1024;
 const LOST_FRAME_RETRY_NS: u64 = 100_000_000;
 
 fn sky_time(utc_unix_ms: i64) -> Result<astro::Utc, SkyError> {
@@ -79,17 +79,22 @@ fn sky_time(utc_unix_ms: i64) -> Result<astro::Utc, SkyError> {
 
 fn open_core(
     core_pack: &[u8],
+    deep_sky_pack: &[u8],
     time_zone: &str,
 ) -> Result<(engine::Core, Option<astro::Observer>), SkyError> {
-    if core_pack.len() > MAX_CORE_PACK_BYTES {
-        return Err(SkyError::InvalidArgument {
-            reason: format!(
-                "core pack is {} bytes, over the {MAX_CORE_PACK_BYTES}-byte limit",
-                core_pack.len()
-            ),
-        });
+    for pack in [core_pack, deep_sky_pack] {
+        if pack.len() > MAX_PACK_BYTES {
+            return Err(SkyError::InvalidArgument {
+                reason: format!(
+                    "a pack is {} bytes, over the {MAX_PACK_BYTES}-byte limit",
+                    pack.len()
+                ),
+            });
+        }
     }
-    Ok(engine::open_core(core_pack, time_zone)?)
+    let (mut core, zone) = engine::open_core(core_pack, time_zone)?;
+    core.add_deep_sky(deep_sky_pack)?;
+    Ok((core, zone))
 }
 
 fn observer_from_place(place: Place) -> Result<astro::Observer, SkyError> {
@@ -731,6 +736,7 @@ impl SkyEngine {
     #[uniffi::constructor]
     pub fn new(
         core_pack: Vec<u8>,
+        deep_sky_pack: Vec<u8>,
         utc_unix_ms: i64,
         place: Option<Place>,
         time_zone: String,
@@ -738,7 +744,7 @@ impl SkyEngine {
     ) -> Result<Arc<Self>, SkyError> {
         render::check_pixels_per_dp(pixels_per_dp)?;
         sky_time(utc_unix_ms)?;
-        let (core, zone) = open_core(&core_pack, &time_zone)?;
+        let (core, zone) = open_core(&core_pack, &deep_sky_pack, &time_zone)?;
         let observer = core_observer(zone, place)?;
         Ok(Arc::new(Self {
             sky: Mutex::new(Sky::new(
@@ -1687,7 +1693,7 @@ mod tests {
             longitude_east_deg: -0.1,
         };
         let core_observer = |place, time_zone: &str| {
-            let (_, zone) = open_core(GOLDEN, time_zone)?;
+            let (_, zone) = open_core(GOLDEN, GOLDEN_DEEP_SKY, time_zone)?;
             core_observer(zone, place)
         };
         assert!(
@@ -1719,7 +1725,7 @@ mod tests {
             )));
         }
         assert!(matches!(
-            open_core(b"nope", "Etc/UTC").map(|_| ()),
+            open_core(b"nope", GOLDEN_DEEP_SKY, "Etc/UTC").map(|_| ()),
             Err(SkyError::CorruptPack { .. })
         ));
     }
@@ -1739,22 +1745,32 @@ mod tests {
     }
 
     const GOLDEN: &[u8] = include_bytes!("../../skydata/tests/data/golden.syzp");
+    const GOLDEN_DEEP_SKY: &[u8] = include_bytes!("../../skydata/tests/data/golden-deep-sky.syzp");
     const OPEN_MS: i64 = 1_796_760_000_000;
 
+    fn open_packs(core: &[u8], deep_sky: &[u8]) -> Result<Arc<SkyEngine>, SkyError> {
+        SkyEngine::new(
+            core.to_vec(),
+            deep_sky.to_vec(),
+            OPEN_MS,
+            None,
+            "Etc/UTC".to_owned(),
+            2.0,
+        )
+    }
+
     fn golden_engine() -> Arc<SkyEngine> {
-        SkyEngine::new(GOLDEN.to_vec(), OPEN_MS, None, "Etc/UTC".to_owned(), 2.0)
-            .expect("golden pack opens")
+        open_packs(GOLDEN, GOLDEN_DEEP_SKY).expect("golden packs open")
     }
 
     #[test]
-    fn sources_come_from_the_pack() -> Result<(), SkyError> {
-        let engine = SkyEngine::new(GOLDEN.to_vec(), OPEN_MS, None, "Etc/UTC".to_owned(), 2.0)?;
+    fn sources_come_from_both_packs() -> Result<(), SkyError> {
         assert_eq!(
-            engine.sources()?,
-            [Source {
-                title: "Test stars, CC0 1.0".to_owned(),
+            golden_engine().sources()?,
+            ["Test stars, CC0 1.0", "Test objects, CC0 1.0"].map(|title| Source {
+                title: title.to_owned(),
                 credit: "Syzygy".to_owned(),
-            }]
+            })
         );
         Ok(())
     }
@@ -1875,6 +1891,7 @@ mod tests {
         let open = |pack: &[u8], utc_unix_ms, pixels_per_dp| {
             SkyEngine::new(
                 pack.to_vec(),
+                GOLDEN_DEEP_SKY.to_vec(),
                 utc_unix_ms,
                 None,
                 "Etc/UTC".to_owned(),
@@ -1889,7 +1906,7 @@ mod tests {
             ));
         }
         assert!(matches!(
-            open(&vec![0; MAX_CORE_PACK_BYTES + 1], OPEN_MS, 2.0),
+            open(&vec![0; MAX_PACK_BYTES + 1], OPEN_MS, 2.0),
             Err(SkyError::InvalidArgument { .. })
         ));
         assert!(matches!(
@@ -1898,6 +1915,14 @@ mod tests {
         ));
         assert!(matches!(
             open(b"nope", OPEN_MS, 2.0),
+            Err(SkyError::CorruptPack { .. })
+        ));
+        assert!(matches!(
+            open_packs(GOLDEN, &vec![0; MAX_PACK_BYTES + 1]).map(|_| ()),
+            Err(SkyError::InvalidArgument { .. })
+        ));
+        assert!(matches!(
+            open_packs(GOLDEN, GOLDEN).map(|_| ()),
             Err(SkyError::CorruptPack { .. })
         ));
     }

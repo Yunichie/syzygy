@@ -95,12 +95,12 @@ jobs:
         with:
           persist-credentials: false
       - id: key
-        run: echo "key=core-pack-${{ hashFiles('pipeline/sources.toml', 'pipeline/pyproject.toml', 'pipeline/uv.lock', 'pipeline/reference/**', 'pipeline/syzygy_pipeline/**') }}" >> "$GITHUB_OUTPUT"
-      - name: Find a pack built from these sources
+        run: echo "key=packs-${{ hashFiles('pipeline/sources.toml', 'pipeline/pyproject.toml', 'pipeline/uv.lock', 'pipeline/reference/**', 'pipeline/syzygy_pipeline/**') }}" >> "$GITHUB_OUTPUT"
+      - name: Find the packs built from these sources
         id: pack
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: pipeline/build/assets/core.syzp
+          path: pipeline/build/assets
           key: ${{ steps.key.outputs.key }}
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         if: steps.pack.outputs.cache-hit != 'true'
@@ -120,7 +120,7 @@ jobs:
             from syzygy_pipeline.fetch import fetch
             from syzygy_pipeline.maps import MAPS
             sources = tomllib.loads(Path("sources.toml").read_text())
-            for name in ("gaia_dr3_bright", "hipparcos", "tycho2", "de440s", "tzdata", *MAPS):
+            for name in ("gaia_dr3_bright", "hipparcos", "tycho2", "de440s", "tzdata", "openngc", "openngc_addendum", *MAPS):
                 fetch(sources[name], Path("build/cache"))
         run: |
           for _ in 1 2 3; do
@@ -131,6 +131,9 @@ jobs:
       - name: Build the core pack
         if: steps.pack.outputs.cache-hit != 'true'
         run: uv run --locked python -m syzygy_pipeline build-core --cache build/cache --out build/assets/core.syzp
+      - name: Build the deep-sky pack
+        if: steps.pack.outputs.cache-hit != 'true'
+        run: uv run --locked python -m syzygy_pipeline build-deep-sky --cache build/cache --out build/assets/deep-sky.syzp
 
   android:
     needs: pack
@@ -151,7 +154,7 @@ jobs:
           persist-credentials: false
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: pipeline/build/assets/core.syzp
+          path: pipeline/build/assets
           key: ${{ needs.pack.outputs.key }}
           fail-on-cache-miss: true
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
