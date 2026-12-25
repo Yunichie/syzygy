@@ -18,6 +18,7 @@ pub(crate) struct Scene {
     pub epoch: StarEpoch,
     pub places: [Option<BodyPlace>; BODY_COUNT],
     pub sun_altitude_rad: f64,
+    pub sun_horizontal: Option<[f64; 3]>,
     pub limit_mag: f64,
     pub switches: Switches,
 }
@@ -43,14 +44,11 @@ impl Scene {
     ) -> Self {
         let horizontal_from_icrs = astro::horizontal_from_icrs(utc, observer);
         let places = bodies.places(utc, observer);
-        let sun_altitude_rad =
-            places[0]
-                .filter(|_| switches.atmosphere)
-                .map_or(-FRAC_PI_2, |sun| {
-                    rotate(horizontal_from_icrs, sun.direction)[2]
-                        .clamp(-1.0, 1.0)
-                        .asin()
-                });
+        let sun = places[0]
+            .filter(|_| switches.atmosphere)
+            .map(|sun| rotate(horizontal_from_icrs, sun.direction));
+        let sun_altitude_rad = sun.map_or(-FRAC_PI_2, |sun| sun[2].clamp(-1.0, 1.0).asin());
+        let is_day = atmosphere::daylight(sun_altitude_rad) > 0.0;
         Self {
             horizontal_from_icrs,
             utc,
@@ -60,6 +58,7 @@ impl Scene {
             },
             places,
             sun_altitude_rad,
+            sun_horizontal: sun.filter(|_| is_day).map(apparent_horizontal),
             limit_mag: atmosphere::display_limit(sun_altitude_rad),
             switches,
         }
@@ -112,6 +111,18 @@ impl Scene {
         } else {
             0.0
         }
+    }
+
+    pub(crate) fn sky_luminance(&self, icrs: [f64; 3]) -> f64 {
+        self.sun_horizontal.map_or(0.0, |sun| {
+            let horizontal = self.drawn_horizontal(icrs);
+            atmosphere::luminance(render::sky_at(
+                atmosphere::sky_linear(self.sun_altitude_rad),
+                atmosphere::low_sun(self.sun_altitude_rad),
+                horizontal[2],
+                (0..3).map(|axis| horizontal[axis] * sun[axis]).sum(),
+            ))
+        })
     }
 
     pub(crate) fn drawn_horizontal(&self, icrs: [f64; 3]) -> [f64; 3] {

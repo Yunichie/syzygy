@@ -16,10 +16,9 @@ struct Instance {
     @location(7) sun_body: vec3<f32>,
     @location(8) lit_linear: vec3<f32>,
     @location(9) night_linear: vec3<f32>,
-    @location(10) sky_linear: vec3<f32>,
-    @location(11) alpha: f32,
-    @location(12) shading: f32,
-    @location(13) ring: vec2<f32>,
+    @location(10) alpha: f32,
+    @location(11) shading: f32,
+    @location(12) ring: vec2<f32>,
 }
 
 struct Varyings {
@@ -33,7 +32,7 @@ struct Varyings {
     @location(6) @interpolate(flat) sun_body: vec3<f32>,
     @location(7) @interpolate(flat) lit_linear: vec3<f32>,
     @location(8) @interpolate(flat) night_linear: vec3<f32>,
-    @location(9) @interpolate(flat) sky_linear: vec3<f32>,
+    @location(9) clip: vec2<f32>,
     @location(10) @interpolate(flat) alpha: f32,
     @location(11) @interpolate(flat) shading: f32,
     @location(12) @interpolate(flat) ring: vec2<f32>,
@@ -47,7 +46,8 @@ fn vertex_main(@builtin(vertex_index) vertex_index: u32, instance: Instance) -> 
     out.at = corner * (max(instance.ring.y, 1.0) + 1.0 / radii_px);
     let at_px = instance.centre_px + out.at.x * instance.right_px + out.at.y * instance.up_px;
     let clip = at_px * 2.0 / view.viewport_px - 1.0;
-    out.position = vec4<f32>(clip.x, -clip.y, 0.0, 1.0);
+    out.clip = vec2<f32>(clip.x, -clip.y);
+    out.position = vec4<f32>(out.clip, 0.0, 1.0);
     out.radius_px = min(radii_px.x, radii_px.y);
     out.body_x = instance.body_x;
     out.body_y = instance.body_y;
@@ -56,7 +56,6 @@ fn vertex_main(@builtin(vertex_index) vertex_index: u32, instance: Instance) -> 
     out.sun_body = instance.sun_body;
     out.lit_linear = instance.lit_linear;
     out.night_linear = instance.night_linear;
-    out.sky_linear = instance.sky_linear;
     out.alpha = instance.alpha;
     out.shading = instance.shading;
     out.ring = instance.ring;
@@ -84,6 +83,7 @@ fn ring_at(radius: f32, ring: vec2<f32>) -> vec4<f32> {
 
 @fragment
 fn fragment_main(in: Varyings) -> @location(0) vec4<f32> {
+    let sky = sky_color(view_ray(in.clip));
     let unflatten = vec3<f32>(1.0, 1.0, 1.0 / in.axis_ratio);
     let across = vec3<f32>(in.at, 0.0);
     let to_viewer = vec3<f32>(in.body_x.z, in.body_y.z, in.body_z.z);
@@ -109,7 +109,7 @@ fn fragment_main(in: Varyings) -> @location(0) vec4<f32> {
     let miss = sqrt(max(ring_radius * ring_radius - sunward * sunward / max(dot(sun, sun), 1e-6), 0.0));
     let in_sun = select(clamp((miss - 1.0) * in.radius_px + 0.5, 0.0, 1.0), 1.0, sunward >= 0.0);
     let ring_lit = in_sun * select(0.3, 1.0, in.sun_body.z * to_viewer.z > 0.0);
-    let ring_color = in.sky_linear + mix(in.night_linear, in.lit_linear, ring_lit) * ring_texel.rgb;
+    let ring_color = sky + mix(in.night_linear, in.lit_linear, ring_lit) * ring_texel.rgb;
 
     let surface = on_sphere * vec3<f32>(1.0, 1.0, in.axis_ratio);
     let sun_height = select(-1.0, 1.0, in.sun_body.z >= 0.0) * max(abs(in.sun_body.z), 1e-3);
@@ -122,7 +122,7 @@ fn fragment_main(in: Varyings) -> @location(0) vec4<f32> {
     );
     let map_level = log2(f32(textureDimensions(body_map).x) / (2.0 * PI * in.radius_px));
     let texel = textureSampleLevel(body_map, body_sampler, map_at, map_level).rgb;
-    let color = in.sky_linear + mix(in.night_linear, in.lit_linear, lit) * texel;
+    let color = sky + mix(in.night_linear, in.lit_linear, lit) * texel;
     let alpha = in.alpha * coverage;
 
     let planet = vec4<f32>(color * alpha, alpha);

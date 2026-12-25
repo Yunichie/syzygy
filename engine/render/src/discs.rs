@@ -3,9 +3,9 @@ use crate::{
     texture_layout, write_f32s,
 };
 
-const INSTANCE_BYTES: usize = 136;
+const INSTANCE_BYTES: usize = 124;
 
-fn instance_bytes(disc: &DiscInstance, sky_linear: [f32; 3]) -> [u8; INSTANCE_BYTES] {
+fn instance_bytes(disc: &DiscInstance) -> [u8; INSTANCE_BYTES] {
     let shading = match disc.shading {
         Shading::Glowing => 0.0,
         Shading::Airless => 1.0,
@@ -22,7 +22,6 @@ fn instance_bytes(disc: &DiscInstance, sky_linear: [f32; 3]) -> [u8; INSTANCE_BY
             .chain(disc.sun_body)
             .chain(disc.lit_linear)
             .chain(disc.night_linear)
-            .chain(sky_linear)
             .chain([disc.alpha, shading])
             .chain(disc.ring.map_or([0.0; 2], |ring| [ring.inner, ring.outer])),
     );
@@ -107,10 +106,9 @@ impl DiscsPipeline {
                     7 => Float32x3,
                     8 => Float32x3,
                     9 => Float32x3,
-                    10 => Float32x3,
+                    10 => Float32,
                     11 => Float32,
-                    12 => Float32,
-                    13 => Float32x2,
+                    12 => Float32x2,
                 ],
             })],
             wgpu::ColorTargetState {
@@ -134,7 +132,6 @@ impl DiscsPipeline {
         &mut self,
         queue: &wgpu::Queue,
         discs: &[DiscInstance],
-        sky_linear: [f32; 3],
     ) -> Result<(), RenderError> {
         if discs.len() > MAX_DISCS {
             return Err(RenderError::InvalidArgument {
@@ -151,7 +148,7 @@ impl DiscsPipeline {
             .zip(discs)
         {
             let ring = disc.ring.filter(|ring| loaded(&ring.map));
-            *chunk = instance_bytes(&DiscInstance { ring, ..*disc }, sky_linear);
+            *chunk = instance_bytes(&DiscInstance { ring, ..*disc });
             *drawn = [disc.map.filter(loaded), ring.map(|ring| ring.map)];
         }
         queue.write_buffer(&self.discs, 0, &bytes);

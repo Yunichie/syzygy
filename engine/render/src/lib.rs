@@ -7,6 +7,7 @@ mod labels;
 mod lines;
 mod milky_way;
 mod points;
+mod sky;
 mod view;
 
 use arcs::ArcsPipeline;
@@ -19,6 +20,8 @@ use lines::LinesPipeline;
 use milky_way::MilkyWayPipeline;
 use points::PointsPipeline;
 use raw_window_handle::{RawDisplayHandle, RawWindowHandle};
+use sky::SkyPipeline;
+pub use sky::{SkySun, sky_at};
 use view::ViewUniforms;
 
 pub const MAX_BODIES: usize = 16;
@@ -70,6 +73,7 @@ pub struct DrawList {
     pub discs: Vec<DiscInstance>,
     pub labels: Vec<LabelInstance>,
     pub sky_linear: [f32; 3],
+    pub sun: Option<SkySun>,
     pub ground_linear: [f32; 3],
     pub limit_mag: f32,
     pub arcs: Vec<ArcInstance>,
@@ -403,6 +407,7 @@ impl SurfaceRenderer {
 
 struct Pipelines {
     view: ViewUniforms,
+    sky: SkyPipeline,
     milky_way: MilkyWayPipeline,
     deep_sky: DeepSkyPipeline,
     arcs: ArcsPipeline,
@@ -425,6 +430,7 @@ impl Pipelines {
         let view = ViewUniforms::new(device);
         let discs = DiscsPipeline::new(device, queue, SKY_FORMAT, view.layout());
         Ok(Self {
+            sky: SkyPipeline::new(device, SKY_FORMAT, view.layout()),
             milky_way: MilkyWayPipeline::new(device, SKY_FORMAT, view.layout(), discs.map_layout()),
             deep_sky: DeepSkyPipeline::new(device, SKY_FORMAT, view.layout(), geometry.deep_sky),
             arcs: ArcsPipeline::new(device, SKY_FORMAT, view.layout()),
@@ -446,7 +452,7 @@ impl Pipelines {
     ) -> Result<(), RenderError> {
         self.deep_sky.check(draw.deep_sky_count)?;
         self.points.write_bodies(queue, &draw.bodies)?;
-        self.discs.write(queue, &draw.discs, draw.sky_linear)?;
+        self.discs.write(queue, &draw.discs)?;
         self.glass.write(queue, pixels_per_dp, draw)?;
         self.arcs.write(queue, &draw.arcs)?;
         self.labels.write_labels(queue, &draw.labels)
@@ -537,6 +543,7 @@ fn draw_frame(
 ) {
     let Pipelines {
         view,
+        sky,
         milky_way,
         deep_sky,
         arcs,
@@ -556,6 +563,9 @@ fn draw_frame(
         .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
     {
         let mut pass = begin_pass(&mut encoder, glass.sky(), sky_color);
+        if draw.sun.is_some() {
+            sky.draw(&mut pass, view.bind_group());
+        }
         if draw.milky_way_alpha > 0.0
             && let Some(map) = discs.map(MILKY_WAY_MAP)
         {
@@ -765,6 +775,7 @@ mod tests {
             discs: Vec::new(),
             labels: Vec::new(),
             sky_linear: [0.0; 3],
+            sun: None,
             ground_linear: [0.0; 3],
             limit_mag: 8.0,
             arcs: Vec::new(),
@@ -2485,10 +2496,74 @@ mod tests {
         }
     }
 
+    fn sun_at(aside_deg: f32) -> SkySun {
+        let (sin, cos) = aside_deg.to_radians().sin_cos();
+        SkySun {
+            direction_view: [sin, 0.0, -cos],
+            low: 0.0,
+        }
+    }
+
+    #[test]
+    fn the_shader_and_the_formula_agree() {
+        let base = [0.16_f32, 0.32, 0.75];
+        for backend in BOTH_BACKENDS {
+            for (sun_deg, low) in [(60.0_f32, 0.0), (30.0, 0.0), (5.0, 0.5), (-4.0, 0.6)] {
+                let (sin, cos) = sun_deg.to_radians().sin_cos();
+                let sun = [0.6 * cos, sin, -0.8 * cos];
+                let draw = DrawList {
+                    sun: Some(SkySun {
+                        direction_view: sun,
+                        low,
+                    }),
+                    sky_linear: base,
+                    ground: false,
+                    ..horizon()
+                };
+                let image = render_offscreen(backend, 65, 65, 1.0, &[], &draw).unwrap();
+                for (x, y) in (0..25_u32).map(|index| (index % 5 * 16, index / 5 * 16)) {
+                    let [qx, qy] = [f64::from(x) - 32.0, 32.0 - f64::from(y)].map(|at| at / 32.5);
+                    let r2 = qx * qx + qy * qy;
+                    let ray = [2.0 * qx, 2.0 * qy, r2 - 1.0].map(|part| part / (1.0 + r2));
+                    let cos_to_sun = (0..3).map(|axis| ray[axis] * f64::from(sun[axis])).sum();
+                    let expected = sky_at(base.map(f64::from), low.into(), ray[1], cos_to_sun);
+                    for (actual, expected) in pixel(&image, 65, x, y).iter().zip(expected) {
+                        let actual = f64::from(*actual) / 255.0;
+                        let encoded = 1.055 * expected.powf(1.0 / 2.4) - 0.055;
+                        assert!(
+                            (actual - encoded).abs() <= 2.0 / 255.0,
+                            "{backend:?} {sun_deg} at {x}, {y}: {actual} for {encoded}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_sky_has_no_seam_without_a_ground() {
+        for backend in BOTH_BACKENDS {
+            let draw = DrawList {
+                sun: Some(sun_at(20.0)),
+                ground: false,
+                ..day_sky()
+            };
+            let image = render_offscreen(backend, 256, 256, 1.0, &[], &draw).unwrap();
+            for x in [10, 128, 240] {
+                let [above, below] = [127, 128].map(|y| pixel(&image, 256, x, y));
+                assert!(
+                    above.iter().zip(below).all(|(a, b)| a.abs_diff(b) <= 2),
+                    "{backend:?} {x}: {above:?} {below:?}"
+                );
+            }
+        }
+    }
+
     #[test]
     fn day_side_shows_sky_on_the_dark_part() {
         let draw = DrawList {
             sky_linear: [0.16, 0.32, 0.75],
+            sun: Some(sun_at(20.0)),
             ..with_discs(&[DiscInstance {
                 night_linear: [0.0; 3],
                 ..disc(POLE_UP, 1.0, [1.0, 0.0, 0.0])
@@ -2502,7 +2577,14 @@ mod tests {
                 let image =
                     render_offscreen_as(backend, format, [128, 128], 1.0, stars(&[]), &[], &draw)
                         .unwrap();
-                let [dark, sky] = [44, 4].map(|x| pixel(&image, 128, x, 64));
+                let bare = DrawList {
+                    discs: Vec::new(),
+                    ..draw.clone()
+                };
+                let bare =
+                    render_offscreen_as(backend, format, [128, 128], 1.0, stars(&[]), &[], &bare)
+                        .unwrap();
+                let [dark, sky] = [&image, &bare].map(|image| pixel(image, 128, 44, 64));
                 assert!(
                     dark.iter().zip(sky).all(|(a, b)| a.abs_diff(b) <= 2),
                     "{backend:?} {format:?}: {dark:?} beside {sky:?}"

@@ -199,6 +199,7 @@ impl Sky {
                 discs: Vec::with_capacity(BODY_COUNT),
                 labels: Vec::with_capacity(MAX_LABELS),
                 sky_linear: [0.0; 3],
+                sun: None,
                 ground_linear: atmosphere::GROUND_NIGHT_LINEAR.map(to_f32),
                 limit_mag: to_f32(atmosphere::NIGHT_LIMIT_MAG),
                 arcs: Vec::with_capacity(render::MAX_ARCS),
@@ -470,8 +471,12 @@ impl Sky {
         let ground_linear = atmosphere::ground_linear(scene.sun_altitude_rad);
         self.draw.sky_linear = sky_linear.map(to_f32);
         self.draw.ground_linear = ground_linear.map(to_f32);
+        self.draw.sun = scene.sun_horizontal.map(|sun| render::SkySun {
+            direction_view: astro::rotate(self.camera.view_from_horizontal(), sun).map(to_f32),
+            low: to_f32(atmosphere::low_sun(scene.sun_altitude_rad)),
+        });
         self.draw.glass_shade = to_f32(atmosphere::glass_shade(
-            sky_linear,
+            atmosphere::brightest_sky_linear(scene.sun_altitude_rad),
             ground_linear,
             self.draw.night,
         ));
@@ -4597,6 +4602,7 @@ pub(crate) mod tests {
             "{:?}",
             draw.sky_linear
         );
+        assert!(draw.sun.is_some());
         let requests = sky.label_requests();
         assert!(
             !requests.is_empty()
@@ -4605,6 +4611,34 @@ pub(crate) mod tests {
                     .all(|&id| usize::try_from(id).is_ok_and(|index| index < BODY_COUNT)),
             "{requests:?}"
         );
+    }
+
+    #[test]
+    fn the_sky_glows_where_the_sun_is_drawn() {
+        let (sky, _) = sky_when(|sun_z, _| (0.2..0.8).contains(&sun_z));
+        let (scene, draw) = (&sky.scene, &sky.draw);
+        let icrs = scene.places[0].unwrap().direction;
+        let expected = rotate(
+            sky.camera.view_from_horizontal(),
+            scene.drawn_horizontal(icrs),
+        );
+        let drawn = draw.sun.unwrap().direction_view.map(f64::from);
+        assert!(
+            drawn
+                .iter()
+                .zip(expected)
+                .all(|(drawn, expected)| (drawn - expected).abs() <= 1e-6),
+            "{drawn:?} for {expected:?}"
+        );
+        let away = icrs.map(|part| -part);
+        assert!(scene.sky_luminance(icrs) > 1.5 * scene.sky_luminance(away));
+        let shade = |sky_linear| {
+            let ground = atmosphere::ground_linear(scene.sun_altitude_rad);
+            to_f32(atmosphere::glass_shade(sky_linear, ground, false))
+        };
+        let brightest = shade(atmosphere::brightest_sky_linear(scene.sun_altitude_rad));
+        assert!((draw.glass_shade - brightest).abs() <= 1e-6);
+        assert!(brightest > shade(atmosphere::sky_linear(scene.sun_altitude_rad)) + 0.05);
     }
 
     #[test]
@@ -4621,6 +4655,30 @@ pub(crate) mod tests {
                         && label.alpha >= 1.0),
             "{labels:?}"
         );
+    }
+
+    #[test]
+    fn compass_marks_stay_white_on_the_ground_by_day() {
+        let (mut sky, now_ns) = sky_when(|sun_z, _| sun_z > 10.0_f64.to_radians().sin());
+        sky.handle(Command::SetAzimuthalGrid { on: true });
+        sky.camera.altitude_rad = 0.0;
+        sky.camera.fov_rad = 1.0;
+        for frame in 2..42 {
+            sky.dirty = true;
+            assert!(draw_at(&mut sky, now_ns + frame * FRAME_NS));
+            for id in sky.label_requests().to_vec() {
+                assert!(sky.add_label(id, 60, 20).is_some());
+            }
+        }
+        let labels = &sky.draw.labels;
+        for white in [true, false] {
+            assert!(
+                labels
+                    .iter()
+                    .any(|label| (label.ink_linear[0] > 0.5) == white),
+                "{white} {labels:?}"
+            );
+        }
     }
 
     #[test]
@@ -4852,6 +4910,7 @@ pub(crate) mod tests {
         switch(&mut sky, Command::SetAtmosphere { on: false });
         assert!((f64::from(sky.draw.limit_mag) - 8.0).abs() <= 1e-6);
         assert!(sky.draw.sky_linear.iter().all(|c| c.abs() <= 1e-9));
+        assert!(sky.draw.sun.is_none());
         assert!(!sky.draw.atmosphere && sky.draw.ground);
         let (Some(with), Some(without)) = (with, sky.scene.screen_px(&sky.camera, sirius(&sky)))
         else {

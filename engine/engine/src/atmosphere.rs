@@ -1,8 +1,11 @@
+use std::f64::consts::PI;
+
 use astro::{DAY_SKY_MAG, NIGHT_SKY_MAG, naked_eye_limit, sky_brightness};
 
 pub(crate) const GROUND_NIGHT_LINEAR: [f64; 3] = [0.012, 0.010, 0.008];
 const GROUND_DAY_LINEAR: [f64; 3] = [0.10, 0.09, 0.07];
 const SKY_DAY_LINEAR: [f64; 3] = [0.16, 0.32, 0.75];
+const LOW_SUN_RAD: f64 = PI / 18.0;
 const BLACK_LABEL_SKY_LUMINANCE: f64 = 0.18;
 const WHITE_LABEL_DAYLIGHT: f64 = 0.2;
 pub(crate) const NIGHT_LIMIT_MAG: f64 = 8.0;
@@ -41,6 +44,19 @@ pub(crate) fn daylight(sun_altitude_rad: f64) -> f64 {
 pub(crate) fn sky_linear(sun_altitude_rad: f64) -> [f64; 3] {
     let t = daylight(sun_altitude_rad);
     SKY_DAY_LINEAR.map(|channel| channel * t)
+}
+
+pub(crate) fn low_sun(sun_altitude_rad: f64) -> f64 {
+    (1.0 - sun_altitude_rad.abs() / LOW_SUN_RAD).max(0.0)
+}
+
+pub(crate) fn brightest_sky_linear(sun_altitude_rad: f64) -> [f64; 3] {
+    render::sky_at(
+        sky_linear(sun_altitude_rad),
+        low_sun(sun_altitude_rad),
+        sun_altitude_rad.sin(),
+        1.0,
+    )
 }
 
 pub(crate) fn ground_linear(sun_altitude_rad: f64) -> [f64; 3] {
@@ -91,7 +107,7 @@ fn srgb_to_linear(encoded: f64) -> f64 {
     }
 }
 
-fn luminance([r, g, b]: [f64; 3]) -> f64 {
+pub(crate) fn luminance([r, g, b]: [f64; 3]) -> f64 {
     0.2126 * r + 0.7152 * g + 0.0722 * b
 }
 
@@ -100,11 +116,12 @@ pub(crate) fn grid_alpha(night_strength: f64, sun_altitude_rad: f64) -> f64 {
     alpha + (night_strength - alpha) * daylight(sun_altitude_rad)
 }
 
-pub(crate) fn label_ink(night_strength: f64, sun_altitude_rad: f64) -> (f64, f64) {
-    if luminance(sky_linear(sun_altitude_rad)) > BLACK_LABEL_SKY_LUMINANCE {
+pub(crate) fn label_ink(night_strength: f64, sky_luminance: f64) -> (f64, f64) {
+    if sky_luminance > BLACK_LABEL_SKY_LUMINANCE {
         return (0.0, 1.0);
     }
-    let share = (daylight(sun_altitude_rad) / WHITE_LABEL_DAYLIGHT).min(1.0);
+    let day_luminance = luminance(SKY_DAY_LINEAR);
+    let share = (sky_luminance / day_luminance / WHITE_LABEL_DAYLIGHT).min(1.0);
     let alpha = srgb_to_linear(night_strength);
     (1.0, alpha + (1.0 - alpha) * share)
 }
@@ -116,6 +133,22 @@ mod tests {
         CHOSEN_CONSTELLATION_NAME, CONSTELLATION_INK_LINEAR, CONSTELLATION_NAME, FAINTEST_NAME,
         star_strength,
     };
+
+    fn whole_sky(sun_altitude_rad: f64) -> impl Iterator<Item = [f64; 3]> {
+        let (sun_sin, sun_cos) = sun_altitude_rad.sin_cos();
+        (-30..=30).flat_map(move |step| {
+            let (sin, cos) = sun(f64::from(step) * 3.0).sin_cos();
+            (0..=36).map(move |step| {
+                let aside = sun(f64::from(step) * 5.0).cos();
+                render::sky_at(
+                    sky_linear(sun_altitude_rad),
+                    low_sun(sun_altitude_rad),
+                    sin,
+                    sin * sun_sin + cos * sun_cos * aside,
+                )
+            })
+        })
+    }
 
     fn sun(degrees: f64) -> f64 {
         degrees.to_radians()
@@ -190,19 +223,20 @@ mod tests {
     }
 
     #[test]
-    fn labels_stand_out_from_the_sky() {
-        for quarter in -72..=60 {
+    fn names_stand_out_everywhere_in_the_sky() {
+        for quarter in -72..=360 {
             let altitude = sun(f64::from(quarter) / 4.0);
-            let sky = luminance(sky_linear(altitude));
-            for strength in [1.0, FAINTEST_NAME] {
-                let (ink, alpha) = label_ink(strength, altitude);
-                let label = sky + (ink - sky) * alpha;
-                let contrast = (label.max(sky) + 0.05) / (label.min(sky) + 0.05);
-                assert!(
-                    contrast >= 4.5,
-                    "{strength} has {contrast}:1 at {}°",
-                    altitude.to_degrees()
-                );
+            for sky in whole_sky(altitude).map(luminance) {
+                for strength in [1.0, FAINTEST_NAME] {
+                    let (ink, alpha) = label_ink(strength, sky);
+                    let label = sky + (ink - sky) * alpha;
+                    let contrast = (label.max(sky) + 0.05) / (label.min(sky) + 0.05);
+                    assert!(
+                        contrast >= 4.5,
+                        "{strength} has {contrast}:1 on {sky} at {}°",
+                        altitude.to_degrees()
+                    );
+                }
             }
         }
     }
@@ -211,16 +245,17 @@ mod tests {
     fn constellations_are_readable() {
         let twilight = (-72..=0).map(|quarter| sun(f64::from(quarter) / 4.0));
         for altitude in twilight.filter(|&sun| line_alpha(display_limit(sun)) > 0.0) {
-            let sky = luminance(sky_linear(altitude));
-            for strength in [CONSTELLATION_NAME, CHOSEN_CONSTELLATION_NAME] {
-                let (ink, alpha) = label_ink(strength, altitude);
-                let ink = luminance(CONSTELLATION_INK_LINEAR) * ink;
-                let contrast = (sky + (ink - sky) * alpha + 0.05) / (sky + 0.05);
-                assert!(
-                    contrast >= 4.5,
-                    "{strength} has {contrast}:1 at {}°",
-                    altitude.to_degrees()
-                );
+            for sky in whole_sky(altitude).map(luminance) {
+                for strength in [CONSTELLATION_NAME, CHOSEN_CONSTELLATION_NAME] {
+                    let (ink, alpha) = label_ink(strength, sky);
+                    let ink = luminance(CONSTELLATION_INK_LINEAR) * ink;
+                    let contrast = (sky + (ink - sky) * alpha + 0.05) / (sky + 0.05);
+                    assert!(
+                        contrast >= 4.5,
+                        "{strength} has {contrast}:1 at {}°",
+                        altitude.to_degrees()
+                    );
+                }
             }
         }
     }
@@ -237,10 +272,10 @@ mod tests {
     fn text_on_glass_is_readable_at_every_sun_height() {
         for degrees in -18..=90 {
             let altitude = sun(f64::from(degrees));
-            let (sky, ground) = (sky_linear(altitude), ground_linear(altitude));
-            for (night, most) in [(false, 0.6), (true, 0.8)] {
-                let shade = glass_shade(sky, ground, night);
-                for behind in [sky, ground] {
+            let ground = ground_linear(altitude);
+            for (night, most) in [(false, 0.65), (true, 0.85)] {
+                let shade = glass_shade(brightest_sky_linear(altitude), ground, night);
+                for behind in whole_sky(altitude).chain([ground]) {
                     let contrast = text_contrast(behind, shade, night);
                     assert!(
                         contrast >= 4.5,
@@ -286,7 +321,7 @@ mod tests {
     fn night_names_keep_their_strength() {
         for (v_mag, strength) in [(-4.0, 0.92), (0.6, 0.92), (1.6, 0.7), (6.0, FAINTEST_NAME)] {
             assert!((star_strength(v_mag) - strength).abs() <= 1e-9, "{v_mag}");
-            let (ink, alpha) = label_ink(strength, sun(-30.0));
+            let (ink, alpha) = label_ink(strength, 0.0);
             assert!((ink - 1.0).abs() <= 1e-9 && (linear_to_srgb(alpha) - strength).abs() <= 1e-3);
         }
     }

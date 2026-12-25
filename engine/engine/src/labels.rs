@@ -280,7 +280,7 @@ impl Labels {
         let context = Context {
             camera,
             lenses: around.lenses,
-            sun_altitude_rad: scene.sun_altitude_rad,
+            sky: Some(scene),
         };
         for (id, icrs, anchor_px, v_mag, strength) in shown.take(MAX_OBJECT_LABELS) {
             let gap_px = if ringed == Some(id) {
@@ -386,11 +386,7 @@ impl Labels {
                 let context = Context {
                     camera,
                     lenses,
-                    sun_altitude_rad: if mark.on_ground {
-                        -FRAC_PI_2
-                    } else {
-                        scene.sun_altitude_rad
-                    },
+                    sky: (!mark.on_ground).then_some(scene),
                 };
                 self.add(candidate, &[mark.spot], |_| true, &context, placed);
             });
@@ -461,7 +457,8 @@ impl Labels {
             return;
         };
         let (offset_px, label_px) = (offset_px(spot), label_px(spot));
-        let (ink, alpha) = atmosphere::label_ink(strength, context.sun_altitude_rad);
+        let sky_luminance = context.sky.map_or(0.0, |scene| scene.sky_luminance(icrs));
+        let (ink, alpha) = atmosphere::label_ink(strength, sky_luminance);
         let alpha = alpha * context.visibility(label_px);
         self.spots.push((id, spot));
         self.placed_px.push(label_px);
@@ -479,7 +476,7 @@ impl Labels {
 struct Context<'a> {
     camera: &'a Camera,
     lenses: &'a [LensInstance],
-    sun_altitude_rad: f64,
+    sky: Option<&'a Scene>,
 }
 
 impl Context<'_> {

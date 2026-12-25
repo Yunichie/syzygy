@@ -1,4 +1,5 @@
 const PANEL_FADE_DP: f32 = 14.0;
+const WARM: vec3<f32> = vec3<f32>(1.912, 0.803, 0.268);
 
 struct View {
     viewport_px: vec2<f32>,
@@ -17,6 +18,8 @@ struct View {
     figure: f32,
     panel_alpha: f32,
     panel_px: vec4<f32>,
+    sky: vec4<f32>,
+    sun_view: vec4<f32>,
 }
 
 @group(0) @binding(0) var<uniform> view: View;
@@ -52,6 +55,22 @@ fn haze(ray: vec3<f32>) -> f32 {
     let sin_altitude = abs(dot(ray, view.zenith_view));
     let airmass = 1.0 / (sin_altitude + 0.025 * exp(-11.0 * sin_altitude));
     return exp(-0.2303 * view.atmosphere * (airmass - 1.0));
+}
+
+fn sky_color(ray: vec3<f32>) -> vec3<f32> {
+    let base = view.sky.rgb;
+    let low = view.sky.a;
+    if low < 0.0 {
+        return base;
+    }
+    let grey = dot(base, vec3<f32>(0.2126, 0.7152, 0.0722));
+    let horizon = exp(-5.0 * max(dot(ray, view.zenith_view), 0.0));
+    let to_sun = acos(clamp(dot(ray, view.sun_view.xyz), -1.0, 1.0));
+    let brightness = 0.65 + 0.45 * horizon + exp(-3.0 * to_sun);
+    let white = min(0.45 * horizon + 0.7 * exp(-5.0 * to_sun), 0.85);
+    let warm = low * horizon * exp(-1.5 * to_sun);
+    let pale = mix(base, vec3<f32>(grey), white);
+    return min(mix(pale, grey * WARM, warm) * brightness, vec3<f32>(1.0));
 }
 
 fn beside_panel(position_px: vec2<f32>) -> f32 {
