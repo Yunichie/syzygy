@@ -16,6 +16,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import app.syzygy.engine.Command
 import app.syzygy.engine.Place
+import app.syzygy.engine.SkyLayer
 import app.syzygy.engine.TimeJump
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -87,7 +88,7 @@ class MainActivityTest {
                 val sky = checkNotNull(activity.window.decorView.sky())
                 sky.surfaceDestroyed(sky.holder)
                 repeat(20) { sky.tonight {} }
-                sky.send(Command.SetGround(true))
+                sky.send(Command.SetLayer(SkyLayer.GROUND, true, animated = false))
                 sky.postDelayed({ sky.surfaceChanged(sky.holder, PixelFormat.RGBA_8888, sky.width, sky.height) }, 100)
             }
             assertTrue("sky never came back", FirstFrames.awaitOne())

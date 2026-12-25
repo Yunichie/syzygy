@@ -1,6 +1,6 @@
 use crate::{DrawList, LensKind, uniform_layout, write_f32s};
 
-const UNIFORM_BYTES: usize = 192;
+const UNIFORM_BYTES: usize = 208;
 
 pub(crate) struct ViewUniforms {
     buffer: wgpu::Buffer,
@@ -54,7 +54,7 @@ pub(crate) fn uniform_values(
     height_px: u32,
     pixels_per_dp: f32,
     draw: &DrawList,
-) -> [f32; 48] {
+) -> [f32; 52] {
     let (width, height) = (width_px as f32, height_px as f32);
     let camera = &draw.camera;
     let scale = 1.0 / (camera.fov_rad / 4.0).tan();
@@ -76,10 +76,10 @@ pub(crate) fn uniform_values(
         width,
         height,
         pixels_per_dp,
-        if draw.arcs.is_empty() { 0.0 } else { 1.0 },
+        draw.grid,
         projection_scale[0],
         projection_scale[1],
-        if draw.atmosphere { 1.0 } else { 0.0 },
+        draw.atmosphere,
         draw.line_alpha,
         m[0][0],
         m[1][0],
@@ -120,6 +120,10 @@ pub(crate) fn uniform_values(
         sun[0],
         sun[1],
         sun[2],
+        draw.line_reach,
+        draw.ground_level,
+        0.0,
+        0.0,
         0.0,
     ]
 }

@@ -31,6 +31,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import app.syzygy.engine.Command
 import app.syzygy.engine.Details
+import app.syzygy.engine.Distance
 import app.syzygy.engine.GraphicsBackend
 import app.syzygy.engine.Place
 import app.syzygy.engine.Selected
@@ -131,6 +132,17 @@ class PlacePanelTest {
             expand()
             val highest = clockTime(checkNotNull(screen.details?.transitUnixMs), Locale.US, TOKYO.zone)
             assertTrue("$highest not in ${texts()}", eventually { highest in texts() })
+        }
+    }
+
+    @Test
+    fun theCardKeepsUpWithRunningTime() {
+        withScreen { screen ->
+            screen.sky.post { screen.sky.send(Command.SelectObject(8u)) }
+            assertTrue(eventually { screen.details?.distance != null })
+            screen.sky.post { screen.sky.send(Command.SetRate(1.0)) }
+            val distances = mutableSetOf<Distance?>()
+            assertTrue("$distances", (1..80).any { Thread.sleep(100).let { distances.apply { add(screen.details?.distance) }.size >= 4 } })
         }
     }
 
@@ -278,6 +290,8 @@ class PlacePanelTest {
         var details by mutableStateOf<Details?>(null)
 
         @Volatile var answer: ((Int?) -> Unit)? = null
+
+        lateinit var sky: SkySurfaceView
     }
 
     private fun withScreen(
@@ -320,9 +334,9 @@ class PlacePanelTest {
             }
             assertTrue(eventually { screen.time != null })
             scenario.onActivity {
-                val sky = checkNotNull(it.window.decorView.sky())
-                sky.send(Command.SetRate(0.0))
-                sky.send(Command.SetTime(SHOWN_MS, animated = false))
+                screen.sky = checkNotNull(it.window.decorView.sky())
+                screen.sky.send(Command.SetRate(0.0))
+                screen.sky.send(Command.SetTime(SHOWN_MS, animated = false))
             }
             assertTrue(eventually { screen.time?.unixMs == SHOWN_MS })
             test(screen)

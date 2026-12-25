@@ -1,16 +1,21 @@
 package app.syzygy
 
 import androidx.activity.compose.LocalActivity
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.LocalIndication
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
@@ -115,6 +120,30 @@ val nightColors =
         onTertiaryFixedVariant = red,
     )
 
+private fun colors(red: Float): ColorScheme {
+    if (red <= 0f) return dayColors
+    if (red >= 1f) return nightColors
+
+    fun blend(color: (ColorScheme) -> Color) = lerp(color(dayColors), color(nightColors), red)
+    return nightColors.copy(
+        primary = blend { it.primary },
+        onPrimary = blend { it.onPrimary },
+        secondaryContainer = blend { it.secondaryContainer },
+        onSecondaryContainer = blend { it.onSecondaryContainer },
+        background = blend { it.background },
+        onBackground = blend { it.onBackground },
+        surface = blend { it.surface },
+        onSurface = blend { it.onSurface },
+        onSurfaceVariant = blend { it.onSurfaceVariant },
+        outline = blend { it.outline },
+        outlineVariant = blend { it.outlineVariant },
+        surfaceContainerLow = blend { it.surfaceContainerLow },
+        surfaceContainer = blend { it.surfaceContainer },
+        surfaceContainerHigh = blend { it.surfaceContainerHigh },
+        surfaceContainerHighest = blend { it.surfaceContainerHighest },
+    )
+}
+
 @Composable
 fun SyzygyTheme(
     night: Boolean = false,
@@ -123,9 +152,10 @@ fun SyzygyTheme(
     content: @Composable () -> Unit,
 ) {
     val blurPx = with(LocalDensity.current) { 4.dp.toPx() }
+    val red by animateFloatAsState(if (night) 1f else 0f, tween(500))
     val text = remember(blurPx) { glassText(blurPx) }
     CompositionLocalProvider(LocalGlass provides glass, LocalPlaceZone provides zone) {
-        MaterialTheme(colorScheme = if (night) nightColors else dayColors, typography = text) {
+        MaterialTheme(colorScheme = colors(red), typography = text) {
             CompositionLocalProvider(LocalIndication provides Glow, content = content)
         }
     }

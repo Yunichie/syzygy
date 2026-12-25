@@ -44,6 +44,7 @@ import app.syzygy.engine.Place
 import app.syzygy.engine.Selected
 import app.syzygy.engine.SkyEngine
 import app.syzygy.engine.SkyEvent
+import app.syzygy.engine.SkyLayer
 import app.syzygy.engine.SkyObject
 import app.syzygy.engine.TimeJump
 import app.syzygy.engine.TimeState
@@ -489,6 +490,22 @@ class TimeControlsTest {
     }
 
     @Test
+    fun layersFadeUnlessAnimationsAreOff() {
+        for (scale in listOf(1, 0)) {
+            withAnimationsScaled(scale) {
+                withPausedSky(GREENWICH, SHOWN_MS) { sky ->
+                    assertTrue(eventually { ValueAnimator.areAnimatorsEnabled() == (scale != 0) })
+                    val held = hold(sky)
+                    sky.post { sky.setOptions(SkyOptions(ground = false)) }
+                    val switched = Command.SetLayer(SkyLayer.GROUND, on = false, animated = scale != 0)
+                    assertTrue("${queued(sky)}", eventually { switched in queued(sky) })
+                    held.countDown()
+                }
+            }
+        }
+    }
+
+    @Test
     fun centreJumpsWithoutAnimations() {
         withSiriusOffCentre { sky ->
             clickTimeChip()
@@ -599,7 +616,7 @@ class TimeControlsTest {
         withAnimationsScaled(0) {
             withPausedSky(GREENWICH, PLANETS_MS, { selected = it }) { sky ->
                 assertTrue(eventually { !ValueAnimator.areAnimatorsEnabled() })
-                sky.post { sky.send(Command.SetDeepSky(false)) }
+                sky.post { sky.send(Command.SetLayer(SkyLayer.DEEP_SKY, false, animated = false)) }
                 val report = CompletableFuture<TonightReport?>()
                 sky.tonight(report::complete)
                 val suggestion = checkNotNull(report.get(30, TimeUnit.SECONDS)).highlights.last()

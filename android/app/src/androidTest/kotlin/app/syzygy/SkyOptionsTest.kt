@@ -291,6 +291,19 @@ class SkyOptionsTest {
     }
 
     @Test
+    fun theControlsBlendIntoRed() {
+        ActivityScenario.launch(MainActivity::class.java).use {
+            assertTrue(eventually { chip("Layers") != null && inkOf("Layers") > 240 })
+            withAnimationsScaled(30) {
+                click("Night mode")
+                val inks = mutableListOf<Int>()
+                assertTrue("not red", eventually { inkOf("Layers").also(inks::add) < 5 })
+                assertTrue("no blend: $inks", inks.any { it in 20..235 })
+            }
+        }
+    }
+
+    @Test
     fun aSavedNightOpensRed() {
         preferences.edit(commit = true) { putBoolean("night", true) }
         ActivityScenario.launch(MainActivity::class.java).use {

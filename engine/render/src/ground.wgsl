@@ -13,7 +13,7 @@ fn vertex_main(@builtin(vertex_index) vertex_index: u32) -> Varyings {
 
 @fragment
 fn fragment_main(in: Varyings) -> @location(0) vec4<f32> {
-    if dot(view_ray(in.clip), view.zenith_view) >= 0.0 {
+    if dot(view_ray(in.clip), view.zenith_view) >= view.ground_level {
         discard;
     }
     let color = view.daylight.xyz;

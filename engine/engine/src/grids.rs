@@ -5,6 +5,7 @@ use render::{ArcInstance, LensInstance};
 
 use crate::atmosphere;
 use crate::camera::Camera;
+use crate::fades::Layer;
 use crate::labels::Spot;
 use crate::scene::{Scene, true_horizontal};
 use crate::{to_f32, to_i32};
@@ -111,6 +112,7 @@ const EQUATORIAL: Ink = Ink {
 #[derive(Clone, Copy)]
 pub(crate) struct Grid {
     pub(crate) kind: GridKind,
+    pub(crate) amount: f64,
     pub(crate) from_horizontal: [[f64; 3]; 3],
     pub(crate) parallel_step: i32,
     pub(crate) meridian_step: i32,
@@ -130,7 +132,7 @@ fn rad(arcmin: i32) -> f64 {
 }
 
 impl Grid {
-    pub(crate) fn new(kind: GridKind, scene: &Scene, camera: &Camera) -> Option<Self> {
+    pub(crate) fn new(kind: GridKind, amount: f64, scene: &Scene, camera: &Camera) -> Option<Self> {
         let from_horizontal = match kind {
             GridKind::Azimuthal => [[1.0, 0.0, 0.0], [0.0, -1.0, 0.0], [0.0, 0.0, 1.0]],
             GridKind::Equatorial => {
@@ -156,6 +158,7 @@ impl Grid {
         };
         Some(Self {
             kind,
+            amount,
             from_horizontal,
             parallel_step: step(&PARALLEL_STEPS_ARCMIN, camera.fov_rad),
             meridian_step: step(
@@ -194,7 +197,7 @@ impl Grid {
                     centre: centre.map(to_f32),
                     cosine: [0, 1, 2].map(|axis| to_f32(cosine[axis] * cos + sine[axis] * sin)),
                     sine: [0, 1, 2].map(|axis| to_f32(sine[axis] * cos - cosine[axis] * sin)),
-                    half_span_rad: to_f32((span_rad[1] - span_rad[0]) / 2.0),
+                    half_span_rad: to_f32(self.amount * (span_rad[1] - span_rad[0]) / 2.0),
                     dashes_per_rad: to_f32(dashes_per_rad),
                     first_dash: to_f32((middle_rad * dashes_per_rad).rem_euclid(1.0)),
                     dash_share: ink.dash_share,
@@ -329,11 +332,12 @@ impl Grid {
         for arcmin in self.meridians() {
             let id = mark_id(GridMark::Azimuth, arcmin.rem_euclid(TURN_ARCMIN));
             if let Some((px, id)) = horizon(arcmin).zip(id) {
+                let behind = camera.unproject([px[0], px[1] + middle_px]);
                 place(PlacedMark {
                     id,
                     px,
                     spot: [[-0.5, 0.0], [0.0, 0.0]],
-                    on_ground: scene.switches.ground,
+                    on_ground: behind.is_some_and(|behind| scene.is_under_ground(behind)),
                 });
             }
         }
@@ -374,10 +378,10 @@ impl Grid {
             for index in to_i32(low.floor()) + 1..=to_i32(high.floor()) {
                 let share = (f64::from(index) - start) / run;
                 let px = px_at((f64::from(sample) + share) / f64::from(EDGE_SAMPLES));
-                let covered = scene.switches.ground
-                    && camera
-                        .unproject(px)
-                        .is_none_or(|horizontal| horizontal[2] < -HORIZON_ERROR);
+                let covered = scene.layers.shows(Layer::Ground)
+                    && camera.unproject(px).is_none_or(|horizontal| {
+                        horizontal[2] < scene.ground_level - HORIZON_ERROR
+                    });
                 let arcmin = to_i32(f64::from(index) * step);
                 let arcmin = if is_longitude {
                     arcmin.rem_euclid(TURN_ARCMIN)
@@ -413,13 +417,13 @@ fn multiples(step: i32, range_rad: [f64; 2]) -> impl Iterator<Item = i32> {
 
 pub(crate) fn shown(scene: &Scene, camera: &Camera) -> impl Iterator<Item = Grid> {
     [
-        (scene.switches.azimuthal_grid, GridKind::Azimuthal),
-        (scene.switches.equatorial_grid, GridKind::Equatorial),
+        (Layer::AzimuthalGrid, GridKind::Azimuthal),
+        (Layer::EquatorialGrid, GridKind::Equatorial),
     ]
     .into_iter()
-    .filter_map(|(on, kind)| {
-        if on {
-            Grid::new(kind, scene, camera)
+    .filter_map(|(layer, kind)| {
+        if scene.layers.shows(layer) {
+            Grid::new(kind, scene.layers.amount(layer), scene, camera)
         } else {
             None
         }

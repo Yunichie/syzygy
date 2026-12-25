@@ -22,6 +22,7 @@ import app.syzygy.engine.LabelText
 import app.syzygy.engine.Place
 import app.syzygy.engine.Selected
 import app.syzygy.engine.SkyEngine
+import app.syzygy.engine.SkyLayer
 import app.syzygy.engine.Source
 import app.syzygy.engine.TimeJump
 import app.syzygy.engine.TimeState
@@ -107,9 +108,8 @@ class SkySurfaceView(
     private var engine: SkyEngine? = null
     private var stage = Stage.DETACHED
     private var selected: Selected? = null
-    private var details: Details? = null
     private var shownMinute: TimeState? = null
-    private var options = SkyOptions()
+    private var options: SkyOptions? = null
     private var tapped = false
 
     @Volatile private var glass = emptyList<GlassLens>()
@@ -198,15 +198,12 @@ class SkySurfaceView(
     fun stopPointing() = send(Command.StopPointing(ValueAnimator.areAnimatorsEnabled()))
 
     fun setOptions(options: SkyOptions) {
-        if (options.names != this.options.names) send(Command.SetNames(options.names))
-        if (options.atmosphere != this.options.atmosphere) send(Command.SetAtmosphere(options.atmosphere))
-        if (options.ground != this.options.ground) send(Command.SetGround(options.ground))
-        if (options.constellations != this.options.constellations) send(Command.SetConstellations(options.constellations))
-        if (options.milkyWay != this.options.milkyWay) send(Command.SetMilkyWay(options.milkyWay))
-        if (options.deepSky != this.options.deepSky) send(Command.SetDeepSky(options.deepSky))
-        if (options.azimuthalGrid != this.options.azimuthalGrid) send(Command.SetAzimuthalGrid(options.azimuthalGrid))
-        if (options.equatorialGrid != this.options.equatorialGrid) send(Command.SetEquatorialGrid(options.equatorialGrid))
-        if (options.night != this.options.night) send(Command.SetNight(options.night))
+        val before = this.options ?: SkyOptions()
+        val animated = this.options != null && ValueAnimator.areAnimatorsEnabled()
+        for (layer in SkyLayer.entries) {
+            val on = options.shows(layer)
+            if (on != before.shows(layer)) send(Command.SetLayer(layer, on, animated))
+        }
         this.options = options
     }
 
@@ -320,7 +317,7 @@ class SkySurfaceView(
             val now = engine.selected()
             val time = engine.time()
             val minutePassed = time.toMinute() != shownMinute
-            if (now != selected || minutePassed) publish(engine, now, minutePassed)
+            if (now != selected || minutePassed) publish(engine, now)
             if (minutePassed) publishTime(time)
             if (tapped && now != null) post(onObjectTapped)
             tapped = false
@@ -417,18 +414,16 @@ class SkySurfaceView(
         val gpu = engine.attach(NativeWindows.fromSurface(surface).toULong(), width.toUInt(), height.toUInt(), backend)
         Log.i(TAG, "Engine ${engineVersion()} on $gpu")
         stage = Stage.ATTACHED
-        publish(engine, engine.selected(), detailsAged = true)
+        publish(engine, engine.selected())
         publishTime(engine.time())
     }
 
     private fun publish(
         engine: SkyEngine,
         selected: Selected?,
-        detailsAged: Boolean,
     ) {
-        if (detailsAged || selected?.pass() != this.selected?.pass()) details = engine.details()
         this.selected = selected
-        val details = details
+        val details = engine.details()
         post { onSelected(selected, details) }
     }
 
@@ -448,5 +443,3 @@ class SkySurfaceView(
         const val MINUTE_MS = 60_000L
     }
 }
-
-private fun Selected.pass() = listOf(`object`, riseUnixMs, transitUnixMs, setUnixMs)

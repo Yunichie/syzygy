@@ -39,13 +39,13 @@ fn vertex_main(@builtin(vertex_index) vertex_index: u32, instance: Instance) -> 
     let gap = min(STAR_GAP_DP * view.pixels_per_dp / max(length_px, 1e-6), 0.25);
     let step = vertex_index >> 1u;
     let neighbour = select(step + 1u, step - 1u, step == STEPS);
-    let here = project(along(start, end, mix(gap, 1.0 - gap, f32(step) / f32(STEPS))));
-    let there = project(along(start, end, mix(gap, 1.0 - gap, f32(neighbour) / f32(STEPS))));
+    let here = project(along(start, end, mix(gap, 1.0 - gap, view.line_reach * f32(step) / f32(STEPS))));
+    let there = project(along(start, end, mix(gap, 1.0 - gap, view.line_reach * f32(neighbour) / f32(STEPS))));
     let offset_px = (there.xy - here.xy) * half_viewport_px * select(1.0, -1.0, step == STEPS);
     let direction = offset_px / max(length(offset_px), 1e-6);
     let side = f32(vertex_index & 1u) * 2.0 - 1.0;
     let is_chosen = view.figure == instance.constellation;
-    let quiet = select(QUIET, BESIDE_GRID, view.has_grid > 0.5);
+    let quiet = mix(QUIET, BESIDE_GRID, view.grid);
     let strength = select(select(OTHERS, CHOSEN, is_chosen), quiet, view.figure < 0.0);
     out.strength = strength * view.line_alpha;
     out.half_width_px = select(0.5, 0.65, is_chosen) * view.pixels_per_dp;

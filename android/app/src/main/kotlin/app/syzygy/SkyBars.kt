@@ -28,8 +28,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalConfiguration
@@ -144,13 +144,22 @@ fun SkyTopBar(
                 BarIcon(R.drawable.ic_layers, R.string.layers)
             }
             Box(Modifier.toggleable(night, role = Role.Switch, onValueChange = onNight).size(48.dp), contentAlignment = Alignment.Center) {
-                BarIcon(R.drawable.ic_night, R.string.night_mode, Modifier.alpha(if (night) 1f else BAR_OFF))
+                BarIcon(R.drawable.ic_night, R.string.night_mode, Modifier.lit(night, BAR_OFF))
             }
         }
     }
 }
 
 private const val BAR_OFF = 0.74f
+
+@Composable
+private fun Modifier.lit(
+    on: Boolean,
+    off: Float,
+): Modifier {
+    val strength = animateFloatAsState(if (on) 1f else off)
+    return graphicsLayer { alpha = strength.value }
+}
 
 @Composable
 private fun barTime(time: TimeState): String {
@@ -217,7 +226,7 @@ fun SkyBottomBar(
         }
         if (pointing != null) {
             BarButton(shown, { onPoint(!pointing) }, checked = pointing) {
-                BarIcon(R.drawable.ic_point, R.string.point_at_sky, Modifier.alpha(if (pointing) 1f else BAR_OFF))
+                BarIcon(R.drawable.ic_point, R.string.point_at_sky, Modifier.lit(pointing, BAR_OFF))
             }
         }
     }
@@ -282,7 +291,7 @@ fun RowScope.IconOption(
     on: Boolean,
     action: Modifier,
 ) {
-    val strength by animateFloatAsState(if (on) 1f else DIM)
+    val strength by animateFloatAsState(if (on) 1f else 0f)
     Column(
         Modifier
             .weight(1f)
@@ -292,10 +301,10 @@ fun RowScope.IconOption(
         verticalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterVertically),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        BarIcon(icon, null, Modifier.size(26.dp).graphicsLayer { alpha = strength })
+        BarIcon(icon, null, Modifier.size(26.dp).lit(on, DIM))
         Text(
             stringResource(name),
-            color = if (on) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+            color = lerp(MaterialTheme.colorScheme.onSurfaceVariant, MaterialTheme.colorScheme.onSurface, strength),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             style = MaterialTheme.typography.labelMedium,

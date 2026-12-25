@@ -32,6 +32,7 @@ import androidx.test.filters.SdkSuppress
 import androidx.test.platform.app.InstrumentationRegistry
 import app.syzygy.engine.Command
 import app.syzygy.engine.GlassLens
+import app.syzygy.engine.SkyLayer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -132,7 +133,7 @@ class GlassTest {
             assertTrue("already solid", !isSolid(sky))
             val held = CountDownLatch(1)
             engineThread(sky).execute { held.await() }
-            scenario.onActivity { sky.send(Command.SetGround(true)) }
+            scenario.onActivity { sky.send(Command.SetLayer(SkyLayer.GROUND, true, animated = false)) }
             Thread.sleep(500)
             scenario.onActivity {
                 sky.setGlass(listOf(GlassLens(0f, sky.height / 4f, sky.width.toFloat(), sky.height / 2f, 40f, 18f, 1f, true)))

@@ -65,22 +65,23 @@ pub(crate) fn ground_linear(sun_altitude_rad: f64) -> [f64; 3] {
     })
 }
 
-pub(crate) fn glass_shade(sun_altitude_rad: f64, night: bool) -> f64 {
-    if !night {
+pub(crate) fn glass_shade(sun_altitude_rad: f64, night: f64) -> f64 {
+    if night <= 0.0 {
         return 0.0;
     }
     let behind = [
         brightest_sky_linear(sun_altitude_rad),
         ground_linear(sun_altitude_rad),
     ];
-    (0..=100)
+    let shade = (0..=100)
         .map(|percent| f64::from(percent) / 100.0)
         .find(|&shade| {
             behind
                 .iter()
                 .all(|&behind| red_text_contrast(behind, shade) >= TEXT_CONTRAST)
         })
-        .unwrap_or(1.0)
+        .unwrap_or(1.0);
+    shade * night
 }
 
 fn red_text_contrast(behind_linear: [f64; 3], shade: f64) -> f64 {
@@ -264,16 +265,16 @@ mod tests {
     #[test]
     fn glass_looks_the_same_at_every_hour() {
         for degrees in -90..=90 {
-            assert!(glass_shade(sun(f64::from(degrees)), false) <= 0.0);
+            assert!(glass_shade(sun(f64::from(degrees)), 0.0) <= 0.0);
         }
-        assert!(glass_shade(sun(-18.0), true) <= 0.0);
+        assert!(glass_shade(sun(-18.0), 1.0) <= 0.0);
     }
 
     #[test]
     fn red_text_on_glass_is_readable_at_every_sun_height() {
         for degrees in -18..=90 {
             let altitude = sun(f64::from(degrees));
-            let shade = glass_shade(altitude, true);
+            let shade = glass_shade(altitude, 1.0);
             assert!(shade < 0.85, "{degrees}°: {shade}");
             for behind in whole_sky(altitude).chain([ground_linear(altitude)]) {
                 let contrast = red_text_contrast(behind, shade);

@@ -5,9 +5,15 @@ use astro::rotate;
 use crate::atmosphere;
 use crate::bodies::{BODY_COUNT, Bodies, BodyPlace};
 use crate::camera::{Camera, rotate_back};
-use crate::{STAR_EPOCH_JD, StarEpoch};
+use crate::fades::{Fades, Layer};
+use crate::{STAR_EPOCH_JD, StarEpoch, deep_sky};
 
 const MAX_CATALOGUE_OFFSET_RAD: f64 = PI / 90.0;
+
+const DUSK_SUN_RAD: f64 = PI / 60.0;
+const DARK_SUN_RAD: f64 = -PI / 9.0;
+
+const BRIGHTEST_DEEP_SKY_MAG: f64 = -1.0;
 
 const REFRACTION_ROUNDS: usize = 8;
 
@@ -20,19 +26,8 @@ pub(crate) struct Scene {
     pub sun_altitude_rad: f64,
     pub sun_horizontal: Option<[f64; 3]>,
     pub limit_mag: f64,
-    pub switches: Switches,
-}
-
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct Switches {
-    pub atmosphere: bool,
-    pub ground: bool,
-    pub constellations: bool,
-    pub milky_way: bool,
-    pub deep_sky: bool,
-    pub names: bool,
-    pub azimuthal_grid: bool,
-    pub equatorial_grid: bool,
+    pub ground_level: f64,
+    pub layers: Fades,
 }
 
 impl Scene {
@@ -40,14 +35,22 @@ impl Scene {
         bodies: &Bodies,
         utc: astro::Utc,
         observer: astro::Observer,
-        switches: Switches,
+        layers: Fades,
     ) -> Self {
+        let atmosphere = layers.amount(Layer::Atmosphere);
         let horizontal_from_icrs = astro::horizontal_from_icrs(utc, observer);
         let places = bodies.places(utc, observer);
         let sun = places[0]
-            .filter(|_| switches.atmosphere)
+            .filter(|_| atmosphere > 0.0)
             .map(|sun| rotate(horizontal_from_icrs, sun.direction));
-        let sun_altitude_rad = sun.map_or(-FRAC_PI_2, |sun| sun[2].clamp(-1.0, 1.0).asin());
+        let sun_altitude_rad = sun.map_or(-FRAC_PI_2, |sun| {
+            let altitude_rad = sun[2].clamp(-1.0, 1.0).asin();
+            let dusk_rad = altitude_rad.min(DUSK_SUN_RAD);
+            let dark_rad = altitude_rad.min(DARK_SUN_RAD);
+            dark_rad
+                + (dusk_rad - dark_rad) * atmosphere
+                + (altitude_rad - dusk_rad) * atmosphere.powi(8)
+        });
         let is_day = atmosphere::daylight(sun_altitude_rad) > 0.0;
         Self {
             horizontal_from_icrs,
@@ -60,7 +63,8 @@ impl Scene {
             sun_altitude_rad,
             sun_horizontal: sun.filter(|_| is_day).map(apparent_horizontal),
             limit_mag: atmosphere::display_limit(sun_altitude_rad),
-            switches,
+            ground_level: ((layers.amount(Layer::Ground) - 1.0) * FRAC_PI_2).sin(),
+            layers,
         }
     }
 
@@ -88,17 +92,12 @@ impl Scene {
     }
 
     pub(crate) fn dimmed_mag(&self, icrs: [f64; 3], v_mag: f64) -> f64 {
-        let extinction_mag = if self.switches.atmosphere {
-            let altitude_rad = self.drawn_horizontal(icrs)[2].clamp(-1.0, 1.0).asin();
-            astro::extinction_mag(altitude_rad.abs())
-        } else {
-            0.0
-        };
-        v_mag + extinction_mag
+        let altitude_rad = self.drawn_horizontal(icrs)[2].clamp(-1.0, 1.0).asin();
+        v_mag + self.layers.amount(Layer::Atmosphere) * astro::extinction_mag(altitude_rad.abs())
     }
 
     pub(crate) fn line_alpha(&self) -> f64 {
-        if self.switches.constellations {
+        if self.layers.shows(Layer::Constellations) {
             atmosphere::line_alpha(self.limit_mag)
         } else {
             0.0
@@ -106,11 +105,21 @@ impl Scene {
     }
 
     pub(crate) fn deep_sky_alpha(&self) -> f64 {
-        if self.switches.deep_sky {
+        if self.layers.shows(Layer::DeepSky) {
             atmosphere::darkness(self.limit_mag)
         } else {
             0.0
         }
+    }
+
+    pub(crate) fn deep_sky_limit_mag(&self, fov_rad: f64) -> f64 {
+        let limit_mag = deep_sky::limit_mag(fov_rad);
+        BRIGHTEST_DEEP_SKY_MAG
+            + (limit_mag - BRIGHTEST_DEEP_SKY_MAG) * self.layers.amount(Layer::DeepSky)
+    }
+
+    pub(crate) fn is_under_ground(&self, horizontal: [f64; 3]) -> bool {
+        horizontal[2] < self.ground_level
     }
 
     pub(crate) fn sky_luminance(&self, icrs: [f64; 3]) -> f64 {
@@ -131,7 +140,7 @@ impl Scene {
 
     pub(crate) fn screen_px(&self, camera: &Camera, icrs: [f64; 3]) -> Option<[f64; 2]> {
         let horizontal = self.drawn_horizontal(icrs);
-        if self.switches.ground && horizontal[2] < 0.0 {
+        if self.is_under_ground(horizontal) {
             return None;
         }
         camera.project(horizontal)

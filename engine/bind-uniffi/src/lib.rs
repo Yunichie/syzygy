@@ -211,32 +211,10 @@ pub enum Command {
     Now {
         animated: bool,
     },
-    SetAtmosphere {
+    SetLayer {
+        layer: SkyLayer,
         on: bool,
-    },
-    SetGround {
-        on: bool,
-    },
-    SetConstellations {
-        on: bool,
-    },
-    SetNames {
-        on: bool,
-    },
-    SetMilkyWay {
-        on: bool,
-    },
-    SetDeepSky {
-        on: bool,
-    },
-    SetAzimuthalGrid {
-        on: bool,
-    },
-    SetEquatorialGrid {
-        on: bool,
-    },
-    SetNight {
-        on: bool,
+        animated: bool,
     },
     Centre {
         animated: bool,
@@ -291,6 +269,35 @@ impl From<TimeJump> for engine::TimeJump {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum SkyLayer {
+    Atmosphere,
+    Ground,
+    Names,
+    Constellations,
+    MilkyWay,
+    DeepSky,
+    AzimuthalGrid,
+    EquatorialGrid,
+    Night,
+}
+
+impl From<SkyLayer> for engine::Layer {
+    fn from(layer: SkyLayer) -> Self {
+        match layer {
+            SkyLayer::Atmosphere => Self::Atmosphere,
+            SkyLayer::Ground => Self::Ground,
+            SkyLayer::Names => Self::Names,
+            SkyLayer::Constellations => Self::Constellations,
+            SkyLayer::MilkyWay => Self::MilkyWay,
+            SkyLayer::DeepSky => Self::DeepSky,
+            SkyLayer::AzimuthalGrid => Self::AzimuthalGrid,
+            SkyLayer::EquatorialGrid => Self::EquatorialGrid,
+            SkyLayer::Night => Self::Night,
+        }
+    }
+}
+
 const MAX_RATE: f64 = 31_557_600.0;
 
 #[derive(Clone, Debug, PartialEq, uniffi::Record)]
@@ -337,16 +344,16 @@ fn to_engine(command: Command) -> Result<engine::Command, SkyError> {
         }
         Command::ShiftTime { by_ms } => return Ok(engine::Command::ShiftTime { by_ms }),
         Command::Now { animated } => return Ok(engine::Command::Now { animated }),
-        Command::SetAtmosphere { on } => return Ok(engine::Command::SetAtmosphere { on }),
-        Command::SetGround { on } => return Ok(engine::Command::SetGround { on }),
-        Command::SetNames { on } => return Ok(engine::Command::SetNames { on }),
-        Command::SetMilkyWay { on } => return Ok(engine::Command::SetMilkyWay { on }),
-        Command::SetDeepSky { on } => return Ok(engine::Command::SetDeepSky { on }),
-        Command::SetAzimuthalGrid { on } => return Ok(engine::Command::SetAzimuthalGrid { on }),
-        Command::SetEquatorialGrid { on } => return Ok(engine::Command::SetEquatorialGrid { on }),
-        Command::SetNight { on } => return Ok(engine::Command::SetNight { on }),
-        Command::SetConstellations { on } => {
-            return Ok(engine::Command::SetConstellations { on });
+        Command::SetLayer {
+            layer,
+            on,
+            animated,
+        } => {
+            return Ok(engine::Command::SetLayer {
+                layer: layer.into(),
+                on,
+                animated,
+            });
         }
         Command::SelectObject { id } => return Ok(engine::Command::SelectObject { id }),
         Command::Deselect => return Ok(engine::Command::Deselect),
@@ -1445,42 +1452,30 @@ mod tests {
         );
         assert_eq!(to_engine(Command::Deselect), Ok(engine::Command::Deselect));
         for on in [true, false] {
-            assert_eq!(
-                to_engine(Command::SetAtmosphere { on }),
-                Ok(engine::Command::SetAtmosphere { on })
-            );
-            assert_eq!(
-                to_engine(Command::SetGround { on }),
-                Ok(engine::Command::SetGround { on })
-            );
-            assert_eq!(
-                to_engine(Command::SetConstellations { on }),
-                Ok(engine::Command::SetConstellations { on })
-            );
-            assert_eq!(
-                to_engine(Command::SetMilkyWay { on }),
-                Ok(engine::Command::SetMilkyWay { on })
-            );
-            assert_eq!(
-                to_engine(Command::SetNames { on }),
-                Ok(engine::Command::SetNames { on })
-            );
-            assert_eq!(
-                to_engine(Command::SetDeepSky { on }),
-                Ok(engine::Command::SetDeepSky { on })
-            );
-            assert_eq!(
-                to_engine(Command::SetAzimuthalGrid { on }),
-                Ok(engine::Command::SetAzimuthalGrid { on })
-            );
-            assert_eq!(
-                to_engine(Command::SetEquatorialGrid { on }),
-                Ok(engine::Command::SetEquatorialGrid { on })
-            );
-            assert_eq!(
-                to_engine(Command::SetNight { on }),
-                Ok(engine::Command::SetNight { on })
-            );
+            for (layer, expected) in [
+                (SkyLayer::Atmosphere, engine::Layer::Atmosphere),
+                (SkyLayer::Ground, engine::Layer::Ground),
+                (SkyLayer::Names, engine::Layer::Names),
+                (SkyLayer::Constellations, engine::Layer::Constellations),
+                (SkyLayer::MilkyWay, engine::Layer::MilkyWay),
+                (SkyLayer::DeepSky, engine::Layer::DeepSky),
+                (SkyLayer::AzimuthalGrid, engine::Layer::AzimuthalGrid),
+                (SkyLayer::EquatorialGrid, engine::Layer::EquatorialGrid),
+                (SkyLayer::Night, engine::Layer::Night),
+            ] {
+                assert_eq!(
+                    to_engine(Command::SetLayer {
+                        layer,
+                        on,
+                        animated: !on
+                    }),
+                    Ok(engine::Command::SetLayer {
+                        layer: expected,
+                        on,
+                        animated: !on
+                    })
+                );
+            }
             assert_eq!(
                 to_engine(Command::Centre { animated: on }),
                 Ok(engine::Command::Centre { animated: on })

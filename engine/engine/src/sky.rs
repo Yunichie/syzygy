@@ -8,19 +8,20 @@ use skydata::Magnitude;
 use crate::bodies::BodyPlace;
 use crate::camera::{Camera, azimuth_rad};
 use crate::clock::{Clock, TimeState};
-use crate::deep_sky;
 use crate::details::Outlook;
 use crate::discs::{self, Drawn};
+use crate::fades::{Fades, Layer};
 use crate::grids;
 use crate::labels::{self, LabelStyle, LabelText, Labels, Surroundings};
 use crate::maps::Maps;
 use crate::pointing::view_from_phone;
-use crate::scene::{Scene, Switches, apparent_horizontal};
+use crate::scene::{Scene, apparent_horizontal};
 use crate::search;
 use crate::select::{self, Hit, Selected, Target, Visible};
 use crate::{BODY_COUNT, Core, STAR_EPOCH_JD, atmosphere, to_f32};
 
 const EARTH_ROTATION_RAD_PER_S: f64 = 7.292_115_146_706_979e-5;
+const CARD_REFRESH_S: f64 = 1.0;
 const TICK_PX: f64 = 0.5;
 const CLOSE_TICK_PX: f64 = 0.1;
 const SELECT_RADIUS_DP: f64 = 24.0;
@@ -75,32 +76,10 @@ pub enum Command {
     Now {
         animated: bool,
     },
-    SetAtmosphere {
+    SetLayer {
+        layer: Layer,
         on: bool,
-    },
-    SetGround {
-        on: bool,
-    },
-    SetNames {
-        on: bool,
-    },
-    SetConstellations {
-        on: bool,
-    },
-    SetMilkyWay {
-        on: bool,
-    },
-    SetDeepSky {
-        on: bool,
-    },
-    SetAzimuthalGrid {
-        on: bool,
-    },
-    SetEquatorialGrid {
-        on: bool,
-    },
-    SetNight {
-        on: bool,
+        animated: bool,
     },
     Centre {
         animated: bool,
@@ -166,16 +145,7 @@ impl Sky {
             &core.bodies,
             astro::Utc::clamped(clock.state().unix_ms),
             observer,
-            Switches {
-                atmosphere: true,
-                ground: true,
-                constellations: true,
-                milky_way: true,
-                deep_sky: true,
-                azimuthal_grid: false,
-                equatorial_grid: false,
-                names: true,
-            },
+            Fades::new(),
         );
         Self {
             camera: Camera::new(width_px, height_px, pixels_per_dp),
@@ -212,9 +182,11 @@ impl Sky {
                 deep_sky_count: 0,
                 deep_sky_alpha: 0.0,
                 deep_sky_limit_mag: 0.0,
-                atmosphere: true,
-                ground: true,
-                night: false,
+                atmosphere: 1.0,
+                ground_level: 0.0,
+                line_reach: 1.0,
+                grid: 0.0,
+                night: 0.0,
                 lenses: Vec::with_capacity(MAX_LENSES),
                 glass_shade: 0.0,
                 glass_solid: false,
@@ -290,7 +262,7 @@ impl Sky {
                             0.0,
                         ))
                     });
-                let limit_mag = deep_sky::limit_mag(self.camera.fov_rad);
+                let limit_mag = self.scene.deep_sky_limit_mag(self.camera.fov_rad);
                 let objects = self
                     .core
                     .deep_sky
@@ -325,40 +297,12 @@ impl Sky {
                 self.clock.follow_wall(animated);
                 self.dirty = true;
             }
-            Command::SetAtmosphere { on } => {
-                self.scene.switches.atmosphere = on;
-                self.dirty = true;
-            }
-            Command::SetGround { on } => {
-                self.scene.switches.ground = on;
-                self.dirty = true;
-            }
-            Command::SetNames { on } => {
-                self.scene.switches.names = on;
-                self.dirty = true;
-            }
-            Command::SetConstellations { on } => {
-                self.scene.switches.constellations = on;
-                self.dirty = true;
-            }
-            Command::SetMilkyWay { on } => {
-                self.scene.switches.milky_way = on;
-                self.dirty = true;
-            }
-            Command::SetAzimuthalGrid { on } => {
-                self.scene.switches.azimuthal_grid = on;
-                self.dirty = true;
-            }
-            Command::SetEquatorialGrid { on } => {
-                self.scene.switches.equatorial_grid = on;
-                self.dirty = true;
-            }
-            Command::SetDeepSky { on } => {
-                self.scene.switches.deep_sky = on;
-                self.dirty = true;
-            }
-            Command::SetNight { on } => {
-                self.draw.night = on;
+            Command::SetLayer {
+                layer,
+                on,
+                animated,
+            } => {
+                self.scene.layers.set(layer, on, animated);
                 self.dirty = true;
             }
             Command::SelectObject { id } => {
@@ -423,6 +367,7 @@ impl Sky {
             return None;
         }
         self.dirty = false;
+        self.scene.layers.step(now_ns);
         self.refresh_scene();
         self.refresh_events(shown_ms);
         let selected = self
@@ -443,6 +388,7 @@ impl Sky {
             .tick_interval_ns()
             .and_then(|interval_ns| now_ns.checked_add(interval_ns));
         let scene = &self.scene;
+        let layers = &scene.layers;
         self.draw.camera = self.camera.to_render(scene.horizontal_from_icrs);
         self.draw.star_motion = render::StarMotion {
             earth_beta: scene.epoch.earth_beta.map(to_f32),
@@ -456,18 +402,14 @@ impl Sky {
             &mut self.draw.bodies,
             &mut self.draw.discs,
         );
-        self.draw.milky_way_alpha = if scene.switches.milky_way {
-            to_f32(atmosphere::milky_way_alpha(
-                scene.limit_mag,
-                self.camera.fov_rad,
-            ))
-        } else {
-            0.0
-        };
+        self.draw.milky_way_alpha = to_f32(
+            layers.amount(Layer::MilkyWay)
+                * atmosphere::milky_way_alpha(scene.limit_mag, self.camera.fov_rad),
+        );
         if self.draw.milky_way_alpha > 0.0 {
             self.maps.want(render::MILKY_WAY_MAP);
         }
-        let deep_sky_limit_mag = deep_sky::limit_mag(self.camera.fov_rad);
+        let deep_sky_limit_mag = scene.deep_sky_limit_mag(self.camera.fov_rad);
         self.draw.deep_sky_alpha = to_f32(scene.deep_sky_alpha());
         self.draw.deep_sky_limit_mag = to_f32(deep_sky_limit_mag);
         let drawn = self.core.deep_sky.drawn_to(scene, deep_sky_limit_mag);
@@ -481,18 +423,23 @@ impl Sky {
             direction_view: astro::rotate(self.camera.view_from_horizontal(), sun).map(to_f32),
             low: to_f32(atmosphere::low_sun(scene.sun_altitude_rad)),
         });
-        self.draw.glass_shade = to_f32(atmosphere::glass_shade(
-            scene.sun_altitude_rad,
-            self.draw.night,
-        ));
+        let night = layers.amount(Layer::Night);
+        self.draw.night = to_f32(night);
+        self.draw.glass_shade = to_f32(atmosphere::glass_shade(scene.sun_altitude_rad, night));
         self.draw.arcs.clear();
         for grid in grids::shown(scene, &self.camera) {
             grid.add_arcs(scene, &self.camera, &mut self.draw.arcs);
         }
         self.draw.arcs.truncate(render::MAX_ARCS);
         self.draw.line_alpha = to_f32(scene.line_alpha());
-        self.draw.atmosphere = scene.switches.atmosphere;
-        self.draw.ground = scene.switches.ground;
+        self.draw.line_reach = to_f32(layers.amount(Layer::Constellations));
+        self.draw.grid = to_f32(
+            layers
+                .amount(Layer::AzimuthalGrid)
+                .max(layers.amount(Layer::EquatorialGrid)),
+        );
+        self.draw.atmosphere = to_f32(layers.amount(Layer::Atmosphere));
+        self.draw.ground_level = to_f32(scene.ground_level);
         let figure = self
             .selection
             .zip(selected)
@@ -507,7 +454,7 @@ impl Sky {
             .extend(object.and_then(|(horizontal, target)| {
                 let is_lit = matches!(target, Target::Constellation(_))
                     && scene.line_alpha() > 0.0
-                    && (!scene.switches.ground || horizontal[2] >= 0.0)
+                    && !scene.is_under_ground(horizontal)
                     && self
                         .core
                         .lines
@@ -592,6 +539,7 @@ impl Sky {
         if self.dirty {
             self.refresh_scene();
         }
+        let settled = self.scene_with(self.scene.layers.settled());
         let bodies = astro::Body::ALL
             .into_iter()
             .filter(|&body| {
@@ -617,7 +565,7 @@ impl Sky {
                     altitude_rad,
                     azimuth_rad,
                 };
-                (altitude_rad > 0.0 && self.scene.visible(icrs, v_mag)).then_some((v_mag, visible))
+                (altitude_rad > 0.0 && settled.visible(icrs, v_mag)).then_some((v_mag, visible))
             })
             .collect();
         seen.sort_by(|a, b| a.0.total_cmp(&b.0));
@@ -763,7 +711,10 @@ impl Sky {
     }
 
     pub fn is_animating(&self) -> bool {
-        self.camera.is_gliding() || self.camera.is_travelling() || self.clock.is_gliding()
+        self.camera.is_gliding()
+            || self.camera.is_travelling()
+            || self.clock.is_gliding()
+            || self.scene.layers.is_moving()
     }
 
     pub(crate) fn selection(&self) -> Option<Target> {
@@ -830,12 +781,16 @@ impl Sky {
     }
 
     fn refresh_scene(&mut self) {
-        self.scene = Scene::new(
+        self.scene = self.scene_with(self.scene.layers);
+    }
+
+    fn scene_with(&self, layers: Fades) -> Scene {
+        Scene::new(
             &self.core.bodies,
             astro::Utc::clamped(self.clock.state().unix_ms),
             self.observer,
-            self.scene.switches,
-        );
+            layers,
+        )
     }
 
     pub(crate) fn events_from_ms(&self) -> Option<i64> {
@@ -892,7 +847,11 @@ impl Sky {
         } else {
             TICK_PX
         };
-        let interval_s = tick_px / (px_per_s * self.clock.state().rate.abs());
+        let rate = self.clock.state().rate.abs();
+        let mut interval_s = tick_px / (px_per_s * rate);
+        if self.selection.is_some() && rate > 0.0 {
+            interval_s = interval_s.min(CARD_REFRESH_S);
+        }
         let interval = std::time::Duration::try_from_secs_f64(interval_s).ok()?;
         u64::try_from(interval.as_nanos()).ok()
     }
@@ -1730,7 +1689,11 @@ pub(crate) mod tests {
     #[test]
     fn centre_follows_the_true_place_without_an_atmosphere() {
         let mut sky = sky_with_sirius_selected();
-        sky.handle(Command::SetAtmosphere { on: false });
+        sky.handle(Command::SetLayer {
+            layer: Layer::Atmosphere,
+            on: false,
+            animated: false,
+        });
         turn_until_settled(&mut sky, true);
         assert_near(sirius_px(&sky), [540.0, 1200.0], 1e-3);
     }
@@ -1949,9 +1912,13 @@ pub(crate) mod tests {
     fn night_switches_on_and_off() {
         let mut sky = phone();
         for on in [true, false] {
-            sky.handle(Command::SetNight { on });
+            sky.handle(Command::SetLayer {
+                layer: Layer::Night,
+                on,
+                animated: false,
+            });
             assert!(draw_at(&mut sky, 0));
-            assert_eq!(sky.draw.night, on);
+            assert_eq!(sky.draw.night > 0.0, on);
         }
     }
 
@@ -1964,15 +1931,43 @@ pub(crate) mod tests {
     fn the_milky_way_shows_on_a_dark_night_until_switched_off() {
         let (mut sky, _) = sky_when(|sun_z, _| sun_z < -0.35);
         carry_a_milky_way(&mut sky);
-        switch(&mut sky, Command::SetAtmosphere { on: false });
+        switch(
+            &mut sky,
+            Command::SetLayer {
+                layer: Layer::Atmosphere,
+                on: false,
+                animated: false,
+            },
+        );
         assert_eq!(sky.map_requests(), [10]);
         assert!((sky.draw.milky_way_alpha - 0.16).abs() <= 1e-6);
-        switch(&mut sky, Command::SetMilkyWay { on: false });
+        switch(
+            &mut sky,
+            Command::SetLayer {
+                layer: Layer::MilkyWay,
+                on: false,
+                animated: false,
+            },
+        );
         assert!(sky.map_requests().is_empty() && sky.draw.milky_way_alpha <= 0.0);
-        switch(&mut sky, Command::SetMilkyWay { on: true });
+        switch(
+            &mut sky,
+            Command::SetLayer {
+                layer: Layer::MilkyWay,
+                on: true,
+                animated: false,
+            },
+        );
         assert_eq!(sky.map_requests(), [10]);
         sky.map_loaded(10);
-        switch(&mut sky, Command::SetGround { on: false });
+        switch(
+            &mut sky,
+            Command::SetLayer {
+                layer: Layer::Ground,
+                on: false,
+                animated: false,
+            },
+        );
         assert!(sky.map_requests().is_empty() && sky.draw.milky_way_alpha > 0.0);
     }
 
@@ -1989,7 +1984,14 @@ pub(crate) mod tests {
     fn dark_deep_sky() -> Sky {
         let (mut sky, _) = sky_when(|sun_z, _| sun_z < -0.35);
         add_deep_sky(&mut sky);
-        switch(&mut sky, Command::SetAtmosphere { on: false });
+        switch(
+            &mut sky,
+            Command::SetLayer {
+                layer: Layer::Atmosphere,
+                on: false,
+                animated: false,
+            },
+        );
         sky
     }
 
@@ -2013,7 +2015,14 @@ pub(crate) mod tests {
     fn deep_sky_switches_off_and_on() {
         let mut sky = dark_deep_sky();
         for (on, alpha, count) in [(false, 0.0, 0), (true, 1.0, 3)] {
-            switch(&mut sky, Command::SetDeepSky { on });
+            switch(
+                &mut sky,
+                Command::SetLayer {
+                    layer: Layer::DeepSky,
+                    on,
+                    animated: false,
+                },
+            );
             assert!((sky.draw.deep_sky_alpha - alpha).abs() <= 1e-6);
             assert_eq!(sky.draw.deep_sky_count, count);
         }
@@ -2023,10 +2032,24 @@ pub(crate) mod tests {
     fn daylight_draws_no_deep_sky() {
         let mut sky = noon();
         add_deep_sky(&mut sky);
-        switch(&mut sky, Command::SetGround { on: true });
+        switch(
+            &mut sky,
+            Command::SetLayer {
+                layer: Layer::Ground,
+                on: true,
+                animated: false,
+            },
+        );
         assert_eq!(sky.draw.deep_sky_count, 0);
         assert!(sky.draw.deep_sky_alpha <= 0.0);
-        switch(&mut sky, Command::SetAtmosphere { on: false });
+        switch(
+            &mut sky,
+            Command::SetLayer {
+                layer: Layer::Atmosphere,
+                on: false,
+                animated: false,
+            },
+        );
         assert_eq!(sky.draw.deep_sky_count, 3);
         assert!((sky.draw.deep_sky_alpha - 1.0).abs() <= 1e-6);
     }
@@ -2039,12 +2062,23 @@ pub(crate) mod tests {
 
     fn facing(id: u32, fov_deg: f64) -> Sky {
         let mut sky = dark_deep_sky();
-        sky.handle(Command::SetGround { on: false });
+        sky.handle(Command::SetLayer {
+            layer: Layer::Ground,
+            on: false,
+            animated: false,
+        });
         sky.handle(Command::SelectObject { id });
         switch(&mut sky, Command::Centre { animated: false });
         sky.camera.fov_rad = fov_deg.to_radians();
         sky.selection = None;
-        switch(&mut sky, Command::SetGround { on: false });
+        switch(
+            &mut sky,
+            Command::SetLayer {
+                layer: Layer::Ground,
+                on: false,
+                animated: false,
+            },
+        );
         sky
     }
 
@@ -2095,11 +2129,22 @@ pub(crate) mod tests {
     fn what_is_not_drawn_is_not_tapped() {
         assert_eq!(tap_middle(&mut facing(FAINT_GALAXY, 90.0)), None);
         let mut off = facing(CLUSTER, 90.0);
-        switch(&mut off, Command::SetDeepSky { on: false });
+        switch(
+            &mut off,
+            Command::SetLayer {
+                layer: Layer::DeepSky,
+                on: false,
+                animated: false,
+            },
+        );
         assert_eq!(tap_middle(&mut off), None);
         let mut day = noon();
         add_deep_sky(&mut day);
-        day.handle(Command::SetGround { on: false });
+        day.handle(Command::SetLayer {
+            layer: Layer::Ground,
+            on: false,
+            animated: false,
+        });
         day.handle(Command::SelectObject { id: CLUSTER });
         switch(&mut day, Command::Centre { animated: false });
         assert!(day.draw.deep_sky_alpha <= 0.0);
@@ -2148,7 +2193,14 @@ pub(crate) mod tests {
         deep_sky.objects = vec![deep_sky.objects[0]; crowd];
         deep_sky.names = (0..crowd).map(|index| (index, "Crowd".into())).collect();
         for _ in 0..40 {
-            switch(&mut sky, Command::SetDeepSky { on: true });
+            switch(
+                &mut sky,
+                Command::SetLayer {
+                    layer: Layer::DeepSky,
+                    on: true,
+                    animated: false,
+                },
+            );
             let requests = sky.label_requests().to_vec();
             if requests.is_empty() {
                 return;
@@ -2171,7 +2223,14 @@ pub(crate) mod tests {
             sky.core.v_mags[0] = star_mag;
             assert!(sky.add_label(9, 60, 20).is_some());
             assert!(sky.add_label(CLUSTER, 90, 20).is_some());
-            switch(&mut sky, Command::SetDeepSky { on: true });
+            switch(
+                &mut sky,
+                Command::SetLayer {
+                    layer: Layer::DeepSky,
+                    on: true,
+                    animated: false,
+                },
+            );
             let mut labels = sky.draw.labels.iter();
             let right = labels.find(|label| label.offset_px[0] > 0.0);
             assert_eq!(right.map(|label| label.size_px[0]), Some(width_px));
@@ -2202,7 +2261,14 @@ pub(crate) mod tests {
         let mut sky = facing(GALAXY, 90.0);
         assert!(sky.add_label(GALAXY, 60, 20).is_some());
         for (on, labels) in [(true, 1), (false, 0)] {
-            switch(&mut sky, Command::SetDeepSky { on });
+            switch(
+                &mut sky,
+                Command::SetLayer {
+                    layer: Layer::DeepSky,
+                    on,
+                    animated: false,
+                },
+            );
             let direction = sky.core.deep_sky.instances[1].direction;
             let near = |label: &&render::LabelInstance| {
                 (0..3).all(|axis| (label.direction[axis] - direction[axis]).abs() <= 1e-3)
@@ -2447,6 +2513,135 @@ pub(crate) mod tests {
         }
     }
 
+    fn switched(sky: &mut Sky, layer: Layer, on: bool) -> Vec<render::DrawList> {
+        let mut now_ns = 0;
+        while draw_at(sky, now_ns) && now_ns < 100 * FRAME_NS {
+            now_ns += FRAME_NS;
+        }
+        sky.handle(Command::SetLayer {
+            layer,
+            on,
+            animated: true,
+        });
+        let mut frames = Vec::new();
+        for _ in 0..200 {
+            now_ns += FRAME_NS;
+            assert!(draw_at(sky, now_ns));
+            frames.push(sky.draw.clone());
+            if !sky.is_animating() {
+                break;
+            }
+        }
+        assert!(!sky.is_animating() && frames.len() > 10, "{layer:?}");
+        assert!(!draw_at(sky, now_ns + 1), "{layer:?} never rests");
+        frames
+    }
+
+    fn halfway(sky: &mut Sky, layer: Layer, on: bool) -> (render::DrawList, render::DrawList) {
+        let mut frames = switched(sky, layer, on);
+        let last = frames[frames.len() - 1].clone();
+        (frames.swap_remove(frames.len() / 2), last)
+    }
+
+    #[test]
+    fn the_ground_sinks_away_and_uncovers_the_sky() {
+        let mut sky = phone();
+        let (middle, last) = halfway(&mut sky, Layer::Ground, false);
+        assert!((-0.95..-0.3).contains(&middle.ground_level));
+        assert!(last.ground_level <= -1.0);
+        let below = |degrees: f64| {
+            let (sin, cos) = degrees.to_radians().sin_cos();
+            [cos, 0.0, -sin]
+        };
+        sky.handle(Command::SetLayer {
+            layer: Layer::Ground,
+            on: true,
+            animated: false,
+        });
+        sky.scene.ground_level = f64::from(middle.ground_level);
+        assert!(!sky.scene.is_under_ground(below(5.0)) && sky.scene.is_under_ground(below(85.0)));
+    }
+
+    #[test]
+    fn the_atmosphere_leaves_through_dusk() {
+        for (unix_ms, sun_deg) in [
+            (1_796_731_200_000, 3.0..12.0),
+            (1_796_716_800_000, 25.0..60.0),
+        ] {
+            let mut sky = sky(1080, 2400, 2.625);
+            sky.handle(Command::SetTime {
+                unix_ms,
+                animated: false,
+            });
+            assert!(draw_at(&mut sky, 0));
+            let height_deg = sky.scene.sun_altitude_rad.to_degrees();
+            assert!(sun_deg.contains(&height_deg), "{height_deg}");
+            let day_blue = sky.draw.sky_linear[2];
+            let frames = switched(&mut sky, Layer::Atmosphere, false);
+            let blues = frames.iter().map(|draw| draw.sky_linear[2] / day_blue);
+            let dusk = blues.filter(|left| (0.05..0.95).contains(left)).count();
+            assert!(dusk * 4 > frames.len(), "{height_deg}: {dusk}");
+            let pairs = frames.iter().zip(&frames[1..]);
+            assert!(pairs.clone().all(|(a, b)| a.limit_mag <= b.limit_mag));
+            let largest = pairs.map(|(a, b)| (a.sky_linear[2] - b.sky_linear[2]) / day_blue);
+            assert!(largest.fold(0.0, f32::max) < 0.12, "{height_deg}");
+            let last = &frames[frames.len() - 1];
+            assert!(last.sun.is_none() && last.sky_linear[2] <= 0.0 && last.atmosphere <= 0.0);
+        }
+    }
+
+    #[test]
+    fn layers_come_and_go_gradually() {
+        type Value = fn(&render::DrawList) -> f32;
+        let cases: [(Layer, bool, Value); 5] = [
+            (Layer::Constellations, false, |draw| draw.line_reach),
+            (Layer::MilkyWay, false, |draw| draw.milky_way_alpha / 0.16),
+            (Layer::AzimuthalGrid, true, |draw| draw.grid),
+            (Layer::EquatorialGrid, true, |draw| draw.grid),
+            (Layer::Night, true, |draw| draw.night),
+        ];
+        for (layer, on, value) in cases {
+            let mut sky = sky(1080, 2400, 2.625);
+            let (middle, last) = halfway(&mut sky, layer, on);
+            assert!((0.2..0.8).contains(&value(&middle)), "{layer:?}");
+            assert!((value(&last) - f32::from(on)).abs() <= 1e-6, "{layer:?}");
+        }
+    }
+
+    #[test]
+    fn grid_lines_grow_from_their_middle() {
+        let mut sky = phone();
+        let (middle, last) = halfway(&mut sky, Layer::AzimuthalGrid, true);
+        assert!(!last.arcs.is_empty() && middle.arcs.len() == last.arcs.len());
+        for (growing, grown) in middle.arcs.iter().zip(&last.arcs) {
+            let share = growing.half_span_rad / grown.half_span_rad;
+            assert!((0.2..0.8).contains(&share), "{share}");
+        }
+    }
+
+    #[test]
+    fn the_brightest_deep_sky_objects_come_first() {
+        let mut sky = phone();
+        let (middle, last) = halfway(&mut sky, Layer::DeepSky, false);
+        assert!((0.0..5.0).contains(&middle.deep_sky_limit_mag) && middle.deep_sky_alpha > 0.0);
+        assert_eq!(last.deep_sky_count, 0);
+    }
+
+    #[test]
+    fn a_card_refreshes_every_second_until_time_stops() {
+        let mut sky = sky_with_sirius_selected();
+        sky.camera.fov_rad = FRAC_PI_2;
+        let draws = |sky: &mut Sky, from_s: u64| {
+            (1..=10_000_000_000 / FRAME_NS)
+                .filter(|index| draw_at(sky, TAP_NS + from_s * 1_000_000_000 + index * FRAME_NS))
+                .count()
+        };
+        let running = draws(&mut sky, 0);
+        assert!((9..=11).contains(&running), "{running}");
+        sky.handle(Command::SetRate { rate: 0.0 });
+        assert!(draws(&mut sky, 10) <= 1);
+    }
+
     #[test]
     fn idle_returns_after_a_turn() {
         let mut sky = sky_with_sirius_selected();
@@ -2454,7 +2649,7 @@ pub(crate) mod tests {
         let draws = (1..=60_000_000_000 / FRAME_NS)
             .filter(|index| draw_at(&mut sky, ended_ns + index * FRAME_NS))
             .count();
-        assert!((11..=13).contains(&draws), "{draws} draws in 60 s");
+        assert!((58..=61).contains(&draws), "{draws} draws in 60 s");
     }
 
     fn turn_path(from_rad: [f64; 2], target_at: impl Fn(u64) -> [f64; 2]) -> Vec<[f64; 2]> {
@@ -3104,7 +3299,11 @@ pub(crate) mod tests {
     #[test]
     fn tap_reaches_the_whole_finger_radius_at_every_zoom() {
         let mut sky = sky_at_the_tap();
-        sky.handle(Command::SetAtmosphere { on: false });
+        sky.handle(Command::SetLayer {
+            layer: Layer::Atmosphere,
+            on: false,
+            animated: false,
+        });
         assert!(draw_at(&mut sky, TAP_NS));
         for fov_deg in [1.0_f64, 90.0, 180.0] {
             sky.camera.fov_rad = fov_deg.to_radians();
@@ -3531,7 +3730,11 @@ pub(crate) mod tests {
 
     #[test]
     fn the_horizon_line_meets_the_ground() {
-        let sky = sky_with_grid(Command::SetAzimuthalGrid { on: true });
+        let sky = sky_with_grid(Command::SetLayer {
+            layer: Layer::AzimuthalGrid,
+            on: true,
+            animated: false,
+        });
         let brightest =
             |a: &&render::ArcInstance, b: &&render::ArcInstance| a.alpha.total_cmp(&b.alpha);
         let Some(horizon) = sky.draw.arcs.iter().max_by(brightest) else {
@@ -3555,7 +3758,11 @@ pub(crate) mod tests {
 
     #[test]
     fn sirius_sits_on_its_coordinates() {
-        let mut sky = sky_with_grid(Command::SetEquatorialGrid { on: true });
+        let mut sky = sky_with_grid(Command::SetLayer {
+            layer: Layer::EquatorialGrid,
+            on: true,
+            animated: false,
+        });
         sky.core.stars[0] = sirius_vectors();
         sky.dirty = true;
         assert!(draw_at(&mut sky, TAP_NS));
@@ -3608,8 +3815,16 @@ pub(crate) mod tests {
             (-90.0, 90.0),
         ] {
             for fov_deg in [180.0_f64, 90.0, 20.0, 1.0, 0.1, 1.0 / 60.0] {
-                let mut sky = sky_with_grid(Command::SetEquatorialGrid { on: true });
-                sky.handle(Command::SetAzimuthalGrid { on: true });
+                let mut sky = sky_with_grid(Command::SetLayer {
+                    layer: Layer::EquatorialGrid,
+                    on: true,
+                    animated: false,
+                });
+                sky.handle(Command::SetLayer {
+                    layer: Layer::AzimuthalGrid,
+                    on: true,
+                    animated: false,
+                });
                 sky.observer = observer_at(latitude_deg, 0.0);
                 sky.camera.azimuth_rad = 0.0;
                 sky.camera.altitude_rad = f64::to_radians(altitude_deg);
@@ -3634,7 +3849,11 @@ pub(crate) mod tests {
 
     #[test]
     fn zooming_adds_lines() {
-        let mut sky = sky_with_grid(Command::SetAzimuthalGrid { on: true });
+        let mut sky = sky_with_grid(Command::SetLayer {
+            layer: Layer::AzimuthalGrid,
+            on: true,
+            animated: false,
+        });
         sky.camera.altitude_rad = 0.6;
         for fov_deg in [90.0_f64, 45.0, 30.0, 12.0, 5.0, 3.0, 1.0, 0.45] {
             sky.camera.fov_rad = fov_deg.to_radians();
@@ -3686,9 +3905,21 @@ pub(crate) mod tests {
 
     #[test]
     fn grid_labels_stay_on_their_edges() {
-        let mut sky = sky_with_grid(Command::SetAzimuthalGrid { on: true });
-        sky.handle(Command::SetEquatorialGrid { on: true });
-        sky.handle(Command::SetNames { on: false });
+        let mut sky = sky_with_grid(Command::SetLayer {
+            layer: Layer::AzimuthalGrid,
+            on: true,
+            animated: false,
+        });
+        sky.handle(Command::SetLayer {
+            layer: Layer::EquatorialGrid,
+            on: true,
+            animated: false,
+        });
+        sky.handle(Command::SetLayer {
+            layer: Layer::Names,
+            on: false,
+            animated: false,
+        });
         assert!(draw_at(&mut sky, TAP_NS + FRAME_NS));
         answer_marks(&mut sky, TAP_NS + FRAME_NS);
         let found = marks(&sky);
@@ -3723,8 +3954,16 @@ pub(crate) mod tests {
 
     #[test]
     fn compass_letters_win_over_numbers() {
-        let mut sky = sky_with_grid(Command::SetAzimuthalGrid { on: true });
-        sky.handle(Command::SetNames { on: false });
+        let mut sky = sky_with_grid(Command::SetLayer {
+            layer: Layer::AzimuthalGrid,
+            on: true,
+            animated: false,
+        });
+        sky.handle(Command::SetLayer {
+            layer: Layer::Names,
+            on: false,
+            animated: false,
+        });
         for start in [2.0_f64, 2.6, 3.1, 3.7, 4.4, 0.0] {
             sky.camera.azimuth_rad = start;
             sky.camera.fov_rad = f64::to_radians(58.0);
@@ -3756,8 +3995,16 @@ pub(crate) mod tests {
 
     #[test]
     fn compass_marks_stay_while_the_horizon_leaves() {
-        let mut sky = sky_with_grid(Command::SetAzimuthalGrid { on: true });
-        sky.handle(Command::SetNames { on: false });
+        let mut sky = sky_with_grid(Command::SetLayer {
+            layer: Layer::AzimuthalGrid,
+            on: true,
+            animated: false,
+        });
+        sky.handle(Command::SetLayer {
+            layer: Layer::Names,
+            on: false,
+            animated: false,
+        });
         sky.camera.fov_rad = f64::to_radians(45.0);
         for tenth in 300..500 {
             sky.camera.altitude_rad = f64::to_radians(f64::from(tenth) / 10.0);
@@ -3776,8 +4023,16 @@ pub(crate) mod tests {
 
     #[test]
     fn the_horizon_keeps_its_zero() {
-        let mut sky = sky_with_grid(Command::SetAzimuthalGrid { on: true });
-        sky.handle(Command::SetNames { on: false });
+        let mut sky = sky_with_grid(Command::SetLayer {
+            layer: Layer::AzimuthalGrid,
+            on: true,
+            animated: false,
+        });
+        sky.handle(Command::SetLayer {
+            layer: Layer::Names,
+            on: false,
+            animated: false,
+        });
         for altitude_deg in [-20.0, -5.0, 5.0, 10.0, 20.0] {
             sky.camera.altitude_rad = f64::to_radians(altitude_deg);
             sky.dirty = true;
@@ -3790,8 +4045,16 @@ pub(crate) mod tests {
 
     #[test]
     fn a_grid_on_its_side_keeps_its_labels() {
-        let mut sky = sky_with_grid(Command::SetEquatorialGrid { on: true });
-        sky.handle(Command::SetNames { on: false });
+        let mut sky = sky_with_grid(Command::SetLayer {
+            layer: Layer::EquatorialGrid,
+            on: true,
+            animated: false,
+        });
+        sky.handle(Command::SetLayer {
+            layer: Layer::Names,
+            on: false,
+            animated: false,
+        });
         sky.observer = observer_at(0.0, 0.0);
         sky.camera.azimuth_rad = FRAC_PI_2;
         assert!(draw_at(&mut sky, TAP_NS + FRAME_NS));
@@ -3807,8 +4070,16 @@ pub(crate) mod tests {
 
     #[test]
     fn grid_labels_give_way_to_names() {
-        let mut sky = sky_with_grid(Command::SetAzimuthalGrid { on: true });
-        sky.handle(Command::SetNames { on: false });
+        let mut sky = sky_with_grid(Command::SetLayer {
+            layer: Layer::AzimuthalGrid,
+            on: true,
+            animated: false,
+        });
+        sky.handle(Command::SetLayer {
+            layer: Layer::Names,
+            on: false,
+            animated: false,
+        });
         assert!(draw_at(&mut sky, TAP_NS + FRAME_NS));
         answer_marks(&mut sky, TAP_NS + FRAME_NS);
         let shown = marks(&sky);
@@ -3832,8 +4103,16 @@ pub(crate) mod tests {
 
     #[test]
     fn labels_move_above_an_open_sheet() {
-        let mut sky = sky_with_grid(Command::SetAzimuthalGrid { on: true });
-        sky.handle(Command::SetNames { on: false });
+        let mut sky = sky_with_grid(Command::SetLayer {
+            layer: Layer::AzimuthalGrid,
+            on: true,
+            animated: false,
+        });
+        sky.handle(Command::SetLayer {
+            layer: Layer::Names,
+            on: false,
+            animated: false,
+        });
         sky.camera.altitude_rad = 1.0;
         sky.camera.fov_rad = 0.7;
         let sheet = render::LensInstance {
@@ -3858,7 +4137,11 @@ pub(crate) mod tests {
 
     #[test]
     fn dashes_do_not_crawl() {
-        let mut sky = sky_with_grid(Command::SetEquatorialGrid { on: true });
+        let mut sky = sky_with_grid(Command::SetLayer {
+            layer: Layer::EquatorialGrid,
+            on: true,
+            animated: false,
+        });
         let height = |arc: &render::ArcInstance| {
             let [centre, cosine, _] = arc_parts(arc);
             (
@@ -3965,10 +4248,24 @@ pub(crate) mod tests {
             assert!(draw_at(&mut sky, TAP_NS));
             assert_eq!(name_labels(&sky).len(), shown, "{fov_deg}");
         }
-        switch(&mut sky, Command::SetConstellations { on: false });
+        switch(
+            &mut sky,
+            Command::SetLayer {
+                layer: Layer::Constellations,
+                on: false,
+                animated: false,
+            },
+        );
         assert_eq!(name_labels(&sky), []);
         assert!(!sky.label_requests().contains(&13));
-        switch(&mut sky, Command::SetConstellations { on: true });
+        switch(
+            &mut sky,
+            Command::SetLayer {
+                layer: Layer::Constellations,
+                on: true,
+                animated: false,
+            },
+        );
         assert_eq!(name_labels(&sky).len(), 1);
     }
 
@@ -3992,7 +4289,11 @@ pub(crate) mod tests {
 
     fn choose_sides_again(sky: &mut Sky, now_ns: u64) {
         for on in [false, true] {
-            sky.handle(Command::SetNames { on });
+            sky.handle(Command::SetLayer {
+                layer: Layer::Names,
+                on,
+                animated: false,
+            });
             assert!(draw_at(sky, now_ns));
         }
     }
@@ -4130,7 +4431,11 @@ pub(crate) mod tests {
         let (mut sky, now_ns) = labelled_sky();
         sky.core.lines = vec![line_beside_sirius(&sky, [40.0, -300.0], [40.0, 300.0])];
         for (on, right) in [(false, true), (true, false)] {
-            sky.handle(Command::SetConstellations { on });
+            sky.handle(Command::SetLayer {
+                layer: Layer::Constellations,
+                on,
+                animated: false,
+            });
             assert!(draw_at(&mut sky, now_ns));
             assert_eq!(side_px(&sky)[0] > 0.0, right, "{on}");
         }
@@ -4206,7 +4511,11 @@ pub(crate) mod tests {
     }
 
     fn set_names(sky: &mut Sky, now_ns: u64, on: bool) -> usize {
-        sky.handle(Command::SetNames { on });
+        sky.handle(Command::SetLayer {
+            layer: Layer::Names,
+            on,
+            animated: false,
+        });
         assert!(draw_at(sky, now_ns));
         sky.draw.labels.len()
     }
@@ -4237,7 +4546,14 @@ pub(crate) mod tests {
         let (sky, now_ns) = sky_when(|sun_z, _| sun_z > 10.0_f64.to_radians().sin());
         let mut sky = sky_with_orion_in_the_middle(sky, now_ns);
         assert_eq!(name_labels(&sky), []);
-        switch(&mut sky, Command::SetAtmosphere { on: false });
+        switch(
+            &mut sky,
+            Command::SetLayer {
+                layer: Layer::Atmosphere,
+                on: false,
+                animated: false,
+            },
+        );
         assert_eq!(name_labels(&sky).len(), 1);
     }
 
@@ -4247,7 +4563,14 @@ pub(crate) mod tests {
         sky.camera.altitude_rad = -0.5;
         let mut sky = sky_with_orion_in_the_middle(sky, TAP_NS);
         assert_eq!(name_labels(&sky), []);
-        switch(&mut sky, Command::SetGround { on: false });
+        switch(
+            &mut sky,
+            Command::SetLayer {
+                layer: Layer::Ground,
+                on: false,
+                animated: false,
+            },
+        );
         assert_eq!(name_labels(&sky).len(), 1);
     }
 
@@ -4271,7 +4594,14 @@ pub(crate) mod tests {
         };
         assert_eq!(name_labels(&sky).len(), 2);
         assert!(lowest_px(&sky) < 0.0, "{}", lowest_px(&sky));
-        switch(&mut sky, Command::SetGround { on: false });
+        switch(
+            &mut sky,
+            Command::SetLayer {
+                layer: Layer::Ground,
+                on: false,
+                animated: false,
+            },
+        );
         assert!(lowest_px(&sky) < 0.0, "{}", lowest_px(&sky));
         set_names(&mut sky, TAP_NS, false);
         set_names(&mut sky, TAP_NS, true);
@@ -4297,7 +4627,11 @@ pub(crate) mod tests {
         sky.core.names.clear();
         let rows_px = (0_u8..40).map(|index| 2300.0 - 55.0 * f64::from(index));
         let directions: Vec<_> = rows_px.map(|y_px| icrs_at(&sky, [540.0, y_px])).collect();
-        sky.handle(Command::SetGround { on: false });
+        sky.handle(Command::SetLayer {
+            layer: Layer::Ground,
+            on: false,
+            animated: false,
+        });
         sky.core.constellations.names = vec!["Name".into(); 40];
         sky.core.constellations.label_directions = directions;
         for id in 13..53 {
@@ -4381,7 +4715,11 @@ pub(crate) mod tests {
     fn labels_reuse_their_buffers() {
         let mut sky = sky_at_the_tap();
         add_deep_sky(&mut sky);
-        sky.handle(Command::SetAtmosphere { on: false });
+        sky.handle(Command::SetLayer {
+            layer: Layer::Atmosphere,
+            on: false,
+            animated: false,
+        });
         let pointers = |sky: &Sky| {
             [
                 sky.draw.labels.as_ptr() as usize,
@@ -4621,6 +4959,24 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn whats_up_looks_past_a_fading_atmosphere() {
+        let mut sky = noon();
+        for on in [false, true] {
+            let mut switch = |animated| {
+                sky.handle(Command::SetLayer {
+                    layer: Layer::Atmosphere,
+                    on,
+                    animated,
+                });
+                listed(&mut sky)
+            };
+            let seen = switch(true);
+            assert_eq!(seen, switch(false), "{on}");
+            assert_eq!(seen.contains(&Target::Star(0)), !on);
+        }
+    }
+
+    #[test]
     fn whats_up_follows_the_shown_time() {
         let mut sky = noon();
         assert!(listed(&mut sky).contains(&Target::Body(astro::Body::Sun)));
@@ -4735,7 +5091,14 @@ pub(crate) mod tests {
     fn only_red_mode_darkens_glass_by_day() {
         let (mut sky, _) = sky_when(|sun_z, _| sun_z > 0.0);
         assert!(sky.draw.glass_shade <= 0.0);
-        switch(&mut sky, Command::SetNight { on: true });
+        switch(
+            &mut sky,
+            Command::SetLayer {
+                layer: Layer::Night,
+                on: true,
+                animated: false,
+            },
+        );
         assert!(sky.draw.glass_shade > 0.5);
     }
 
@@ -4758,7 +5121,11 @@ pub(crate) mod tests {
     #[test]
     fn compass_marks_stay_white_on_the_ground_by_day() {
         let (mut sky, now_ns) = sky_when(|sun_z, _| sun_z > 10.0_f64.to_radians().sin());
-        sky.handle(Command::SetAzimuthalGrid { on: true });
+        sky.handle(Command::SetLayer {
+            layer: Layer::AzimuthalGrid,
+            on: true,
+            animated: false,
+        });
         sky.camera.altitude_rad = 0.0;
         sky.camera.fov_rad = 1.0;
         for frame in 2..42 {
@@ -4776,6 +5143,20 @@ pub(crate) mod tests {
                     .any(|label| (label.ink_linear[0] > 0.5) == white),
                 "{white} {labels:?}"
             );
+        }
+        for (frame, animated) in [(42, true), (44, false)] {
+            sky.handle(Command::SetLayer {
+                layer: Layer::Ground,
+                on: false,
+                animated,
+            });
+            for frame in [frame, frame + 1] {
+                sky.dirty = true;
+                assert!(draw_at(&mut sky, now_ns + frame * FRAME_NS));
+            }
+            let labels = &sky.draw.labels;
+            let white = labels.iter().any(|label| label.ink_linear[0] > 0.5);
+            assert_eq!(white, animated, "{labels:?}");
         }
     }
 
@@ -4844,7 +5225,14 @@ pub(crate) mod tests {
         assert!(draw_at(&mut sky, TAP_NS + 3 * FRAME_NS));
         assert!(ring(&sky).is_some(), "a figure without lines");
         sky.core.lines = lines;
-        switch(&mut sky, Command::SetConstellations { on: false });
+        switch(
+            &mut sky,
+            Command::SetLayer {
+                layer: Layer::Constellations,
+                on: false,
+                animated: false,
+            },
+        );
         assert!(ring(&sky).is_some());
         sky.handle(Command::Deselect);
         assert!(draw_at(&mut sky, TAP_NS + 9 * FRAME_NS));
@@ -4863,9 +5251,23 @@ pub(crate) mod tests {
             sky.selected()
                 .is_some_and(|selected| selected.altitude_rad < 0.0)
         );
-        switch(&mut sky, Command::SetGround { on: true });
+        switch(
+            &mut sky,
+            Command::SetLayer {
+                layer: Layer::Ground,
+                on: true,
+                animated: false,
+            },
+        );
         assert!(ring(&sky).is_some());
-        switch(&mut sky, Command::SetGround { on: false });
+        switch(
+            &mut sky,
+            Command::SetLayer {
+                layer: Layer::Ground,
+                on: false,
+                animated: false,
+            },
+        );
         assert_eq!(ring(&sky), None);
     }
 
@@ -5005,25 +5407,46 @@ pub(crate) mod tests {
     fn noon_without_an_atmosphere_shows_the_stars() {
         let mut sky = noon();
         let with = sky.scene.screen_px(&sky.camera, sirius(&sky));
-        switch(&mut sky, Command::SetAtmosphere { on: false });
+        switch(
+            &mut sky,
+            Command::SetLayer {
+                layer: Layer::Atmosphere,
+                on: false,
+                animated: false,
+            },
+        );
         assert!((f64::from(sky.draw.limit_mag) - 8.0).abs() <= 1e-6);
         assert!(sky.draw.sky_linear.iter().all(|c| c.abs() <= 1e-9));
         assert!(sky.draw.sun.is_none());
-        assert!(!sky.draw.atmosphere && sky.draw.ground);
+        assert!(sky.draw.atmosphere <= 0.0 && sky.draw.ground_level >= 0.0);
         let without = sky.scene.screen_px(&sky.camera, sirius(&sky));
         assert!(with.is_some());
         assert_near(with.unwrap(), without.unwrap(), 1e-9);
         tap_beside_sirius(&mut sky, 10.0);
         selected_star(&sky);
-        switch(&mut sky, Command::SetAtmosphere { on: true });
-        assert!(sky.draw.limit_mag < -8.0 && sky.draw.atmosphere);
+        switch(
+            &mut sky,
+            Command::SetLayer {
+                layer: Layer::Atmosphere,
+                on: true,
+                animated: false,
+            },
+        );
+        assert!(sky.draw.limit_mag < -8.0 && sky.draw.atmosphere >= 1.0);
     }
 
     #[test]
     fn daylight_hides_the_lines() {
         let mut sky = noon();
         assert!(sky.draw.line_alpha.abs() <= 1e-9, "{}", sky.draw.line_alpha);
-        switch(&mut sky, Command::SetAtmosphere { on: false });
+        switch(
+            &mut sky,
+            Command::SetLayer {
+                layer: Layer::Atmosphere,
+                on: false,
+                animated: false,
+            },
+        );
         assert!((sky.draw.line_alpha - 1.0).abs() <= 1e-6);
     }
 
@@ -5031,10 +5454,24 @@ pub(crate) mod tests {
     fn constellations_switch_off_and_on() {
         let (mut sky, _) = sky_when(|sun_z, _| sun_z < (-18.0_f64).to_radians().sin());
         assert!((sky.draw.line_alpha - 1.0).abs() <= 1e-6);
-        switch(&mut sky, Command::SetConstellations { on: false });
+        switch(
+            &mut sky,
+            Command::SetLayer {
+                layer: Layer::Constellations,
+                on: false,
+                animated: false,
+            },
+        );
         assert!(sky.draw.line_alpha.abs() <= 1e-9);
-        assert!(sky.draw.atmosphere && sky.draw.ground);
-        switch(&mut sky, Command::SetConstellations { on: true });
+        assert!(sky.draw.atmosphere >= 1.0 && sky.draw.ground_level >= 0.0);
+        switch(
+            &mut sky,
+            Command::SetLayer {
+                layer: Layer::Constellations,
+                on: true,
+                animated: false,
+            },
+        );
         assert!((sky.draw.line_alpha - 1.0).abs() <= 1e-6);
     }
 
@@ -5044,7 +5481,11 @@ pub(crate) mod tests {
         tap_beside_sirius(&mut sky, 10.0);
         assert!(draw_at(&mut sky, TAP_NS + FRAME_NS));
         let with = selected_star(&sky);
-        sky.handle(Command::SetAtmosphere { on: false });
+        sky.handle(Command::SetLayer {
+            layer: Layer::Atmosphere,
+            on: false,
+            animated: false,
+        });
         assert!(draw_at(&mut sky, TAP_NS + FRAME_NS));
         let without = selected_star(&sky);
         assert!((with.altitude_rad - without.altitude_rad).abs() <= 1e-12);
@@ -5057,8 +5498,15 @@ pub(crate) mod tests {
             sky_when(|sun_z, sirius_z| sun_z < (-18.0_f64).to_radians().sin() && sirius_z < -0.5);
         sky.camera.altitude_rad = -FRAC_PI_2;
         assert!(sky.scene.screen_px(&sky.camera, sirius(&sky)).is_none());
-        switch(&mut sky, Command::SetGround { on: false });
-        assert!(!sky.draw.ground && sky.draw.atmosphere);
+        switch(
+            &mut sky,
+            Command::SetLayer {
+                layer: Layer::Ground,
+                on: false,
+                animated: false,
+            },
+        );
+        assert!(sky.draw.ground_level <= -1.0 && sky.draw.atmosphere >= 1.0);
         assert!(
             sky.label_requests().contains(&9),
             "{:?}",
@@ -5066,7 +5514,14 @@ pub(crate) mod tests {
         );
         tap_beside_sirius(&mut sky, 10.0);
         assert!(selected_star(&sky).altitude_rad < 0.0);
-        switch(&mut sky, Command::SetGround { on: true });
+        switch(
+            &mut sky,
+            Command::SetLayer {
+                layer: Layer::Ground,
+                on: true,
+                animated: false,
+            },
+        );
         assert!(!sky.label_requests().contains(&9));
     }
 
@@ -5106,7 +5561,11 @@ pub(crate) mod tests {
         let mut sky = noon();
         tap_beside_sirius(&mut sky, 10.0);
         assert_eq!(sky.selected(), None);
-        sky.handle(Command::SetAtmosphere { on: false });
+        sky.handle(Command::SetLayer {
+            layer: Layer::Atmosphere,
+            on: false,
+            animated: false,
+        });
         tap_beside_sirius(&mut sky, 10.0);
         selected_star(&sky);
     }

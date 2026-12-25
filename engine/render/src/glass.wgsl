@@ -28,10 +28,8 @@ fn linear_to_srgb(linear: vec3<f32>) -> vec3<f32> {
 }
 
 fn shown(linear: vec3<f32>) -> vec3<f32> {
-    var color = linear;
-    if glass.night > 0.5 {
-        color = vec3<f32>(dot(linear, vec3<f32>(0.2126, 0.7152, 0.0722)), 0.0, 0.0);
-    }
+    let red = vec3<f32>(dot(linear, vec3<f32>(0.2126, 0.7152, 0.0722)), 0.0, 0.0);
+    var color = mix(linear, red, glass.night);
     if glass.encode_srgb > 0.5 {
         color = linear_to_srgb(color);
     }

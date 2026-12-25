@@ -83,9 +83,11 @@ pub struct DrawList {
     pub deep_sky_count: u32,
     pub deep_sky_alpha: f32,
     pub deep_sky_limit_mag: f32,
-    pub atmosphere: bool,
-    pub ground: bool,
-    pub night: bool,
+    pub atmosphere: f32,
+    pub ground_level: f32,
+    pub line_reach: f32,
+    pub grid: f32,
+    pub night: f32,
     pub lenses: Vec<LensInstance>,
     pub glass_shade: f32,
     pub glass_solid: bool,
@@ -581,7 +583,7 @@ fn draw_frame(
         points.draw_stars(&mut pass, view.bind_group());
         discs.draw(&mut pass, view.bind_group());
         points.draw_bodies(&mut pass, view.bind_group());
-        if draw.ground {
+        if draw.ground_level > -1.0 {
             ground.draw(&mut pass, view.bind_group());
         }
         labels.draw(&mut pass, view.bind_group());
@@ -785,9 +787,11 @@ mod tests {
             deep_sky_count: 0,
             deep_sky_alpha: 1.0,
             deep_sky_limit_mag: 10.0,
-            atmosphere: true,
-            ground: true,
-            night: false,
+            atmosphere: 1.0,
+            ground_level: 0.0,
+            line_reach: 1.0,
+            grid: 0.0,
+            night: 0.0,
             lenses: Vec::new(),
             glass_shade: 0.0,
             glass_solid: false,
@@ -870,12 +874,20 @@ mod tests {
         }
     }
 
+    const UNSEEN: LineInstance = LineInstance {
+        from: [0.0, 0.0, 1.0],
+        to: [0.0, 0.0, 1.0],
+        from_motion_rad_per_year: [0.0; 3],
+        to_motion_rad_per_year: [0.0; 3],
+        constellation: 0,
+    };
+
     fn lined(fov_deg: f32) -> DrawList {
         DrawList {
             line_alpha: 1.0,
             figure: Some(0),
-            atmosphere: false,
-            ground: false,
+            atmosphere: 0.0,
+            ground_level: -1.0,
             ..list(
                 Camera {
                     fov_rad: fov_deg.to_radians(),
@@ -1030,7 +1042,7 @@ mod tests {
                 wgpu::TextureFormat::Rgba8UnormSrgb,
                 wgpu::TextureFormat::Rgba8Unorm,
             ] {
-                for night in [false, true] {
+                for night in [0.0, 1.0] {
                     let draw = DrawList {
                         night,
                         ..list(IDENTITY, &[])
@@ -1363,8 +1375,8 @@ mod tests {
             ..point([0.0, 0.0, -1.0], 8.0)
         };
         let draw = DrawList {
-            atmosphere,
-            ground: true_altitude_deg >= 0.0,
+            atmosphere: f32::from(atmosphere),
+            ground_level: if true_altitude_deg >= 0.0 { 0.0 } else { -1.0 },
             ..list(camera, &[])
         };
         let image = render_offscreen(backend, 64, 64, 1.0, &[star], &draw).unwrap();
@@ -1405,8 +1417,8 @@ mod tests {
         for backend in BOTH_BACKENDS {
             let [with, without] = [true, false].map(|atmosphere| {
                 let draw = DrawList {
-                    atmosphere,
-                    ground: false,
+                    atmosphere: f32::from(atmosphere),
+                    ground_level: -1.0,
                     ..list(camera, &[])
                 };
                 render_offscreen(backend, 64, 64, 1.0, &[star], &draw).unwrap()
@@ -1437,7 +1449,7 @@ mod tests {
             };
             for backend in BOTH_BACKENDS {
                 let draw = DrawList {
-                    ground: false,
+                    ground_level: -1.0,
                     ..list(camera, &[])
                 };
                 let image = render_offscreen(backend, 64, 64, 1.0, &[star], &draw).unwrap();
@@ -1467,7 +1479,7 @@ mod tests {
         };
         let draw = DrawList {
             ground_linear: [0.012, 0.010, 0.008],
-            ground: false,
+            ground_level: -1.0,
             ..list(camera, &[])
         };
         for backend in BOTH_BACKENDS {
@@ -1729,7 +1741,7 @@ mod tests {
                     earth_beta: earth_beta.map(|value| value as f32),
                     years: years as f32,
                 },
-                ground: false,
+                ground_level: -1.0,
                 ..list(camera, &[])
             };
             for backend in BOTH_BACKENDS {
@@ -2032,7 +2044,7 @@ mod tests {
         for backend in BOTH_BACKENDS {
             for (ground, lit) in [(true, false), (false, true)] {
                 let mut draw = arched(90.0, &[EQUATOR]);
-                draw.ground = ground;
+                draw.ground_level = if ground { 0.0 } else { -1.0 };
                 draw.camera.zenith_view = [0.0, 0.8, 0.6];
                 assert_eq!(!is_black(&draw_arcs(backend, &draw)), lit, "{backend:?}");
             }
@@ -2046,6 +2058,7 @@ mod tests {
                 let draw = DrawList {
                     figure: None,
                     arcs: arcs.to_vec(),
+                    grid: if arcs.is_empty() { 0.0 } else { 1.0 },
                     ..lined(90.0)
                 };
                 let line = line([-0.5, 0.0, -0.866], [0.5, 0.0, -0.866]);
@@ -2079,9 +2092,59 @@ mod tests {
     }
 
     #[test]
+    fn a_line_is_drawn_from_one_star_to_the_other() {
+        let half = DrawList {
+            line_reach: 0.5,
+            ..lined(90.0)
+        };
+        let figure = line([-0.6, 0.0, -0.8], [0.6, 0.0, -0.8]);
+        for backend in BOTH_BACKENDS {
+            let image = render_line(backend, 64, figure, &half);
+            let whole = render_line(backend, 64, figure, &lined(90.0));
+            assert!(pixel(&image, 64, 20, 32)[1] > 60, "{backend:?}");
+            assert!(pixel(&image, 64, 44, 32)[1] < 4, "{backend:?}");
+            assert!(pixel(&whole, 64, 44, 32)[1] > 60, "{backend:?}");
+        }
+    }
+
+    #[test]
+    fn the_ground_sinks_below_the_horizon() {
+        let camera = Camera {
+            zenith_view: [0.0, 1.0, 0.0],
+            ..IDENTITY
+        };
+        let draw = DrawList {
+            ground_level: -(20.0_f32.to_radians().sin()),
+            ground_linear: [1.0; 3],
+            ..list(camera, &[])
+        };
+        for backend in BOTH_BACKENDS {
+            let image = render_line(backend, 64, UNSEEN, &draw);
+            assert_eq!(pixel(&image, 64, 32, 36)[1], 0, "{backend:?}");
+            assert_eq!(pixel(&image, 64, 32, 62)[1], 255, "{backend:?}");
+        }
+    }
+
+    #[test]
+    fn red_mode_blends_in() {
+        for backend in BOTH_BACKENDS {
+            let [day, middle, night] = [0.0, 0.5, 1.0].map(|night| {
+                let draw = DrawList {
+                    night,
+                    sky_linear: [0.5; 3],
+                    ground_level: -1.0,
+                    ..list(IDENTITY, &[])
+                };
+                pixel(&render_line(backend, 64, UNSEEN, &draw), 64, 32, 32)[1]
+            });
+            assert!(day > middle && middle > night && night == 0, "{backend:?}");
+        }
+    }
+
+    #[test]
     fn ground_covers_lines_below_the_horizon() {
         let mut draw = lined(90.0);
-        draw.ground = true;
+        draw.ground_level = 0.0;
         draw.camera.zenith_view = [0.0, 1.0, 0.0];
         let figure = line([-0.3, -0.3, -0.905_5], [0.3, -0.3, -0.905_5]);
         for backend in BOTH_BACKENDS {
@@ -2089,12 +2152,12 @@ mod tests {
                 is_black(&render_line(backend, 64, figure, &draw)),
                 "{backend:?}"
             );
-            draw.ground = false;
+            draw.ground_level = -1.0;
             assert!(
                 !is_black(&render_line(backend, 64, figure, &draw)),
                 "{backend:?}"
             );
-            draw.ground = true;
+            draw.ground_level = 0.0;
         }
     }
 
@@ -2166,7 +2229,7 @@ mod tests {
             let behind = |ink_linear| {
                 let draw = DrawList {
                     sky_linear: [0.5; 3],
-                    ground: false,
+                    ground_level: -1.0,
                     ..labelled(label([0.0, 0.0, -1.0], ink_linear))
                 };
                 let halo = [0, 255].repeat(32);
@@ -2380,7 +2443,7 @@ mod tests {
     fn with_discs(discs: &[DiscInstance]) -> DrawList {
         DrawList {
             discs: discs.to_vec(),
-            ground: false,
+            ground_level: -1.0,
             ..list(IDENTITY, &[])
         }
     }
@@ -2516,7 +2579,7 @@ mod tests {
                         low,
                     }),
                     sky_linear: base,
-                    ground: false,
+                    ground_level: -1.0,
                     ..horizon()
                 };
                 let image = render_offscreen(backend, 65, 65, 1.0, &[], &draw).unwrap();
@@ -2544,7 +2607,7 @@ mod tests {
         for backend in BOTH_BACKENDS {
             let draw = DrawList {
                 sun: Some(sun_at(20.0)),
-                ground: false,
+                ground_level: -1.0,
                 ..day_sky()
             };
             let image = render_offscreen(backend, 256, 256, 1.0, &[], &draw).unwrap();
@@ -2639,7 +2702,7 @@ mod tests {
     #[test]
     fn ground_covers_a_setting_disc() {
         let draw = DrawList {
-            ground: true,
+            ground_level: 0.0,
             camera: Camera {
                 zenith_view: [0.0, 1.0, 0.0],
                 ..IDENTITY
@@ -3063,8 +3126,8 @@ mod tests {
         };
         DrawList {
             milky_way_alpha: 1.0,
-            atmosphere: false,
-            ground: false,
+            atmosphere: 0.0,
+            ground_level: -1.0,
             ..list(camera, &[])
         }
     }
@@ -3145,7 +3208,7 @@ mod tests {
         let map = map_of(|_, _| [128, 128, 128, 255]);
         let clear = glowing(40.0, 0.0);
         let hazy = DrawList {
-            atmosphere: true,
+            atmosphere: 1.0,
             ..clear.clone()
         };
         for backend in BOTH_BACKENDS {
@@ -3165,7 +3228,7 @@ mod tests {
     fn the_glow_adds_to_the_sky_behind_the_stars_and_the_ground() {
         let map = map_of(|_, _| BLUE);
         let draw = DrawList {
-            ground: true,
+            ground_level: 0.0,
             sky_linear: [0.0, 0.2, 0.0],
             bodies: vec![point(direction(40.0, 20.0), 8.0)],
             ..glowing(40.0, 0.0)
@@ -3291,7 +3354,7 @@ mod tests {
             ] {
                 for (name, geometry, uploads, draw) in &parts {
                     let draw = DrawList {
-                        night: true,
+                        night: 1.0,
                         ..draw.clone()
                     };
                     let image = render_offscreen_as(
@@ -3598,7 +3661,7 @@ mod tests {
     fn the_ground_covers_deep_sky() {
         let sunk = [ellipse(0.0, -20.0, [10.0; 2], 0.0)];
         let draw = DrawList {
-            ground: true,
+            ground_level: 0.0,
             ..deep(0.0, 0.0, 1)
         };
         for backend in BOTH_BACKENDS {
@@ -3617,7 +3680,7 @@ mod tests {
         }];
         let clear = deep(0.0, 0.0, 1);
         let hazy = DrawList {
-            atmosphere: true,
+            atmosphere: 1.0,
             ..clear.clone()
         };
         for backend in BOTH_BACKENDS {
@@ -3829,7 +3892,7 @@ mod tests {
     fn shade_darkens_glass_and_zero_adds_nothing() {
         let grey = DrawList {
             sky_linear: [0.2; 3],
-            ground: false,
+            ground_level: -1.0,
             ..list(IDENTITY, &[])
         };
         let encoded = 1.055 * 0.2_f32.powf(1.0 / 2.4) - 0.055;

@@ -141,15 +141,14 @@ impl GlassPipeline {
         self.lens_count = count;
 
         let [width_px, height_px] = self.sky.size_px.map(|size| size as f32);
-        let [solid, night, encode_srgb] =
-            [draw.glass_solid, draw.night, self.encode_srgb].map(f32::from);
+        let [solid, encode_srgb] = [draw.glass_solid, self.encode_srgb].map(f32::from);
         let values = [
             width_px,
             height_px,
             pixels_per_dp,
             draw.glass_shade,
             solid,
-            night,
+            draw.night,
             encode_srgb,
         ];
         let mut bytes = [0; UNIFORM_BYTES];

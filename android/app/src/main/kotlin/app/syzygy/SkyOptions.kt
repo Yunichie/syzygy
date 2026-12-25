@@ -2,6 +2,7 @@ package app.syzygy
 
 import android.content.SharedPreferences
 import androidx.core.content.edit
+import app.syzygy.engine.SkyLayer
 
 data class SkyOptions(
     val names: Boolean = true,
@@ -13,7 +14,20 @@ data class SkyOptions(
     val night: Boolean = false,
     val azimuthalGrid: Boolean = false,
     val equatorialGrid: Boolean = false,
-)
+) {
+    fun shows(layer: SkyLayer): Boolean =
+        when (layer) {
+            SkyLayer.ATMOSPHERE -> atmosphere
+            SkyLayer.GROUND -> ground
+            SkyLayer.NAMES -> names
+            SkyLayer.CONSTELLATIONS -> constellations
+            SkyLayer.MILKY_WAY -> milkyWay
+            SkyLayer.DEEP_SKY -> deepSky
+            SkyLayer.AZIMUTHAL_GRID -> azimuthalGrid
+            SkyLayer.EQUATORIAL_GRID -> equatorialGrid
+            SkyLayer.NIGHT -> night
+        }
+}
 
 fun SharedPreferences.skyOptions(): SkyOptions =
     SkyOptions(

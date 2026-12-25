@@ -5,10 +5,11 @@ use render::{AtlasRect, LabelInstance, LensInstance, MAX_LABELS};
 
 use crate::camera::{Camera, rotate_back};
 use crate::discs::{self, Drawn};
+use crate::fades::Layer;
 use crate::grids::{self, GridMark};
 use crate::scene::{Scene, true_horizontal};
 use crate::select::Target;
-use crate::{BODY_COUNT, Core, atmosphere, deep_sky, to_f32};
+use crate::{BODY_COUNT, Core, atmosphere, to_f32};
 
 const MAX_LABEL_REQUESTS: usize = 8;
 pub(crate) const MAX_OBJECT_LABELS: usize = 48;
@@ -119,6 +120,7 @@ struct Candidate {
     gap_px: f64,
     strength: f64,
     ink_linear: [f64; 3],
+    shown: f64,
 }
 
 #[derive(Debug)]
@@ -246,7 +248,8 @@ impl Labels {
             })
             .filter(|&(_, icrs, v_mag, _)| scene.visible(icrs, v_mag))
             .peekable();
-        let deep_sky_limit_mag = deep_sky::limit_mag(camera.fov_rad) - LABELLED_ABOVE_LIMIT_MAG;
+        let deep_sky_limit_mag =
+            scene.deep_sky_limit_mag(camera.fov_rad) - LABELLED_ABOVE_LIMIT_MAG;
         let mut objects = core
             .deep_sky
             .visible(scene, deep_sky_limit_mag, &near)
@@ -272,7 +275,11 @@ impl Labels {
         let ring_clear_px = selection.map_or(0.0, |target| {
             discs::ring_radius_px(core, scene, camera, target)
         });
-        let is_named = |id: u32| scene.switches.names || ringed == Some(id);
+        let names_shown = scene.layers.amount(Layer::Names);
+        let name_shown = |id: u32| {
+            if ringed == Some(id) { 1.0 } else { names_shown }
+        };
+        let is_named = |id: u32| name_shown(id) > 0.0;
         let named = candidates.filter(|candidate| is_named(candidate.0));
         let shown = named.filter_map(|(id, icrs, v_mag, strength)| {
             Some((id, icrs, on_screen(scene, camera, icrs)?, v_mag, strength))
@@ -299,6 +306,7 @@ impl Labels {
                 gap_px,
                 strength: if ringed == Some(id) { 1.0 } else { strength },
                 ink_linear: WHITE_LINEAR,
+                shown: name_shown(id),
             };
             self.add(candidate, &OBJECT_SPOTS, |_| true, &context, placed);
         }
@@ -330,6 +338,7 @@ impl Labels {
                             Some(_) => OTHER_CONSTELLATION_NAME,
                         },
                         ink_linear: CONSTELLATION_INK_LINEAR,
+                        shown: name_shown(id) * scene.layers.amount(Layer::Constellations),
                     };
                     Some((from_centre_px, index, candidate))
                 }),
@@ -342,7 +351,7 @@ impl Labels {
             }
             let inside = |px| {
                 camera.unproject(px).is_some_and(|horizontal| {
-                    if scene.switches.ground && horizontal[2] < 0.0 {
+                    if scene.is_under_ground(horizontal) {
                         return false;
                     }
                     let icrs = rotate_back(&scene.horizontal_from_icrs, horizontal);
@@ -382,6 +391,7 @@ impl Labels {
                         GRID_NUMBER
                     },
                     ink_linear: WHITE_LINEAR,
+                    shown: grid.amount,
                 };
                 let context = Context {
                     camera,
@@ -408,6 +418,7 @@ impl Labels {
             gap_px,
             strength,
             ink_linear,
+            shown,
         } = candidate;
         if self.wanted.contains(&id) || placed.len() == MAX_LABELS {
             return;
@@ -459,7 +470,7 @@ impl Labels {
         let (offset_px, label_px) = (offset_px(spot), label_px(spot));
         let sky_luminance = context.sky.map_or(0.0, |scene| scene.sky_luminance(icrs));
         let (ink, alpha) = atmosphere::label_ink(strength, sky_luminance);
-        let alpha = alpha * context.visibility(label_px);
+        let alpha = alpha * shown * context.visibility(label_px);
         self.spots.push((id, spot));
         self.placed_px.push(label_px);
         placed.push(LabelInstance {

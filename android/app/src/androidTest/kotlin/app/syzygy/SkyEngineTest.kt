@@ -22,6 +22,7 @@ import app.syzygy.engine.Place
 import app.syzygy.engine.SkyEngine
 import app.syzygy.engine.SkyEvent
 import app.syzygy.engine.SkyException
+import app.syzygy.engine.SkyLayer
 import app.syzygy.engine.SkyObject
 import app.syzygy.engine.TimeJump
 import org.junit.After
@@ -484,7 +485,7 @@ class SkyEngineTest {
         for (backend in listOf(GraphicsBackend.VULKAN, GraphicsBackend.GLES)) {
             SkyEngine(corePack(), deepSkyPack(), MOONLIT_EVENING_MS, GREENWICH, "Etc/UTC", 1f).use { engine ->
                 engine.attach(window(), SIZE_PX, SIZE_PX, backend)
-                engine.send(Command.SetAtmosphere(false))
+                engine.send(Command.SetLayer(SkyLayer.ATMOSPHERE, false, animated = false))
                 var nowNs = 0uL
                 for ((id, maps) in listOf(8u to listOf(8u), 5u to listOf(5u, 9u))) {
                     assertEquals(maps, engine.closeUpOf(id, nowNs))
@@ -523,7 +524,7 @@ class SkyEngineTest {
                 engine.addMap(10u, pixels.widthPx.toUInt(), pixels.heightPx.toUInt(), pixels.rgba)
                 val next = engine.frameAt(FRAME_NS)
                 assertTrue(next.drew && next.mapRequests.isEmpty())
-                engine.send(Command.SetMilkyWay(false))
+                engine.send(Command.SetLayer(SkyLayer.MILKY_WAY, false, animated = false))
                 assertTrue(engine.frameAt(2uL * FRAME_NS).drew)
             }
         }
@@ -533,7 +534,7 @@ class SkyEngineTest {
     fun aBrokenMapLeavesThePlainDisc() {
         SkyEngine(corePack(), deepSkyPack(), MOONLIT_EVENING_MS, GREENWICH, "Etc/UTC", 1f).use { engine ->
             engine.attach(window(), SIZE_PX, SIZE_PX, GraphicsBackend.AUTO)
-            engine.send(Command.SetAtmosphere(false))
+            engine.send(Command.SetLayer(SkyLayer.ATMOSPHERE, false, animated = false))
             assertEquals(listOf(8u), engine.closeUpOf(8u, 0uL))
             engine.mapImage(8u)
             assertThrows(SkyException.InvalidArgument::class.java) { engine.addMap(8u, 2u, 2u, ByteArray(15)) }
@@ -825,7 +826,7 @@ class SkyEngineTest {
     fun mapsReturnAfterReattach() {
         SkyEngine(corePack(), deepSkyPack(), MOONLIT_EVENING_MS, GREENWICH, "Etc/UTC", 1f).use { engine ->
             engine.attach(window(), SIZE_PX, SIZE_PX, GraphicsBackend.AUTO)
-            engine.send(Command.SetAtmosphere(false))
+            engine.send(Command.SetLayer(SkyLayer.ATMOSPHERE, false, animated = false))
             assertEquals(listOf(8u), engine.closeUpOf(8u, 0uL))
             val pixels = checkNotNull(decodeMap(checkNotNull(engine.mapImage(8u))))
             engine.addMap(8u, pixels.widthPx.toUInt(), pixels.heightPx.toUInt(), pixels.rgba)

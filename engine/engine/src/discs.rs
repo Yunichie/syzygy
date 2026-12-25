@@ -254,7 +254,7 @@ mod tests {
 
     use super::*;
     use crate::camera::rotate_back;
-    use crate::scene::Switches;
+    use crate::fades::{Fades, Layer};
     use crate::sky::tests::{golden_core, utc};
 
     const VENUS: usize = 2;
@@ -269,21 +269,13 @@ mod tests {
     }
 
     fn scene(atmosphere: bool) -> Scene {
-        let switches = Switches {
-            atmosphere,
-            ground: true,
-            constellations: true,
-            milky_way: true,
-            deep_sky: true,
-            azimuthal_grid: false,
-            equatorial_grid: false,
-            names: true,
-        };
+        let mut layers = Fades::new();
+        layers.set(Layer::Atmosphere, atmosphere, false);
         let mut scene = Scene::new(
             &golden_core().bodies,
             utc(1_796_760_000_000),
             crate::DEFAULT_OBSERVER,
-            switches,
+            layers,
         );
         scene.places = [None; BODY_COUNT];
         scene.limit_mag = crate::atmosphere::NIGHT_LIMIT_MAG;
@@ -414,7 +406,7 @@ mod tests {
             &core.bodies,
             utc(1_796_760_000_000),
             crate::DEFAULT_OBSERVER,
-            scene(false).switches,
+            scene(false).layers,
         );
         let Some(place) = golden.places[MOON] else {
             panic!("the Moon has no place");
