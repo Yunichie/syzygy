@@ -4072,6 +4072,14 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn constellation_names_are_light_blue() {
+        let sky = sky_with_orion_in_the_middle(labelled_sky().0, TAP_NS);
+        let light_blue = crate::labels::CONSTELLATION_INK_LINEAR.map(to_f32);
+        assert_eq!(name_labels(&sky)[0].ink_linear, light_blue);
+        assert_eq!(sirius_label(&sky).ink_linear, [1.0; 3]);
+    }
+
+    #[test]
     fn the_selected_figures_name_stands_out() {
         let mut sky = sky_with_orion_in_the_middle(sky_at_the_tap(), TAP_NS);
         let mut alpha_with = |id| {
@@ -4609,7 +4617,8 @@ pub(crate) mod tests {
             !labels.is_empty()
                 && labels
                     .iter()
-                    .all(|label| label.ink_linear.abs() <= 1e-6 && label.alpha >= 1.0),
+                    .all(|label| label.ink_linear.iter().all(|ink| ink.abs() <= 1e-6)
+                        && label.alpha >= 1.0),
             "{labels:?}"
         );
     }

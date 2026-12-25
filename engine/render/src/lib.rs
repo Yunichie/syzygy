@@ -180,7 +180,7 @@ pub struct LabelInstance {
     pub offset_px: [f32; 2],
     pub size_px: [f32; 2],
     pub atlas_px: [f32; 2],
-    pub ink_linear: f32,
+    pub ink_linear: [f32; 3],
     pub alpha: f32,
 }
 
@@ -796,7 +796,7 @@ mod tests {
             offset_px: [0.0, 0.0],
             size_px: [8.0, 4.0],
             atlas_px: [0.0, 0.0],
-            ink_linear,
+            ink_linear: [ink_linear; 3],
             alpha: 1.0,
         }
     }
@@ -1759,7 +1759,7 @@ mod tests {
             for x in [51, 64, 77] {
                 let [red, green, blue, _] = pixel(&image, 128, x, 64);
                 assert!(
-                    red > 140 && red == green && green == blue,
+                    green > 140 && red < green && green < blue,
                     "{backend:?} {x}"
                 );
             }
@@ -1779,7 +1779,7 @@ mod tests {
         let figure = line([-sin, 0.0, -cos], [sin, 0.0, -cos]);
         for backend in BOTH_BACKENDS {
             let image = render_line(backend, 128, figure, &lined(90.0));
-            assert!(pixel(&image, 128, 64, 64)[0] > 140, "{backend:?}");
+            assert!(pixel(&image, 128, 64, 64)[1] > 140, "{backend:?}");
             for x in [60, 67] {
                 assert_eq!(pixel(&image, 128, x, 64), [0, 0, 0, 255], "{backend:?} {x}");
             }
@@ -1795,10 +1795,10 @@ mod tests {
                     figure: selected,
                     ..lined(90.0)
                 };
-                let [red, ..] = pixel(&render_line(backend, 64, figure, &draw), 64, 32, 32);
+                let [_, green, ..] = pixel(&render_line(backend, 64, figure, &draw), 64, 32, 32);
                 assert!(
-                    (f32::from(red) - expected * 255.0).abs() <= 6.0,
-                    "{backend:?} {selected:?}: {red}"
+                    (f32::from(green) - expected * 255.0).abs() <= 6.0,
+                    "{backend:?} {selected:?}: {green}"
                 );
             }
         }
@@ -1849,7 +1849,9 @@ mod tests {
                 .unwrap();
                 let lit = pixel(&image, 64, 32, 32);
                 assert!(
-                    lit[..3].iter().all(|channel| (154..=162).contains(channel)),
+                    lit.iter()
+                        .zip([133, 160, 201])
+                        .all(|(channel, expected)| channel.abs_diff(expected) <= 4),
                     "{backend:?} {format:?}: {lit:?}"
                 );
             }
@@ -2037,7 +2039,7 @@ mod tests {
                     ..lined(90.0)
                 };
                 let line = line([-0.5, 0.0, -0.866], [0.5, 0.0, -0.866]);
-                pixel(&render_line(backend, 65, line, &draw), 65, 32, 32)[0]
+                pixel(&render_line(backend, 65, line, &draw), 65, 32, 32)[1]
             };
             let faraway = ArcInstance {
                 cosine: [0.0, 0.0, 1.0],

@@ -31,9 +31,11 @@ const CONSTELLATION_SPOTS: [Spot; 5] = [
 ];
 const BODY_NAME: f64 = 1.0;
 const DEEP_SKY_NAME: f64 = 0.62;
-const CONSTELLATION_NAME: f64 = 0.5;
-const CHOSEN_CONSTELLATION_NAME: f64 = 0.95;
-const OTHER_CONSTELLATION_NAME: f64 = 0.28;
+pub(crate) const CONSTELLATION_NAME: f64 = 0.75;
+pub(crate) const CHOSEN_CONSTELLATION_NAME: f64 = 0.95;
+const OTHER_CONSTELLATION_NAME: f64 = 0.4;
+const WHITE_LINEAR: [f64; 3] = [1.0; 3];
+pub(crate) const CONSTELLATION_INK_LINEAR: [f64; 3] = [0.397, 0.597, 1.0];
 const BRIGHTEST_STAR_NAME: f64 = 0.92;
 pub(crate) const FAINTEST_NAME: f64 = 0.46;
 const BRIGHT_STAR_MAG: f64 = 1.6;
@@ -116,6 +118,7 @@ struct Candidate {
     anchor_px: [f64; 2],
     gap_px: f64,
     strength: f64,
+    ink_linear: [f64; 3],
 }
 
 #[derive(Debug)]
@@ -295,6 +298,7 @@ impl Labels {
                 anchor_px,
                 gap_px,
                 strength: if ringed == Some(id) { 1.0 } else { strength },
+                ink_linear: WHITE_LINEAR,
             };
             self.add(candidate, &OBJECT_SPOTS, |_| true, &context, placed);
         }
@@ -325,6 +329,7 @@ impl Labels {
                             Some(figure) if figure == index => CHOSEN_CONSTELLATION_NAME,
                             Some(_) => OTHER_CONSTELLATION_NAME,
                         },
+                        ink_linear: CONSTELLATION_INK_LINEAR,
                     };
                     Some((from_centre_px, index, candidate))
                 }),
@@ -376,6 +381,7 @@ impl Labels {
                     } else {
                         GRID_NUMBER
                     },
+                    ink_linear: WHITE_LINEAR,
                 };
                 let context = Context {
                     camera,
@@ -405,6 +411,7 @@ impl Labels {
             anchor_px,
             gap_px,
             strength,
+            ink_linear,
         } = candidate;
         if self.wanted.contains(&id) || placed.len() == MAX_LABELS {
             return;
@@ -463,7 +470,7 @@ impl Labels {
             offset_px: offset_px.map(to_f32),
             size_px: size_px.map(to_f32),
             atlas_px: [rect.x_px, rect.y_px].map(|corner_px| to_f32(f64::from(corner_px))),
-            ink_linear: to_f32(ink),
+            ink_linear: ink_linear.map(|channel| to_f32(channel * ink)),
             alpha: to_f32(alpha),
         });
     }

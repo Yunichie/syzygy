@@ -64,6 +64,13 @@ class LabelRasterizerTest {
         assertEquals(names[0], names[1])
     }
 
+    @Test
+    fun constellationsAreWiderThanStars() {
+        val (constellation, star) =
+            listOf(LabelStyle.CONSTELLATION, LabelStyle.FAINT_STAR).map { rasterizer.rasterize("ORION", it).widthPx }
+        assertTrue("$constellation beside $star", constellation >= 1.25 * star)
+    }
+
     private fun DisplayMetrics.scaled(fontScale: Float) =
         DisplayMetrics().also {
             it.setTo(this)

@@ -3,9 +3,9 @@ use crate::{
     texture_group, texture_layout, write_f32s,
 };
 
-const INSTANCE_BYTES: usize = 44;
+const INSTANCE_BYTES: usize = 52;
 
-fn instance_values(label: &LabelInstance) -> [f32; 11] {
+fn instance_values(label: &LabelInstance) -> [f32; 13] {
     [
         label.direction[0],
         label.direction[1],
@@ -16,7 +16,9 @@ fn instance_values(label: &LabelInstance) -> [f32; 11] {
         label.size_px[1],
         label.atlas_px[0],
         label.atlas_px[1],
-        label.ink_linear,
+        label.ink_linear[0],
+        label.ink_linear[1],
+        label.ink_linear[2],
         label.alpha,
     ]
 }
@@ -117,7 +119,7 @@ impl LabelsPipeline {
                     1 => Float32x2,
                     2 => Float32x2,
                     3 => Float32x2,
-                    4 => Float32,
+                    4 => Float32x3,
                     5 => Float32,
                 ],
             })],

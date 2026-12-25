@@ -13,6 +13,7 @@ struct Varyings {
     @location(2) @interpolate(flat) strength: f32,
 }
 
+const INK: vec3<f32> = vec3<f32>(0.680, 1.022, 1.712);
 const STEPS: u32 = 16u;
 const STAR_GAP_DP: f32 = 6.0;
 const QUIET: f32 = 0.047;
@@ -57,5 +58,5 @@ fn vertex_main(@builtin(vertex_index) vertex_index: u32, instance: Instance) -> 
 @fragment
 fn fragment_main(in: Varyings) -> @location(0) vec4<f32> {
     let alpha = in.strength * beside_panel(in.position.xy) * clamp(in.half_width_px + 0.5 - abs(in.across_px), 0.0, 1.0);
-    return vec4<f32>(alpha);
+    return vec4<f32>(INK * alpha, alpha);
 }

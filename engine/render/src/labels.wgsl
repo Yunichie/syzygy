@@ -6,14 +6,14 @@ struct Instance {
     @location(1) offset_px: vec2<f32>,
     @location(2) size_px: vec2<f32>,
     @location(3) atlas_px: vec2<f32>,
-    @location(4) ink_linear: f32,
+    @location(4) ink_linear: vec3<f32>,
     @location(5) alpha: f32,
 }
 
 struct Varyings {
     @builtin(position) position: vec4<f32>,
     @location(0) atlas_px: vec2<f32>,
-    @location(1) @interpolate(flat) ink_linear: f32,
+    @location(1) @interpolate(flat) ink_linear: vec3<f32>,
     @location(2) @interpolate(flat) alpha: f32,
 }
 
@@ -41,6 +41,6 @@ fn vertex_main(@builtin(vertex_index) vertex_index: u32, instance: Instance) -> 
 @fragment
 fn fragment_main(in: Varyings) -> @location(0) vec4<f32> {
     let texel = textureSample(atlas, atlas_sampler, in.atlas_px / vec2<f32>(textureDimensions(atlas)));
-    let halo = HALO * texel.g * in.ink_linear * (1.0 - texel.r);
-    return vec4<f32>(vec3<f32>(in.ink_linear * texel.r), texel.r + halo) * in.alpha;
+    let halo = HALO * texel.g * max(in.ink_linear.r, max(in.ink_linear.g, in.ink_linear.b)) * (1.0 - texel.r);
+    return vec4<f32>(in.ink_linear * texel.r, texel.r + halo) * in.alpha;
 }

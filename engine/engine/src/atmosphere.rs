@@ -112,7 +112,10 @@ pub(crate) fn label_ink(night_strength: f64, sun_altitude_rad: f64) -> (f64, f64
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::labels::{FAINTEST_NAME, star_strength};
+    use crate::labels::{
+        CHOSEN_CONSTELLATION_NAME, CONSTELLATION_INK_LINEAR, CONSTELLATION_NAME, FAINTEST_NAME,
+        star_strength,
+    };
 
     fn sun(degrees: f64) -> f64 {
         degrees.to_radians()
@@ -195,6 +198,24 @@ mod tests {
                 let (ink, alpha) = label_ink(strength, altitude);
                 let label = sky + (ink - sky) * alpha;
                 let contrast = (label.max(sky) + 0.05) / (label.min(sky) + 0.05);
+                assert!(
+                    contrast >= 4.5,
+                    "{strength} has {contrast}:1 at {}°",
+                    altitude.to_degrees()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn constellations_are_readable() {
+        let twilight = (-72..=0).map(|quarter| sun(f64::from(quarter) / 4.0));
+        for altitude in twilight.filter(|&sun| line_alpha(display_limit(sun)) > 0.0) {
+            let sky = luminance(sky_linear(altitude));
+            for strength in [CONSTELLATION_NAME, CHOSEN_CONSTELLATION_NAME] {
+                let (ink, alpha) = label_ink(strength, altitude);
+                let ink = luminance(CONSTELLATION_INK_LINEAR) * ink;
+                let contrast = (sky + (ink - sky) * alpha + 0.05) / (sky + 0.05);
                 assert!(
                     contrast >= 4.5,
                     "{strength} has {contrast}:1 at {}°",

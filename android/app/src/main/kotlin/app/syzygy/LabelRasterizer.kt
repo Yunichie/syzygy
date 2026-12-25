@@ -31,7 +31,7 @@ class LabelRasterizer(
                         LabelStyle.PLANET -> 15f to 600
                         LabelStyle.BRIGHT_STAR -> 14f to 500
                         LabelStyle.FAINT_STAR -> 13f to 400
-                        LabelStyle.CONSTELLATION -> 11.5f to 500
+                        LabelStyle.CONSTELLATION -> 13f to 300
                         LabelStyle.GRID -> 11.5f to 400
                         LabelStyle.DIRECTION -> 15f to 600
                     }
@@ -69,6 +69,6 @@ class LabelRasterizer(
     private companion object {
         const val PADDING_DP = 5f
         const val BLUR_DP = 4f
-        const val CAPITALS_SPACING_EM = 0.21f
+        const val CAPITALS_SPACING_EM = 0.3f
     }
 }
