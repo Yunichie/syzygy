@@ -58,7 +58,7 @@ pub(crate) struct Camera {
     pub roll_rad: f64,
     pub fov_rad: f64,
     motion: Motion,
-    pub held_px: Option<[f64; 2]>,
+    held_px: Option<[f64; 2]>,
 }
 
 impl Camera {
@@ -260,7 +260,6 @@ impl Camera {
 
     pub(crate) fn hold(&mut self, object: Option<([f64; 3], f64)>) {
         let holds = match self.motion {
-            Motion::Still => self.is_close(),
             Motion::Zoom { to_fov_rad, .. } => to_fov_rad < HOLD_FOV_RAD,
             _ => false,
         };
@@ -281,12 +280,9 @@ impl Camera {
         }
     }
 
-    pub(crate) fn follow(&mut self, [azimuth_rad, altitude_rad]: [f64; 2]) {
+    fn follow(&mut self, [azimuth_rad, altitude_rad]: [f64; 2]) {
         self.azimuth_rad = (self.azimuth_rad + azimuth_rad).rem_euclid(TAU);
         self.altitude_rad = (self.altitude_rad + altitude_rad).clamp(-FRAC_PI_2, FRAC_PI_2);
-        if let Motion::Drag { finger_px, .. } = self.motion {
-            self.drag_start(finger_px);
-        }
     }
 
     pub(crate) fn step_turn(&mut self, now_ns: u64, target_rad: Option<[f64; 2]>) {
@@ -402,19 +398,6 @@ impl Camera {
 
     pub(crate) fn fastest_px_per_rad(&self) -> Option<f64> {
         self.px_per_rad_at([0.0, 0.0])
-    }
-
-    pub(crate) fn held_px_per_s(&self, sky_rad_per_s: f64, own_rad_per_s: f64) -> Option<f64> {
-        self.held_px?;
-        let corner_px = f64::from(self.width_px).hypot(f64::from(self.height_px)) / 2.0;
-        let corner_rad = 2.0 * (corner_px / self.pixels_per_unit()?).atan();
-        if self.altitude_rad.abs() < corner_rad {
-            return None;
-        }
-        Some(
-            corner_px * sky_rad_per_s / self.altitude_rad.cos().max(0.01)
-                + self.fastest_px_per_rad()? * own_rad_per_s,
-        )
     }
 
     pub(crate) fn px_per_rad_at(&self, screen_px: [f64; 2]) -> Option<f64> {
