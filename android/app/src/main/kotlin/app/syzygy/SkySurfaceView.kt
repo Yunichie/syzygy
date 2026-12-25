@@ -321,8 +321,8 @@ class SkySurfaceView(
         }
         if (outcome.drew) {
             val now = engine.selected()
-            val time = engine.time()
-            val minutePassed = time.toMinute() != shownMinute
+            val time = engine.time().toMinute()
+            val minutePassed = time != shownMinute
             if (now != selected || minutePassed) publish(engine, now)
             if (minutePassed) publishTime(time)
             if (tapped && now != null) post(onObjectTapped)
@@ -442,7 +442,7 @@ class SkySurfaceView(
         Log.i(TAG, "Engine ${engineVersion()} on $gpu")
         stage = Stage.ATTACHED
         publish(engine, engine.selected())
-        publishTime(engine.time())
+        publishTime(engine.time().toMinute())
     }
 
     private fun publish(
@@ -455,11 +455,11 @@ class SkySurfaceView(
     }
 
     private fun publishTime(time: TimeState) {
-        shownMinute = time.toMinute()
+        shownMinute = time
         post { onTime(time) }
     }
 
-    private fun TimeState.toMinute(): TimeState = copy(unixMs = Math.floorDiv(unixMs, MINUTE_MS))
+    private fun TimeState.toMinute(): TimeState = copy(unixMs = unixMs - Math.floorMod(unixMs, MINUTE_MS))
 
     private enum class Stage { DETACHED, ATTACHED, DRAWN }
 

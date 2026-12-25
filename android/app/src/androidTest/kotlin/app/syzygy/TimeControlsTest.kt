@@ -285,11 +285,11 @@ class TimeControlsTest {
             assertEquals(null, find(notice))
             repeat(2) {
                 drag(12, 54f)
-                assertTrue("stopped at $time", eventually { time?.unixMs == LAST_MS && time?.atLimit == true })
+                assertTrue("stopped at $time", eventually { time?.unixMs == LAST_MINUTE_MS && time?.atLimit == true })
                 node(notice)
             }
             drag(12, -54f)
-            assertTrue("stuck at $time", eventually { time?.let { it.unixMs < LAST_MS && !it.atLimit } == true })
+            assertTrue("stuck at $time", eventually { time?.let { it.unixMs < LAST_MINUTE_MS && !it.atLimit } == true })
             assertTrue(eventually { find(notice) == null })
         }
     }
@@ -469,6 +469,15 @@ class TimeControlsTest {
                 Thread.sleep(500)
                 assertTrue("the time left", find("Now") != null)
             }
+        }
+    }
+
+    @Test
+    fun theShownTimeIsAWholeMinute() {
+        withPausedSky(GREENWICH, SHOWN_MS) { sky ->
+            sky.send(Command.SetTime(SHOWN_MS + 105_000, animated = false))
+            assertTrue(eventually { time?.unixMs != SHOWN_MS })
+            assertEquals(SHOWN_MS + 60_000, time?.unixMs)
         }
     }
 
@@ -1123,7 +1132,7 @@ class TimeControlsTest {
         const val MIDNIGHT_SUN = "The Sun doesn't set"
         const val MIDSUMMER_MS = 1_782_043_200_000L
         const val LAST_DAY_MS = 4_133_937_600_000L
-        const val LAST_MS = 4_133_980_799_999L
+        const val LAST_MINUTE_MS = 4_133_980_740_000L
         const val DENSITY = 2.7f
         const val STEP_MS = 25L
         const val GEMINIDS_MS = 1_765_663_200_000L
