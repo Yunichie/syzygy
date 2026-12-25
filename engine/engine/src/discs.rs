@@ -364,7 +364,7 @@ mod tests {
                 let drawing = drawing(&scene, 45.0, fov_deg);
                 for axis_px in [drawing.discs[0].right_px, drawing.discs[0].up_px] {
                     let across_dp = 2.0 * length(axis_px) / 2.625;
-                    assert!((across_dp - 12.0).abs() <= 0.01, "{across_dp} dp");
+                    assert!((across_dp - 12.0).abs() <= 0.03, "{across_dp} dp");
                 }
             }
         }
@@ -445,18 +445,16 @@ mod tests {
     #[test]
     fn setting_sun_is_flattened() {
         let radius_rad = 0.2666_f64.to_radians();
-        for (atmosphere, expected) in [(true, 0.87), (false, 1.0)] {
-            let mut scene = scene(atmosphere);
-            let direction = icrs_at(&scene, radius_rad, 0.0);
-            scene.places[SUN] = Some(place(direction, radius_rad, -26.7, 1.0));
-            let disc = drawing(&scene, 1.0, 2.0).discs[0];
-            assert!(
-                disc.up_px[0].abs() <= 0.5 && disc.up_px[1] < 0.0 && disc.right_px[0] > 0.0,
-                "{disc:?}"
-            );
-            let ratio = length(disc.up_px) / length(disc.right_px);
-            assert!((ratio - expected).abs() <= 0.01, "{ratio}");
-        }
+        let mut scene = scene(true);
+        let direction = icrs_at(&scene, radius_rad, 0.0);
+        scene.places[SUN] = Some(place(direction, radius_rad, -26.7, 1.0));
+        let disc = drawing(&scene, 1.0, 2.0).discs[0];
+        assert!(
+            disc.up_px[0].abs() <= 0.5 && disc.up_px[1] < 0.0 && disc.right_px[0] > 0.0,
+            "{disc:?}"
+        );
+        let ratio = length(disc.up_px) / length(disc.right_px);
+        assert!((ratio - 0.87).abs() <= 0.01, "{ratio}");
     }
 
     #[test]

@@ -214,6 +214,7 @@ impl Sky {
                 night: false,
                 lenses: Vec::with_capacity(MAX_LENSES),
                 glass_shade: 0.0,
+                glass_frost: 0.0,
                 glass_solid: false,
             },
             glass: Vec::new(),
@@ -410,6 +411,10 @@ impl Sky {
         }
     }
 
+    pub fn glass_is_light(&self) -> bool {
+        self.draw.glass_frost > 0.0 && !self.draw.glass_solid
+    }
+
     pub fn frame(&mut self, now_ns: u64, wall_unix_ms: i64) -> Option<&render::DrawList> {
         self.dirty |= self.camera.step_glide(now_ns) || self.camera.is_travelling();
         let shown_ms = self.clock.advance(wall_unix_ms);
@@ -475,11 +480,9 @@ impl Sky {
             direction_view: astro::rotate(self.camera.view_from_horizontal(), sun).map(to_f32),
             low: to_f32(atmosphere::low_sun(scene.sun_altitude_rad)),
         });
-        self.draw.glass_shade = to_f32(atmosphere::glass_shade(
-            atmosphere::brightest_sky_linear(scene.sun_altitude_rad),
-            ground_linear,
-            self.draw.night,
-        ));
+        let veil = atmosphere::glass_veil(scene.sun_altitude_rad, self.draw.night);
+        self.draw.glass_shade = to_f32(veil.shade);
+        self.draw.glass_frost = to_f32(veil.frost);
         self.draw.arcs.clear();
         for grid in grids::shown(scene, &self.camera) {
             grid.add_arcs(scene, &self.camera, &mut self.draw.arcs);
@@ -2959,10 +2962,7 @@ pub(crate) mod tests {
     }
 
     fn tap_beside(sky: &mut Sky, icrs: [f64; 3], offset_dp: f64) {
-        let Some([x_px, y_px]) = sky
-            .camera
-            .project(rotate(sky.scene.horizontal_from_icrs, icrs))
-        else {
+        let Some([x_px, y_px]) = sky.camera.project(sky.scene.drawn_horizontal(icrs)) else {
             panic!("{icrs:?} did not project");
         };
         sky.handle(Command::Select {
@@ -4632,13 +4632,21 @@ pub(crate) mod tests {
         );
         let away = icrs.map(|part| -part);
         assert!(scene.sky_luminance(icrs) > 1.5 * scene.sky_luminance(away));
-        let shade = |sky_linear| {
-            let ground = atmosphere::ground_linear(scene.sun_altitude_rad);
-            to_f32(atmosphere::glass_shade(sky_linear, ground, false))
-        };
-        let brightest = shade(atmosphere::brightest_sky_linear(scene.sun_altitude_rad));
-        assert!((draw.glass_shade - brightest).abs() <= 1e-6);
-        assert!(brightest > shade(atmosphere::sky_linear(scene.sun_altitude_rad)) + 0.05);
+    }
+
+    #[test]
+    fn glass_turns_light_by_day_only() {
+        let (mut sky, _) = sky_when(|sun_z, _| sun_z > 0.0);
+        assert!(sky.glass_is_light() && sky.draw.glass_frost > 0.1 && sky.draw.glass_shade <= 0.0);
+        sky.set_glass(Vec::new(), true);
+        assert!(!sky.glass_is_light());
+        sky.set_glass(Vec::new(), false);
+        switch(&mut sky, Command::SetNight { on: true });
+        assert!(!sky.glass_is_light() && sky.draw.glass_shade > 0.5);
+        switch(&mut sky, Command::SetNight { on: false });
+        switch(&mut sky, Command::SetAtmosphere { on: false });
+        assert!(!sky.glass_is_light());
+        assert!(!night().glass_is_light());
     }
 
     #[test]
@@ -4912,18 +4920,9 @@ pub(crate) mod tests {
         assert!(sky.draw.sky_linear.iter().all(|c| c.abs() <= 1e-9));
         assert!(sky.draw.sun.is_none());
         assert!(!sky.draw.atmosphere && sky.draw.ground);
-        let (Some(with), Some(without)) = (with, sky.scene.screen_px(&sky.camera, sirius(&sky)))
-        else {
-            panic!("Sirius is off the screen");
-        };
-        assert!((with[1] - without[1]).hypot(with[0] - without[0]) > 0.01);
-        assert_near(
-            without,
-            sky.camera
-                .project(rotate(sky.scene.horizontal_from_icrs, sirius(&sky)))
-                .unwrap_or_default(),
-            1e-9,
-        );
+        let without = sky.scene.screen_px(&sky.camera, sirius(&sky));
+        assert!(with.is_some());
+        assert_near(with.unwrap(), without.unwrap(), 1e-9);
         tap_beside_sirius(&mut sky, 10.0);
         selected_star(&sky);
         switch(&mut sky, Command::SetAtmosphere { on: true });

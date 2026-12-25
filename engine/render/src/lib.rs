@@ -88,6 +88,7 @@ pub struct DrawList {
     pub night: bool,
     pub lenses: Vec<LensInstance>,
     pub glass_shade: f32,
+    pub glass_frost: f32,
     pub glass_solid: bool,
 }
 
@@ -790,6 +791,7 @@ mod tests {
             night: false,
             lenses: Vec::new(),
             glass_shade: 0.0,
+            glass_frost: 0.0,
             glass_solid: false,
         }
     }
@@ -1392,13 +1394,16 @@ mod tests {
     }
 
     #[test]
-    fn without_an_atmosphere_nothing_is_refracted() {
+    fn the_atmosphere_moves_nothing() {
         let camera = Camera {
             fov_rad: 2.0_f32.to_radians(),
             zenith_view: [0.0, 1.0, 0.0],
             ..IDENTITY
         };
-        let star = point([0.0, 0.0, -1.0], 4.0);
+        let star = PointInstance {
+            v_mag: -20.0,
+            ..point([0.0, 0.0, -1.0], 4.0)
+        };
         for backend in BOTH_BACKENDS {
             let [with, without] = [true, false].map(|atmosphere| {
                 let draw = DrawList {
@@ -1406,11 +1411,10 @@ mod tests {
                     ground: false,
                     ..list(camera, &[])
                 };
-                let image = render_offscreen(backend, 64, 64, 1.0, &[star], &draw).unwrap();
-                pixel(&image, 64, 32, 32)[0]
+                render_offscreen(backend, 64, 64, 1.0, &[star], &draw).unwrap()
             });
-            assert!(with < 50, "{backend:?}: {with}");
-            assert!(without > 200, "{backend:?}: {without}");
+            assert!(pixel(&with, 64, 32, 32)[0] < 50, "{backend:?}");
+            assert!(with == without, "{backend:?}");
         }
     }
 
@@ -1429,33 +1433,30 @@ mod tests {
                 zenith_view: [0.0, cos_alt as f32, -sin_alt as f32],
                 ..IDENTITY
             };
-            let star = |direction| PointInstance {
+            let star = PointInstance {
                 v_mag: -20.0,
-                ..point(direction, 8.0)
+                ..point([0.0, -sin_lift as f32, -cos_lift as f32], 8.0)
             };
             for backend in BOTH_BACKENDS {
-                let [refracted, expected] = [
-                    (true, [0.0, -sin_lift as f32, -cos_lift as f32]),
-                    (false, [0.0, 0.0, -1.0]),
-                ]
-                .map(|(atmosphere, direction)| {
-                    let draw = DrawList {
-                        atmosphere,
-                        ground: false,
-                        ..list(camera, &[])
-                    };
-                    render_offscreen(backend, 64, 64, 1.0, &[star(direction)], &draw).unwrap()
-                });
-                let largest = refracted
-                    .iter()
-                    .zip(&expected)
-                    .map(|(a, b)| a.abs_diff(*b))
-                    .max();
+                let draw = DrawList {
+                    ground: false,
+                    ..list(camera, &[])
+                };
+                let image = render_offscreen(backend, 64, 64, 1.0, &[star], &draw).unwrap();
+                let mut sums = [0.0; 3];
+                for (x, y) in (0..64_u32).flat_map(|y| (0..64_u32).map(move |x| (x, y))) {
+                    let light = f64::from(pixel(&image, 64, x, y)[0]);
+                    sums = [
+                        sums[0] + light,
+                        sums[1] + light * f64::from(x),
+                        sums[2] + light * f64::from(y),
+                    ];
+                }
+                let centre = [sums[1] / sums[0], sums[2] / sums[0]];
                 assert!(
-                    largest <= Some(12),
-                    "{backend:?} at {altitude_deg} deg: {largest:?}"
+                    centre.iter().all(|at| (at - 31.5).abs() < 0.2),
+                    "{backend:?} at {altitude_deg} deg: {centre:?}"
                 );
-                assert_eq!(pixel(&expected, 64, 32, 32)[0], 255);
             }
         }
     }
@@ -3372,6 +3373,7 @@ mod tests {
         DrawList {
             camera: Camera {
                 fov_rad: fov_deg.to_radians(),
+                zenith_view: [0.0, 0.0, -1.0],
                 ..draw.camera
             },
             ..draw
@@ -3826,7 +3828,7 @@ mod tests {
     }
 
     #[test]
-    fn shade_darkens_glass_and_zero_adds_nothing() {
+    fn shade_darkens_glass_and_frost_whitens_it() {
         let grey = DrawList {
             sky_linear: [0.2; 3],
             ground: false,
@@ -3834,19 +3836,21 @@ mod tests {
         };
         let encoded = 1.055 * 0.2_f32.powf(1.0 / 2.4) - 0.055;
         for backend in BOTH_BACKENDS {
-            for (glass_shade, expected) in [
-                (0.0, encoded + 0.028),
-                (0.5, (encoded + 0.055) / 2.0 + 0.028),
+            for (glass_shade, glass_frost, expected) in [
+                (0.0, 0.0, encoded + 0.028),
+                (0.5, 0.0, (encoded + 0.055) / 2.0 + 0.028),
+                (0.0, 0.5, (encoded + 1.0) / 2.0 + 0.028),
             ] {
                 let draw = DrawList {
                     glass_shade,
+                    glass_frost,
                     ..grey.clone()
                 };
                 let panel = lens(LensKind::Panel, [40.0, 40.0, 176.0, 176.0]);
                 let red = pixel(&through(backend, 1.0, panel, draw), 256, 128, 128)[0];
                 assert!(
                     (f32::from(red) - expected * 255.0).abs() < 2.5,
-                    "{backend:?} {glass_shade}: {red}"
+                    "{backend:?} {glass_shade} {glass_frost}: {red}"
                 );
             }
         }

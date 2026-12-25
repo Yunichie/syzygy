@@ -6,7 +6,7 @@ use render::{ArcInstance, LensInstance};
 use crate::atmosphere;
 use crate::camera::Camera;
 use crate::labels::Spot;
-use crate::scene::Scene;
+use crate::scene::{Scene, true_horizontal};
 use crate::{to_f32, to_i32};
 
 const PARALLEL_STEPS_ARCMIN: [i32; 7] = [600, 300, 120, 60, 30, 12, 6];
@@ -142,7 +142,7 @@ impl Grid {
         };
         let centre_px = [camera.width_px, camera.height_px].map(|side_px| f64::from(side_px) / 2.0);
         let [longitude_rad, latitude_rad] =
-            coordinates_rad(kind, &from_horizontal, scene, camera, centre_px)?;
+            coordinates_rad(kind, &from_horizontal, camera, centre_px)?;
         let half_diagonal = centre_px[0].hypot(centre_px[1]) / camera.pixels_per_unit()?;
         let reach_rad = 2.0 * half_diagonal.atan() * REACH_MARGIN;
         let aside_rad = if reach_rad + latitude_rad.abs() < FRAC_PI_2 {
@@ -200,7 +200,7 @@ impl Grid {
                     dash_share: ink.dash_share,
                     alpha: to_f32(atmosphere::grid_alpha(ink.strength, scene.sun_altitude_rad)),
                     half_width_dp: ink.half_width_dp,
-                    refracted: self.kind == GridKind::Equatorial && scene.switches.atmosphere,
+                    refracted: self.kind == GridKind::Equatorial,
                 }
             };
         let (main, other) = match self.kind {
@@ -357,7 +357,7 @@ impl Grid {
         let steps_at = |sample: u32| {
             let px = px_at(f64::from(sample) / f64::from(EDGE_SAMPLES));
             let [longitude, latitude] =
-                coordinates_rad(self.kind, &self.from_horizontal, scene, camera, px)?;
+                coordinates_rad(self.kind, &self.from_horizontal, camera, px)?;
             let angle_rad = if is_longitude { longitude } else { latitude };
             Some(angle_rad.to_degrees() * 60.0 / step)
         };
@@ -395,13 +395,12 @@ impl Grid {
 fn coordinates_rad(
     kind: GridKind,
     from_horizontal: &[[f64; 3]; 3],
-    scene: &Scene,
     camera: &Camera,
     px: [f64; 2],
 ) -> Option<[f64; 2]> {
     let horizontal = match kind {
         GridKind::Azimuthal => camera.unproject(px)?,
-        GridKind::Equatorial => scene.horizontal_at(camera, px)?,
+        GridKind::Equatorial => true_horizontal(camera.unproject(px)?),
     };
     let [x, y, z] = rotate(*from_horizontal, horizontal);
     Some([y.atan2(x), z.clamp(-1.0, 1.0).asin()])

@@ -35,7 +35,7 @@ fn moved(direction: vec3<f32>, motion: vec3<f32>) -> vec3<f32> {
 
 fn refract_view(direction: vec3<f32>) -> vec3<f32> {
     let sin_alt = dot(direction, view.zenith_view);
-    if view.atmosphere < 0.5 || 1.0 - abs(sin_alt) < 1e-6 {
+    if 1.0 - abs(sin_alt) < 1e-6 {
         return direction;
     }
     let cos_alt = sqrt(1.0 - sin_alt * sin_alt);

@@ -14,6 +14,8 @@ const MILKY_WAY_ALPHA: f64 = 0.16;
 const DARK_FROM_LIMIT_MAG: f64 = 6.0;
 const TEXT_CONTRAST: f64 = 4.5;
 const QUIET_TEXT_ALPHA: f64 = 0.74;
+const DAY_TEXT_SRGB: f64 = 0.067;
+const QUIET_DAY_TEXT_ALPHA: f64 = 0.85;
 const GLASS_SHADE_SRGB: [f64; 3] = [0.055, 0.053, 0.05];
 const GLASS_LIFT_SRGB: f64 = 0.028;
 
@@ -50,7 +52,16 @@ pub(crate) fn low_sun(sun_altitude_rad: f64) -> f64 {
     (1.0 - sun_altitude_rad.abs() / LOW_SUN_RAD).max(0.0)
 }
 
-pub(crate) fn brightest_sky_linear(sun_altitude_rad: f64) -> [f64; 3] {
+fn darkest_sky_linear(sun_altitude_rad: f64) -> [f64; 3] {
+    render::sky_at(
+        sky_linear(sun_altitude_rad),
+        low_sun(sun_altitude_rad),
+        1.0,
+        -1.0,
+    )
+}
+
+fn brightest_sky_linear(sun_altitude_rad: f64) -> [f64; 3] {
     render::sky_at(
         sky_linear(sun_altitude_rad),
         low_sun(sun_altitude_rad),
@@ -66,29 +77,59 @@ pub(crate) fn ground_linear(sun_altitude_rad: f64) -> [f64; 3] {
     })
 }
 
-pub(crate) fn glass_shade(sky_linear: [f64; 3], ground_linear: [f64; 3], night: bool) -> f64 {
-    (0..=100)
-        .map(|percent| f64::from(percent) / 100.0)
-        .find(|&shade| {
-            [sky_linear, ground_linear]
-                .iter()
-                .all(|&behind| text_contrast(behind, shade, night) >= TEXT_CONTRAST)
-        })
-        .unwrap_or(1.0)
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Veil {
+    pub shade: f64,
+    pub frost: f64,
 }
 
-fn text_contrast(behind_linear: [f64; 3], shade: f64, night: bool) -> f64 {
+pub(crate) fn glass_veil(sun_altitude_rad: f64, night: bool) -> Veil {
+    let behind = [
+        brightest_sky_linear(sun_altitude_rad),
+        darkest_sky_linear(sun_altitude_rad),
+        ground_linear(sun_altitude_rad),
+    ];
+    let least = |veil: fn(f64) -> Veil| {
+        (0..=100)
+            .map(|percent| veil(f64::from(percent) / 100.0))
+            .find(|&veil| {
+                behind
+                    .iter()
+                    .all(|&behind| text_contrast(behind, veil, night) >= TEXT_CONTRAST)
+            })
+            .unwrap_or(veil(1.0))
+    };
+    let shaded = least(|shade| Veil { shade, frost: 0.0 });
+    if night || shaded.shade <= 0.0 {
+        return shaded;
+    }
+    let frosted = least(|frost| Veil { shade: 0.0, frost });
+    if frosted.frost <= shaded.shade {
+        frosted
+    } else {
+        shaded
+    }
+}
+
+fn text_contrast(behind_linear: [f64; 3], veil: Veil, night: bool) -> f64 {
+    let is_light = veil.frost > 0.0;
     let glass = [0, 1, 2].map(|axis| {
         let behind = linear_to_srgb(behind_linear[axis]);
-        behind + (GLASS_SHADE_SRGB[axis] - behind) * shade + GLASS_LIFT_SRGB
+        let shaded = behind + (GLASS_SHADE_SRGB[axis] - behind) * veil.shade;
+        (shaded + (1.0 - shaded) * veil.frost + GLASS_LIFT_SRGB).min(1.0)
     });
-    let text = glass.map(|channel| channel + (1.0 - channel) * QUIET_TEXT_ALPHA);
+    let (ink, alpha) = if is_light {
+        (DAY_TEXT_SRGB, QUIET_DAY_TEXT_ALPHA)
+    } else {
+        (1.0, QUIET_TEXT_ALPHA)
+    };
+    let text = glass.map(|channel| channel + (ink - channel) * alpha);
     let [mut glass, mut text] = [glass, text].map(|color| luminance(color.map(srgb_to_linear)));
     if night {
         text = luminance([1.0, 0.0, 0.0]);
         glass *= text;
     }
-    (text + 0.05) / (glass + 0.05)
+    (glass.max(text) + 0.05) / (glass.min(text) + 0.05)
 }
 
 fn linear_to_srgb(linear: f64) -> f64 {
@@ -261,28 +302,41 @@ mod tests {
     }
 
     #[test]
-    fn night_glass_has_no_shade() {
-        let night = sun(-18.0);
+    fn night_glass_has_no_veil() {
         for red in [false, true] {
-            assert!(glass_shade(sky_linear(night), ground_linear(night), red) <= 0.0);
+            let veil = glass_veil(sun(-18.0), red);
+            assert!(veil.shade <= 0.0 && veil.frost <= 0.0, "{veil:?}");
+        }
+    }
+
+    #[test]
+    fn day_glass_is_lightly_frosted_and_never_dark() {
+        for degrees in 0..=90 {
+            let veil = glass_veil(sun(f64::from(degrees)), false);
+            assert!(
+                veil.shade <= 0.0 && (0.2..0.35).contains(&veil.frost),
+                "{degrees}° {veil:?}"
+            );
         }
     }
 
     #[test]
     fn text_on_glass_is_readable_at_every_sun_height() {
-        for degrees in -18..=90 {
-            let altitude = sun(f64::from(degrees));
-            let ground = ground_linear(altitude);
-            for (night, most) in [(false, 0.65), (true, 0.85)] {
-                let shade = glass_shade(brightest_sky_linear(altitude), ground, night);
-                for behind in whole_sky(altitude).chain([ground]) {
-                    let contrast = text_contrast(behind, shade, night);
+        for half_degrees in -36..=180 {
+            let altitude = sun(f64::from(half_degrees) / 2.0);
+            for (night, most) in [(false, 0.5), (true, 0.85)] {
+                let veil = glass_veil(altitude, night);
+                for behind in whole_sky(altitude).chain([ground_linear(altitude)]) {
+                    let contrast = text_contrast(behind, veil, night);
                     assert!(
                         contrast >= 4.5,
-                        "{degrees}° {night}: {contrast}:1 at {shade}"
+                        "{half_degrees}/2° {night}: {contrast}:1 at {veil:?}"
                     );
                 }
-                assert!(shade < most, "{degrees}° {night}: {shade}");
+                assert!(
+                    veil.shade.max(veil.frost) < most && veil.shade.min(veil.frost) <= 0.0,
+                    "{half_degrees}/2° {night}: {veil:?}"
+                );
             }
         }
     }

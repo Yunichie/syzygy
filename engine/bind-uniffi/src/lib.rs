@@ -1023,6 +1023,10 @@ impl SkyEngine {
         Ok(())
     }
 
+    pub fn glass_is_light(&self) -> Result<bool, SkyError> {
+        Ok(self.sky()?.glass_is_light())
+    }
+
     pub fn sources(&self) -> Result<Vec<Source>, SkyError> {
         Ok(self
             .sky()?

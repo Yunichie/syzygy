@@ -84,7 +84,8 @@ fn fragment_main(in: Varyings) -> @location(0) vec4<f32> {
             color[channel] = encoded_sky(in.position.xy + bend, blur)[channel];
         }
         if is_body {
-            color = mix(color, vec3<f32>(0.055, 0.053, 0.05), glass.shade) + 0.028;
+            color = mix(color, vec3<f32>(0.055, 0.053, 0.05), glass.shade);
+            color = mix(color, vec3<f32>(1.0), glass.frost) + 0.028;
         }
     }
     let facing = dot(outward, normalize(vec2<f32>(-0.5, -0.86)));

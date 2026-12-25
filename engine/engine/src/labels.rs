@@ -6,7 +6,7 @@ use render::{AtlasRect, LabelInstance, LensInstance, MAX_LABELS};
 use crate::camera::{Camera, rotate_back};
 use crate::discs::{self, Drawn};
 use crate::grids::{self, GridMark};
-use crate::scene::Scene;
+use crate::scene::{Scene, true_horizontal};
 use crate::select::Target;
 use crate::{BODY_COUNT, Core, atmosphere, deep_sky, to_f32};
 
@@ -368,7 +368,7 @@ impl Labels {
                 if grids::rank(mark.id) != rank {
                     return;
                 }
-                let Some(horizontal) = scene.horizontal_at(camera, mark.px) else {
+                let Some(horizontal) = camera.unproject(mark.px).map(true_horizontal) else {
                     return;
                 };
                 let candidate = Candidate {

@@ -126,21 +126,7 @@ impl Scene {
     }
 
     pub(crate) fn drawn_horizontal(&self, icrs: [f64; 3]) -> [f64; 3] {
-        let horizontal = rotate(self.horizontal_from_icrs, icrs);
-        if self.switches.atmosphere {
-            apparent_horizontal(horizontal)
-        } else {
-            horizontal
-        }
-    }
-
-    pub(crate) fn horizontal_at(&self, camera: &Camera, px: [f64; 2]) -> Option<[f64; 3]> {
-        let apparent = camera.unproject(px)?;
-        Some(if self.switches.atmosphere {
-            true_horizontal(apparent)
-        } else {
-            apparent
-        })
+        apparent_horizontal(rotate(self.horizontal_from_icrs, icrs))
     }
 
     pub(crate) fn screen_px(&self, camera: &Camera, icrs: [f64; 3]) -> Option<[f64; 2]> {
@@ -159,7 +145,7 @@ pub(crate) fn apparent_horizontal(horizontal: [f64; 3]) -> [f64; 3] {
     )
 }
 
-fn true_horizontal(apparent: [f64; 3]) -> [f64; 3] {
+pub(crate) fn true_horizontal(apparent: [f64; 3]) -> [f64; 3] {
     let apparent_rad = apparent[2].clamp(-1.0, 1.0).asin();
     let refraction_rad = (0..REFRACTION_ROUNDS).fold(0.0, |refraction_rad, _| {
         astro::refraction_rad(apparent_rad - refraction_rad)
