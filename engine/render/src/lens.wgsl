@@ -3,7 +3,7 @@ const BEND: f32 = 1.1;
 const BAR_BLUR: f32 = 0.85;
 const PANEL_BLUR: f32 = 1.9;
 const TAPS: u32 = 8u;
-const MARGIN_DP: f32 = 48.0;
+const MARGIN_DP: f32 = 1.0;
 const PANEL: f32 = 1.0;
 
 struct Varyings {
@@ -60,13 +60,8 @@ fn fragment_main(in: Varyings) -> @location(0) vec4<f32> {
     let outside = length(max(corner, vec2<f32>(0.0))) + min(max(corner.x, corner.y), 0.0) - in.radius;
     let is_body = in.kind < RING;
     let coverage = clamp(0.5 - outside * glass.pixels_per_dp, 0.0, 1.0) * in.alpha;
-    var shadow = 0.0;
-    if is_body {
-        let left = 1.0 - 0.3 * in.alpha * exp(-max(outside, 0.0) / 12.0);
-        shadow = 1.0 - pow(left, select(2.2, 1.0, glass.encode_srgb > 0.5));
-    }
     if coverage <= 0.0 {
-        return vec4<f32>(0.0, 0.0, 0.0, shadow);
+        return vec4<f32>(0.0);
     }
 
     var outward = select(vec2<f32>(0.0, 1.0), vec2<f32>(1.0, 0.0), corner.x > corner.y);
@@ -96,5 +91,5 @@ fn fragment_main(in: Varyings) -> @location(0) vec4<f32> {
     let glint = 0.62 * pow(abs(facing), 2.5) + select(0.3, 0.1, is_body);
     color += glint * exp(outside / 1.1) + 0.07 * (0.5 * facing + 0.5) * exp(outside / 7.0);
     let lit = shown(srgb_to_linear(clamp(color, vec3<f32>(0.0), vec3<f32>(1.0))));
-    return vec4<f32>(lit * coverage, coverage + shadow * (1.0 - coverage));
+    return vec4<f32>(lit * coverage, coverage);
 }

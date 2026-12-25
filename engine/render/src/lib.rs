@@ -3787,6 +3787,42 @@ mod tests {
         }
     }
 
+    fn day_sky() -> DrawList {
+        DrawList {
+            sky_linear: [0.16, 0.32, 0.75],
+            ..horizon()
+        }
+    }
+
+    #[test]
+    fn glass_casts_no_shadow() {
+        for backend in BOTH_BACKENDS {
+            let bare = render_offscreen(backend, 256, 256, 1.0, &[], &day_sky()).unwrap();
+            for kind in [LensKind::Bar, LensKind::Panel] {
+                let image = through(
+                    backend,
+                    1.0,
+                    lens(kind, [78.0, 28.0, 100.0, 60.0]),
+                    day_sky(),
+                );
+                for (x, y) in [
+                    (128, 26),
+                    (128, 90),
+                    (76, 58),
+                    (180, 58),
+                    (80, 30),
+                    (128, 110),
+                ] {
+                    assert_eq!(
+                        pixel(&image, 256, x, y),
+                        pixel(&bare, 256, x, y),
+                        "{backend:?} {kind:?} at {x}, {y}"
+                    );
+                }
+            }
+        }
+    }
+
     #[test]
     fn a_lens_partly_off_screen_is_drawn() {
         for backend in BOTH_BACKENDS {
@@ -3795,8 +3831,8 @@ mod tests {
                 [168.0, 168.0, 176.0, 176.0],
                 [300.0, 300.0, 40.0, 40.0],
             ] {
-                let image = through(backend, 1.0, lens(LensKind::Panel, rect_px), horizon());
-                let bare = render_offscreen(backend, 256, 256, 1.0, &[], &horizon()).unwrap();
+                let image = through(backend, 1.0, lens(LensKind::Panel, rect_px), day_sky());
+                let bare = render_offscreen(backend, 256, 256, 1.0, &[], &day_sky()).unwrap();
                 let on_screen = rect_px[0] < 256.0;
                 assert_eq!(image != bare, on_screen, "{backend:?} {rect_px:?}");
             }
