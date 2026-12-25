@@ -127,6 +127,7 @@ class GlassTest {
             scenario.onActivity {
                 sky = checkNotNull(it.window.decorView.sky())
                 sky.send(Command.SetRate(0.0))
+                sky.send(Command.SetTime(DAYLIGHT_MS, animated = false))
                 sky.setGlassSolid(true)
             }
             Thread.sleep(2_000)
@@ -206,4 +207,8 @@ class GlassTest {
             if (attempt > 1) Thread.sleep(100)
             check()
         }
+
+    private companion object {
+        const val DAYLIGHT_MS = 1_782_000_000_000L
+    }
 }
