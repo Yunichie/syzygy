@@ -3,10 +3,12 @@
 mod cities;
 mod crc32;
 mod deep_sky;
+mod faint;
 
 pub use cities::{CitiesPack, City};
 pub use crc32::crc32;
 pub use deep_sky::{DeepSkyKind, DeepSkyObject, DeepSkyPack, Magnitude};
+pub use faint::{FaintStars, Tile};
 use std::collections::BTreeMap;
 use std::f64::consts::{PI, TAU};
 
@@ -73,6 +75,8 @@ const CITIES: u32 = 19;
 const CITY_NAMES: u32 = 20;
 const CITY_REGIONS: u32 = 21;
 const CITY_ZONES: u32 = 22;
+const TILES: u32 = 23;
+const STAR_NUMBERS: u32 = 24;
 const UNKNOWN_B_V: i16 = i16::MIN;
 const SUN_B_V_MAG: f64 = 0.65;
 const RAD_PER_UNIT: f64 = TAU / 4_294_967_296.0;
@@ -238,19 +242,7 @@ impl<'a> Pack<'a> {
                 STAR_DESIGNATIONS,
             ],
         )?;
-        let (stars, remainder) = section(STARS)?.as_chunks::<STAR_LEN>();
-        if !remainder.is_empty() {
-            return Err(bad_section(
-                STARS,
-                "length is not a whole number of records",
-            ));
-        }
-        if stars.iter().any(|record| {
-            i32::from_le_bytes([record[4], record[5], record[6], record[7]]).unsigned_abs()
-                > 1 << 30
-        }) {
-            return Err(bad_section(STARS, "a declination is past a pole"));
-        }
+        let stars = star_records(section(STARS)?)?;
         let (colour_start_mag, colour_step_mag, colours) = read_colours(section(STAR_COLOURS)?)?;
         let (earth_moon_mass_ratio, series) = read_ephemeris(section(EPHEMERIS)?)?;
         let zones = read_zones(section(TIME_ZONES)?)?;
@@ -470,6 +462,22 @@ fn bad_section(kind: u32, reason: &str) -> PackError {
         kind,
         reason: reason.to_owned(),
     }
+}
+
+fn star_records(section: &[u8]) -> Result<&[[u8; STAR_LEN]], PackError> {
+    let (stars, remainder) = section.as_chunks::<STAR_LEN>();
+    if !remainder.is_empty() {
+        return Err(bad_section(
+            STARS,
+            "length is not a whole number of records",
+        ));
+    }
+    if stars.iter().any(|record| {
+        i32::from_le_bytes([record[4], record[5], record[6], record[7]]).unsigned_abs() > 1 << 30
+    }) {
+        return Err(bad_section(STARS, "a declination is past a pole"));
+    }
+    Ok(stars)
 }
 
 fn read_star(record: &[u8; STAR_LEN]) -> Star {
