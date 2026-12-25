@@ -11,9 +11,10 @@ pub(crate) const GLIDE_DECAY_S: f64 = 0.35;
 pub(crate) const GLIDE_STOP_DP_PER_S: f64 = 20.0;
 const FASTEST_GLIDE_RAD_PER_S: f64 = FRAC_PI_2 / GLIDE_DECAY_S;
 const DRAG_TURNS_PER_FINGER_TURN: f64 = 4.0;
+const FINGER_STEP_S: f64 = 1e-6;
 const TURN_S: f64 = 0.8;
 const ZOOM_S: f64 = 1.2;
-const HOLD_FOV_RAD: f64 = PI / 18.0;
+const CLOSE_FOV_RAD: f64 = PI / 18.0;
 const POINT_DECAY_S: f64 = 0.08;
 const POINT_STOP_PX: f64 = 0.5;
 const POINT_STILL_RAD: f64 = PI / 1800.0;
@@ -100,12 +101,12 @@ impl Camera {
         if !self.solve(anchor, finger_px) {
             return false;
         }
-        if self.fov_rad > FRAC_PI_2
+        if (self.fov_rad > FRAC_PI_2 || self.altitude_rad.abs() >= FRAC_PI_2)
             && let Some(px_per_rad) = self.centre_px_per_rad()
         {
             let moved_px = (finger_px[0] - from_px[0]).hypot(finger_px[1] - from_px[1]);
             let most_rad = DRAG_TURNS_PER_FINGER_TURN * moved_px / px_per_rad;
-            let turn_rad = (self.azimuth_rad - before_rad + PI).rem_euclid(TAU) - PI;
+            let turn_rad = shortest_turn_rad(self.azimuth_rad - before_rad);
             if turn_rad.abs() > most_rad {
                 self.azimuth_rad =
                     (before_rad + turn_rad.clamp(-most_rad, most_rad)).rem_euclid(TAU);
@@ -115,22 +116,27 @@ impl Camera {
         true
     }
 
-    pub(crate) fn drag_end(&mut self, [x_px_per_s, y_px_per_s]: [f64; 2]) {
-        let Motion::Drag { .. } = self.motion else {
+    pub(crate) fn drag_end(&mut self, velocity_px_per_s: [f64; 2]) {
+        let Motion::Drag { anchor, finger_px } = self.motion else {
             return;
         };
         self.motion = Motion::Still;
-        if x_px_per_s.hypot(y_px_per_s) > 0.0
-            && let Some(px_per_rad) = self.centre_px_per_rad()
-        {
-            let azimuth_rate = -x_px_per_s / px_per_rad / self.altitude_rad.cos().max(1e-6);
-            let altitude_rate = y_px_per_s / px_per_rad;
-            self.motion = Motion::Glide {
-                rate_rad_per_s: [azimuth_rate, altitude_rate]
-                    .map(|rate| rate.clamp(-FASTEST_GLIDE_RAD_PER_S, FASTEST_GLIDE_RAD_PER_S)),
-                last_ns: None,
-            };
+        if velocity_px_per_s[0].hypot(velocity_px_per_s[1]) <= 0.0 {
+            return;
         }
+        let ahead_px = [0, 1].map(|axis| finger_px[axis] + velocity_px_per_s[axis] * FINGER_STEP_S);
+        self.solve(anchor, ahead_px);
+        let ahead_rad = [self.azimuth_rad, self.altitude_rad];
+        self.solve(anchor, finger_px);
+        let azimuth_rate = shortest_turn_rad(ahead_rad[0] - self.azimuth_rad) / FINGER_STEP_S;
+        let altitude_rate = (ahead_rad[1] - self.altitude_rad) / FINGER_STEP_S;
+        let [to_nadir, to_zenith] =
+            [-FRAC_PI_2, FRAC_PI_2].map(|pole| (pole - self.altitude_rad) / GLIDE_DECAY_S);
+        self.motion = Motion::Glide {
+            rate_rad_per_s: [azimuth_rate, altitude_rate.clamp(to_nadir, to_zenith)]
+                .map(|rate| rate.clamp(-FASTEST_GLIDE_RAD_PER_S, FASTEST_GLIDE_RAD_PER_S)),
+            last_ns: None,
+        };
     }
 
     pub(crate) fn zoom(&mut self, scale: f64) -> bool {
@@ -255,28 +261,23 @@ impl Camera {
     }
 
     pub(crate) fn is_close(&self) -> bool {
-        self.fov_rad < HOLD_FOV_RAD
+        self.fov_rad < CLOSE_FOV_RAD
     }
 
-    pub(crate) fn hold(&mut self, object: Option<([f64; 3], f64)>) {
+    pub(crate) fn hold(&mut self, object: Option<[f64; 3]>) {
         let holds = match self.motion {
-            Motion::Zoom { to_fov_rad, .. } => to_fov_rad < HOLD_FOV_RAD,
+            Motion::Zoom { to_fov_rad, .. } => to_fov_rad < CLOSE_FOV_RAD,
             _ => false,
         };
         let level = self.roll_rad.abs() <= 0.0;
-        let Some((object, radius_px)) = object.filter(|_| holds && level) else {
+        let Some(object) = object.filter(|_| holds && level) else {
             self.held_px = None;
             return;
         };
         if let Some(held_px) = self.held_px {
             self.solve(object, held_px);
         } else {
-            let sides_px = [self.width_px, self.height_px].map(f64::from);
-            self.held_px = self.project(object).filter(|px| {
-                px.iter()
-                    .zip(sides_px)
-                    .all(|(at_px, side_px)| (-radius_px..=side_px + radius_px).contains(at_px))
-            });
+            self.held_px = self.project(object);
         }
     }
 
@@ -313,7 +314,7 @@ impl Camera {
             return;
         }
         let share = (eased - eased_before) / (1.0 - eased_before);
-        let sweep_rad = (azimuth_rad - self.azimuth_rad + PI).rem_euclid(TAU) - PI;
+        let sweep_rad = shortest_turn_rad(azimuth_rad - self.azimuth_rad);
         self.azimuth_rad = (self.azimuth_rad + share * sweep_rad).rem_euclid(TAU);
         self.altitude_rad += share * (altitude_rad - self.altitude_rad);
         self.roll_rad -= share * self.roll_rad;
@@ -363,8 +364,7 @@ impl Camera {
         if radius > 0.0 && anchor[2].abs() <= radius {
             let half_rad = (anchor[2] / radius).acos();
             let current_rad = self.altitude_rad;
-            let offset_from_current =
-                |root_rad: f64| (root_rad - current_rad + PI).rem_euclid(TAU) - PI;
+            let offset_from_current = |root_rad: f64| shortest_turn_rad(root_rad - current_rad);
             let mut offset_rad = offset_from_current(half_rad - phase_rad);
             let other_rad = offset_from_current(-half_rad - phase_rad);
             if other_rad.abs() < offset_rad.abs() {
@@ -463,6 +463,10 @@ pub(crate) fn view_from_horizontal(
         [0, 1, 2].map(|axis| cos_roll * up[axis] - sin_roll * right[axis]),
         [-cos_alt * cos_az, cos_alt * sin_az, -sin_alt],
     ]
+}
+
+fn shortest_turn_rad(turn_rad: f64) -> f64 {
+    (turn_rad + PI).rem_euclid(TAU) - PI
 }
 
 pub(crate) fn angles_from_view(view: &[[f64; 3]; 3]) -> [f64; 3] {

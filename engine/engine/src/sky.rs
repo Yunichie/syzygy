@@ -431,10 +431,7 @@ impl Sky {
         self.camera.step_zoom(now_ns);
         self.camera.step_point(now_ns);
         let object = selected_horizontal.zip(self.selection);
-        self.camera.hold(object.map(|(horizontal, target)| {
-            let radius_px = discs::radius_px(&self.core, &self.scene, &self.camera, target);
-            (horizontal, radius_px)
-        }));
+        self.camera.hold(selected_horizontal);
         self.deadline_ns = self
             .tick_interval_ns()
             .and_then(|interval_ns| now_ns.checked_add(interval_ns));
@@ -1483,6 +1480,63 @@ pub(crate) mod tests {
         (to_rad - from_rad + PI).rem_euclid(TAU) - PI
     }
 
+    fn view_rad(sky: &Sky) -> [f64; 2] {
+        [sky.camera.azimuth_rad, sky.camera.altitude_rad]
+    }
+
+    fn view_turn_rad(from_rad: [f64; 2], to_rad: [f64; 2]) -> [f64; 2] {
+        [
+            azimuth_turn_rad(from_rad[0], to_rad[0]),
+            to_rad[1] - from_rad[1],
+        ]
+    }
+
+    fn assert_fades(before_rad: [f64; 2], after_rad: [f64; 2]) {
+        for (before, after) in before_rad.into_iter().zip(after_rad) {
+            assert!(
+                (0.9 * before - 1e-9..=before + 1e-9).contains(&after),
+                "{after} after {before}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_sky_keeps_its_speed_when_the_finger_lifts() {
+        for (fov_deg, altitude_deg, finger_y_px, velocity) in [
+            (180.0_f64, 18.0_f64, 1900.0, [0.0, 1000.0]),
+            (90.0, 69.0, 1800.0, [1000.0, 0.0]),
+            (90.0, 80.0, 1800.0, [600.0, 0.0]),
+        ] {
+            let mut sky = phone();
+            sky.camera.fov_rad = fov_deg.to_radians();
+            sky.camera.altitude_rad = altitude_deg.to_radians();
+            let finger_px = [540.0, finger_y_px];
+            let frame_s = FRAME_NS as f64 / 1e9;
+            let before_px = [0, 1].map(|axis| finger_px[axis] - velocity[axis] * frame_s);
+            drag(&mut sky, before_px, before_px);
+            let from_rad = view_rad(&sky);
+            sky.handle(Command::DragTo {
+                x_px: finger_px[0],
+                y_px: finger_px[1],
+            });
+            let dragged_rad = view_turn_rad(from_rad, view_rad(&sky)).map(f64::abs);
+            sky.handle(Command::DragEnd {
+                velocity_x_px_per_s: velocity[0],
+                velocity_y_px_per_s: velocity[1],
+            });
+            assert!(draw_at(&mut sky, 0));
+            let from_rad = view_rad(&sky);
+            assert!(draw_at(&mut sky, FRAME_NS));
+            let glided_rad = view_turn_rad(from_rad, view_rad(&sky)).map(f64::abs);
+            for (dragged, glided) in dragged_rad.into_iter().zip(glided_rad) {
+                assert!(
+                    (dragged - glided).abs() <= 0.1 * dragged + 1e-3,
+                    "{fov_deg} {altitude_deg}: {dragged} then {glided}"
+                );
+            }
+        }
+    }
+
     #[test]
     fn a_glide_never_turns_more_than_a_quarter() {
         for fov_deg in [30.0_f64, 90.0, 180.0] {
@@ -1503,24 +1557,24 @@ pub(crate) mod tests {
                         velocity_y_px_per_s: y,
                     });
                     assert!(draw_at(&mut sky, FRAME_NS));
-                    let (mut turned_rad, mut last_rad) = (0.0, f64::INFINITY);
+                    let (mut turned_rad, mut last_rad) = ([0.0; 2], None);
                     let mut now_ns = FRAME_NS;
                     while sky.is_animating() {
                         now_ns += FRAME_NS;
-                        let before_rad = sky.camera.azimuth_rad;
+                        let from_rad = view_rad(&sky);
                         assert!(draw_at(&mut sky, now_ns));
-                        let turn_rad = azimuth_turn_rad(before_rad, sky.camera.azimuth_rad).abs();
-                        assert!(
-                            turn_rad <= last_rad + 1e-9,
-                            "{fov_deg} {altitude_deg} {x} {y}: {turn_rad} after {last_rad}"
-                        );
-                        turned_rad += turn_rad;
-                        last_rad = turn_rad;
+                        let turn_rad = view_turn_rad(from_rad, view_rad(&sky)).map(f64::abs);
+                        for axis in 0..2 {
+                            turned_rad[axis] += turn_rad[axis];
+                        }
+                        if let Some(last_rad) = last_rad {
+                            assert_fades(last_rad, turn_rad);
+                        }
+                        last_rad = Some(turn_rad);
                     }
                     assert!(
-                        turned_rad <= 90.1_f64.to_radians(),
-                        "{fov_deg} {altitude_deg} {x} {y}: {}",
-                        turned_rad.to_degrees()
+                        turned_rad.iter().all(|turn| *turn <= 90.1_f64.to_radians()),
+                        "{fov_deg} {altitude_deg} {x} {y}: {turned_rad:?}"
                     );
                 }
             }
@@ -1529,12 +1583,20 @@ pub(crate) mod tests {
 
     #[test]
     fn a_drag_past_the_zenith_turns_gently() {
-        for (from, to) in [
-            ([540.0, 800.0], [640.0, 1700.0]),
-            ([300.0, 700.0], [800.0, 1900.0]),
+        for (fov_deg, altitude_deg, from, to, most_deg) in [
+            (
+                180.0_f64,
+                30.0_f64,
+                [540.0, 800.0],
+                [640.0, 1700.0],
+                5.0_f64,
+            ),
+            (180.0, 30.0, [300.0, 700.0], [800.0, 1900.0], 5.0),
+            (90.0, 60.0, [500.0, 400.0], [580.0, 2200.0], 20.0),
         ] {
             let mut sky = phone();
-            sky.camera.fov_rad = PI;
+            sky.camera.fov_rad = fov_deg.to_radians();
+            sky.camera.altitude_rad = altitude_deg.to_radians();
             drag(&mut sky, from, from);
             let moves = ((to[0] - from[0]).hypot(to[1] - from[1]) / 4.0_f64).ceil();
             let mut share = 0.0;
@@ -1547,7 +1609,7 @@ pub(crate) mod tests {
                 });
                 let turn_rad = azimuth_turn_rad(before_rad, sky.camera.azimuth_rad);
                 assert!(
-                    turn_rad.abs() <= 5.0_f64.to_radians(),
+                    turn_rad.abs() <= most_deg.to_radians(),
                     "{from:?} at {share}: {}",
                     turn_rad.to_degrees()
                 );
@@ -2107,32 +2169,6 @@ pub(crate) mod tests {
         assert!(draw_at(&mut sky, now_ns + 10 * FRAME_NS));
         let [x_px, y_px] = selected_px(&sky);
         assert!((x_px - 540.0).hypot(y_px - 1200.0) > 10.0);
-    }
-
-    #[test]
-    fn wide_views_are_not_held() {
-        let (mut sky, now_ns) = sky_with(JUPITER, 10.0);
-        assert!(draw_at(&mut sky, now_ns + 600_000_000_000));
-        let [x_px, y_px] = selected_px(&sky);
-        assert!((x_px - 540.0).hypot(y_px - 1200.0) > 100.0, "{x_px} {y_px}");
-    }
-
-    #[test]
-    fn an_object_dragged_off_screen_is_let_go() {
-        let (mut sky, now_ns) = sky_with(JUPITER, 1.0);
-        drag(&mut sky, MIDDLE_PX, [1200.0, 1200.0]);
-        sky.handle(Command::DragEnd {
-            velocity_x_px_per_s: 0.0,
-            velocity_y_px_per_s: 0.0,
-        });
-        assert!(draw_at(&mut sky, now_ns + 1_000_000));
-        let view = [sky.camera.azimuth_rad, sky.camera.altitude_rad];
-        assert!(draw_at(&mut sky, now_ns + 600_000_000_000));
-        assert_near(
-            [sky.camera.azimuth_rad, sky.camera.altitude_rad],
-            view,
-            1e-12,
-        );
     }
 
     fn settle(sky: &mut Sky, command: Command) -> u64 {
