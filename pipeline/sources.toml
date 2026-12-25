@@ -284,7 +284,21 @@ licence_url = "https://creativecommons.org/licenses/by/4.0/"
 terms = "https://download.geonames.org/export/dump/readme.txt"
 credit = "GeoNames"
 
+[regalade]
+url = "https://drive.usercontent.google.com/download?id=1Qsh9HEYLd3YCVaKVRW4OfOsLpnvuYEgy&export=download&confirm=t"
+file = "regalade-bright.bin"
+sha256 = "c46b4e3500cb72b3419b918641d9e583205aefd946833099b62995670f83e791"
+first_row_at = 20160
+rows = 71485705
+parts = 256
+licence = "REGALADE states no licence, so no release may include the galaxy pack until its authors agree; the pack is meant to be CC BY-NC-SA 4.0"
+licence_url = "https://creativecommons.org/licenses/by-nc-sa/4.0/"
+terms = "https://doi.org/10.1051/0004-6361/202556896"
+credit = "Tranin et al. 2026, A catalog to unite them all: REGALADE, a revised galaxy compilation for the advanced detector era, A&A"
+
 [references]
+galaxy_v = "Jester et al. 2005, AJ 130, 873, stars with Rc - Ic < 1.15: V = g - 0.59 (g - r) - 0.01, which https://classic.sdss.org/dr7/algorithms/sdssUBVRITransform.php expects to give reasonable results for normal galaxies too"
+galaxy_size = "R1 and R2 of REGALADE are half lengths, stretched: its script save_input.py multiplies the D25 sizes of GLADE and HECATE by 1.3; the build divides every size by 1.3, which gives 1.0 (GLADE), 1.07 (DELVE) and 1.28 (SGA) times the OpenNGC sizes at the median"
 g_to_v = "Riello et al. 2021, A&A 649, A3, Table C.2 (G - V as a cubic in BP - RP)"
 b_v_to_teff = "Ballesteros 2012, New insights into black bodies, EPL 97, 34008 (arXiv:1201.1809), eq. 14: T = 4600 K (1/(0.92 (B - V) + 1.7) + 1/(0.92 (B - V) + 0.62))"
 tycho_to_johnson = "ESA 1997, The Hipparcos and Tycho Catalogues, ESA SP-1200, Vol. 1, Section 1.3 Appendix 4, eq. 1.3.20 (also Section 2.2, eqs. 2.2.1-2.2.2): V = VT - 0.090 (BT - VT), B - V = 0.850 (BT - VT), valid for -0.2 < BT - VT < 1.8"

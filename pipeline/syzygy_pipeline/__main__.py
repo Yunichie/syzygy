@@ -18,6 +18,7 @@ from syzygy_pipeline import (
     merge,
     names,
     pack,
+    regalade,
     star_facts,
     stars,
     zones,
@@ -44,6 +45,7 @@ V_LIMIT_MAG = 8.0
 CORE_STAR_COUNT = range(40_000, 60_001)
 FAINT_V_LIMIT_MAG = 12.3
 FAINT_STAR_COUNT = range(2_900_000, 3_100_001)
+GALAXY_COUNT = 2_300_000
 SOURCES = {
     "gaia_dr3_bright": "Gaia DR3 (ESA/Gaia/DPAC), stars and Milky Way",
     "hipparcos": "Hipparcos (ESA)",
@@ -557,6 +559,70 @@ def build_asteroids(cache: Path, out: Path) -> None:
     print(f"{len(known)} asteroids, {out.stat().st_size} bytes, {out}")
 
 
+def _write_galaxies(
+    out: Path,
+    pack_id: str,
+    manifest: Sequence[tuple[str, str]],
+    galaxies: Sequence[deep_sky.DeepSkyObject],
+) -> None:
+    ordered, tiles = regalade.in_tiles(galaxies)
+    sections = [
+        (pack.MANIFEST, pack.encode_manifest(manifest)),
+        *pack.encode_galaxies(ordered, tiles),
+    ]
+    pack.write_pack(out, pack_id, 1, sections)
+
+
+def golden_galaxies(out: Path) -> None:
+    known = [
+        ("PGC 101", 150, 10, 1.5, 0.5, 30, 14.0),
+        ("WISEA J100004.80+100100.0", 150.02, 10.0167, None, None, None, 17.5),
+        ("The Exemplar", 150.5, -30, 2.0, 2.0, 0, 11.0),
+        ("2MASX J10022400-3012000", 150.6, -30.2, 0.4, 0.2, 90, 16.0),
+    ]
+    galaxies = [
+        deep_sky.DeepSkyObject(
+            *(ra_deg, dec_deg, deep_sky.GALAXY, major, minor, angle),
+            *(v_mag, deep_sky.V_BAND, v_mag, (name,), (), ""),
+        )
+        for name, ra_deg, dec_deg, major, minor, angle, v_mag in known
+    ]
+    _write_galaxies(
+        out,
+        "golden-galaxies",
+        [
+            ("pack", "golden-galaxies"),
+            ("licence", "CC0-1.0"),
+            ("source", "Test galaxies, CC0 1.0"),
+            ("credit", "Syzygy"),
+        ],
+        galaxies,
+    )
+
+
+def build_galaxies(cache: Path, out: Path) -> None:
+    sources = _sources()
+    known, _ = deep_sky.read_objects(
+        [fetch(sources[name], cache) for name in ("openngc", "openngc_addendum")]
+    )
+    rows = regalade.download(sources["regalade"], cache)
+    galaxies = regalade.choose(rows, known, GALAXY_COUNT)
+    if len(galaxies) < GALAXY_COUNT:
+        raise SystemExit(f"{len(galaxies)} galaxies, expected {GALAXY_COUNT}")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    manifest = [
+        ("pack", "galaxies"),
+        ("licence", "None yet: not to be passed on until the authors of REGALADE agree"),
+        ("source", "Galaxies: REGALADE"),
+        ("credit", sources["regalade"]["credit"]),
+    ]
+    _write_galaxies(out, "galaxies", manifest, galaxies)
+    print(
+        f"{len(galaxies)} galaxies, V {galaxies[0].mag:.3f} to {galaxies[-1].mag:.3f},"
+        f" {out.stat().st_size} bytes, {out}"
+    )
+
+
 def build_deep_sky(cache: Path, out: Path) -> None:
     sources = _sources()
     objects, left_over = deep_sky.read_objects(
@@ -699,6 +765,14 @@ def main(argv: Sequence[str] | None = None) -> None:
     commands.add_parser(
         "golden-asteroids", help="write the tiny golden asteroid pack"
     ).add_argument("--out", type=Path, required=True)
+    galaxies_parser = commands.add_parser(
+        "build-galaxies", help="build the galaxy pack from REGALADE"
+    )
+    galaxies_parser.add_argument("--cache", type=Path, required=True)
+    galaxies_parser.add_argument("--out", type=Path, required=True)
+    commands.add_parser("golden-galaxies", help="write the tiny golden galaxy pack").add_argument(
+        "--out", type=Path, required=True
+    )
     deep_sky_parser = commands.add_parser(
         "build-deep-sky", help="build the deep-sky pack from OpenNGC"
     )
@@ -733,6 +807,10 @@ def main(argv: Sequence[str] | None = None) -> None:
         build_asteroids(arguments.cache, arguments.out)
     elif arguments.command == "golden-asteroids":
         golden_asteroids(arguments.out)
+    elif arguments.command == "build-galaxies":
+        build_galaxies(arguments.cache, arguments.out)
+    elif arguments.command == "golden-galaxies":
+        golden_galaxies(arguments.out)
     elif arguments.command == "build-deep-sky":
         build_deep_sky(arguments.cache, arguments.out)
     elif arguments.command == "golden-deep-sky":

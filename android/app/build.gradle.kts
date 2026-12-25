@@ -78,6 +78,18 @@ val checkPacks =
 
 tasks.named("preBuild") { dependsOn(checkPacks) }
 
+val checkGalaxies =
+    tasks.register("checkGalaxies") {
+        val galaxies = packAssets.file("galaxies.syzp").asFile
+        val allowed = providers.gradleProperty("galaxiesAllowed").isPresent
+        doLast {
+            check(allowed || !galaxies.exists()) {
+                "galaxies.syzp may not be released until the authors of REGALADE agree: move it away, " +
+                    "or pass -PgalaxiesAllowed for a build that stays on your own devices"
+            }
+        }
+    }
+
 abstract class CargoNdkBuild : DefaultTask() {
     @get:Internal abstract val workspaceDir: DirectoryProperty
 
@@ -142,6 +154,7 @@ androidComponents {
         val cargo =
             tasks.register<CargoNdkBuild>("cargoNdkBuild$name") {
                 dependsOn(checkPacks)
+                if (variant.buildType == "release") dependsOn(checkGalaxies)
                 workspaceDir.set(rustWorkspace)
                 ndkDir.set(androidComponents.sdkComponents.ndkDirectory)
                 abis.set(android.defaultConfig.ndk.abiFilters)

@@ -1,4 +1,5 @@
 import math
+import re
 import struct
 import unicodedata
 import zlib
@@ -23,6 +24,7 @@ STAR_FACTS, SPECTRAL_TYPES, STAR_DESIGNATIONS = 16, 17, 18
 CITIES, CITY_NAMES, CITY_REGIONS, CITY_ZONES = 19, 20, 21, 22
 TILES, STAR_NUMBERS = 23, 24
 ASTEROIDS, ASTEROID_ORBITS, ASTEROID_NAMES = 26, 27, 28
+GALAXY_TILES, GALAXIES, GALAXY_NAMES, GALAXY_NAME_STYLES = 29, 30, 31, 32
 HIPPARCOS, TYCHO2, GAIA_DR3 = 1, 2, 3
 UNKNOWN_B_V = UNKNOWN_MAG = -32768
 UNKNOWN_ANGLE = 255
@@ -49,6 +51,10 @@ DEEP_SKY_RECORD = struct.Struct("<IiHHhhBBBx")
 CITY = struct.Struct("<iiIHH")
 TILE = struct.Struct("<ffffI")
 STAR_NUMBER = struct.Struct("<Q")
+GALAXY_NAME = struct.Struct("<Q")
+STYLE_SHIFT = 50
+MAX_STYLES = 2**14
+MAX_NAME_DIGITS = 15
 ASTEROID = struct.Struct("<Ihh")
 CITY_UNITS_PER_DEGREE = 100_000
 MAX_MAPS, MAX_MAP_BYTES = 16, 2**20
@@ -153,7 +159,7 @@ def encode_faint_stars(
     stars: Sequence[StarRecord], tiles: Sequence[Tile]
 ) -> list[tuple[int, bytes]]:
     return [
-        (TILES, b"".join(TILE.pack(*tile.centre, tile.radius_rad, tile.first) for tile in tiles)),
+        (TILES, _encode_tiles(tiles)),
         (STARS, b"".join(map(_encode_star, stars))),
         (STAR_NUMBERS, b"".join(STAR_NUMBER.pack(star.hip or star.source_id) for star in stars)),
     ]
@@ -322,6 +328,38 @@ def _encode_deep_sky(each: DeepSkyObject) -> bytes:
 
 def encode_deep_sky(objects: Iterable[DeepSkyObject]) -> bytes:
     return b"".join(map(_encode_deep_sky, objects))
+
+
+def _encode_tiles(tiles: Iterable[Tile]) -> bytes:
+    return b"".join(TILE.pack(*tile.centre, tile.radius_rad, tile.first) for tile in tiles)
+
+
+def encode_galaxy_names(names: Iterable[str]) -> tuple[list[str], list[int]]:
+    numbers: dict[str, int] = {}
+    codes = []
+    for name in names:
+        prefix, rest = re.fullmatch(r"(\d+(?=[A-Za-z]))?(.*)", name).groups()
+        digits = "".join(filter(str.isdigit, rest))
+        style = (prefix or "") + re.sub(r"\d", "#", rest)
+        if len(digits) > MAX_NAME_DIGITS:
+            style, digits = name, ""
+        number = numbers.setdefault(style, len(numbers))
+        codes.append(number << STYLE_SHIFT | int(digits or 0))
+    if len(numbers) > MAX_STYLES:
+        raise ValueError(f"{len(numbers)} name styles, at most {MAX_STYLES}")
+    return list(numbers), codes
+
+
+def encode_galaxies(
+    galaxies: Sequence[DeepSkyObject], tiles: Iterable[Tile]
+) -> list[tuple[int, bytes]]:
+    styles, codes = encode_galaxy_names(each.designations[0] for each in galaxies)
+    return [
+        (GALAXY_TILES, _encode_tiles(tiles)),
+        (GALAXIES, encode_deep_sky(galaxies)),
+        (GALAXY_NAMES, b"".join(map(GALAXY_NAME.pack, codes))),
+        (GALAXY_NAME_STYLES, encode_labels((style,) for style in styles)),
+    ]
 
 
 def encode_labels(rows: Iterable[Sequence[str]]) -> bytes:

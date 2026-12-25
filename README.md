@@ -43,6 +43,10 @@ uv run python -m syzygy_pipeline build-faint-stars --cache build/cache --out bui
 # Asteroid pack (also needed by the app build; reads reference/asteroids.csv and DE440s, follows 10,000 paths from 2000 to 2050 on half of the processor cores, about 2 minutes)
 uv run python -m syzygy_pipeline build-asteroids --cache build/cache --out build/assets/asteroids.syzp
 
+# Galaxy pack (optional; the first run reads REGALADE (11.6 GB) in 256 pieces and keeps about 230 MB, which takes 20 minutes or more; if it stops, run it again and it carries on; then builds in minutes)
+# REGALADE states no licence, so no release may include this pack until its authors agree: a release build stops if it finds one
+uv run python -m syzygy_pipeline build-galaxies --cache build/cache --out build/assets/galaxies.syzp
+
 # Cities (to refresh reference/cities.csv, put the new sha256 of both GeoNames files in sources.toml, review the diff and commit; GeoNames changes them daily)
 uv run python -m syzygy_pipeline cities --cache build/cache --out reference/cities.csv
 

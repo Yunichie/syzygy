@@ -27,6 +27,17 @@ def _get(url: str, accept: str = "*/*") -> bytes:
         return response.read()
 
 
+def get_range(url: str, first: int, length: int) -> bytes:
+    request = urllib.request.Request(  # noqa: S310
+        url, headers={"User-Agent": USER_AGENT, "Range": f"bytes={first}-{first + length - 1}"}
+    )
+    with urllib.request.urlopen(request, timeout=TIMEOUT_S) as response:  # noqa: S310
+        data = response.read(length + 1)
+    if response.status != 206 or len(data) != length:
+        raise SystemExit(f"{url}: status {response.status}, {len(data)} bytes, expected {length}")
+    return data
+
+
 def _run_query(tap: str, adql: str) -> bytes:
     form = urllib.parse.urlencode(
         {"REQUEST": "doQuery", "LANG": "ADQL", "FORMAT": "csv", "PHASE": "RUN", "QUERY": adql}
@@ -50,7 +61,7 @@ def _query(source: Mapping[str, str], adql: str) -> bytes:
     return data
 
 
-def _save(path: Path, data: bytes) -> None:
+def save(path: Path, data: bytes) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as file:
         file.write(data)
@@ -63,7 +74,7 @@ def _query_parts(source: Mapping[str, str], cache_dir: Path) -> bytes:
     def read_part(part: int) -> list[bytes]:
         path = cache_dir / f"{source['file']}-parts-{query}" / f"{part}.csv"
         if not path.exists():
-            _save(path, _query(source, source["adql"].format(part=part)))
+            save(path, _query(source, source["adql"].format(part=part)))
         return path.read_bytes().split(b"\n", 1)
 
     with ThreadPoolExecutor(QUERIES_AT_ONCE) as pool:
@@ -84,7 +95,7 @@ def fetch(source: Mapping[str, str], cache_dir: Path) -> Path:
         data = _query_parts(source, cache_dir)
     else:
         data = _query(source, source["adql"])
-    _save(path, data)
+    save(path, data)
     digest = hashlib.sha256(data).hexdigest()
     if not source["sha256"]:
         raise SystemExit(
