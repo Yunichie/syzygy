@@ -89,6 +89,14 @@ licence = "JPL planetary ephemeris; JPL's files are redistributed only unmodifie
 licence_url = "https://ssd.jpl.nasa.gov/planets/eph_export.html"
 credit = "NASA/JPL-Caltech (DE440, Park et al. 2021, AJ 161, 105)"
 
+[jpl_asteroids]
+url = "https://ssd-api.jpl.nasa.gov/sbdb_query.api?fields=pdes%2Cname%2Cepoch%2Ce%2Cq%2Ci%2Com%2Cw%2Cma%2CH%2CG%2Cmoid&sb-kind=a&sb-ns=n&full-prec=1&sb-cdata=%7B%22AND%22%3A%5B%22H%7CLT%7C17.5%22%5D%7D"
+file = "jpl-asteroids.json"
+sha256 = "fed2cbb27aac23b8bbec69cb27962f734351fa2c9a35c0b01d7a334b77cc031a"
+licence = "JPL states no licence for this data; reference/asteroids.csv holds converted elements of 10,000 asteroids, and the pack holds only paths computed by us, both with credit"
+licence_url = "https://ssd-api.jpl.nasa.gov/doc/sbdb_query.html"
+credit = "NASA/JPL-Caltech"
+
 [tzdata]
 url = "https://data.iana.org/time-zones/releases/tzdata2026f.tar.gz"
 file = "tzdata.tar.gz"
@@ -289,4 +297,7 @@ nutation = "IERS Conventions 2010 (IERS TN 36), Chapter 5: Tables 5.3a and 5.3b 
 planet_magnitudes = "Mallama & Hilton 2018, Computing apparent planetary magnitudes for The Astronomical Almanac, Astronomy and Computing 25, 10: V(1,0) Mercury -0.613, Venus -4.384, Mars -1.601, Jupiter -9.395, Saturn -8.914, Uranus -7.110, Neptune -7.00, V = V(1,0) + 5 log10(r Delta); Sun -26.74 + 5 log10 Delta; Moon -12.73 + 5 log10(Delta / 0.00256955 au)"
 planet_colours = "Allen's Astrophysical Quantities, 4th ed. (Cox 2000): B - V Sun 0.65, Moon 0.92, Mercury 0.93, Venus 0.82, Mars 1.36, Jupiter 0.83, Saturn 1.04, Uranus 0.56, Neptune 0.41"
 ring_radii = "PDS Ring-Moon Systems Node, Vital Statistics for Saturn's Rings (https://pds-rings.seti.org/saturn/saturn_tables.html): C ring inner edge 74491 km, B ring outer edge 117570 km, Encke gap 133423-133745 km, A ring outer edge 136770 km, F ring 139826-140612 km; a straight line through the last four gives 70337-140648 km for the ring image, each within 410 km"
+horizons_asteroids = "reference/horizons-asteroids.csv: positions of 24 asteroids from the Sun, ICRF, TDB, from JPL Horizons (https://ssd.jpl.nasa.gov/horizons/), fetched 2026-12-26; only used to check the build. engine/astro/tests/data/apparent-orbits.csv: apparent places, V magnitudes and distances of 7 asteroids from Jakarta (106.8456 E, 6.2088 S, 0 km) by the same service, same day, beside the stored orbits of the pack"
+pluto_brightness = "H = -1.1 with G = 0.15 reproduces the V magnitudes of Pluto in JPL Horizons (13.90 on 2000-01-01, 14.61 on 2026-12-12) within 0.03; the Small-Body Database lists H = -0.55"
+solar_system_masses = "GM of the Sun, planets and Moon: gm_de440.tpc, https://naif.jpl.nasa.gov/pub/naif/generic_kernels/pck/"
 meteor_showers = "reference/meteor-showers.csv: ZHR max of Jenniskens 1994, Table 3b, at least 10, without the Daytime Arietids (54), which pass this cut but peak in daylight and are almost never up in a dark sky; geocentric radiant (J2000) of Jenniskens et al. 2016, Tables 4, 5 and 7-9, as printed; peak solar longitude of Jenniskens 1994, Table 3b, converted from equinox B1950 to J2000 by adding the IAU 2006 general precession in longitude, 5028.796195 arcsec per Julian century over 0.5000 centuries = 0.698 deg, rounded to 0.01 deg; except the Southern Delta Aquariids, whose peak is the 128 deg of Jenniskens et al. 2016, Table 13 (the paper does not state the equinox of its solar longitudes; J2000 is inferred), because the converted 1994 value (125.60 deg) is 2.4 deg earlier, while the other showers agree within 0.5 deg"

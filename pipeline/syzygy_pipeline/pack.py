@@ -8,6 +8,7 @@ from pathlib import Path
 
 import numpy as np
 
+from syzygy_pipeline.asteroids import Asteroid
 from syzygy_pipeline.cities import City
 from syzygy_pipeline.constellations import BoundaryRow
 from syzygy_pipeline.deep_sky import DeepSkyObject
@@ -21,6 +22,7 @@ DEEP_SKY, DEEP_SKY_DESIGNATIONS = 14, 15
 STAR_FACTS, SPECTRAL_TYPES, STAR_DESIGNATIONS = 16, 17, 18
 CITIES, CITY_NAMES, CITY_REGIONS, CITY_ZONES = 19, 20, 21, 22
 TILES, STAR_NUMBERS = 23, 24
+ASTEROIDS, ASTEROID_ORBITS, ASTEROID_NAMES = 26, 27, 28
 HIPPARCOS, TYCHO2, GAIA_DR3 = 1, 2, 3
 UNKNOWN_B_V = UNKNOWN_MAG = -32768
 UNKNOWN_ANGLE = 255
@@ -47,6 +49,7 @@ DEEP_SKY_RECORD = struct.Struct("<IiHHhhBBBx")
 CITY = struct.Struct("<iiIHH")
 TILE = struct.Struct("<ffffI")
 STAR_NUMBER = struct.Struct("<Q")
+ASTEROID = struct.Struct("<Ihh")
 CITY_UNITS_PER_DEGREE = 100_000
 MAX_MAPS, MAX_MAP_BYTES = 16, 2**20
 MAX_NAME_BYTES = 64
@@ -153,6 +156,20 @@ def encode_faint_stars(
         (TILES, b"".join(TILE.pack(*tile.centre, tile.radius_rad, tile.first) for tile in tiles)),
         (STARS, b"".join(map(_encode_star, stars))),
         (STAR_NUMBERS, b"".join(STAR_NUMBER.pack(star.hip or star.source_id) for star in stars)),
+    ]
+
+
+def encode_asteroids(asteroids: Sequence[Asteroid], orbits: np.ndarray) -> list[tuple[int, bytes]]:
+    records = b"".join(
+        ASTEROID.pack(each.number, _thousandths(each.h_mag), _thousandths(each.g))
+        for each in asteroids
+    )
+    if orbits.shape[1:] != (len(asteroids), 6) or not np.isfinite(orbits).all():
+        raise ValueError("every asteroid needs six finite elements for each year")
+    return [
+        (ASTEROIDS, records),
+        (ASTEROID_ORBITS, orbits.astype("<f4").tobytes()),
+        (ASTEROID_NAMES, encode_labels((each.name,) if each.name else () for each in asteroids)),
     ]
 
 

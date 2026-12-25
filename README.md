@@ -40,8 +40,14 @@ uv run python -m syzygy_pipeline build-cities --cache build/cache --out build/as
 # Faint star pack (also needed by the app build; the first run asks the Gaia archive 768 questions, about an hour, then builds in minutes)
 uv run python -m syzygy_pipeline build-faint-stars --cache build/cache --out build/assets/faint-stars.syzp
 
+# Asteroid pack (reads reference/asteroids.csv and DE440s, follows 10,000 paths from 2000 to 2050 on half of the processor cores, about 2 minutes)
+uv run python -m syzygy_pipeline build-asteroids --cache build/cache --out build/assets/asteroids.syzp
+
 # Cities (to refresh reference/cities.csv, put the new sha256 of both GeoNames files in sources.toml, review the diff and commit; GeoNames changes them daily)
 uv run python -m syzygy_pipeline cities --cache build/cache --out reference/cities.csv
+
+# Asteroids (to refresh reference/asteroids.csv, put the new sha256 of JPL's table (108 MB) in sources.toml, review the diff and commit; JPL changes it daily)
+uv run python -m syzygy_pipeline asteroids --cache build/cache --out reference/asteroids.csv
 
 # Star names (build-core reads reference/star-names.csv; to refresh it, fetch from the IAU and Wikidata, review the diff and commit)
 uv run python -m syzygy_pipeline names --cache build/cache --out reference/star-names.csv

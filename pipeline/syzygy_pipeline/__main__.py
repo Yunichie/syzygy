@@ -8,6 +8,7 @@ from pathlib import Path
 import numpy as np
 
 from syzygy_pipeline import (
+    asteroids,
     cities,
     colours,
     constellations,
@@ -36,6 +37,7 @@ PIPELINE = Path(__file__).parent.parent
 BRIGHT_STARS = PIPELINE / "reference" / "bright-stars.csv"
 STAR_NAMES = PIPELINE / "reference" / "star-names.csv"
 CITIES = PIPELINE / "reference" / "cities.csv"
+ASTEROIDS = PIPELINE / "reference" / "asteroids.csv"
 NICKNAMES = PIPELINE / "reference" / "nicknames.csv"
 CONSTELLATION_LINES = PIPELINE / "reference" / "constellation-lines.csv"
 V_LIMIT_MAG = 8.0
@@ -488,6 +490,73 @@ def build_faint_stars(cache: Path, out: Path) -> None:
     )
 
 
+def _write_asteroids(
+    out: Path,
+    pack_id: str,
+    manifest: Sequence[tuple[str, str]],
+    known: Sequence[asteroids.Asteroid],
+    orbits: np.ndarray,
+) -> None:
+    sections = [
+        (pack.MANIFEST, pack.encode_manifest(manifest)),
+        *pack.encode_asteroids(known, orbits),
+    ]
+    pack.write_pack(out, pack_id, 1, sections)
+
+
+def golden_asteroids(out: Path) -> None:
+    known = [
+        asteroids.Asteroid(1, "Ceres", 0, 3.34, 0.12, (2.77, 0.03, 0.07, 0.05, 0.2, 1.0)),
+        asteroids.Asteroid(433, "Test Éros", 0, 10.4, 0.46, (1.46, -0.2, 0.1, 0.1, -0.05, 2.0)),
+        asteroids.Asteroid(5000, "", 0, 8.5, -0.12, (3.1, 0.0, 0.0, 0.0, 0.0, 3.0)),
+    ]
+    elements = np.array([each.elements for each in known])
+    years = np.arange(asteroids.YEARS)[:, None]
+    turned = asteroids.YEAR_DAYS * np.sqrt(asteroids.GM[0] / elements[:, 0] ** 3)
+    orbits = np.repeat(elements[None], asteroids.YEARS, axis=0)
+    orbits[:, :, 5] = np.remainder(orbits[:, :, 5] + years * turned, 2 * np.pi)
+    orbits[26, 1] = 0
+    _write_asteroids(
+        out,
+        "golden-asteroids",
+        [
+            ("pack", "golden-asteroids"),
+            ("licence", "CC0-1.0"),
+            ("source", "Test asteroids, CC0 1.0"),
+            ("credit", "Syzygy"),
+        ],
+        known,
+        orbits,
+    )
+
+
+def write_asteroids(cache: Path, out: Path) -> None:
+    found = asteroids.choose_asteroids(fetch(_sources()["jpl_asteroids"], cache))
+    asteroids.write_asteroids(found, out)
+    print(f"{len(found)} asteroids, {out}")
+
+
+def build_asteroids(cache: Path, out: Path) -> None:
+    sources = _sources()
+    known = asteroids.read_asteroids(ASTEROIDS)
+    kernel = fetch(sources["de440s"], cache)
+    orbits, errors = asteroids.yearly_orbits(known, kernel)
+    median, most, worst = np.percentile(errors, [50, 99, 100])
+    print(f"stored orbits miss by {median:.3f}' (median), {most:.3f}' (99%), {worst:.3f}' (worst)")
+    for year, index in np.argwhere(errors > asteroids.MAX_ERROR_ARCMIN):
+        print(f"hidden: {known[index].number} {known[index].name} in {2000 + year}")
+    print(f"at most {asteroids.validate(known, orbits, kernel):.3f}' from JPL Horizons")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    manifest = [
+        ("pack", "asteroids"),
+        ("licence", "CC BY-NC 4.0"),
+        ("source", "Asteroids: JPL Small-Body Database (NASA/JPL-Caltech), paths by Syzygy"),
+        ("credit", sources["jpl_asteroids"]["credit"]),
+    ]
+    _write_asteroids(out, "asteroids", manifest, known, orbits)
+    print(f"{len(known)} asteroids, {out.stat().st_size} bytes, {out}")
+
+
 def build_deep_sky(cache: Path, out: Path) -> None:
     sources = _sources()
     objects, left_over = deep_sky.read_objects(
@@ -619,6 +688,17 @@ def main(argv: Sequence[str] | None = None) -> None:
     commands.add_parser(
         "golden-faint-stars", help="write the tiny golden faint star pack"
     ).add_argument("--out", type=Path, required=True)
+    asteroids_parser = commands.add_parser(
+        "asteroids", help="write the asteroids that get brightest from JPL's table to a CSV"
+    )
+    asteroids_parser.add_argument("--cache", type=Path, required=True)
+    asteroids_parser.add_argument("--out", type=Path, required=True)
+    asteroid_pack_parser = commands.add_parser("build-asteroids", help="build the asteroid pack")
+    asteroid_pack_parser.add_argument("--cache", type=Path, required=True)
+    asteroid_pack_parser.add_argument("--out", type=Path, required=True)
+    commands.add_parser(
+        "golden-asteroids", help="write the tiny golden asteroid pack"
+    ).add_argument("--out", type=Path, required=True)
     deep_sky_parser = commands.add_parser(
         "build-deep-sky", help="build the deep-sky pack from OpenNGC"
     )
@@ -647,6 +727,12 @@ def main(argv: Sequence[str] | None = None) -> None:
         build_faint_stars(arguments.cache, arguments.out)
     elif arguments.command == "golden-faint-stars":
         golden_faint_stars(arguments.out)
+    elif arguments.command == "asteroids":
+        write_asteroids(arguments.cache, arguments.out)
+    elif arguments.command == "build-asteroids":
+        build_asteroids(arguments.cache, arguments.out)
+    elif arguments.command == "golden-asteroids":
+        golden_asteroids(arguments.out)
     elif arguments.command == "build-deep-sky":
         build_deep_sky(arguments.cache, arguments.out)
     elif arguments.command == "golden-deep-sky":
