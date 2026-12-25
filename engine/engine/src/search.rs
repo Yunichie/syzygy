@@ -210,6 +210,17 @@ impl Index {
             name.rank(&query)
                 .filter(|&rank| rank < 3 || !(greek || is_asteroid(name.id)))
         });
+        let galaxy = core.galaxies.as_ref().and_then(|pack| pack.find(&cut));
+        if let Some(id) = galaxy.and_then(|index| core.id(Target::Galaxy(index)))
+            && !bodies
+                .iter()
+                .chain(&self.names)
+                .any(|name| name.letters == query)
+        {
+            hits.insert(0, id);
+            hits.truncate(MAX_HITS);
+            return hits;
+        }
         if let Some((id, _)) = numbered {
             hits.insert(hits.len().min(1), id);
             hits.truncate(MAX_HITS);

@@ -72,6 +72,8 @@ pub struct DrawList {
     pub bodies: Vec<PointInstance>,
     pub faint_stars: Vec<PointInstance>,
     pub faint_version: u32,
+    pub galaxies: Vec<DeepSkyInstance>,
+    pub galaxy_version: u32,
     pub discs: Vec<DiscInstance>,
     pub labels: Vec<LabelInstance>,
     pub sky_linear: [f32; 3],
@@ -436,7 +438,7 @@ impl Pipelines {
         Ok(Self {
             sky: SkyPipeline::new(device, SKY_FORMAT, view.layout()),
             milky_way: MilkyWayPipeline::new(device, SKY_FORMAT, view.layout(), discs.map_layout()),
-            deep_sky: DeepSkyPipeline::new(device, SKY_FORMAT, view.layout(), geometry.deep_sky),
+            deep_sky: DeepSkyPipeline::new(device, SKY_FORMAT, view.layout(), geometry.deep_sky)?,
             arcs: ArcsPipeline::new(device, SKY_FORMAT, view.layout()),
             lines: LinesPipeline::new(device, SKY_FORMAT, view.layout(), geometry.lines)?,
             points: PointsPipeline::new(device, SKY_FORMAT, view.layout(), geometry.points)?,
@@ -459,6 +461,8 @@ impl Pipelines {
         self.points.write_bodies(queue, &draw.bodies)?;
         self.points
             .write_faint(device, &draw.faint_stars, draw.faint_version)?;
+        self.deep_sky
+            .write_galaxies(device, &draw.galaxies, draw.galaxy_version)?;
         self.discs.write(queue, &draw.discs)?;
         self.glass.write(queue, pixels_per_dp, draw)?;
         self.arcs.write(queue, &draw.arcs)?;
@@ -578,8 +582,9 @@ fn draw_frame(
         {
             milky_way.draw(&mut pass, view.bind_group(), map);
         }
-        if draw.deep_sky_count > 0 {
-            deep_sky.draw(&mut pass, view.bind_group(), draw.deep_sky_count);
+        deep_sky.draw(&mut pass, view.bind_group(), draw.deep_sky_count);
+        if draw.deep_sky_alpha > 0.0 {
+            deep_sky.draw_galaxies(&mut pass, view.bind_group());
         }
         arcs.draw(&mut pass, view.bind_group());
         if draw.line_alpha > 0.0 {
@@ -781,6 +786,8 @@ mod tests {
             bodies: bodies.to_vec(),
             faint_stars: Vec::new(),
             faint_version: 0,
+            galaxies: Vec::new(),
+            galaxy_version: 0,
             discs: Vec::new(),
             labels: Vec::new(),
             sky_linear: [0.0; 3],
@@ -3522,6 +3529,36 @@ mod tests {
             .filter(|(_, texel)| texel[0] > 0)
             .map(|(index, _)| [f32::from(index % 128) - 63.5, f32::from(index / 128) - 63.5])
             .collect()
+    }
+
+    #[test]
+    fn a_new_version_replaces_the_galaxies() {
+        let galaxy = |version, galaxies: &[DeepSkyInstance]| DrawList {
+            galaxies: galaxies.to_vec(),
+            galaxy_version: version,
+            ..deep(0.0, 0.0, 0)
+        };
+        let round = [ellipse(0.0, 0.0, [8.0, 8.0], 0.0)];
+        for backend in BOTH_BACKENDS {
+            let (gpu, _) = open_gpu(backend, &|_| Ok(None)).unwrap();
+            let format = wgpu::TextureFormat::Rgba8UnormSrgb;
+            let mut pipelines =
+                Pipelines::new(&gpu.device, &gpu.queue, format, [128, 128], objects(&[])).unwrap();
+            let mut is_lit = |draw: &DrawList| {
+                pipelines.write(&gpu.device, &gpu.queue, 1.0, draw).unwrap();
+                let image = read_frame(&gpu, &pipelines, format, [128, 128], 1.0, draw);
+                !lit(&image).is_empty()
+            };
+            assert!(is_lit(&galaxy(1, &round)), "{backend:?}");
+            assert!(is_lit(&galaxy(1, &[])), "{backend:?}");
+            assert!(!is_lit(&galaxy(2, &[])), "{backend:?}");
+            assert!(is_lit(&galaxy(3, &round)), "{backend:?}");
+            let hidden = DrawList {
+                deep_sky_alpha: 0.0,
+                ..galaxy(3, &round)
+            };
+            assert!(!is_lit(&hidden), "{backend:?}");
+        }
     }
 
     fn farthest_px(image: &[u8]) -> f32 {

@@ -675,20 +675,35 @@ fn to_object(core: &engine::Core, target: engine::Target) -> Option<SkyObject> {
                 name,
                 designations,
             } = core.deep_sky(index)?;
-            let arcmin = |size_rad: f64| (size_rad.to_degrees() * 6_000.0).round() / 100.0;
-            SkyObject::DeepSky {
-                kind: object.kind.into(),
-                name: name.map(str::to_owned),
-                designations: designations.into_iter().map(str::to_owned).collect(),
-                major_arcmin: object.major_rad.map(arcmin),
-                minor_arcmin: object.minor_rad.map(arcmin),
-                blue_mag: match object.magnitude {
-                    Some(engine::Magnitude::Blue(mag)) => Some(mag),
-                    Some(engine::Magnitude::Visual(_)) | None => None,
-                },
-            }
+            to_deep_sky(
+                object,
+                name.map(str::to_owned),
+                designations.into_iter().map(str::to_owned).collect(),
+            )
+        }
+        engine::Target::Galaxy(index) => {
+            to_deep_sky(&core.galaxy(index)?, None, vec![core.galaxy_name(index)?])
         }
     })
+}
+
+fn to_deep_sky(
+    object: &engine::DeepSkyObject,
+    name: Option<String>,
+    designations: Vec<String>,
+) -> SkyObject {
+    let arcmin = |size_rad: f64| (size_rad.to_degrees() * 6_000.0).round() / 100.0;
+    SkyObject::DeepSky {
+        kind: object.kind.into(),
+        name,
+        designations,
+        major_arcmin: object.major_rad.map(arcmin),
+        minor_arcmin: object.minor_rad.map(arcmin),
+        blue_mag: match object.magnitude {
+            Some(engine::Magnitude::Blue(mag)) => Some(mag),
+            Some(engine::Magnitude::Visual(_)) | None => None,
+        },
+    }
 }
 
 fn to_selected(core: &engine::Core, selected: engine::Selected) -> Option<Selected> {
@@ -1039,6 +1054,19 @@ impl FaintPack {
 }
 
 #[derive(uniffi::Object)]
+pub struct GalaxyPack(Arc<engine::GalaxyPack>);
+
+#[uniffi::export]
+impl GalaxyPack {
+    #[uniffi::constructor]
+    pub fn open(fd: RawFd, offset: u64, length: u64) -> Result<Arc<Self>, SkyError> {
+        let pack = engine::GalaxyPack::open(map_pack(fd, offset, length)?)?;
+        give_back(pack.bytes())?;
+        Ok(Arc::new(Self(Arc::new(pack))))
+    }
+}
+
+#[derive(uniffi::Object)]
 pub struct SkyEngine {
     sky: Mutex<Sky>,
     pixels_per_dp: f32,
@@ -1105,6 +1133,11 @@ impl SkyEngine {
 
     pub fn add_asteroids(&self, pack: &AsteroidPack) -> Result<(), SkyError> {
         self.sky()?.add_asteroids(Arc::clone(&pack.0));
+        Ok(())
+    }
+
+    pub fn add_galaxies(&self, pack: &GalaxyPack) -> Result<(), SkyError> {
+        self.sky()?.add_galaxies(Arc::clone(&pack.0));
         Ok(())
     }
 
@@ -2376,6 +2409,41 @@ mod tests {
             let hits = engine.search(text.to_owned(), vec!["Sun".to_owned(); 9])?;
             assert_eq!(hits[0].object, expected);
             assert!(hits[0].up.is_some());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn galaxies_cross_the_binding() -> Result<(), SkyError> {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../skydata/tests/data/golden-galaxies.syzp"
+        );
+        let file = std::fs::File::open(path).expect("the golden galaxy pack is there");
+        let length = file.metadata().expect("the file has a length").len();
+        let pack = GalaxyPack::open(file.as_raw_fd(), 0, length)?;
+        let engine = golden_engine();
+        let sources = engine.sources()?.len();
+        engine.add_galaxies(&pack)?;
+        assert_eq!(engine.sources()?.len(), sources + 1);
+        let galaxy = |name: &str, major_arcmin, minor_arcmin| SkyObject::DeepSky {
+            kind: DeepSkyKind::Galaxy,
+            name: None,
+            designations: vec![name.to_owned()],
+            major_arcmin,
+            minor_arcmin,
+            blue_mag: None,
+        };
+        for (text, expected) in [
+            ("pgc 101", galaxy("PGC 101", Some(1.5), Some(0.5))),
+            (
+                "WISEA J100004.80+100100.0",
+                galaxy("WISEA J100004.80+100100.0", None, None),
+            ),
+        ] {
+            let hits = engine.search(text.to_owned(), vec!["Sun".to_owned(); 9])?;
+            assert_eq!(hits.len(), 1);
+            assert_eq!(hits[0].object, expected);
         }
         Ok(())
     }

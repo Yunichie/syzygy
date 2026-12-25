@@ -78,7 +78,7 @@ pub(crate) fn text(core: &Core, id: u32) -> Option<LabelText<'_>> {
             core.constellation_name(index).map(LabelText::Constellation)
         }
         Target::DeepSky(index) => core.deep_sky.title(index).map(LabelText::Name),
-        Target::FaintStar(_) => None,
+        Target::FaintStar(_) | Target::Galaxy(_) => None,
         Target::Asteroid(index) => {
             let title = core.asteroids.as_ref()?.title(index)?;
             Some(LabelText::Name(title))
@@ -97,9 +97,11 @@ pub(crate) fn style(core: &Core, id: u32) -> Option<LabelStyle> {
     Some(match core.target(id)? {
         Target::Body(_) => LabelStyle::Planet,
         Target::Star(index) if core.star_v_mag(index)? < BRIGHT_STAR_MAG => LabelStyle::BrightStar,
-        Target::Star(_) | Target::DeepSky(_) | Target::FaintStar(_) | Target::Asteroid(_) => {
-            LabelStyle::FaintStar
-        }
+        Target::Star(_)
+        | Target::DeepSky(_)
+        | Target::FaintStar(_)
+        | Target::Asteroid(_)
+        | Target::Galaxy(_) => LabelStyle::FaintStar,
         Target::Constellation(_) => LabelStyle::Constellation,
     })
 }

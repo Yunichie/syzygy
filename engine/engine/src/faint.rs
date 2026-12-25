@@ -1,65 +1,35 @@
-use astro::separation_rad;
 use memmap2::Mmap;
 use render::DrawList;
 
 use crate::atmosphere::NIGHT_LIMIT_MAG;
-use crate::camera::{Camera, rotate_back};
+use crate::camera::Camera;
 use crate::scene::Scene;
+use crate::tiles::{Area, TileView};
 use crate::{Core, Target, star_point, vectors};
 
 pub type FaintPack = skydata::FaintStars<Mmap>;
 
-const LIMIT_STEP_MAG: f64 = 0.5;
-const REACH_MARGIN: f64 = 1.25;
-const REFRACTION_MARGIN_RAD: f64 = std::f64::consts::PI / 270.0;
-
-#[derive(Clone, Copy, Debug)]
-struct Held {
-    centre: [f64; 3],
-    reach_rad: f64,
-    limit_step: f64,
-}
-
-#[derive(Debug, Default)]
-pub(crate) struct FaintView {
-    held: Option<Held>,
-}
-
-impl FaintView {
-    pub(crate) fn refresh(
-        &mut self,
-        core: &Core,
-        scene: &Scene,
-        camera: &Camera,
-        draw: &mut DrawList,
-    ) {
-        let Some((pack, (centre, reach_rad))) = core.faint.as_ref().zip(view(scene, camera)) else {
-            return;
-        };
-        let reach_rad = reach_rad + REFRACTION_MARGIN_RAD;
-        let limit_step = (scene.star_limit_mag(camera.fov_rad) / LIMIT_STEP_MAG).ceil();
-        if self.held.is_some_and(|held| {
-            (held.limit_step - limit_step).abs() < 0.5
-                && separation_rad(held.centre, centre) + reach_rad <= held.reach_rad
-        }) {
-            return;
-        }
-        let held = Held {
-            centre,
-            reach_rad: reach_rad * REACH_MARGIN,
-            limit_step,
-        };
-        let limit_mag = limit_step * LIMIT_STEP_MAG;
-        draw.faint_stars.clear();
-        if limit_mag > NIGHT_LIMIT_MAG {
-            let stars = in_tiles(pack, centre, held.reach_rad, limit_mag)
-                .filter_map(|index| pack.star(index))
-                .map(|star| star_point(&star, &vectors(&star), &core.star_colours));
-            draw.faint_stars.extend(stars);
-        }
-        draw.faint_version = draw.faint_version.wrapping_add(1);
-        self.held = Some(held);
+pub(crate) fn refresh(
+    view: &mut TileView,
+    core: &Core,
+    scene: &Scene,
+    camera: &Camera,
+    draw: &mut DrawList,
+) {
+    let Some(pack) = &core.faint else {
+        return;
+    };
+    let Some(area) = view.renewed(scene, camera, scene.star_limit_mag(camera.fov_rad)) else {
+        return;
+    };
+    draw.faint_stars.clear();
+    if area.limit_mag > NIGHT_LIMIT_MAG {
+        let stars = in_area(pack, area)
+            .filter_map(|index| pack.star(index))
+            .map(|star| star_point(&star, &vectors(&star), &core.star_colours));
+        draw.faint_stars.extend(stars);
     }
+    draw.faint_version = draw.faint_version.wrapping_add(1);
 }
 
 pub(crate) fn near(
@@ -73,14 +43,14 @@ pub(crate) fn near(
     core.faint
         .as_ref()
         .filter(|_| limit_mag > NIGHT_LIMIT_MAG)
-        .zip(scene.cone(camera, at_px, radius_px))
+        .zip(Area::around(scene, camera, at_px, radius_px, limit_mag))
         .into_iter()
-        .flat_map(move |(pack, (centre, reach_rad))| {
-            in_tiles(pack, centre, reach_rad, limit_mag).filter_map(move |index| {
+        .flat_map(move |(pack, area)| {
+            in_area(pack, area).filter_map(move |index| {
                 let star = pack.star(index)?;
                 let vectors = vectors(&star);
-                (separation_rad(vectors.position, centre) <= reach_rad).then(|| {
-                    let icrs = direction(&vectors, scene);
+                area.holds(vectors.position).then(|| {
+                    let icrs = scene.moved(&vectors);
                     (Target::FaintStar(index), icrs, star.v_mag, 0.0)
                 })
             })
@@ -89,34 +59,13 @@ pub(crate) fn near(
 
 pub(crate) fn place(core: &Core, scene: &Scene, index: usize) -> Option<([f64; 3], f64)> {
     let star = core.faint_star(index)?;
-    Some((direction(&vectors(&star), scene), star.v_mag))
+    Some((scene.moved(&vectors(&star)), star.v_mag))
 }
 
-fn direction(star: &astro::StarVectors, scene: &Scene) -> [f64; 3] {
-    astro::moved_direction(star, scene.epoch.years, scene.epoch.earth_beta)
-}
-
-fn in_tiles(
-    pack: &FaintPack,
-    centre: [f64; 3],
-    reach_rad: f64,
-    limit_mag: f64,
-) -> impl Iterator<Item = usize> {
-    pack.tiles()
-        .iter()
-        .enumerate()
-        .filter(move |(_, tile)| separation_rad(tile.centre, centre) <= tile.radius_rad + reach_rad)
-        .flat_map(move |(index, _)| pack.tile_to(index, limit_mag))
-}
-
-fn view(scene: &Scene, camera: &Camera) -> Option<([f64; 3], f64)> {
-    let middle_px = [camera.width_px, camera.height_px].map(|side_px| f64::from(side_px) / 2.0);
-    let centre = camera.unproject(middle_px)?;
-    let corner = camera.unproject([0.0, 0.0])?;
-    Some((
-        rotate_back(&scene.horizontal_from_icrs, centre),
-        separation_rad(centre, corner),
-    ))
+fn in_area(pack: &FaintPack, area: Area) -> impl Iterator<Item = usize> {
+    area.indices(pack.tiles(), |tile, limit_mag| {
+        pack.tile_to(tile, limit_mag)
+    })
 }
 
 #[cfg(test)]

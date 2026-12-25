@@ -6,7 +6,7 @@ use crate::camera::Camera;
 use crate::maps::Maps;
 use crate::scene::Scene;
 use crate::select::Target;
-use crate::{Core, dot_radius_px, to_f32};
+use crate::{Core, deep_sky, dot_radius_px, to_f32};
 
 const MIN_RADIUS_DP: f64 = 6.0;
 const RING_RADIUS_DP: f64 = 23.0;
@@ -72,7 +72,14 @@ pub(crate) fn reach_px(body: usize, radius_px: f64) -> f64 {
 pub(crate) fn radius_px(core: &Core, scene: &Scene, camera: &Camera, target: Target) -> f64 {
     let body = match target {
         Target::Body(body) => body,
-        Target::DeepSky(index) => return core.deep_sky.radius_px(scene, camera, index),
+        Target::DeepSky(index) => {
+            let object = core.deep_sky.objects.get(index);
+            return object.map_or(0.0, |object| deep_sky::radius_px(scene, camera, object));
+        }
+        Target::Galaxy(index) => {
+            let galaxy = core.galaxy(index);
+            return galaxy.map_or(0.0, |galaxy| deep_sky::radius_px(scene, camera, &galaxy));
+        }
         Target::Star(_) | Target::Constellation(_) | Target::FaintStar(_) | Target::Asteroid(_) => {
             return 0.0;
         }

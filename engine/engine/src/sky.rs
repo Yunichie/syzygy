@@ -14,7 +14,8 @@ use crate::clock::{Clock, TimeState};
 use crate::details::Outlook;
 use crate::discs::{self, Drawn};
 use crate::fades::{Fades, Layer};
-use crate::faint::{self, FaintPack, FaintView};
+use crate::faint::{self, FaintPack};
+use crate::galaxies::{self, GalaxyPack};
 use crate::grids;
 use crate::labels::{self, LabelStyle, LabelText, Labels, Surroundings};
 use crate::maps::Maps;
@@ -22,7 +23,8 @@ use crate::pointing::view_from_phone;
 use crate::scene::{Scene, apparent_horizontal};
 use crate::search;
 use crate::select::{self, Hit, Selected, Target, Visible};
-use crate::{BODY_COUNT, Core, STAR_EPOCH_JD, atmosphere, to_f32};
+use crate::tiles::TileView;
+use crate::{BODY_COUNT, Core, STAR_EPOCH_JD, atmosphere, deep_sky, to_f32};
 
 const EARTH_ROTATION_RAD_PER_S: f64 = 7.292_115_146_706_979e-5;
 const CARD_REFRESH_S: f64 = 1.0;
@@ -126,12 +128,13 @@ pub struct Sky {
     events: Option<(Target, i64, Events)>,
     pub(crate) outlook: Option<Outlook>,
     index: Option<search::Index>,
-    core: Core,
+    pub(crate) core: Core,
     draw: render::DrawList,
     glass: Vec<LensInstance>,
     labels: Labels,
     maps: Maps,
-    faint: FaintView,
+    faint: TileView,
+    galaxies: TileView,
     pub(crate) asteroids: AsteroidView,
     dirty: bool,
     deadline_ns: Option<u64>,
@@ -177,6 +180,8 @@ impl Sky {
                 bodies: Vec::with_capacity(BODY_COUNT),
                 faint_stars: Vec::new(),
                 faint_version: 0,
+                galaxies: Vec::new(),
+                galaxy_version: 0,
                 discs: Vec::with_capacity(BODY_COUNT),
                 labels: Vec::with_capacity(MAX_LABELS),
                 sky_linear: [0.0; 3],
@@ -202,7 +207,8 @@ impl Sky {
             },
             glass: Vec::new(),
             labels: Labels::new(),
-            faint: FaintView::default(),
+            faint: TileView::default(),
+            galaxies: TileView::default(),
             asteroids: AsteroidView::default(),
             dirty: true,
             deadline_ns: None,
@@ -219,6 +225,12 @@ impl Sky {
         self.core.sources.extend(pack.credits().iter().cloned());
         self.core.asteroids = Some(Asteroids::new(pack));
         self.index = None;
+        self.dirty = true;
+    }
+
+    pub fn add_galaxies(&mut self, pack: Arc<GalaxyPack>) {
+        self.core.sources.extend(pack.credits().iter().cloned());
+        self.core.galaxies = Some(pack);
         self.dirty = true;
     }
 
@@ -300,6 +312,13 @@ impl Sky {
                     .deep_sky
                     .visible(&self.scene, limit_mag, &near)
                     .map(|(index, icrs, mag)| (Target::DeepSky(index), icrs, mag, 0.0));
+                let galaxies = galaxies::near(
+                    &self.core,
+                    &self.scene,
+                    &self.camera,
+                    [x_px, y_px],
+                    radius_px,
+                );
                 let asteroids = self.asteroids.shown().iter().map(|&(index, place)| {
                     (Target::Asteroid(index), place.direction, place.v_mag, 0.0)
                 });
@@ -310,6 +329,7 @@ impl Sky {
                         self.scene.dimmed_mag(icrs, v_mag) < star_limit_mag
                     })
                     .chain(objects)
+                    .chain(galaxies)
                     .chain(asteroids)
                     .filter_map(|(target, icrs, v_mag, reach_px)| {
                         let px = self.scene.screen_px(&self.camera, icrs)?;
@@ -465,8 +485,20 @@ impl Sky {
         self.draw.deep_sky_limit_mag = to_f32(deep_sky_limit_mag);
         let drawn = self.core.deep_sky.drawn_to(scene, deep_sky_limit_mag);
         self.draw.deep_sky_count = u32::try_from(drawn.len()).unwrap_or(0);
-        self.faint
-            .refresh(&self.core, scene, &self.camera, &mut self.draw);
+        faint::refresh(
+            &mut self.faint,
+            &self.core,
+            scene,
+            &self.camera,
+            &mut self.draw,
+        );
+        galaxies::refresh(
+            &mut self.galaxies,
+            &self.core,
+            scene,
+            &self.camera,
+            &mut self.draw,
+        );
         self.draw.limit_mag = to_f32(scene.star_limit_mag(self.camera.fov_rad));
         self.draw.full_brightness_mag = to_f32(scene.full_brightness_mag(self.camera.fov_rad));
         let sky_linear = atmosphere::sky_linear(scene.sun_altitude_rad);
@@ -808,6 +840,8 @@ impl Sky {
                 let place = self.asteroid_place(index)?;
                 Some((place.direction, Some(place.v_mag)))
             }
+            Target::Galaxy(index) => galaxies::place(&self.core, &self.scene, index)
+                .map(|(icrs, v_mag)| (icrs, Some(v_mag))),
         }
     }
 
@@ -822,6 +856,7 @@ impl Sky {
         let fov_rad = match target {
             Target::FaintStar(_) => self.scene.fov_showing_rad(icrs, v_mag),
             Target::Asteroid(_) => self.scene.fov_showing_asteroid_rad(icrs, v_mag),
+            Target::Galaxy(_) => deep_sky::fov_showing_rad(v_mag),
             _ => return None,
         };
         (fov_rad < self.camera.fov_rad).then_some(fov_rad)
@@ -835,6 +870,15 @@ impl Sky {
                 let major_rad = self.core.deep_sky.objects.get(index)?.major_rad;
                 let fov_rad = framing(major_rad.unwrap_or(0.0) / 2.0);
                 Some(fov_rad.clamp(CLOSEST_DEEP_SKY_FOV_RAD, FRAC_PI_2))
+            }
+            Target::Galaxy(index) => {
+                let galaxy = self.core.galaxy(index)?;
+                let fov_rad = framing(galaxy.major_rad.unwrap_or(0.0) / 2.0);
+                Some(
+                    fov_rad
+                        .clamp(CLOSEST_DEEP_SKY_FOV_RAD, FRAC_PI_2)
+                        .min(deep_sky::fov_showing_rad(galaxy.display_mag)),
+                )
             }
             Target::Star(_)
             | Target::Constellation(_)
@@ -921,6 +965,7 @@ impl Sky {
             },
             Target::DeepSky(index) => self.core.deep_sky.vectors(index)?,
             Target::FaintStar(index) => crate::vectors(&self.core.faint_star(index)?),
+            Target::Galaxy(index) => deep_sky::vectors(&self.core.galaxy(index)?),
         };
         Some(Sight::Star {
             star,

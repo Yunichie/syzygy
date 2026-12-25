@@ -151,6 +151,7 @@ jobs:
         working-directory: android
     env:
       ORG_GRADLE_PROJECT_goldenPacks: true
+      ORG_GRADLE_PROJECT_galaxiesAllowed: true
       SYSTEM_IMAGE: system-images;android-36;default;x86_64
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -161,10 +162,11 @@ jobs:
           path: pipeline/build/assets
           key: ${{ needs.pack.outputs.key }}
           fail-on-cache-miss: true
-      - name: Use the small faint star and asteroid packs
+      - name: Use the small faint star, asteroid and galaxy packs
         run: |
           cp ../engine/skydata/tests/data/golden-faint-stars.syzp ../pipeline/build/assets/faint-stars.syzp
           cp ../engine/skydata/tests/data/golden-asteroids.syzp ../pipeline/build/assets/asteroids.syzp
+          cp ../engine/skydata/tests/data/golden-galaxies.syzp ../pipeline/build/assets/galaxies.syzp
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin

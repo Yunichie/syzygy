@@ -130,21 +130,24 @@ impl DeepSky {
         let star = self.vectors(index)?;
         Some(astro::moved_direction(&star, epoch.years, epoch.earth_beta))
     }
+}
 
-    pub(crate) fn radius_px(&self, scene: &Scene, camera: &Camera, index: usize) -> f64 {
-        let true_px = self
-            .objects
-            .get(index)
-            .and_then(|object| object.major_rad)
-            .zip(self.vectors(index))
-            .and_then(|(major_rad, star)| {
-                let centre_px = camera.project(scene.drawn_horizontal(star.position))?;
-                Some(major_rad / 2.0 * camera.px_per_rad_at(centre_px)?)
-            });
-        true_px
-            .unwrap_or(0.0)
-            .max(SMALLEST_RADIUS_DP * camera.pixels_per_dp)
+pub(crate) fn vectors(object: &DeepSkyObject) -> astro::StarVectors {
+    astro::StarVectors {
+        position: direction(object.ra_rad, object.dec_rad),
+        motion_rad_per_year: [0.0; 3],
     }
+}
+
+pub(crate) fn radius_px(scene: &Scene, camera: &Camera, object: &DeepSkyObject) -> f64 {
+    let true_px = object.major_rad.and_then(|major_rad| {
+        let icrs = vectors(object).position;
+        let centre_px = camera.project(scene.drawn_horizontal(icrs))?;
+        Some(major_rad / 2.0 * camera.px_per_rad_at(centre_px)?)
+    });
+    true_px
+        .unwrap_or(0.0)
+        .max(SMALLEST_RADIUS_DP * camera.pixels_per_dp)
 }
 
 fn texts_of(texts: &[(usize, Box<str>)], index: usize) -> impl Iterator<Item = &str> {
@@ -159,6 +162,10 @@ pub(crate) fn limit_mag(fov_rad: f64) -> f64 {
     LIMIT_MAG_AT_90_DEG + 5.0 * (FRAC_PI_2 / fov_rad).log10()
 }
 
+pub(crate) fn fov_showing_rad(v_mag: f64) -> f64 {
+    FRAC_PI_2 / 10.0_f64.powf((v_mag + 1.0 - LIMIT_MAG_AT_90_DEG) / 5.0)
+}
+
 fn surface_brightness(display_mag: f64, major_rad: f64, minor_rad: f64) -> f64 {
     let area_arcmin2 = FRAC_PI_4 * major_rad.to_degrees() * minor_rad.to_degrees() * 3_600.0;
     display_mag + 2.5 * area_arcmin2.log10()
@@ -168,7 +175,7 @@ fn strength(surface_brightness: f64) -> f64 {
     (0.10 * 10.0_f64.powf(-0.2 * (surface_brightness - 13.0))).clamp(0.04, 0.35)
 }
 
-fn instance(object: &DeepSkyObject) -> DeepSkyInstance {
+pub(crate) fn instance(object: &DeepSkyObject) -> DeepSkyInstance {
     let major_rad = object.major_rad.unwrap_or(UNKNOWN_SIZE_RAD);
     let minor_rad = object.minor_rad.unwrap_or(major_rad);
     let glow = object.major_rad.map_or(UNKNOWN_SIZE_STRENGTH, |_| {

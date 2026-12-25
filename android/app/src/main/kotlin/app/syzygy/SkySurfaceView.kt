@@ -16,6 +16,7 @@ import app.syzygy.engine.BodyKind
 import app.syzygy.engine.Command
 import app.syzygy.engine.Details
 import app.syzygy.engine.FaintPack
+import app.syzygy.engine.GalaxyPack
 import app.syzygy.engine.GlassLens
 import app.syzygy.engine.GraphicsBackend
 import app.syzygy.engine.GridMark
@@ -370,12 +371,9 @@ class SkySurfaceView(
     private fun loadBigPacks() {
         bigPacksAsked = true
         thread {
-            loadBigPack(ASTEROID_PACK, AsteroidPack::open) { engine, pack ->
-                engine.addAsteroids(pack)
-                val sources = engine.sources()
-                post { onSources(sources) }
-            }
+            loadBigPack(ASTEROID_PACK, AsteroidPack::open, SkyEngine::addAsteroids)
             loadBigPack(FAINT_PACK, FaintPack::open, SkyEngine::addFaintStars)
+            loadBigPack(GALAXY_PACK, GalaxyPack::open, SkyEngine::addGalaxies)
         }
     }
 
@@ -395,8 +393,11 @@ class SkySurfaceView(
             }
         post {
             onEngine {
-                pack.use { pack -> engine?.let { add(it, pack) } }
+                val engine = engine ?: return@onEngine pack.close()
+                pack.use { add(engine, it) }
+                val sources = engine.sources()
                 post {
+                    onSources(sources)
                     requestFrame()
                     searchAgain?.invoke()
                 }
@@ -488,6 +489,7 @@ class SkySurfaceView(
         const val DEEP_SKY_PACK = "deep-sky.syzp"
         const val FAINT_PACK = "faint-stars.syzp"
         const val ASTEROID_PACK = "asteroids.syzp"
+        const val GALAXY_PACK = "galaxies.syzp"
         const val MINUTE_MS = 60_000L
     }
 }

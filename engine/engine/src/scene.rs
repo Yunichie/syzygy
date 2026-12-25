@@ -136,6 +136,10 @@ impl Scene {
         WIDEST_ZOOMED_FOV_RAD / 10.0_f64.powf(gain_mag.clamp(0.0, most_mag) / 5.0)
     }
 
+    pub(crate) fn moved(&self, star: &astro::StarVectors) -> [f64; 3] {
+        astro::moved_direction(star, self.epoch.years, self.epoch.earth_beta)
+    }
+
     fn zoom_gain_mag(&self, fov_rad: f64) -> f64 {
         self.layers.amount(Layer::FaintStars)
             * (5.0 * (WIDEST_ZOOMED_FOV_RAD / fov_rad).log10()).clamp(0.0, DEEPEST_ZOOM_GAIN_MAG)

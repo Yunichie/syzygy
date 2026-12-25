@@ -12,6 +12,7 @@ mod details;
 mod discs;
 mod fades;
 mod faint;
+mod galaxies;
 mod grids;
 mod labels;
 mod maps;
@@ -20,6 +21,7 @@ mod scene;
 mod search;
 mod select;
 mod sky;
+mod tiles;
 
 pub use almanac::{Curve, Events, Highlight, MoonNight, MoonPhase, Night, PlanetNight, Span};
 pub use asteroids::AsteroidPack;
@@ -34,12 +36,13 @@ pub use deep_sky::DeepSkyIdentity;
 pub use details::{Details, Distance};
 pub use fades::Layer;
 pub use faint::FaintPack;
+pub use galaxies::GalaxyPack;
 pub use grids::GridMark;
 pub use labels::{LabelStyle, LabelText};
 use scene::Scene;
 pub use select::{Hit, Selected, Target, Visible};
 pub use sky::{Command, Sky, TimeJump};
-pub use skydata::{DeepSkyKind, Designation, Magnitude, PackError};
+pub use skydata::{DeepSkyKind, DeepSkyObject, Designation, Magnitude, PackError};
 
 use std::sync::Arc;
 
@@ -53,6 +56,7 @@ pub const DEFAULT_OBSERVER: astro::Observer = astro::Observer {
 
 const FIRST_FAINT_STAR: usize = 1 << 24;
 const FIRST_ASTEROID: usize = 1 << 25;
+const FIRST_GALAXY: usize = 1 << 26;
 const STAR_EPOCH_JD: f64 = 2_457_389.0;
 const RAD_PER_MAS: f64 = std::f64::consts::PI / 648_000_000.0;
 
@@ -78,6 +82,7 @@ pub struct Core {
     deep_sky: DeepSky,
     faint: Option<Arc<FaintPack>>,
     asteroids: Option<Asteroids>,
+    galaxies: Option<Arc<GalaxyPack>>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -119,6 +124,14 @@ impl Core {
         self.faint.as_ref()?.designation(index)
     }
 
+    pub fn galaxy(&self, index: usize) -> Option<DeepSkyObject> {
+        self.galaxies.as_ref()?.galaxy(index)
+    }
+
+    pub fn galaxy_name(&self, index: usize) -> Option<String> {
+        self.galaxies.as_ref()?.name(index)
+    }
+
     pub(crate) fn faint_star(&self, index: usize) -> Option<Star> {
         self.faint.as_ref()?.star(index)
     }
@@ -133,6 +146,10 @@ impl Core {
 
     pub(crate) fn target(&self, id: u32) -> Option<Target> {
         let index = usize::try_from(id).ok()?;
+        if let Some(galaxy) = index.checked_sub(FIRST_GALAXY) {
+            let count = self.galaxies.as_ref()?.galaxy_count();
+            return (galaxy < count).then_some(Target::Galaxy(galaxy));
+        }
         if let Some(asteroid) = index.checked_sub(FIRST_ASTEROID) {
             let count = self.asteroids.as_ref()?.pack().asteroids().len();
             return (asteroid < count).then_some(Target::Asteroid(asteroid));
@@ -163,6 +180,7 @@ impl Core {
             }
             Target::FaintStar(index) => FIRST_FAINT_STAR + index,
             Target::Asteroid(index) => FIRST_ASTEROID + index,
+            Target::Galaxy(index) => FIRST_GALAXY + index,
         };
         u32::try_from(index).ok()
     }
@@ -278,6 +296,7 @@ pub fn open_core(
             deep_sky: DeepSky::default(),
             faint: None,
             asteroids: None,
+            galaxies: None,
         },
         observer,
     ))

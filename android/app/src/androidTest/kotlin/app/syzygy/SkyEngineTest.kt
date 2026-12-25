@@ -15,6 +15,7 @@ import app.syzygy.engine.Details
 import app.syzygy.engine.Distance
 import app.syzygy.engine.FaintPack
 import app.syzygy.engine.FrameOutcome
+import app.syzygy.engine.GalaxyPack
 import app.syzygy.engine.GraphicsBackend
 import app.syzygy.engine.Hit
 import app.syzygy.engine.LabelText
@@ -116,20 +117,25 @@ class SkyEngineTest {
         }
     }
 
-    private fun faintPack(skipped: ULong = 0uL): FaintPack =
-        InstrumentationRegistry.getInstrumentation().targetContext.assets.openFd("faint-stars.syzp").use {
-            FaintPack.open(it.parcelFileDescriptor.fd, it.startOffset.toULong() + skipped, it.length.toULong() - skipped)
+    private fun <P> bigPack(
+        name: String,
+        open: (Int, ULong, ULong) -> P,
+        skipped: ULong = 0uL,
+    ): P =
+        InstrumentationRegistry.getInstrumentation().targetContext.assets.openFd(name).use {
+            open(it.parcelFileDescriptor.fd, it.startOffset.toULong() + skipped, it.length.toULong() - skipped)
         }
 
     @Test
-    fun faintStarsDrawCloseUpAndAfterReattach() {
+    fun faintStarsAndGalaxiesDrawCloseUpAndAfterReattach() {
         for (backend in listOf(GraphicsBackend.VULKAN, GraphicsBackend.GLES)) {
             SkyEngine(corePack(), deepSkyPack(), OPEN_MS, null, "Etc/UTC", 1f).use { engine ->
                 engine.attach(window(), SIZE_PX, SIZE_PX, backend)
                 engine.frameAt(0uL)
-                faintPack().use { engine.addFaintStars(it) }
+                bigPack("faint-stars.syzp", FaintPack::open).use { engine.addFaintStars(it) }
+                bigPack("galaxies.syzp", GalaxyPack::open).use { engine.addGalaxies(it) }
                 assertTrue("no fade", engine.frameAt(FRAME_NS).animating)
-                engine.send(Command.Zoom(20f))
+                engine.send(Command.Zoom(200f))
                 assertTrue(engine.frameAt(60uL * FRAME_NS).drew)
                 engine.detach()
                 withNewWindow {
@@ -142,8 +148,9 @@ class SkyEngineTest {
     }
 
     @Test
-    fun rejectsABrokenFaintPack() {
-        assertThrows(SkyException.CorruptPack::class.java) { faintPack(skipped = 4uL) }
+    fun rejectsBrokenBigPacks() {
+        assertThrows(SkyException.CorruptPack::class.java) { bigPack("faint-stars.syzp", FaintPack::open, skipped = 4uL) }
+        assertThrows(SkyException.CorruptPack::class.java) { bigPack("galaxies.syzp", GalaxyPack::open, skipped = 4uL) }
     }
 
     @Test

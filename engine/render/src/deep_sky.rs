@@ -28,8 +28,30 @@ fn instance_bytes(object: &DeepSkyInstance) -> [u8; INSTANCE_BYTES] {
 
 pub(crate) struct DeepSkyPipeline {
     pipeline: wgpu::RenderPipeline,
-    instances: wgpu::Buffer,
-    instance_count: usize,
+    objects: Objects,
+    galaxies: Objects,
+    galaxy_version: u32,
+}
+
+struct Objects {
+    buffer: wgpu::Buffer,
+    count: u32,
+}
+
+impl Objects {
+    fn new(device: &wgpu::Device, objects: &[DeepSkyInstance]) -> Result<Self, RenderError> {
+        let bytes: Vec<u8> = objects.iter().flat_map(instance_bytes).collect();
+        Ok(Self {
+            buffer: device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("deep sky"),
+                contents: &bytes,
+                usage: wgpu::BufferUsages::VERTEX,
+            }),
+            count: u32::try_from(objects.len()).map_err(|_| RenderError::InvalidArgument {
+                reason: format!("too many deep-sky objects: {}", objects.len()),
+            })?,
+        })
+    }
 }
 
 impl DeepSkyPipeline {
@@ -38,13 +60,7 @@ impl DeepSkyPipeline {
         format: wgpu::TextureFormat,
         view_layout: &wgpu::BindGroupLayout,
         objects: &[DeepSkyInstance],
-    ) -> Self {
-        let bytes: Vec<u8> = objects.iter().flat_map(instance_bytes).collect();
-        let instances = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("deep sky"),
-            contents: &bytes,
-            usage: wgpu::BufferUsages::VERTEX,
-        });
+    ) -> Result<Self, RenderError> {
         let pipeline = create_pipeline(
             device,
             "deep sky",
@@ -68,19 +84,33 @@ impl DeepSkyPipeline {
                 write_mask: wgpu::ColorWrites::ALL,
             },
         );
-        Self {
+        Ok(Self {
             pipeline,
-            instances,
-            instance_count: objects.len(),
+            objects: Objects::new(device, objects)?,
+            galaxies: Objects::new(device, &[])?,
+            galaxy_version: 0,
+        })
+    }
+
+    pub(crate) fn write_galaxies(
+        &mut self,
+        device: &wgpu::Device,
+        galaxies: &[DeepSkyInstance],
+        version: u32,
+    ) -> Result<(), RenderError> {
+        if self.galaxy_version != version {
+            self.galaxies = Objects::new(device, galaxies)?;
+            self.galaxy_version = version;
         }
+        Ok(())
     }
 
     pub(crate) fn check(&self, count: u32) -> Result<(), RenderError> {
-        if count as usize > self.instance_count {
+        if count > self.objects.count {
             return Err(RenderError::InvalidArgument {
                 reason: format!(
                     "{count} deep-sky objects to draw, only {} uploaded",
-                    self.instance_count
+                    self.objects.count
                 ),
             });
         }
@@ -88,9 +118,25 @@ impl DeepSkyPipeline {
     }
 
     pub(crate) fn draw(&self, pass: &mut wgpu::RenderPass<'_>, view: &wgpu::BindGroup, count: u32) {
-        pass.set_pipeline(&self.pipeline);
-        pass.set_bind_group(0, view, &[]);
-        pass.set_vertex_buffer(0, self.instances.slice(..));
-        pass.draw(0..4, 0..count);
+        self.draw_first(pass, view, &self.objects.buffer, count);
+    }
+
+    pub(crate) fn draw_galaxies(&self, pass: &mut wgpu::RenderPass<'_>, view: &wgpu::BindGroup) {
+        self.draw_first(pass, view, &self.galaxies.buffer, self.galaxies.count);
+    }
+
+    fn draw_first(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        view: &wgpu::BindGroup,
+        buffer: &wgpu::Buffer,
+        count: u32,
+    ) {
+        if count > 0 {
+            pass.set_pipeline(&self.pipeline);
+            pass.set_bind_group(0, view, &[]);
+            pass.set_vertex_buffer(0, buffer.slice(..));
+            pass.draw(0..4, 0..count);
+        }
     }
 }

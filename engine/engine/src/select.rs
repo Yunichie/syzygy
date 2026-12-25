@@ -8,6 +8,7 @@ pub enum Target {
     DeepSky(usize),
     FaintStar(usize),
     Asteroid(usize),
+    Galaxy(usize),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

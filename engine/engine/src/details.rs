@@ -114,6 +114,7 @@ impl Sky {
                 let others = known.designations.iter().skip(titles);
                 details.other_names = others.map(|&name| name.to_owned()).collect();
             }
+            Target::Galaxy(index) => details.size_rad = self.core().galaxy(index)?.major_rad,
             Target::Constellation(_) | Target::FaintStar(_) => {}
         }
         Some(details)
