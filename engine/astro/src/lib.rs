@@ -5,6 +5,7 @@ mod ephemeris;
 mod frames;
 mod magnitude;
 mod nutation;
+mod orbit;
 mod orientation;
 mod time;
 
@@ -18,9 +19,10 @@ pub use ephemeris::{
 pub use frames::{
     Observer, b1875_from_icrs, equator_from_icrs, horizontal_from_icrs, multiply, rotate,
 };
-pub use magnitude::magnitude;
+pub use magnitude::{asteroid_magnitude, magnitude};
+pub use orbit::Orbit;
 pub use orientation::{body_from_icrs, radii_km, radius_rad};
-pub use time::Utc;
+pub use time::{Utc, tdb_jd};
 
 #[cfg(test)]
 mod tests {
@@ -329,6 +331,136 @@ mod tests {
                 assert!((position_km[axis] - (4.0 * x * x * x - x)).abs() < 1e-12);
                 assert!((velocity_km_per_day[axis] - (12.0 * x * x - 1.0) * 0.5).abs() < 1e-12);
             }
+        }
+    }
+
+    #[test]
+    fn asteroids_match_horizons_from_jakarta() {
+        const JAKARTA: Observer = Observer {
+            latitude_rad: (-6.2088_f64).to_radians(),
+            longitude_east_rad: 106.8456_f64.to_radians(),
+        };
+        let mut rows = 0;
+        for line in include_str!("../tests/data/apparent-orbits.csv")
+            .lines()
+            .skip(1)
+        {
+            let cells: Vec<&str> = line.splitn(3, ',').collect();
+            let unix_ms: i64 = cells[1].parse().unwrap();
+            let mut values = cells[2].split(',').map(|cell| cell.parse::<f64>().unwrap());
+            let mut next = || values.next().unwrap();
+            let (number, h_mag, g) = (next(), next(), next());
+            let orbit = Orbit {
+                epoch_jd: next(),
+                a_au: next(),
+                h: next(),
+                k: next(),
+                p: next(),
+                q: next(),
+                mean_longitude_rad: next(),
+            };
+            let expected = unit_vector(next().to_radians(), next().to_radians());
+            let (v_mag, distance_au) = (next(), next());
+            let apparent = case_ephemeris(cells[0].parse().unwrap())
+                .apparent_orbit(&orbit, utc(unix_ms), JAKARTA)
+                .unwrap();
+            let of_date = rotate(
+                true_of_date_from_icrs(tt_from_utc(utc(unix_ms))),
+                apparent.direction,
+            );
+            let apart_arcsec = angle_between_rad(of_date, expected) / ARCSEC_RAD;
+            let fainter_mag = asteroid_magnitude(h_mag, g, &apparent) - v_mag;
+            assert!(apart_arcsec < 10.0, "{number}: {apart_arcsec}");
+            assert!(fainter_mag.abs() < 0.05, "{number}: {fainter_mag}");
+            assert!((apparent.distance_au / distance_au - 1.0).abs() < 1e-3);
+            rows += 1;
+        }
+        assert_eq!(rows, 14);
+    }
+
+    #[test]
+    fn orbits_match_the_pipeline() {
+        let orbit = |a_au, h, k, p, q, mean_longitude_rad| Orbit {
+            epoch_jd: 2_451_727.125,
+            a_au,
+            h,
+            k,
+            p,
+            q,
+            mean_longitude_rad,
+        };
+        let round = orbit(2.77, 0.03, 0.07, 0.05, 0.2, 1.0);
+        let long = orbit(1.08, 0.7, -0.44, 0.1, -0.17, 5.0);
+        for (orbit, days, expected) in [
+            (
+                round,
+                -182.0,
+                [2.443_513_092_337, 0.760_587_025_293, 0.062_541_515_283],
+            ),
+            (
+                round,
+                1000.0,
+                [-0.386_761_710_095, -2.631_294_083_552, -1.058_842_258_393],
+            ),
+            (
+                long,
+                -182.0,
+                [-0.248_797_809_938, -0.030_627_971_516, 0.062_608_544_691],
+            ),
+            (
+                long,
+                1000.0,
+                [0.927_618_519_671, -0.360_650_468_646, -0.065_448_490_890],
+            ),
+        ] {
+            let position = orbit.position_au(orbit.epoch_jd + days).unwrap();
+            for (value, expected) in position.iter().zip(expected) {
+                assert!((value - expected).abs() < 1e-9, "{position:?} {expected}");
+            }
+        }
+    }
+
+    #[test]
+    fn long_orbits_converge_and_bad_ones_have_no_position() {
+        let orbit = Orbit {
+            epoch_jd: 0.0,
+            a_au: 2.5,
+            h: 0.97,
+            k: 0.0,
+            p: 0.0,
+            q: 0.0,
+            mean_longitude_rad: std::f64::consts::FRAC_PI_2,
+        };
+        let [x, y, _] = orbit.position_au(0.0).unwrap();
+        assert!(x.abs() < 1e-12 && (y - 0.075).abs() < 1e-12);
+        let mut last_au = 0.0;
+        for day in 0..=722 {
+            let position = orbit.position_au(f64::from(day)).unwrap();
+            let distance_au = dot(position, position).sqrt();
+            assert!(distance_au > last_au && distance_au < 4.925_01, "{day}");
+            last_au = distance_au;
+        }
+        for bad in [
+            Orbit { a_au: 0.0, ..orbit },
+            Orbit {
+                a_au: f64::NAN,
+                ..orbit
+            },
+            Orbit { h: 1.0, ..orbit },
+            Orbit {
+                k: f64::NAN,
+                ..orbit
+            },
+            Orbit {
+                p: f64::NAN,
+                ..orbit
+            },
+            Orbit {
+                mean_longitude_rad: f64::INFINITY,
+                ..orbit
+            },
+        ] {
+            assert_eq!(bad.position_au(0.0), None, "{bad:?}");
         }
     }
 

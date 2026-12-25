@@ -3,6 +3,13 @@ use crate::{Apparent, Body};
 const MOON_MEAN_DISTANCE_AU: f64 = 0.002_569_55;
 const SATURN_POLE: [f64; 3] = [0.085_478_83, 0.073_235_76, 0.993_644_75];
 
+pub fn asteroid_magnitude(h_mag: f64, g: f64, apparent: &Apparent) -> f64 {
+    let half_phase = (apparent.phase_angle_rad() / 2.0).tan();
+    let dimming = |scale: f64, power: f64| (-scale * half_phase.powf(power)).exp();
+    let share = (1.0 - g) * dimming(3.33, 0.63) + g * dimming(1.87, 1.22);
+    h_mag + 5.0 * (apparent.sun_distance_au * apparent.distance_au).log10() - 2.5 * share.log10()
+}
+
 pub fn magnitude(body: Body, apparent: &Apparent) -> f64 {
     let distance_au = apparent.distance_au;
     let phase_deg = apparent.phase_angle_rad().to_degrees();

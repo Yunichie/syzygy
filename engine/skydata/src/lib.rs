@@ -1,10 +1,12 @@
 #![forbid(unsafe_code)]
 
+mod asteroids;
 mod cities;
 mod crc32;
 mod deep_sky;
 mod faint;
 
+pub use asteroids::{Asteroid, Asteroids, YearlyOrbit};
 pub use cities::{CitiesPack, City};
 pub use crc32::crc32;
 pub use deep_sky::{DeepSkyKind, DeepSkyObject, DeepSkyPack, Magnitude};

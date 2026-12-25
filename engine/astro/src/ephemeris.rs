@@ -1,7 +1,8 @@
 use std::f64::consts::TAU;
 
 use crate::frames::{Observer, j2000_ecliptic_from_icrs, observer_icrs_km};
-use crate::time::{Utc, tt_from_utc};
+use crate::orbit::Orbit;
+use crate::time::{Utc, tdb_jd, tt_from_utc};
 
 pub(crate) const SPEED_OF_LIGHT_KM_PER_S: f64 = 299_792.458;
 pub(crate) const SECONDS_PER_DAY: f64 = 86_400.0;
@@ -121,6 +122,7 @@ pub enum EphemerisError {
     MissingSeries { naif_id: u32 },
     BadSeries { naif_id: u32 },
     OutOfRange { naif_id: u32 },
+    BadOrbit,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -220,8 +222,13 @@ impl Ephemeris {
     }
 
     pub fn earth_beta(&self, utc: Utc) -> Result<[f64; 3], EphemerisError> {
-        let tt = tt_from_utc(utc);
-        Ok(self.earth(tt.jd_whole + tt.jd_fraction)?.1)
+        Ok(self.earth(tdb_jd(utc))?.1)
+    }
+
+    pub fn earth_from_sun_au(&self, tdb_jd: f64) -> Result<[f64; 3], EphemerisError> {
+        let (earth_km, _) = self.earth(tdb_jd)?;
+        let (sun_km, _) = self.state(SUN, tdb_jd)?;
+        Ok(subtract(earth_km, sun_km).map(|value| value / AU_KM))
     }
 
     pub fn apparent(
@@ -230,49 +237,66 @@ impl Ephemeris {
         utc: Utc,
         observer: Observer,
     ) -> Result<Apparent, EphemerisError> {
-        self.apparent_from(body, utc, observer_icrs_km(utc, observer))
+        self.apparent_from(
+            |tdb_jd| self.barycentric_km(body, tdb_jd),
+            utc,
+            observer_icrs_km(utc, observer),
+        )
+    }
+
+    pub fn apparent_orbit(
+        &self,
+        orbit: &Orbit,
+        utc: Utc,
+        observer: Observer,
+    ) -> Result<Apparent, EphemerisError> {
+        self.apparent_from(
+            |tdb_jd| {
+                let from_sun_au = orbit.position_au(tdb_jd).ok_or(EphemerisError::BadOrbit)?;
+                Ok(combine(self.state(SUN, tdb_jd)?.0, from_sun_au, AU_KM))
+            },
+            utc,
+            observer_icrs_km(utc, observer),
+        )
     }
 
     pub fn geocentric_longitude_rad(&self, body: Body, utc: Utc) -> Result<f64, EphemerisError> {
+        let position_km = |tdb_jd| self.barycentric_km(body, tdb_jd);
         let [x, y, _] =
-            j2000_ecliptic_from_icrs(self.apparent_from(body, utc, [0.0; 3])?.direction);
+            j2000_ecliptic_from_icrs(self.apparent_from(position_km, utc, [0.0; 3])?.direction);
         Ok(y.atan2(x).rem_euclid(TAU))
     }
 
     fn apparent_from(
         &self,
-        body: Body,
+        position_km: impl Fn(f64) -> Result<[f64; 3], EphemerisError>,
         utc: Utc,
         earth_to_origin_km: [f64; 3],
     ) -> Result<Apparent, EphemerisError> {
-        let tt = tt_from_utc(utc);
-        let tdb_jd = tt.jd_whole + tt.jd_fraction;
+        let tdb_jd = tdb_jd(utc);
         let (earth_km, earth_beta) = self.earth(tdb_jd)?;
         let origin_km = add(earth_km, earth_to_origin_km);
         let mut light_time_days = 0.0;
-        let mut target_km = self.barycentric_km(body, tdb_jd)?;
+        let mut target_km = position_km(tdb_jd)?;
         for _ in 0..3 {
             light_time_days =
                 length(subtract(target_km, origin_km)) / SPEED_OF_LIGHT_KM_PER_S / SECONDS_PER_DAY;
-            target_km = self.barycentric_km(body, tdb_jd - light_time_days)?;
+            target_km = position_km(tdb_jd - light_time_days)?;
         }
-        let (sun_distance_au, from_sun) = if body == Body::Sun {
-            (0.0, [0.0; 3])
+        let (sun_km, _) = self.state(SUN, tdb_jd - light_time_days)?;
+        let from_sun_km = subtract(target_km, sun_km);
+        let sun_distance_km = length(from_sun_km);
+        let from_sun = if sun_distance_km > 0.0 {
+            from_sun_km.map(|value| value / sun_distance_km)
         } else {
-            let (sun_km, _) = self.state(SUN, tdb_jd - light_time_days)?;
-            let from_sun_km = subtract(target_km, sun_km);
-            let sun_distance_km = length(from_sun_km);
-            (
-                sun_distance_km / AU_KM,
-                from_sun_km.map(|value| value / sun_distance_km),
-            )
+            [0.0; 3]
         };
         let geometric_km = subtract(target_km, origin_km);
         let distance_km = length(geometric_km);
         Ok(Apparent {
             direction: aberrate(geometric_km.map(|value| value / distance_km), earth_beta),
             distance_au: distance_km / AU_KM,
-            sun_distance_au,
+            sun_distance_au: sun_distance_km / AU_KM,
             from_sun,
         })
     }

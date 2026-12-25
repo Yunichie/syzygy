@@ -77,6 +77,11 @@ fn tt_minus_utc_s(utc: Utc) -> f64 {
     TT_MINUS_TAI_S + tai_minus_utc_s
 }
 
+pub fn tdb_jd(utc: Utc) -> f64 {
+    let tt = tt_from_utc(utc);
+    tt.jd_whole + tt.jd_fraction
+}
+
 pub(crate) fn tt_from_utc(utc: Utc) -> Tt {
     Tt {
         jd_whole: utc.jd_whole,
