@@ -167,12 +167,8 @@ impl Index {
         let cut: String = text.chars().take(MAX_CHARS).collect();
         let folded = fold(&cut);
         let folded = folded.strip_prefix("the ").unwrap_or(&folded);
-        if let Some(star) = designation(folded).and_then(|wanted| {
-            core.designations
-                .iter()
-                .position(|&designation| designation == wanted)
-        }) {
-            return u32::try_from(BODY_COUNT + star).into_iter().collect();
+        if let Some(star) = designation(folded).and_then(|wanted| core.find_star(wanted)) {
+            return core.id(star).into_iter().collect();
         }
         if let Some(star) = catalogue_star(core, folded) {
             return u32::try_from(BODY_COUNT + star).into_iter().collect();

@@ -110,7 +110,7 @@ impl Sky {
                 let others = known.designations.iter().skip(titles);
                 details.other_names = others.map(|&name| name.to_owned()).collect();
             }
-            Target::Constellation(_) => {}
+            Target::Constellation(_) | Target::FaintStar(_) => {}
         }
         Some(details)
     }

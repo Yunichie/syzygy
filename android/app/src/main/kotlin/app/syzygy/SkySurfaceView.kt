@@ -111,6 +111,7 @@ class SkySurfaceView(
     private var stage = Stage.DETACHED
     private var selected: Selected? = null
     private var shownMinute: TimeState? = null
+    private var searchAgain: (() -> Unit)? = null
     private var options: SkyOptions? = null
     private var tapped = false
     private var faintStarsAsked = false
@@ -275,6 +276,7 @@ class SkySurfaceView(
         text: String,
         onResult: (List<Hit>) -> Unit,
     ) {
+        searchAgain = { search(text, onResult) }
         val bodyNames = BodyKind.entries.map { resources.getString(bodyName(it)) }
         val wellFormed = text.encodeToByteArray().decodeToString()
         onEngine {
@@ -379,7 +381,10 @@ class SkySurfaceView(
             post {
                 onEngine {
                     pack.use { engine?.addFaintStars(it) }
-                    post(::requestFrame)
+                    post {
+                        requestFrame()
+                        searchAgain?.invoke()
+                    }
                 }
             }
         }

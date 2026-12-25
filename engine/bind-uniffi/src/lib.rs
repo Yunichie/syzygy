@@ -650,6 +650,10 @@ fn to_object(core: &engine::Core, target: engine::Target) -> Option<SkyObject> {
                 designation: star.designation.into(),
             }
         }
+        engine::Target::FaintStar(index) => SkyObject::Star {
+            name: None,
+            designation: core.faint_designation(index)?.into(),
+        },
         engine::Target::Constellation(index) => SkyObject::Constellation {
             name: core.constellation_name(index)?.to_owned(),
         },
@@ -2295,6 +2299,15 @@ mod tests {
         engine.add_faint_stars(&pack)?;
         drop(pack);
         assert!(engine.sky()?.is_animating());
+        let hits = engine.search("HIP 4".to_owned(), vec!["Sun".to_owned(); 9])?;
+        let objects: Vec<SkyObject> = hits.into_iter().map(|hit| hit.object).collect();
+        assert_eq!(
+            objects,
+            [SkyObject::Star {
+                name: None,
+                designation: Designation::Hipparcos { number: 4 },
+            }]
+        );
         assert!(matches!(
             faint_pack(4, 396),
             Err(SkyError::CorruptPack { .. })

@@ -1,9 +1,12 @@
+use crate::atmosphere::NIGHT_LIMIT_MAG;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Target {
     Body(astro::Body),
     Star(usize),
     Constellation(usize),
     DeepSky(usize),
+    FaintStar(usize),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -38,19 +41,41 @@ pub(crate) fn pick(
     at_px: [f64; 2],
     radius_px: f64,
 ) -> Option<Target> {
+    let rank = |v_mag: f64| v_mag.min(NIGHT_LIMIT_MAG);
     candidates
         .map(|(target, px, v_mag, reach_px)| {
             let from_centre_px = (px[0] - at_px[0]).hypot(px[1] - at_px[1]);
             (target, (from_centre_px - reach_px).max(0.0), v_mag)
         })
         .filter(|&(_, distance_px, v_mag)| distance_px <= radius_px && !v_mag.is_nan())
-        .min_by(|a, b| a.2.total_cmp(&b.2).then(a.1.total_cmp(&b.1)))
+        .min_by(|a, b| rank(a.2).total_cmp(&rank(b.2)).then(a.1.total_cmp(&b.1)))
         .map(|(target, ..)| target)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn among_faint_objects_the_nearest_wins() {
+        let [star, other] = [Target::FaintStar(0), Target::FaintStar(1)];
+        let (bright, galaxy) = (Target::Star(0), Target::DeepSky(0));
+        let cases = [
+            (vec![(star, 1.0, 12.0), (other, 9.0, 8.5)], star),
+            (vec![(star, 9.0, 8.5), (galaxy, 0.0, 10.0)], galaxy),
+            (vec![(star, 1.0, 8.5), (bright, 9.0, 7.9)], bright),
+        ];
+        for (candidates, expected) in cases {
+            let found = pick(
+                candidates
+                    .iter()
+                    .map(|&(target, x_px, v_mag)| (target, [x_px, 0.0], v_mag, 0.0)),
+                [0.0, 0.0],
+                10.0,
+            );
+            assert_eq!(found, Some(expected), "{candidates:?}");
+        }
+    }
 
     #[test]
     fn pick_prefers_bright_then_near() {

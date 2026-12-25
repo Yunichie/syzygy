@@ -18,6 +18,7 @@ const BRIGHTEST_DEEP_SKY_MAG: f64 = -1.0;
 const FULL_BRIGHTNESS_MAG: f64 = 6.0;
 const WIDEST_ZOOMED_FOV_RAD: f64 = PI / 4.0;
 const DEEPEST_ZOOM_GAIN_MAG: f64 = 4.3;
+const SHOWN_MARGIN_MAG: f64 = 0.5;
 
 const REFRACTION_ROUNDS: usize = 8;
 
@@ -78,17 +79,24 @@ impl Scene {
         centre_px: [f64; 2],
         radius_px: f64,
     ) -> impl Fn([f64; 3]) -> bool + use<> {
-        let cone = camera
-            .unproject(centre_px)
-            .zip(camera.pixels_per_unit())
-            .map(|(centre, pixels_per_unit)| {
-                let reach_rad = 2.0 * radius_px / pixels_per_unit + MAX_CATALOGUE_OFFSET_RAD;
-                let centre_icrs = rotate_back(&self.horizontal_from_icrs, centre);
-                (centre_icrs, reach_rad.min(PI).cos())
-            });
+        let cone = self
+            .cone(camera, centre_px, radius_px)
+            .map(|(centre, reach_rad)| (centre, reach_rad.cos()));
         move |direction| {
             cone.is_some_and(|(centre, cos_reach)| astro::dot(centre, direction) >= cos_reach)
         }
+    }
+
+    pub(crate) fn cone(
+        &self,
+        camera: &Camera,
+        centre_px: [f64; 2],
+        radius_px: f64,
+    ) -> Option<([f64; 3], f64)> {
+        let centre = camera.unproject(centre_px)?;
+        let reach_rad = 2.0 * radius_px / camera.pixels_per_unit()? + MAX_CATALOGUE_OFFSET_RAD;
+        let centre_icrs = rotate_back(&self.horizontal_from_icrs, centre);
+        Some((centre_icrs, reach_rad.min(PI)))
     }
 
     pub(crate) fn visible(&self, icrs: [f64; 3], v_mag: f64) -> bool {
@@ -106,6 +114,11 @@ impl Scene {
 
     pub(crate) fn full_brightness_mag(&self, fov_rad: f64) -> f64 {
         FULL_BRIGHTNESS_MAG + self.zoom_gain_mag(fov_rad)
+    }
+
+    pub(crate) fn fov_showing_rad(&self, icrs: [f64; 3], v_mag: f64) -> f64 {
+        let gain_mag = self.dimmed_mag(icrs, v_mag) - self.limit_mag + SHOWN_MARGIN_MAG;
+        WIDEST_ZOOMED_FOV_RAD / 10.0_f64.powf(gain_mag.clamp(0.0, DEEPEST_ZOOM_GAIN_MAG) / 5.0)
     }
 
     fn zoom_gain_mag(&self, fov_rad: f64) -> f64 {

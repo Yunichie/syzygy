@@ -48,6 +48,7 @@ pub const DEFAULT_OBSERVER: astro::Observer = astro::Observer {
     longitude_east_rad: (-0.0005_f64).to_radians(),
 };
 
+const FIRST_FAINT_STAR: usize = 1 << 24;
 const STAR_EPOCH_JD: f64 = 2_457_389.0;
 const RAD_PER_MAS: f64 = std::f64::consts::PI / 648_000_000.0;
 
@@ -104,8 +105,28 @@ impl Core {
         Some(StarIdentity { designation, name })
     }
 
+    pub fn faint_designation(&self, index: usize) -> Option<Designation> {
+        self.faint.as_ref()?.designation(index)
+    }
+
+    pub(crate) fn faint_star(&self, index: usize) -> Option<Star> {
+        self.faint.as_ref()?.star(index)
+    }
+
+    pub(crate) fn find_star(&self, wanted: Designation) -> Option<Target> {
+        let mut designations = self.designations.iter();
+        match designations.position(|&designation| designation == wanted) {
+            Some(index) => Some(Target::Star(index)),
+            None => self.faint.as_ref()?.find(wanted).map(Target::FaintStar),
+        }
+    }
+
     pub(crate) fn target(&self, id: u32) -> Option<Target> {
         let index = usize::try_from(id).ok()?;
+        if let Some(star) = index.checked_sub(FIRST_FAINT_STAR) {
+            let count = self.faint.as_ref()?.star_count();
+            return (star < count).then_some(Target::FaintStar(star));
+        }
         let Some(star) = index.checked_sub(BODY_COUNT) else {
             return astro::Body::ALL.get(index).copied().map(Target::Body);
         };
@@ -126,6 +147,7 @@ impl Core {
             Target::DeepSky(index) => {
                 BODY_COUNT + self.star_count() + self.constellations.names.len() + index
             }
+            Target::FaintStar(index) => FIRST_FAINT_STAR + index,
         };
         u32::try_from(index).ok()
     }

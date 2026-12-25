@@ -13,7 +13,7 @@ use crate::clock::{Clock, TimeState};
 use crate::details::Outlook;
 use crate::discs::{self, Drawn};
 use crate::fades::{Fades, Layer};
-use crate::faint::{FaintPack, FaintView};
+use crate::faint::{self, FaintPack, FaintView};
 use crate::grids;
 use crate::labels::{self, LabelStyle, LabelText, Labels, Surroundings};
 use crate::maps::Maps;
@@ -277,6 +277,13 @@ impl Sky {
                             0.0,
                         ))
                     });
+                let faint_stars = faint::near(
+                    &self.core,
+                    &self.scene,
+                    &self.camera,
+                    [x_px, y_px],
+                    radius_px,
+                );
                 let limit_mag = self.scene.deep_sky_limit_mag(self.camera.fov_rad);
                 let objects = self
                     .core
@@ -285,6 +292,7 @@ impl Sky {
                     .map(|(index, icrs, mag)| (Target::DeepSky(index), icrs, mag, 0.0));
                 let candidates = bodies
                     .chain(stars)
+                    .chain(faint_stars)
                     .filter(|&(_, icrs, v_mag, _)| {
                         self.scene.dimmed_mag(icrs, v_mag) < star_limit_mag
                     })
@@ -337,8 +345,12 @@ impl Sky {
                 self.dirty = true;
             }
             Command::Centre { animated } => {
-                if self.selection.is_some() {
-                    self.camera.start_turn(animated, None);
+                if self.dirty {
+                    self.refresh_scene();
+                }
+                if let Some(target) = self.selection {
+                    self.camera
+                        .start_turn(animated, self.showing_fov_rad(target));
                     self.dirty = true;
                 }
             }
@@ -766,7 +778,18 @@ impl Sky {
                     v_mag,
                 ))
             }
+            Target::FaintStar(index) => faint::place(&self.core, &self.scene, index)
+                .map(|(icrs, v_mag)| (icrs, Some(v_mag))),
         }
+    }
+
+    fn showing_fov_rad(&self, target: Target) -> Option<f64> {
+        let Target::FaintStar(index) = target else {
+            return None;
+        };
+        let (icrs, v_mag) = faint::place(&self.core, &self.scene, index)?;
+        let fov_rad = self.scene.fov_showing_rad(icrs, v_mag);
+        (fov_rad < self.camera.fov_rad).then_some(fov_rad)
     }
 
     fn close_fov_rad(&self) -> Option<f64> {
@@ -778,7 +801,7 @@ impl Sky {
                 let fov_rad = framing(major_rad.unwrap_or(0.0) / 2.0);
                 Some(fov_rad.clamp(CLOSEST_DEEP_SKY_FOV_RAD, FRAC_PI_2))
             }
-            Target::Star(_) | Target::Constellation(_) => None,
+            Target::Star(_) | Target::Constellation(_) | Target::FaintStar(_) => None,
         }
     }
 
@@ -854,6 +877,7 @@ impl Sky {
                 motion_rad_per_year: [0.0; 3],
             },
             Target::DeepSky(index) => self.core.deep_sky.vectors(index)?,
+            Target::FaintStar(index) => crate::vectors(&self.core.faint_star(index)?),
         };
         Some(Sight::Star {
             star,

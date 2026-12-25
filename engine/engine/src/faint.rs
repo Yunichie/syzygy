@@ -5,7 +5,7 @@ use render::DrawList;
 use crate::atmosphere::NIGHT_LIMIT_MAG;
 use crate::camera::{Camera, rotate_back};
 use crate::scene::Scene;
-use crate::{Core, star_point, vectors};
+use crate::{Core, Target, star_point, vectors};
 
 pub type FaintPack = skydata::FaintStars<Mmap>;
 
@@ -50,22 +50,63 @@ impl FaintView {
             limit_step,
         };
         let limit_mag = limit_step * LIMIT_STEP_MAG;
-        let stars = pack
-            .tiles()
-            .iter()
-            .enumerate()
-            .filter(|(_, tile)| {
-                limit_mag > NIGHT_LIMIT_MAG
-                    && separation_rad(tile.centre, centre) <= tile.radius_rad + held.reach_rad
-            })
-            .flat_map(|(index, _)| pack.tile_to(index, limit_mag))
-            .filter_map(|index| pack.star(index))
-            .map(|star| star_point(&star, &vectors(&star), &core.star_colours));
         draw.faint_stars.clear();
-        draw.faint_stars.extend(stars);
+        if limit_mag > NIGHT_LIMIT_MAG {
+            let stars = in_tiles(pack, centre, held.reach_rad, limit_mag)
+                .filter_map(|index| pack.star(index))
+                .map(|star| star_point(&star, &vectors(&star), &core.star_colours));
+            draw.faint_stars.extend(stars);
+        }
         draw.faint_version = draw.faint_version.wrapping_add(1);
         self.held = Some(held);
     }
+}
+
+pub(crate) fn near(
+    core: &Core,
+    scene: &Scene,
+    camera: &Camera,
+    at_px: [f64; 2],
+    radius_px: f64,
+) -> impl Iterator<Item = (Target, [f64; 3], f64, f64)> {
+    let limit_mag = scene.star_limit_mag(camera.fov_rad);
+    core.faint
+        .as_ref()
+        .filter(|_| limit_mag > NIGHT_LIMIT_MAG)
+        .zip(scene.cone(camera, at_px, radius_px))
+        .into_iter()
+        .flat_map(move |(pack, (centre, reach_rad))| {
+            in_tiles(pack, centre, reach_rad, limit_mag).filter_map(move |index| {
+                let star = pack.star(index)?;
+                let vectors = vectors(&star);
+                (separation_rad(vectors.position, centre) <= reach_rad).then(|| {
+                    let icrs = direction(&vectors, scene);
+                    (Target::FaintStar(index), icrs, star.v_mag, 0.0)
+                })
+            })
+        })
+}
+
+pub(crate) fn place(core: &Core, scene: &Scene, index: usize) -> Option<([f64; 3], f64)> {
+    let star = core.faint_star(index)?;
+    Some((direction(&vectors(&star), scene), star.v_mag))
+}
+
+fn direction(star: &astro::StarVectors, scene: &Scene) -> [f64; 3] {
+    astro::moved_direction(star, scene.epoch.years, scene.epoch.earth_beta)
+}
+
+fn in_tiles(
+    pack: &FaintPack,
+    centre: [f64; 3],
+    reach_rad: f64,
+    limit_mag: f64,
+) -> impl Iterator<Item = usize> {
+    pack.tiles()
+        .iter()
+        .enumerate()
+        .filter(move |(_, tile)| separation_rad(tile.centre, centre) <= tile.radius_rad + reach_rad)
+        .flat_map(move |(index, _)| pack.tile_to(index, limit_mag))
 }
 
 fn view(scene: &Scene, camera: &Camera) -> Option<([f64; 3], f64)> {
@@ -106,7 +147,7 @@ pub(crate) mod tests {
         Arc::new(pack)
     }
 
-    fn direction([ra_deg, dec_deg]: [f64; 2]) -> [f64; 3] {
+    fn towards([ra_deg, dec_deg]: [f64; 2]) -> [f64; 3] {
         let ((sin_ra, cos_ra), (sin_dec, cos_dec)) = (
             ra_deg.to_radians().sin_cos(),
             dec_deg.to_radians().sin_cos(),
@@ -140,7 +181,7 @@ pub(crate) mod tests {
     #[test]
     fn a_star_on_the_screen_is_always_sent() {
         let mut sky = settled();
-        let barnard = direction(BARNARD_ICRS_DEG);
+        let barnard = towards(BARNARD_ICRS_DEG);
         let mut seen = [0, 0];
         for step in 0..1_600_u32 {
             let (row, column) = (f64::from(step / 40), f64::from(step % 40));
@@ -166,7 +207,7 @@ pub(crate) mod tests {
     #[test]
     fn a_star_far_from_the_centre_of_its_tile_is_sent() {
         let mut sky = settled();
-        look_at(&mut sky, direction([67.0, 20.0]), 1.0);
+        look_at(&mut sky, towards([67.0, 20.0]), 1.0);
         let draw = frame(&mut sky, 2_000_000_000);
         let mags: Vec<f32> = draw.faint_stars.iter().map(|star| star.v_mag).collect();
         assert_eq!(mags, [8.5, 10.25, 12.0]);
@@ -179,7 +220,7 @@ pub(crate) mod tests {
             .into_iter()
             .enumerate()
         {
-            look_at(&mut sky, direction(BARNARD_ICRS_DEG), fov_deg);
+            look_at(&mut sky, towards(BARNARD_ICRS_DEG), fov_deg);
             let draw = frame(&mut sky, 2_000_000_000 + index as u64);
             assert_eq!(draw.faint_stars.len(), count, "{fov_deg}");
         }
@@ -213,7 +254,7 @@ pub(crate) mod tests {
     #[test]
     fn a_small_move_sends_nothing_again() {
         let mut sky = settled();
-        let barnard = direction(BARNARD_ICRS_DEG);
+        let barnard = towards(BARNARD_ICRS_DEG);
         look_at(&mut sky, barnard, 10.0);
         let first = frame(&mut sky, 2_000_000_000).faint_version;
         sky.camera.azimuth_rad += 0.005;
@@ -243,5 +284,81 @@ pub(crate) mod tests {
         assert!((last - 12.3).abs() < 1e-5, "{last}");
         let full = frame(&mut sky, 2_000_000_000).full_brightness_mag;
         assert!((full - 10.3).abs() < 1e-5, "{full}");
+    }
+
+    fn tap_at(sky: &mut Sky, icrs: [f64; 3], fov_deg: f64) -> Option<Target> {
+        look_at(sky, icrs, fov_deg);
+        sky.handle(Command::Select {
+            x_px: 540.0,
+            y_px: 1200.0,
+        });
+        sky.selected().map(|selected| selected.target)
+    }
+
+    #[test]
+    fn a_tap_picks_a_faint_star_only_when_it_is_drawn() {
+        let mut sky = settled();
+        let star = towards([67.0, 20.0]);
+        for (fov_deg, tapped) in [(45.0, None), (6.0, Some(Target::FaintStar(1)))] {
+            assert_eq!(tap_at(&mut sky, star, fov_deg), tapped, "{fov_deg}");
+        }
+        assert!(sky.frame(2_000_000_000, wall_at(0)).is_some());
+        let Some(selected) = sky.selected() else {
+            panic!("the selection was lost");
+        };
+        assert_eq!(selected.v_mag, Some(10.25));
+        assert!(selected.events.rise_ms.is_some() && selected.events.set_ms.is_some());
+        let Some(details) = sky.details() else {
+            panic!("no details");
+        };
+        assert!((details.ra_rad.to_degrees() - 67.4).abs() < 0.1);
+        assert!(details.distance.is_none() && details.spectral_type.is_none());
+    }
+
+    #[test]
+    fn a_number_finds_a_faint_star() {
+        let mut sky = settled();
+        let names = ["Sun"; 9].map(str::to_owned);
+        for (text, star) in [
+            ("HIP 4", Some(4)),
+            ("gaia dr3 11258999068426242", Some(1)),
+            ("Gaia DR3 11258999068426249", None),
+            ("HIP 5", None),
+        ] {
+            let hits: Vec<_> = sky
+                .search(text, &names)
+                .iter()
+                .map(|hit| (hit.id, hit.target))
+                .collect();
+            let expected = star.map(|index| ((1 << 24) + index, Target::FaintStar(index as usize)));
+            assert_eq!(hits, Vec::from_iter(expected), "{text}");
+        }
+        let missing = (1 << 24) + 5;
+        sky.handle(Command::SelectObject { id: missing });
+        assert!(sky.selected().is_none());
+    }
+
+    #[test]
+    fn centring_a_faint_star_zooms_until_it_shows() {
+        let mut sky = settled();
+        for index in [0, 1] {
+            sky.camera.fov_rad = 90_f64.to_radians();
+            let id = (1 << 24) + index;
+            sky.handle(Command::SelectObject { id });
+            sky.handle(Command::Centre { animated: false });
+            for step in 0..3 {
+                sky.frame(2_000_000_000 + step, wall_at(0));
+            }
+            let Some((icrs, v_mag)) = place(sky.core(), &sky.scene, index as usize) else {
+                panic!("star {index} has no place");
+            };
+            let shown = sky.scene.star_limit_mag(sky.camera.fov_rad);
+            assert!(sky.scene.dimmed_mag(icrs, v_mag) < shown, "{index}");
+        }
+        sky.camera.fov_rad = 0.01;
+        sky.handle(Command::Centre { animated: false });
+        sky.frame(3_000_000_000, wall_at(0));
+        sky.frame(3_000_000_001, wall_at(0));
+        assert!((sky.camera.fov_rad - 0.01).abs() < 1e-12);
     }
 }

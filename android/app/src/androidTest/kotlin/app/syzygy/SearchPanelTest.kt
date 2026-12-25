@@ -240,6 +240,17 @@ class SearchPanelTest {
     }
 
     @Test
+    fun searchingANumberFindsAFaintStar() {
+        ActivityScenario.launch(MainActivity::class.java).use {
+            openSearch()
+            type("HIP 4")
+            row("HIP 4", null)
+            press("HIP 4")
+            assertTrue(eventually { field() == null && "Centre" in texts() && "HIP 4" in texts() })
+        }
+    }
+
+    @Test
     fun brokenTextIsHarmless() {
         ActivityScenario.launch(MainActivity::class.java).use {
             openSearch()
