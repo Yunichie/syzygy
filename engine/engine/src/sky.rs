@@ -1480,14 +1480,91 @@ pub(crate) mod tests {
         }
     }
 
+    fn azimuth_turn_rad(from_rad: f64, to_rad: f64) -> f64 {
+        (to_rad - from_rad + PI).rem_euclid(TAU) - PI
+    }
+
+    #[test]
+    fn a_glide_never_turns_more_than_a_quarter() {
+        for fov_deg in [30.0_f64, 90.0, 180.0] {
+            for altitude_deg in [30.0_f64, 85.0] {
+                for [x, y] in [
+                    [1000.0, 1000.0],
+                    [3000.0, 0.0],
+                    [3000.0, 3000.0],
+                    [0.0, 3000.0],
+                ] {
+                    let mut sky = phone();
+                    sky.camera.fov_rad = fov_deg.to_radians();
+                    sky.camera.altitude_rad = altitude_deg.to_radians();
+                    assert!(draw_at(&mut sky, 0));
+                    drag(&mut sky, MIDDLE_PX, MIDDLE_PX);
+                    sky.handle(Command::DragEnd {
+                        velocity_x_px_per_s: x,
+                        velocity_y_px_per_s: y,
+                    });
+                    assert!(draw_at(&mut sky, FRAME_NS));
+                    let (mut turned_rad, mut last_rad) = (0.0, f64::INFINITY);
+                    let mut now_ns = FRAME_NS;
+                    while sky.is_animating() {
+                        now_ns += FRAME_NS;
+                        let before_rad = sky.camera.azimuth_rad;
+                        assert!(draw_at(&mut sky, now_ns));
+                        let turn_rad = azimuth_turn_rad(before_rad, sky.camera.azimuth_rad).abs();
+                        assert!(
+                            turn_rad <= last_rad + 1e-9,
+                            "{fov_deg} {altitude_deg} {x} {y}: {turn_rad} after {last_rad}"
+                        );
+                        turned_rad += turn_rad;
+                        last_rad = turn_rad;
+                    }
+                    assert!(
+                        turned_rad <= 90.1_f64.to_radians(),
+                        "{fov_deg} {altitude_deg} {x} {y}: {}",
+                        turned_rad.to_degrees()
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_drag_past_the_zenith_turns_gently() {
+        for (from, to) in [
+            ([540.0, 800.0], [640.0, 1700.0]),
+            ([300.0, 700.0], [800.0, 1900.0]),
+        ] {
+            let mut sky = phone();
+            sky.camera.fov_rad = PI;
+            drag(&mut sky, from, from);
+            let moves = ((to[0] - from[0]).hypot(to[1] - from[1]) / 4.0_f64).ceil();
+            let mut share = 0.0;
+            while share < 1.0 {
+                share += 1.0 / moves;
+                let before_rad = sky.camera.azimuth_rad;
+                sky.handle(Command::DragTo {
+                    x_px: from[0] + share * (to[0] - from[0]),
+                    y_px: from[1] + share * (to[1] - from[1]),
+                });
+                let turn_rad = azimuth_turn_rad(before_rad, sky.camera.azimuth_rad);
+                assert!(
+                    turn_rad.abs() <= 5.0_f64.to_radians(),
+                    "{from:?} at {share}: {}",
+                    turn_rad.to_degrees()
+                );
+            }
+        }
+    }
+
     #[test]
     fn stall_finishes_the_glide_in_one_step() {
         let mut sky = phone();
-        drag(&mut sky, [540.0, 1200.0], [640.0, 1200.0]);
+        drag(&mut sky, MIDDLE_PX, MIDDLE_PX);
         sky.handle(Command::DragEnd {
-            velocity_x_px_per_s: 1000.0,
+            velocity_x_px_per_s: 2000.0,
             velocity_y_px_per_s: 0.0,
         });
+        let before_rad = [sky.camera.azimuth_rad, sky.camera.altitude_rad];
         let start_ns = 1_000_000_000;
         assert!(sky.frame(start_ns, wall_at(start_ns)).is_some());
         assert!(
@@ -1495,11 +1572,6 @@ pub(crate) mod tests {
                 .is_some()
         );
         assert!(sky.is_animating());
-        let velocity_px_per_s = 1000.0 * (-(FRAME_NS as f64) / 1e9 / GLIDE_DECAY_S).exp();
-        let centre = [540.0, 1200.0];
-        let Some(anchor) = sky.camera.unproject(centre) else {
-            panic!("the centre did not unproject");
-        };
         let Some(camera) = sky
             .frame(
                 start_ns + FRAME_NS + 10_000_000_000,
@@ -1516,15 +1588,14 @@ pub(crate) mod tests {
                 .flatten()
                 .all(|value| value.is_finite())
         );
-        let Some(moved) = sky.camera.project(anchor) else {
-            panic!("the anchor went behind the camera");
-        };
-        let Some(pixels_per_unit) = sky.camera.pixels_per_unit() else {
-            panic!("the phone has no viewport");
-        };
-        let travel_px = velocity_px_per_s * GLIDE_DECAY_S * (1.0 - (-10.0 / GLIDE_DECAY_S).exp());
-        let expected_x = centre[0] + pixels_per_unit * (travel_px / pixels_per_unit).tan();
-        assert_near(moved, [expected_x, centre[1]], 0.01);
+        assert_near(
+            [sky.camera.azimuth_rad, sky.camera.altitude_rad],
+            [
+                before_rad[0] - sideways_glide_rad(10.0 + FRAME_NS as f64 / 1e9),
+                before_rad[1],
+            ],
+            1e-4,
+        );
         assert!(!sky.is_animating());
     }
 
@@ -1554,6 +1625,12 @@ pub(crate) mod tests {
             }
         }
         panic!("the turn never ended");
+    }
+
+    fn sideways_glide_rad(after_s: f64) -> f64 {
+        let px_per_rad = 540.0 / 22.5_f64.to_radians().tan() / 2.0;
+        let rate_rad_per_s = 2000.0 / px_per_rad / 30.0_f64.to_radians().cos();
+        rate_rad_per_s * GLIDE_DECAY_S * (1.0 - (-after_s / GLIDE_DECAY_S).exp())
     }
 
     #[test]
@@ -2615,32 +2692,19 @@ pub(crate) mod tests {
     #[test]
     fn large_glide_step_turns_by_the_integrated_angle() {
         let mut sky = phone();
-        drag(&mut sky, [540.0, 1200.0], [640.0, 1200.0]);
+        drag(&mut sky, MIDDLE_PX, MIDDLE_PX);
         sky.handle(Command::DragEnd {
-            velocity_x_px_per_s: 3000.0,
+            velocity_x_px_per_s: 2000.0,
             velocity_y_px_per_s: 0.0,
         });
         assert!(draw_at(&mut sky, 0));
-        let centre = [540.0, 1200.0];
-        let Some(anchor) = sky.camera.unproject(centre) else {
-            panic!("the centre did not unproject");
-        };
+        let before_rad = sky.camera.azimuth_rad;
         assert!(draw_at(&mut sky, 300_000_000));
-        let Some(pixels_per_unit) = sky.camera.pixels_per_unit() else {
-            panic!("the phone has no viewport");
-        };
-        let Some(moved) = sky.camera.project(anchor) else {
-            panic!("the anchor went behind the camera");
-        };
-        let turned_rad =
-            2.0 * ((moved[0] - centre[0]).hypot(moved[1] - centre[1]) / pixels_per_unit).atan();
-        let expected_rad =
-            2.0 * 3000.0 * GLIDE_DECAY_S * (1.0 - (-0.3 / GLIDE_DECAY_S).exp()) / pixels_per_unit;
+        let turned_rad = azimuth_turn_rad(sky.camera.azimuth_rad, before_rad);
         assert!(
-            (turned_rad - expected_rad).abs() <= 1e-4,
-            "turned {}° instead of {}°",
-            turned_rad.to_degrees(),
-            expected_rad.to_degrees()
+            (turned_rad - sideways_glide_rad(0.3)).abs() <= 1e-4,
+            "turned {}°",
+            turned_rad.to_degrees()
         );
     }
 
