@@ -2236,6 +2236,66 @@ mod tests {
     }
 
     #[test]
+    fn close_names_glide_between_pixels() {
+        let rect = AtlasRect {
+            x_px: 0,
+            y_px: 0,
+            width_px: 8,
+            height_px: 8,
+        };
+        let texels: Vec<u8> = (0..64)
+            .flat_map(|i| [if (3..5).contains(&(i % 8)) { 255 } else { 0 }, 0])
+            .collect();
+        for backend in BOTH_BACKENDS {
+            let light_px = |fov_deg: f32, shift_px: f32| {
+                let fov_rad = fov_deg.to_radians();
+                let rad_per_px = 4.0 * (fov_rad / 4.0).tan() / 64.0;
+                let draw = DrawList {
+                    camera: Camera {
+                        fov_rad,
+                        ..IDENTITY
+                    },
+                    ..labelled(LabelInstance {
+                        offset_px: [-4.0, -4.0],
+                        size_px: [8.0, 8.0],
+                        ..label([(shift_px + 0.02) * rad_per_px, 0.0, -1.0], 1.0)
+                    })
+                };
+                let image = render_offscreen_as(
+                    backend,
+                    wgpu::TextureFormat::Rgba8UnormSrgb,
+                    [64, 64],
+                    1.0,
+                    stars(&[]),
+                    &[Upload::Label(rect, &texels)],
+                    &draw,
+                )
+                .unwrap();
+                let light = (0..64_u8).map(|x| {
+                    let red = f32::from(pixel(&image, 64, x.into(), 32)[0]) / 255.0;
+                    (f32::from(x), red.powf(2.2))
+                });
+                light.clone().map(|(x, light)| x * light).sum::<f32>()
+                    / light.map(|(_, light)| light).sum::<f32>()
+            };
+            for (fov_deg, shift_px, expected_px) in [
+                (1.0, 0.25, 0.25),
+                (1.0, 0.5, 0.5),
+                (1.0, 0.75, 0.75),
+                (10.1, 0.15, 0.0),
+                (10.1, 0.3, 0.0),
+                (10.1, 0.45, 0.0),
+            ] {
+                let moved_px = light_px(fov_deg, shift_px) - light_px(fov_deg, 0.0);
+                assert!(
+                    (moved_px - expected_px).abs() <= 0.06,
+                    "{backend:?} {fov_deg}: {moved_px} for {shift_px}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn label_snaps_to_whole_pixels() {
         let (qx, qy) = (0.25_f32, -0.125_f32);
         let r2 = qx * qx + qy * qy;

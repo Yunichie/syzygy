@@ -22,6 +22,7 @@ use crate::{BODY_COUNT, Core, STAR_EPOCH_JD, atmosphere, to_f32};
 
 const EARTH_ROTATION_RAD_PER_S: f64 = 7.292_115_146_706_979e-5;
 const TICK_PX: f64 = 0.5;
+const CLOSE_TICK_PX: f64 = 0.1;
 const SELECT_RADIUS_DP: f64 = 24.0;
 const MAX_LISTED: usize = 20;
 const FAINTEST_LISTED_BODY_MAG: f64 = 5.0;
@@ -868,7 +869,12 @@ impl Sky {
 
     fn tick_interval_ns(&self) -> Option<u64> {
         let px_per_s = EARTH_ROTATION_RAD_PER_S * self.camera.fastest_px_per_rad()?;
-        let interval_s = TICK_PX / (px_per_s * self.clock.state().rate.abs());
+        let tick_px = if self.camera.is_close() {
+            CLOSE_TICK_PX
+        } else {
+            TICK_PX
+        };
+        let interval_s = tick_px / (px_per_s * self.clock.state().rate.abs());
         let interval = std::time::Duration::try_from_secs_f64(interval_s).ok()?;
         u64::try_from(interval.as_nanos()).ok()
     }
@@ -1064,8 +1070,23 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_paused_close_view_stays_idle() {
+        let mut sky = phone();
+        sky.camera.fov_rad = 0.5_f64.to_radians();
+        sky.handle(Command::SetRate { rate: 0.0 });
+        assert!(draw_at(&mut sky, 0));
+        assert_eq!(sky.next_frame_ns(), None);
+        assert!(!draw_at(&mut sky, 60_000_000_000));
+    }
+
+    #[test]
     fn tick_interval_matches_hand_values() {
-        for (fov_deg, expected_s) in [(90.0_f64, 5.2104), (1.0, 0.1108), (180.0, 3.6602)] {
+        for (fov_deg, expected_s, within_s) in [
+            (180.0_f64, 3.6602, 1e-3),
+            (90.0, 5.2104, 1e-3),
+            (5.0, 0.110_52, 1e-4),
+            (1.0, 0.022_16, 1e-4),
+        ] {
             let mut sky = phone();
             sky.camera.fov_rad = fov_deg.to_radians();
             let Some(interval_ns) = sky.tick_interval_ns() else {
@@ -1073,7 +1094,7 @@ pub(crate) mod tests {
             };
             let interval_s = interval_ns as f64 / 1e9;
             assert!(
-                (interval_s - expected_s).abs() <= 1e-3,
+                (interval_s - expected_s).abs() <= within_s,
                 "{interval_s} s at {fov_deg}°"
             );
         }

@@ -1,4 +1,5 @@
 const HALO: f32 = 0.85;
+const CLOSE_SCALE: f32 = 22.9037655;
 
 struct Instance {
     @location(0) direction: vec3<f32>,
@@ -26,7 +27,9 @@ fn vertex_main(@builtin(vertex_index) vertex_index: u32, instance: Instance) -> 
     let anchor = project(instance.direction);
     let half_viewport_px = view.viewport_px * 0.5;
     let flip_y = vec2<f32>(1.0, -1.0);
-    let top_left_px = floor((anchor.xy * flip_y + 1.0) * half_viewport_px + instance.offset_px + 0.5);
+    let exact_px = (anchor.xy * flip_y + 1.0) * half_viewport_px + instance.offset_px;
+    let is_close = max(view.projection_scale.x, view.projection_scale.y) > CLOSE_SCALE;
+    let top_left_px = select(floor(exact_px + 0.5), exact_px, is_close);
     let corner_px = top_left_px + corner * instance.size_px;
     out.position = vec4<f32>((corner_px / half_viewport_px - 1.0) * flip_y, anchor.zw);
     out.atlas_px = instance.atlas_px + corner * instance.size_px;
