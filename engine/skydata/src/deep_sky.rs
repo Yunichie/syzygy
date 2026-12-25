@@ -3,7 +3,7 @@ use crate::{
     read_names, read_sources, sections,
 };
 
-const RECORD_LEN: usize = 20;
+pub(crate) const RECORD_LEN: usize = 20;
 const RAD_PER_SIZE_UNIT: f64 = std::f64::consts::PI / 1_080_000.0;
 const UNKNOWN_MAG: i16 = i16::MIN;
 const UNKNOWN_ANGLE: u8 = 255;
@@ -105,13 +105,16 @@ fn read_objects(section: &[u8]) -> Result<Vec<DeepSkyObject>, PackError> {
     Ok(objects)
 }
 
-fn read_object(record: &[u8; RECORD_LEN]) -> Option<DeepSkyObject> {
+pub(crate) fn display_mmag(record: &[u8; RECORD_LEN]) -> i16 {
+    i16::from_le_bytes([record[14], record[15]])
+}
+
+pub(crate) fn read_object(record: &[u8; RECORD_LEN]) -> Option<DeepSkyObject> {
     let ra = u32::from_le_bytes([record[0], record[1], record[2], record[3]]);
     let dec = i32::from_le_bytes([record[4], record[5], record[6], record[7]]);
     let major = u16::from_le_bytes([record[8], record[9]]);
     let minor = u16::from_le_bytes([record[10], record[11]]);
     let mag = i16::from_le_bytes([record[12], record[13]]);
-    let display_mag = i16::from_le_bytes([record[14], record[15]]);
     let (kind, band, angle) = (record[16], record[17], record[18]);
     if dec.unsigned_abs() > 1 << 30 || minor > major || (angle >= 180 && angle != UNKNOWN_ANGLE) {
         return None;
@@ -143,7 +146,7 @@ fn read_object(record: &[u8; RECORD_LEN]) -> Option<DeepSkyObject> {
             (2, _) => Some(Magnitude::Blue(f64::from(mag) / 1000.0)),
             _ => return None,
         },
-        display_mag: f64::from(display_mag) / 1000.0,
+        display_mag: f64::from(display_mmag(record)) / 1000.0,
     })
 }
 

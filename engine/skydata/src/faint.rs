@@ -1,20 +1,11 @@
-use std::f64::consts::PI;
 use std::ops::Range;
 
 use crate::{
     Designation, MANIFEST, MAX_GAIA_DR3, MAX_HIPPARCOS, PackError, STAR_LEN, STAR_NUMBERS, STARS,
-    Star, TILES, bad_section, read_sources, read_star, sections, star_records,
+    Star, TILES, Tile, bad_section, read_sources, read_star, sections, star_records, tiles,
 };
 
-const TILE_LEN: usize = 20;
 const NUMBER_LEN: usize = 8;
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Tile {
-    pub centre: [f64; 3],
-    pub radius_rad: f64,
-    first: usize,
-}
 
 #[derive(Clone, Debug)]
 pub struct FaintStars<B> {
@@ -48,10 +39,7 @@ impl<B: AsRef<[u8]>> FaintStars<B> {
     }
 
     pub fn tile_to(&self, tile: usize, limit_mag: f64) -> Range<usize> {
-        let range = tile_range(&self.tiles, tile, self.star_count());
-        let stars = self.records().get(range.clone()).unwrap_or_default();
-        let count = stars.partition_point(|star| f64::from(v_mmag(star)) / 1000.0 <= limit_mag);
-        range.start..range.start + count
+        tiles::tile_to(&self.tiles, tile, self.records(), v_mmag, limit_mag)
     }
 
     pub fn star(&self, index: usize) -> Option<Star> {
@@ -94,15 +82,7 @@ fn read_layout(pack: &[u8]) -> Result<Layout, PackError> {
     read_sources(section(MANIFEST)?)?;
     let (stars, numbers) = (section(STARS)?, section(STAR_NUMBERS)?);
     let records = star_records(stars)?;
-    let tiles = read_tiles(section(TILES)?, records.len())?;
-    let is_sorted = (0..tiles.len()).all(|tile| {
-        records
-            .get(tile_range(&tiles, tile, records.len()))
-            .is_some_and(|tile| tile.is_sorted_by_key(v_mmag))
-    });
-    if !is_sorted {
-        return Err(bad_section(STARS, "a tile is not sorted by brightness"));
-    }
+    let tiles = tiles::read_tiles(TILES, section(TILES)?, records, v_mmag)?;
     let (number_records, remainder) = numbers.as_chunks::<NUMBER_LEN>();
     if number_records.len() != records.len() || !remainder.is_empty() {
         return Err(bad_section(
@@ -127,62 +107,16 @@ fn v_mmag(star: &[u8; STAR_LEN]) -> i16 {
     i16::from_le_bytes([star[16], star[17]])
 }
 
-fn tile_range(tiles: &[Tile], tile: usize, star_count: usize) -> Range<usize> {
-    let first = |index: usize| tiles.get(index).map(|tile| tile.first);
-    first(tile).map_or(0..0, |start| start..first(tile + 1).unwrap_or(star_count))
-}
-
-fn read_tiles(section: &[u8], star_count: usize) -> Result<Vec<Tile>, PackError> {
-    let bad = |reason| bad_section(TILES, reason);
-    let (records, remainder) = section.as_chunks::<TILE_LEN>();
-    if !remainder.is_empty() {
-        return Err(bad("length is not a whole number of records"));
-    }
-    let tiles = records
-        .iter()
-        .map(|record| {
-            let [x, y, z, radius, first] = *record.as_chunks::<4>().0 else {
-                return None;
-            };
-            let [x, y, z, radius_rad] =
-                [x, y, z, radius].map(|value| f64::from(f32::from_le_bytes(value)));
-            let length = x.hypot(y).hypot(z);
-            ((length - 1.0).abs() < 1e-3 && (0.0..=PI).contains(&radius_rad)).then_some(Tile {
-                centre: [x, y, z],
-                radius_rad,
-                first: usize::try_from(u32::from_le_bytes(first)).ok()?,
-            })
-        })
-        .collect::<Option<Vec<_>>>()
-        .ok_or_else(|| bad("a value is out of range"))?;
-    if tiles.first().is_none_or(|tile| tile.first != 0)
-        || !tiles.is_sorted_by(|a, b| a.first < b.first)
-        || tiles.last().is_some_and(|tile| tile.first >= star_count)
-    {
-        return Err(bad("tiles do not divide the stars"));
-    }
-    Ok(tiles)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::Designation;
-    use crate::tests::{assert_near, resealed};
+    use crate::tests::{assert_near, resealed, section_patched};
 
     const GOLDEN: &[u8] = include_bytes!("../tests/data/golden-faint-stars.syzp");
     const TILE_ENTRY: usize = 1;
     const STARS_ENTRY: usize = 2;
     const NUMBERS_ENTRY: usize = 3;
-
-    fn patched(entry: usize, offset: usize, bytes: &[u8]) -> Vec<u8> {
-        let mut pack = GOLDEN.to_vec();
-        let at = 32 + 24 * entry + 8;
-        let start = usize::try_from(u64::from_le_bytes(pack[at..at + 8].try_into().unwrap()));
-        let start = start.unwrap() + offset;
-        pack[start..start + bytes.len()].copy_from_slice(bytes);
-        resealed(pack, entry)
-    }
 
     #[test]
     fn reads_the_golden_faint_stars() {
@@ -277,7 +211,7 @@ mod tests {
             (NUMBERS_ENTRY, 0, &0_u64.to_le_bytes()[..]),
             (NUMBERS_ENTRY, 0, &u64::MAX.to_le_bytes()[..]),
         ] {
-            let result = FaintStars::open(patched(entry, offset, bytes));
+            let result = FaintStars::open(section_patched(GOLDEN, entry, offset, bytes));
             assert!(
                 matches!(result, Err(PackError::BadSection { .. })),
                 "{entry} {offset}"

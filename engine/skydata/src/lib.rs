@@ -5,14 +5,18 @@ mod cities;
 mod crc32;
 mod deep_sky;
 mod faint;
+mod galaxies;
+mod tiles;
 
 pub use asteroids::{Asteroid, Asteroids, YearlyOrbit};
 pub use cities::{CitiesPack, City};
 pub use crc32::crc32;
 pub use deep_sky::{DeepSkyKind, DeepSkyObject, DeepSkyPack, Magnitude};
-pub use faint::{FaintStars, Tile};
+pub use faint::FaintStars;
+pub use galaxies::Galaxies;
 use std::collections::BTreeMap;
 use std::f64::consts::{PI, TAU};
+pub use tiles::Tile;
 
 const MAGIC: &[u8] = b"SYZP";
 const HEADER_LEN: usize = 32;
@@ -1088,6 +1092,14 @@ mod tests {
         let mut pack = GOLDEN.to_vec();
         pack[offset..offset + bytes.len()].copy_from_slice(bytes);
         pack
+    }
+
+    pub fn section_patched(pack: &[u8], entry: usize, offset: usize, bytes: &[u8]) -> Vec<u8> {
+        let mut pack = pack.to_vec();
+        let section: u64 = u64::from_le_bytes(field(&pack, 32 + 24 * entry + 8).unwrap());
+        let start = usize::try_from(section).unwrap() + offset;
+        pack[start..start + bytes.len()].copy_from_slice(bytes);
+        resealed(pack, entry)
     }
 
     pub fn resealed(mut pack: Vec<u8>, entry: usize) -> Vec<u8> {
