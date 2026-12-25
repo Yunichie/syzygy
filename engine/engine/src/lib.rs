@@ -10,6 +10,7 @@ mod deep_sky;
 mod details;
 mod discs;
 mod fades;
+mod faint;
 mod grids;
 mod labels;
 mod maps;
@@ -21,6 +22,7 @@ mod sky;
 
 pub use almanac::{Curve, Events, Highlight, MoonNight, MoonPhase, Night, PlanetNight, Span};
 use bodies::{BODY_COUNT, Bodies};
+use camera::Camera;
 pub use cities::{Cities, City};
 pub use clock::TimeState;
 use constellations::Constellations;
@@ -28,14 +30,18 @@ use deep_sky::DeepSky;
 pub use deep_sky::DeepSkyIdentity;
 pub use details::{Details, Distance};
 pub use fades::Layer;
+pub use faint::FaintPack;
 pub use grids::GridMark;
 pub use labels::{LabelStyle, LabelText};
+use scene::Scene;
 pub use select::{Hit, Selected, Target, Visible};
 pub use sky::{Command, Sky, TimeJump};
 pub use skydata::{DeepSkyKind, Designation, Magnitude, PackError};
 
+use std::sync::Arc;
+
 use render::{LineInstance, PointInstance};
-use skydata::{DeepSkyPack, Pack, Source, StarFacts};
+use skydata::{DeepSkyPack, Pack, Source, Star, StarColours, StarFacts};
 
 pub const DEFAULT_OBSERVER: astro::Observer = astro::Observer {
     latitude_rad: 51.4769_f64.to_radians(),
@@ -43,13 +49,13 @@ pub const DEFAULT_OBSERVER: astro::Observer = astro::Observer {
 };
 
 const STAR_EPOCH_JD: f64 = 2_457_389.0;
-const FULL_BRIGHTNESS_MAG: f64 = 6.0;
 const RAD_PER_MAS: f64 = std::f64::consts::PI / 648_000_000.0;
 
 #[derive(Debug)]
 pub struct Core {
     star_points: Vec<PointInstance>,
     lines: Vec<LineInstance>,
+    star_colours: StarColours,
     stars: Vec<astro::StarVectors>,
     v_mags: Vec<f32>,
     bodies: Bodies,
@@ -65,6 +71,7 @@ pub struct Core {
     sources: Vec<(Box<str>, Box<str>)>,
     maps: [Box<[u8]>; maps::COUNT],
     deep_sky: DeepSky,
+    faint: Option<Arc<FaintPack>>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -166,24 +173,8 @@ pub fn open_core(
     let mut stars = Vec::with_capacity(pack_stars.len());
     let mut v_mags = Vec::with_capacity(pack_stars.len());
     for star in pack_stars {
-        let vectors = astro::CatalogueStar {
-            ra_rad: star.ra_rad,
-            dec_rad: star.dec_rad,
-            pm_ra_cosdec_rad_per_year: star.pm_ra_cosdec_mas_per_yr * RAD_PER_MAS,
-            pm_dec_rad_per_year: star.pm_dec_mas_per_yr * RAD_PER_MAS,
-        }
-        .vectors();
-        let (size_dp, brightness) = appearance(star.v_mag);
-        star_points.push(PointInstance {
-            direction: vectors.position.map(to_f32),
-            size_dp,
-            color_linear: pack
-                .star_colour(star.b_v_mag)
-                .map(|channel| to_f32(channel * brightness)),
-            motion_rad_per_year: vectors.motion_rad_per_year.map(to_f32),
-            moves: true,
-            v_mag: to_f32(star.v_mag),
-        });
+        let vectors = vectors(&star);
+        star_points.push(star_point(&star, &vectors, pack.star_colours()));
         stars.push(vectors);
         v_mags.push(to_f32(star.v_mag));
     }
@@ -227,6 +218,7 @@ pub fn open_core(
     Ok((
         Core {
             star_points,
+            star_colours: pack.star_colours().clone(),
             lines,
             stars,
             v_mags,
@@ -247,6 +239,7 @@ pub fn open_core(
             sources: credits(pack.sources()).collect(),
             maps,
             deep_sky: DeepSky::default(),
+            faint: None,
         },
         observer,
     ))
@@ -265,9 +258,29 @@ fn credits(sources: &[Source<'_>]) -> impl Iterator<Item = (Box<str>, Box<str>)>
         .map(|source| (source.title.into(), source.credit.into()))
 }
 
-fn appearance(v_mag: f64) -> (f32, f64) {
-    let flux = 10.0_f64.powf(-0.4 * (v_mag - FULL_BRIGHTNESS_MAG));
-    (to_f32(flux.powf(0.25).clamp(1.0, 6.0)), flux.min(1.0))
+fn vectors(star: &Star) -> astro::StarVectors {
+    astro::CatalogueStar {
+        ra_rad: star.ra_rad,
+        dec_rad: star.dec_rad,
+        pm_ra_cosdec_rad_per_year: star.pm_ra_cosdec_mas_per_yr * RAD_PER_MAS,
+        pm_dec_rad_per_year: star.pm_dec_mas_per_yr * RAD_PER_MAS,
+    }
+    .vectors()
+}
+
+fn star_point(star: &Star, vectors: &astro::StarVectors, colours: &StarColours) -> PointInstance {
+    PointInstance {
+        direction: vectors.position.map(to_f32),
+        color_linear: colours.linear(star.b_v_mag).map(to_f32),
+        motion_rad_per_year: vectors.motion_rad_per_year.map(to_f32),
+        moves: true,
+        v_mag: to_f32(star.v_mag),
+    }
+}
+
+fn dot_radius_px(scene: &Scene, camera: &Camera, v_mag: f64) -> f64 {
+    let brighter_mag = scene.full_brightness_mag(camera.fov_rad) - v_mag;
+    10.0_f64.powf(0.1 * brighter_mag).clamp(1.0, 6.0) / 2.0 * camera.pixels_per_dp
 }
 
 #[expect(
@@ -291,20 +304,27 @@ pub(crate) mod tests {
     use super::*;
 
     #[test]
-    fn appearance_follows_magnitude() {
-        let cases = [
-            (6.0, 1.0, 1e-6, 1.0, 1e-9),
-            (8.0, 1.0, 1e-6, 0.1585, 1e-4),
-            (0.0, 3.981, 1e-3, 1.0, 1e-9),
-            (-1.46, 5.57, 0.01, 1.0, 1e-9),
-            (-5.0, 6.0, 1e-6, 1.0, 1e-9),
-        ];
-        for (v_mag, size_dp, size_tolerance, brightness, brightness_tolerance) in cases {
-            let (actual_size_dp, actual_brightness) = appearance(v_mag);
+    fn dots_follow_magnitude_and_zoom() {
+        let mut layers = fades::Fades::new();
+        layers.set(Layer::FaintStars, true, false);
+        let core = sky::tests::golden_core();
+        let utc = sky::tests::utc(1_796_760_000_000);
+        let scene = Scene::new(&core.bodies, utc, DEFAULT_OBSERVER, layers);
+        let mut camera = Camera::new(1080, 2400, 2.0);
+        for (fov_deg, v_mag, size_dp) in [
+            (90.0, 6.0, 1.0),
+            (90.0, 8.0, 1.0),
+            (90.0, 0.0, 3.981),
+            (90.0, -1.46, 5.57),
+            (90.0, -5.0, 6.0),
+            (4.5, 8.0, 1.698),
+            (4.5, 0.0, 6.0),
+        ] {
+            camera.fov_rad = f64::to_radians(fov_deg);
+            let actual_dp = dot_radius_px(&scene, &camera, v_mag);
             assert!(
-                (actual_size_dp - size_dp).abs() <= size_tolerance
-                    && (actual_brightness - brightness).abs() <= brightness_tolerance,
-                "V {v_mag} gave ({actual_size_dp}, {actual_brightness})"
+                (actual_dp - size_dp).abs() <= 0.01,
+                "{fov_deg} V {v_mag}: {actual_dp}"
             );
         }
     }
@@ -460,7 +480,7 @@ pub(crate) mod tests {
         assert_eq!(core.star_v_mag(4), None);
         let points = core.star_points;
         assert_eq!(points.len(), 4);
-        assert!((points[0].size_dp - 5.57).abs() <= 0.01, "{:?}", points[0]);
+        assert!((points[0].v_mag + 1.46).abs() <= 1e-3, "{:?}", points[0]);
         for point in points {
             let [x, y, z] = point.direction.map(f64::from);
             assert!(

@@ -6,7 +6,7 @@ use crate::camera::Camera;
 use crate::maps::Maps;
 use crate::scene::Scene;
 use crate::select::Target;
-use crate::{Core, appearance, to_f32};
+use crate::{Core, dot_radius_px, to_f32};
 
 const MIN_RADIUS_DP: f64 = 6.0;
 const RING_RADIUS_DP: f64 = 23.0;
@@ -43,7 +43,7 @@ pub(crate) fn drawn(scene: &Scene, camera: &Camera, body: usize) -> Drawn {
     }
     if is_covered(scene, &place) {
         Drawn::Hidden
-    } else if radius_px > f64::from(appearance(place.v_mag).0) / 2.0 * camera.pixels_per_dp {
+    } else if radius_px > dot_radius_px(scene, camera, place.v_mag) {
         Drawn::Disc { radius_px }
     } else {
         Drawn::Dot
@@ -162,7 +162,7 @@ fn gap_radius_px(scene: &Scene, camera: &Camera, body: usize, place: &BodyPlace)
     let screen_px = |place: &BodyPlace| camera.project(scene.drawn_horizontal(place.direction));
     let [moon_x_px, moon_y_px] = screen_px(&scene.places[MOON]?)?;
     let [x_px, y_px] = screen_px(place)?;
-    let dot_px = f64::from(appearance(place.v_mag).0) / 2.0 * camera.pixels_per_dp;
+    let dot_px = dot_radius_px(scene, camera, place.v_mag);
     let overlaps = (x_px - moon_x_px).hypot(y_px - moon_y_px) < radius_px + dot_px;
     (overlaps && place.v_mag < FAINTEST_DISC_MAG).then_some(dot_px + GAP_DP * camera.pixels_per_dp)
 }
@@ -203,9 +203,10 @@ fn disc(
     let name = Body::ALL[body];
     let body_from_icrs = astro::body_from_icrs(name, scene.utc, place.distance_au);
     let dimmed_mag = scene.dimmed_mag(place.direction, place.v_mag);
-    let dimming = 10.0_f64.powf(-0.4 * (dimmed_mag - place.v_mag.max(6.0)).max(0.0));
+    let full_brightness_mag = scene.full_brightness_mag(camera.fov_rad);
+    let dimming = 10.0_f64.powf(-0.4 * (dimmed_mag - full_brightness_mag).max(0.0));
     let map = maps.loaded(body);
-    let colour_linear = map.map_or_else(|| bodies.colour_linear(body, place), |_| [1.0; 3]);
+    let colour_linear = map.map_or_else(|| bodies.colour_linear(body), |_| [1.0; 3]);
     let lit_linear = colour_linear.map(|channel| channel * dimming);
     let night = if body == MOON { EARTHSHINE } else { 0.0 };
     let crosses_the_sun = scene.places[SUN].is_some_and(|sun| {
@@ -215,7 +216,7 @@ fn disc(
     let alpha = if crosses_the_sun {
         1.0
     } else {
-        (scene.limit_mag - dimmed_mag).clamp(0.0, 1.0)
+        (scene.star_limit_mag(camera.fov_rad) - dimmed_mag).clamp(0.0, 1.0)
     };
     let [equator_km, pole_km] = astro::radii_km(name);
     let [inner, outer] = RINGS_KM.map(|km| to_f32(km / equator_km));
@@ -519,6 +520,26 @@ mod tests {
         let mut maps = maps();
         drawing_with(&mut maps, &faded, 45.0, 0.1);
         assert!(maps.requests().is_empty(), "{:?}", maps.requests());
+    }
+
+    #[test]
+    fn a_planet_the_zoom_shows_stays_as_a_disc() {
+        let mut scene = facing(JUPITER, 22.5, false);
+        scene.limit_mag = -5.0;
+        scene.layers.set(Layer::FaintStars, true, false);
+        let discs = drawing(&scene, 45.0, 0.1).discs;
+        assert!(discs.iter().any(|disc| disc.alpha >= 1.0), "{discs:?}");
+    }
+
+    #[test]
+    fn a_low_planet_is_as_bright_as_its_dot_was() {
+        let mut scene = scene(true);
+        scene.layers.set(Layer::FaintStars, true, false);
+        let direction = icrs_at(&scene, 5.0_f64.to_radians(), 0.0);
+        scene.places[JUPITER] = Some(place(direction, 22.5 * PI / 648_000.0, 5.5, 4.4));
+        let disc = drawing(&scene, 5.0, 0.1).discs[0];
+        let colour = golden_core().bodies.colour_linear(JUPITER).map(to_f32);
+        assert_eq!(disc.lit_linear, colour);
     }
 
     #[test]

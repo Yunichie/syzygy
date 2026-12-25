@@ -14,6 +14,7 @@ import android.view.animation.AnimationUtils
 import app.syzygy.engine.BodyKind
 import app.syzygy.engine.Command
 import app.syzygy.engine.Details
+import app.syzygy.engine.FaintPack
 import app.syzygy.engine.GlassLens
 import app.syzygy.engine.GraphicsBackend
 import app.syzygy.engine.GridMark
@@ -112,6 +113,7 @@ class SkySurfaceView(
     private var shownMinute: TimeState? = null
     private var options: SkyOptions? = null
     private var tapped = false
+    private var faintStarsAsked = false
 
     @Volatile private var glass = emptyList<GlassLens>()
 
@@ -315,6 +317,7 @@ class SkySurfaceView(
             stage = Stage.DRAWN
             if (BuildConfig.DEBUG) FirstFrames.record()
             post(onFirstFrame)
+            if (!faintStarsAsked) loadFaintStars()
         }
         if (outcome.drew) {
             val now = engine.selected()
@@ -355,6 +358,27 @@ class SkySurfaceView(
             post {
                 onEngine {
                     engine?.addMap(id, map.widthPx.toUInt(), map.heightPx.toUInt(), map.rgba)
+                    post(::requestFrame)
+                }
+            }
+        }
+    }
+
+    private fun loadFaintStars() {
+        faintStarsAsked = true
+        thread {
+            val pack =
+                try {
+                    context.assets.openFd(FAINT_PACK).use {
+                        FaintPack.open(it.parcelFileDescriptor.fd, it.startOffset.toULong(), it.length.toULong())
+                    }
+                } catch (error: Exception) {
+                    Log.e(TAG, "Couldn't read the faint stars", error)
+                    return@thread
+                }
+            post {
+                onEngine {
+                    pack.use { engine?.addFaintStars(it) }
                     post(::requestFrame)
                 }
             }
@@ -443,6 +467,7 @@ class SkySurfaceView(
         const val TAG = "Syzygy"
         const val CORE_PACK = "core.syzp"
         const val DEEP_SKY_PACK = "deep-sky.syzp"
+        const val FAINT_PACK = "faint-stars.syzp"
         const val MINUTE_MS = 60_000L
     }
 }

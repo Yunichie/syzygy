@@ -22,6 +22,7 @@ struct View {
     sun_view: vec3<f32>,
     line_reach: f32,
     ground_level: f32,
+    full_brightness_mag: f32,
 }
 
 @group(0) @binding(0) var<uniform> view: View;

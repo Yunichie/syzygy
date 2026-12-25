@@ -122,7 +122,7 @@ pub(crate) fn uniform_values(
         sun[2],
         draw.line_reach,
         draw.ground_level,
-        0.0,
+        draw.full_brightness_mag,
         0.0,
         0.0,
     ]

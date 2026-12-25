@@ -15,6 +15,10 @@ const DARK_SUN_RAD: f64 = -PI / 9.0;
 
 const BRIGHTEST_DEEP_SKY_MAG: f64 = -1.0;
 
+const FULL_BRIGHTNESS_MAG: f64 = 6.0;
+const WIDEST_ZOOMED_FOV_RAD: f64 = PI / 4.0;
+const DEEPEST_ZOOM_GAIN_MAG: f64 = 4.3;
+
 const REFRACTION_ROUNDS: usize = 8;
 
 #[derive(Debug)]
@@ -94,6 +98,19 @@ impl Scene {
     pub(crate) fn dimmed_mag(&self, icrs: [f64; 3], v_mag: f64) -> f64 {
         let altitude_rad = self.drawn_horizontal(icrs)[2].clamp(-1.0, 1.0).asin();
         v_mag + self.layers.amount(Layer::Atmosphere) * astro::extinction_mag(altitude_rad.abs())
+    }
+
+    pub(crate) fn star_limit_mag(&self, fov_rad: f64) -> f64 {
+        self.limit_mag + self.zoom_gain_mag(fov_rad)
+    }
+
+    pub(crate) fn full_brightness_mag(&self, fov_rad: f64) -> f64 {
+        FULL_BRIGHTNESS_MAG + self.zoom_gain_mag(fov_rad)
+    }
+
+    fn zoom_gain_mag(&self, fov_rad: f64) -> f64 {
+        self.layers.amount(Layer::FaintStars)
+            * (5.0 * (WIDEST_ZOOMED_FOV_RAD / fov_rad).log10()).clamp(0.0, DEEPEST_ZOOM_GAIN_MAG)
     }
 
     pub(crate) fn line_alpha(&self) -> f64 {

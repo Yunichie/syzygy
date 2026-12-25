@@ -11,6 +11,7 @@ pub enum Layer {
     AzimuthalGrid,
     EquatorialGrid,
     Night,
+    FaintStars,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -22,7 +23,7 @@ struct Fade {
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Fades {
-    fades: [Fade; 9],
+    fades: [Fade; 10],
     last_ns: Option<u64>,
 }
 
@@ -44,6 +45,7 @@ impl Fades {
                 fade(false, 0.7),
                 fade(false, 0.7),
                 fade(false, 0.5),
+                fade(false, 0.4),
             ],
             last_ns: None,
         }

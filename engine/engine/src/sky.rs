@@ -1,5 +1,6 @@
 use std::f64::consts::{FRAC_PI_2, TAU};
 use std::ops::RangeInclusive;
+use std::sync::Arc;
 
 use almanac::{Crossing, Events, Sight};
 use astro::rotate;
@@ -12,6 +13,7 @@ use crate::clock::{Clock, TimeState};
 use crate::details::Outlook;
 use crate::discs::{self, Drawn};
 use crate::fades::{Fades, Layer};
+use crate::faint::{FaintPack, FaintView};
 use crate::grids;
 use crate::labels::{self, LabelStyle, LabelText, Labels, Surroundings};
 use crate::maps::Maps;
@@ -115,10 +117,10 @@ pub enum TimeJump {
 
 #[derive(Debug)]
 pub struct Sky {
-    camera: Camera,
+    pub(crate) camera: Camera,
     clock: Clock,
     observer: astro::Observer,
-    scene: Scene,
+    pub(crate) scene: Scene,
     selection: Option<Target>,
     events: Option<(Target, i64, Events)>,
     pub(crate) outlook: Option<Outlook>,
@@ -128,6 +130,7 @@ pub struct Sky {
     glass: Vec<LensInstance>,
     labels: Labels,
     maps: Maps,
+    faint: FaintView,
     dirty: bool,
     deadline_ns: Option<u64>,
 }
@@ -170,12 +173,15 @@ impl Sky {
                     years: 0.0,
                 },
                 bodies: Vec::with_capacity(BODY_COUNT),
+                faint_stars: Vec::new(),
+                faint_version: 0,
                 discs: Vec::with_capacity(BODY_COUNT),
                 labels: Vec::with_capacity(MAX_LABELS),
                 sky_linear: [0.0; 3],
                 sun: None,
                 ground_linear: atmosphere::GROUND_NIGHT_LINEAR.map(to_f32),
                 limit_mag: to_f32(atmosphere::NIGHT_LIMIT_MAG),
+                full_brightness_mag: 0.0,
                 arcs: Vec::with_capacity(render::MAX_ARCS),
                 line_alpha: 0.0,
                 figure: None,
@@ -194,9 +200,16 @@ impl Sky {
             },
             glass: Vec::new(),
             labels: Labels::new(),
+            faint: FaintView::default(),
             dirty: true,
             deadline_ns: None,
         }
+    }
+
+    pub fn add_faint_stars(&mut self, pack: Arc<FaintPack>) {
+        self.core.faint = Some(pack);
+        self.scene.layers.set(Layer::FaintStars, true, true);
+        self.dirty = true;
     }
 
     pub fn handle(&mut self, command: Command) {
@@ -248,6 +261,7 @@ impl Sky {
                         };
                         Some((Target::Body(body), place.direction, place.v_mag, reach_px))
                     });
+                let star_limit_mag = self.scene.star_limit_mag(self.camera.fov_rad);
                 let stars = (0..)
                     .zip(&self.core.stars)
                     .filter(|(_, star)| near(star.position))
@@ -255,7 +269,7 @@ impl Sky {
                         let v_mag = self
                             .core
                             .star_v_mag(index)
-                            .filter(|&v_mag| v_mag < self.scene.limit_mag)?;
+                            .filter(|&v_mag| v_mag < star_limit_mag)?;
                         Some((
                             Target::Star(index),
                             self.core.star_direction(index, &self.scene.epoch)?,
@@ -271,7 +285,9 @@ impl Sky {
                     .map(|(index, icrs, mag)| (Target::DeepSky(index), icrs, mag, 0.0));
                 let candidates = bodies
                     .chain(stars)
-                    .filter(|&(_, icrs, v_mag, _)| self.scene.visible(icrs, v_mag))
+                    .filter(|&(_, icrs, v_mag, _)| {
+                        self.scene.dimmed_mag(icrs, v_mag) < star_limit_mag
+                    })
                     .chain(objects)
                     .filter_map(|(target, icrs, v_mag, reach_px)| {
                         let px = self.scene.screen_px(&self.camera, icrs)?;
@@ -415,7 +431,10 @@ impl Sky {
         self.draw.deep_sky_limit_mag = to_f32(deep_sky_limit_mag);
         let drawn = self.core.deep_sky.drawn_to(scene, deep_sky_limit_mag);
         self.draw.deep_sky_count = u32::try_from(drawn.len()).unwrap_or(0);
-        self.draw.limit_mag = to_f32(scene.limit_mag);
+        self.faint
+            .refresh(&self.core, scene, &self.camera, &mut self.draw);
+        self.draw.limit_mag = to_f32(scene.star_limit_mag(self.camera.fov_rad));
+        self.draw.full_brightness_mag = to_f32(scene.full_brightness_mag(self.camera.fov_rad));
         let sky_linear = atmosphere::sky_linear(scene.sun_altitude_rad);
         let ground_linear = atmosphere::ground_linear(scene.sun_altitude_rad);
         self.draw.sky_linear = sky_linear.map(to_f32);
@@ -906,7 +925,7 @@ pub(crate) mod tests {
         core
     }
 
-    fn sky(width_px: u32, height_px: u32, pixels_per_dp: f64) -> Sky {
+    pub(crate) fn sky(width_px: u32, height_px: u32, pixels_per_dp: f64) -> Sky {
         Sky::new(
             golden_core(),
             width_px,

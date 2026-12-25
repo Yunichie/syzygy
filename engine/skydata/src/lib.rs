@@ -197,12 +197,37 @@ pub struct StarFacts {
 }
 
 #[derive(Clone, Debug)]
+pub struct StarColours {
+    start_mag: f64,
+    step_mag: f64,
+    rows: Vec<[f64; 3]>,
+}
+
+impl StarColours {
+    pub fn linear(&self, b_v_mag: Option<f64>) -> [f64; 3] {
+        let last_row = self.rows.len().saturating_sub(1);
+        let position = ((b_v_mag.filter(|mag| !mag.is_nan()).unwrap_or(SUN_B_V_MAG)
+            - self.start_mag)
+            / self.step_mag)
+            .clamp(0.0, last_row as f64);
+        #[expect(
+            clippy::cast_possible_truncation,
+            reason = "position is clamped to the row range"
+        )]
+        let lower = (position as usize).min(last_row.saturating_sub(1));
+        let fraction = position - lower as f64;
+        let Some(&[from, to]) = self.rows.get(lower..lower + 2) else {
+            return [1.0; 3];
+        };
+        [0, 1, 2].map(|channel| from[channel] + (to[channel] - from[channel]) * fraction)
+    }
+}
+
+#[derive(Clone, Debug)]
 pub struct Pack<'a> {
     sources: Vec<Source<'a>>,
     stars: &'a [[u8; STAR_LEN]],
-    colour_start_mag: f64,
-    colour_step_mag: f64,
-    colours: Vec<[f64; 3]>,
+    star_colours: StarColours,
     earth_moon_mass_ratio: f64,
     series: Vec<Series<'a>>,
     zones: &'a [[u8; ZONE_LEN]],
@@ -243,7 +268,6 @@ impl<'a> Pack<'a> {
             ],
         )?;
         let stars = star_records(section(STARS)?)?;
-        let (colour_start_mag, colour_step_mag, colours) = read_colours(section(STAR_COLOURS)?)?;
         let (earth_moon_mass_ratio, series) = read_ephemeris(section(EPHEMERIS)?)?;
         let zones = read_zones(section(TIME_ZONES)?)?;
         let designations = read_designations(section(DESIGNATIONS)?, stars.len())?;
@@ -267,9 +291,7 @@ impl<'a> Pack<'a> {
         Ok(Self {
             sources: read_sources(section(MANIFEST)?)?,
             stars,
-            colour_start_mag,
-            colour_step_mag,
-            colours,
+            star_colours: read_colours(section(STAR_COLOURS)?)?,
             earth_moon_mass_ratio,
             series,
             zones,
@@ -365,22 +387,8 @@ impl<'a> Pack<'a> {
         })
     }
 
-    pub fn star_colour(&self, b_v_mag: Option<f64>) -> [f64; 3] {
-        let last_row = self.colours.len().saturating_sub(1);
-        let position = ((b_v_mag.filter(|mag| !mag.is_nan()).unwrap_or(SUN_B_V_MAG)
-            - self.colour_start_mag)
-            / self.colour_step_mag)
-            .clamp(0.0, last_row as f64);
-        #[expect(
-            clippy::cast_possible_truncation,
-            reason = "position is clamped to the row range"
-        )]
-        let lower = (position as usize).min(last_row.saturating_sub(1));
-        let fraction = position - lower as f64;
-        let Some(&[from, to]) = self.colours.get(lower..lower + 2) else {
-            return [1.0; 3];
-        };
-        [0, 1, 2].map(|channel| from[channel] + (to[channel] - from[channel]) * fraction)
+    pub fn star_colours(&self) -> &StarColours {
+        &self.star_colours
     }
 }
 
@@ -497,7 +505,7 @@ fn read_star(record: &[u8; STAR_LEN]) -> Star {
     }
 }
 
-fn read_colours(section: &[u8]) -> Result<(f64, f64, Vec<[f64; 3]>), PackError> {
+fn read_colours(section: &[u8]) -> Result<StarColours, PackError> {
     let (header, rows) = section
         .split_at_checked(COLOURS_HEADER_LEN)
         .ok_or_else(|| bad_section(STAR_COLOURS, "shorter than its header"))?;
@@ -529,7 +537,11 @@ fn read_colours(section: &[u8]) -> Result<(f64, f64, Vec<[f64; 3]>), PackError> 
     if !values.iter().all(|value| (0.0..=1.0).contains(value)) {
         return Err(bad_section(STAR_COLOURS, "a value is outside [0, 1]"));
     }
-    Ok((start_mag, step_mag, values.as_chunks::<3>().0.to_vec()))
+    Ok(StarColours {
+        start_mag,
+        step_mag,
+        rows: values.as_chunks::<3>().0.to_vec(),
+    })
 }
 
 fn read_ephemeris(section: &[u8]) -> Result<(f64, Vec<Series<'_>>), PackError> {
@@ -1189,11 +1201,14 @@ mod tests {
     #[test]
     fn colour_lookup_interpolates_and_clamps() {
         let pack = Pack::open(GOLDEN).unwrap();
-        assert_colour_near(pack.star_colour(Some(0.0)), [0.0, 0.5, 0.5]);
-        assert_colour_near(pack.star_colour(Some(-5.0)), [0.0, 0.0, 1.0]);
-        assert_colour_near(pack.star_colour(Some(9.0)), [1.0, 0.0, 0.0]);
-        assert_colour_near(pack.star_colour(None), [0.15, 0.85, 0.0]);
-        assert_colour_near(pack.star_colour(Some(f64::NAN)), [0.15, 0.85, 0.0]);
+        assert_colour_near(pack.star_colours().linear(Some(0.0)), [0.0, 0.5, 0.5]);
+        assert_colour_near(pack.star_colours().linear(Some(-5.0)), [0.0, 0.0, 1.0]);
+        assert_colour_near(pack.star_colours().linear(Some(9.0)), [1.0, 0.0, 0.0]);
+        assert_colour_near(pack.star_colours().linear(None), [0.15, 0.85, 0.0]);
+        assert_colour_near(
+            pack.star_colours().linear(Some(f64::NAN)),
+            [0.15, 0.85, 0.0],
+        );
     }
 
     #[test]
@@ -1249,7 +1264,7 @@ mod tests {
                 assert!(star.ra_rad.is_finite() && star.dec_rad.is_finite());
                 assert!(star.v_mag.is_finite());
                 assert!(star.b_v_mag.is_none_or(f64::is_finite));
-                let colour = pack.star_colour(star.b_v_mag);
+                let colour = pack.star_colours().linear(star.b_v_mag);
                 assert!(colour.iter().all(|channel| (0.0..=1.0).contains(channel)));
             }
             assert_eq!(pack.designations().len(), pack.stars().len());
@@ -1290,7 +1305,7 @@ mod tests {
                 assert!(line.constellation < pack.constellations().len());
             }
             for b_v_mag in [None, Some(-1e9), Some(0.0), Some(1e9)] {
-                let colour = pack.star_colour(b_v_mag);
+                let colour = pack.star_colours().linear(b_v_mag);
                 assert!(
                     colour.iter().all(|channel| (0.0..=1.0).contains(channel)),
                     "byte {index}: {colour:?}"

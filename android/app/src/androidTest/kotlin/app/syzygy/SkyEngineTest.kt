@@ -13,6 +13,7 @@ import app.syzygy.engine.DeepSkyKind
 import app.syzygy.engine.Designation
 import app.syzygy.engine.Details
 import app.syzygy.engine.Distance
+import app.syzygy.engine.FaintPack
 import app.syzygy.engine.FrameOutcome
 import app.syzygy.engine.GraphicsBackend
 import app.syzygy.engine.Hit
@@ -113,6 +114,36 @@ class SkyEngineTest {
             assertTrue("a close view", engine.frameAt(FRAME_NS).drew)
             assertEquals(GraphicsBackend.GLES, gpu.backend)
         }
+    }
+
+    private fun faintPack(skipped: ULong = 0uL): FaintPack =
+        InstrumentationRegistry.getInstrumentation().targetContext.assets.openFd("faint-stars.syzp").use {
+            FaintPack.open(it.parcelFileDescriptor.fd, it.startOffset.toULong() + skipped, it.length.toULong() - skipped)
+        }
+
+    @Test
+    fun faintStarsDrawCloseUpAndAfterReattach() {
+        for (backend in listOf(GraphicsBackend.VULKAN, GraphicsBackend.GLES)) {
+            SkyEngine(corePack(), deepSkyPack(), OPEN_MS, null, "Etc/UTC", 1f).use { engine ->
+                engine.attach(window(), SIZE_PX, SIZE_PX, backend)
+                engine.frameAt(0uL)
+                faintPack().use { engine.addFaintStars(it) }
+                assertTrue("no fade", engine.frameAt(FRAME_NS).animating)
+                engine.send(Command.Zoom(20f))
+                assertTrue(engine.frameAt(60uL * FRAME_NS).drew)
+                engine.detach()
+                withNewWindow {
+                    engine.attach(it, SIZE_PX, SIZE_PX, backend)
+                    assertTrue(engine.frameAt(61uL * FRAME_NS).drew)
+                    engine.detach()
+                }
+            }
+        }
+    }
+
+    @Test
+    fun rejectsABrokenFaintPack() {
+        assertThrows(SkyException.CorruptPack::class.java) { faintPack(skipped = 4uL) }
     }
 
     @Test

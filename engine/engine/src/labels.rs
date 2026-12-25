@@ -293,7 +293,7 @@ impl Labels {
             let gap_px = if ringed == Some(id) {
                 ring_clear_px
             } else {
-                let dot_px = f64::from(crate::appearance(v_mag).0) / 2.0 * camera.pixels_per_dp;
+                let dot_px = crate::dot_radius_px(scene, camera, v_mag);
                 let disc_px = core
                     .target(id)
                     .map_or(0.0, |target| discs::radius_px(core, scene, camera, target));

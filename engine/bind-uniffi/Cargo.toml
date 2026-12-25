@@ -15,6 +15,7 @@ crate-type = ["cdylib", "lib"]
 astro.workspace = true
 engine.workspace = true
 render.workspace = true
+memmap2.workspace = true
 thiserror.workspace = true
 raw-window-handle.workspace = true
 uniffi.workspace = true

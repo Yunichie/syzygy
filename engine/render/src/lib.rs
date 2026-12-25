@@ -70,12 +70,15 @@ pub struct DrawList {
     pub camera: Camera,
     pub star_motion: StarMotion,
     pub bodies: Vec<PointInstance>,
+    pub faint_stars: Vec<PointInstance>,
+    pub faint_version: u32,
     pub discs: Vec<DiscInstance>,
     pub labels: Vec<LabelInstance>,
     pub sky_linear: [f32; 3],
     pub sun: Option<SkySun>,
     pub ground_linear: [f32; 3],
     pub limit_mag: f32,
+    pub full_brightness_mag: f32,
     pub arcs: Vec<ArcInstance>,
     pub line_alpha: f32,
     pub figure: Option<u32>,
@@ -126,7 +129,6 @@ pub struct LensInstance {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PointInstance {
     pub direction: [f32; 3],
-    pub size_dp: f32,
     pub color_linear: [f32; 3],
     pub motion_rad_per_year: [f32; 3],
     pub moves: bool,
@@ -327,7 +329,7 @@ impl SurfaceRenderer {
             return Ok(false);
         }
         self.pipelines
-            .write(&self.gpu.queue, self.pixels_per_dp, draw)?;
+            .write(&self.gpu.device, &self.gpu.queue, self.pixels_per_dp, draw)?;
         for _ in 0..2 {
             let frame = match self.surface.get_current_texture() {
                 wgpu::CurrentSurfaceTexture::Success(frame) => frame,
@@ -448,12 +450,15 @@ impl Pipelines {
 
     fn write(
         &mut self,
+        device: &wgpu::Device,
         queue: &wgpu::Queue,
         pixels_per_dp: f32,
         draw: &DrawList,
     ) -> Result<(), RenderError> {
         self.deep_sky.check(draw.deep_sky_count)?;
         self.points.write_bodies(queue, &draw.bodies)?;
+        self.points
+            .write_faint(device, &draw.faint_stars, draw.faint_version)?;
         self.discs.write(queue, &draw.discs)?;
         self.glass.write(queue, pixels_per_dp, draw)?;
         self.arcs.write(queue, &draw.arcs)?;
@@ -581,6 +586,7 @@ fn draw_frame(
             lines.draw(&mut pass, view.bind_group());
         }
         points.draw_stars(&mut pass, view.bind_group());
+        points.draw_faint(&mut pass, view.bind_group());
         discs.draw(&mut pass, view.bind_group());
         points.draw_bodies(&mut pass, view.bind_group());
         if draw.ground_level > -1.0 {
@@ -761,11 +767,10 @@ mod tests {
     fn point(direction: [f32; 3], size_dp: f32) -> PointInstance {
         PointInstance {
             direction,
-            size_dp,
             color_linear: WHITE,
             motion_rad_per_year: [0.0; 3],
             moves: false,
-            v_mag: 0.0,
+            v_mag: 6.0 - 10.0 * size_dp.log10(),
         }
     }
 
@@ -774,12 +779,15 @@ mod tests {
             camera,
             star_motion: STILL,
             bodies: bodies.to_vec(),
+            faint_stars: Vec::new(),
+            faint_version: 0,
             discs: Vec::new(),
             labels: Vec::new(),
             sky_linear: [0.0; 3],
             sun: None,
             ground_linear: [0.0; 3],
             limit_mag: 8.0,
+            full_brightness_mag: 6.0,
             arcs: Vec::new(),
             line_alpha: 0.0,
             figure: None,
@@ -942,7 +950,7 @@ mod tests {
                 }
             }
         }
-        pipelines.write(&gpu.queue, pixels_per_dp, draw)?;
+        pipelines.write(&gpu.device, &gpu.queue, pixels_per_dp, draw)?;
         Ok(read_frame(
             &gpu,
             &pipelines,
@@ -1031,7 +1039,6 @@ mod tests {
     fn a_star_is_as_bright_on_every_target_by_day_and_night() {
         let grey = PointInstance {
             direction: [0.0, 0.0, -1.0],
-            size_dp: 8.0,
             color_linear: [0.5, 0.5, 0.5],
             motion_rad_per_year: [0.0; 3],
             moves: false,
@@ -1347,6 +1354,57 @@ mod tests {
     }
 
     #[test]
+    fn a_later_full_brightness_makes_faint_stars_larger_and_brighter() {
+        let faint = PointInstance {
+            v_mag: 9.0,
+            ..point([0.0, 0.0, -1.0], 1.0)
+        };
+        for backend in BOTH_BACKENDS {
+            let [wide, close] = [6.0, 10.0].map(|full_brightness_mag| {
+                let draw = DrawList {
+                    limit_mag: 12.0,
+                    full_brightness_mag,
+                    ..list(IDENTITY, &[])
+                };
+                render_offscreen(backend, 64, 64, 8.0, &[faint], &draw).unwrap()
+            });
+            let lit = |image: &[u8]| (0..64).filter(|&x| pixel(image, 64, x, 32)[0] > 0).count();
+            assert_eq!(pixel(&close, 64, 32, 32)[0], 255, "{backend:?}");
+            assert!(pixel(&wide, 64, 32, 32)[0] < 90, "{backend:?}");
+            assert!(lit(&close) > lit(&wide), "{backend:?}");
+        }
+    }
+
+    #[test]
+    fn a_new_version_replaces_the_faint_stars() {
+        let at = |x: f32, version| DrawList {
+            faint_stars: vec![point([x, 0.0, -(1.0 - x * x).sqrt()], 6.0)],
+            faint_version: version,
+            ..list(IDENTITY, &[])
+        };
+        for backend in BOTH_BACKENDS {
+            let (gpu, _) = open_gpu(backend, &|_| Ok(None)).unwrap();
+            let format = wgpu::TextureFormat::Rgba8UnormSrgb;
+            let mut pipelines =
+                Pipelines::new(&gpu.device, &gpu.queue, format, [64, 64], stars(&[])).unwrap();
+            let mut left_and_middle = |draw: &DrawList| {
+                pipelines.write(&gpu.device, &gpu.queue, 1.0, draw).unwrap();
+                let image = read_frame(&gpu, &pipelines, format, [64, 64], 1.0, draw);
+                [16, 32].map(|x| pixel(&image, 64, x, 32)[0] > 200)
+            };
+            let left = -2.0 * 0.484 / (1.0 + 0.484 * 0.484);
+            assert_eq!(left_and_middle(&at(0.0, 1)), [false, true], "{backend:?}");
+            assert_eq!(left_and_middle(&at(left, 1)), [false, true], "{backend:?}");
+            assert_eq!(left_and_middle(&at(left, 2)), [true, false], "{backend:?}");
+            let none = DrawList {
+                faint_version: 3,
+                ..list(IDENTITY, &[])
+            };
+            assert_eq!(left_and_middle(&none), [false, false], "{backend:?}");
+        }
+    }
+
+    #[test]
     fn point_fainter_than_the_limit_is_hidden() {
         let faint = PointInstance {
             v_mag: 8.5,
@@ -1372,14 +1430,14 @@ mod tests {
         };
         let star = PointInstance {
             v_mag,
-            ..point([0.0, 0.0, -1.0], 8.0)
+            ..point([0.0, 0.0, -1.0], 1.0)
         };
         let draw = DrawList {
             atmosphere: f32::from(atmosphere),
             ground_level: if true_altitude_deg >= 0.0 { 0.0 } else { -1.0 },
             ..list(camera, &[])
         };
-        let image = render_offscreen(backend, 64, 64, 1.0, &[star], &draw).unwrap();
+        let image = render_offscreen(backend, 64, 64, 8.0, &[star], &draw).unwrap();
         pixel(&image, 64, 32, 31)[0]
     }
 
@@ -1534,25 +1592,25 @@ mod tests {
             ..point([0.0, 0.0, -1.0], 8.0)
         };
         let bytes = points::instance_bytes(&moving);
-        assert_eq!(bytes.len(), 48);
+        assert_eq!(bytes.len(), 44);
         let values = floats(&bytes);
-        for (value, expected) in values[7..10].iter().zip([1e-6, 2e-6, 3e-6]) {
+        for (value, expected) in values[6..9].iter().zip([1e-6, 2e-6, 3e-6]) {
             assert!((value - expected).abs() < 1e-12, "{values:?}");
         }
-        assert!((values[10] - 1.0).abs() < f32::EPSILON, "{values:?}");
+        assert!((values[9] - 1.0).abs() < f32::EPSILON, "{values:?}");
         let still = floats(&points::instance_bytes(&PointInstance {
             moves: false,
             ..moving
         }));
-        assert!(still[10].abs() < f32::EPSILON, "{still:?}");
+        assert!(still[9].abs() < f32::EPSILON, "{still:?}");
     }
 
     #[test]
     fn body_bytes_fit_every_body() {
-        let bytes = points::body_bytes(&[point([0.0, 0.0, -1.0], 8.0); MAX_BODIES]).unwrap();
-        assert_eq!(bytes.len(), MAX_BODIES * 48);
+        let bytes = points::body_bytes(&[point([0.0, 0.0, -1.0], 1.0); MAX_BODIES]).unwrap();
+        assert_eq!(bytes.len(), MAX_BODIES * 44);
         let values = floats(&bytes);
-        assert!((values[(MAX_BODIES - 1) * 12 + 3] - 8.0).abs() < f32::EPSILON);
+        assert!((values[(MAX_BODIES - 1) * 11 + 10] - 6.0).abs() < f32::EPSILON);
     }
 
     #[test]
@@ -1564,10 +1622,10 @@ mod tests {
             ..point([0.0, 0.0, -1.0], 8.0)
         };
         let bytes = points::instance_bytes(&star);
-        assert_eq!(bytes.len(), 48);
+        assert_eq!(bytes.len(), 44);
         let values = floats(&bytes);
-        assert!((values[11] - 4.25).abs() < f32::EPSILON, "{values:?}");
-        assert!((values[10] - 1.0).abs() < f32::EPSILON, "{values:?}");
+        assert!((values[10] - 4.25).abs() < f32::EPSILON, "{values:?}");
+        assert!((values[9] - 1.0).abs() < f32::EPSILON, "{values:?}");
     }
 
     const SKEWED: Camera = Camera {
@@ -2196,7 +2254,6 @@ mod tests {
     fn label_alpha_blends_over_stars() {
         let red = PointInstance {
             direction: [0.0, 0.0, -1.0],
-            size_dp: 8.0,
             color_linear: [1.0, 0.0, 0.0],
             motion_rad_per_year: [0.0; 3],
             moves: false,
@@ -3766,18 +3823,24 @@ mod tests {
                 lenses: vec![lens(LensKind::Panel, [20.0, 80.0, 60.0, 60.0])],
                 ..list(IDENTITY, &[])
             };
-            pipelines.write(&gpu.queue, 1.0, &draw).unwrap();
+            pipelines
+                .write(&gpu.device, &gpu.queue, 1.0, &draw)
+                .unwrap();
             let first = read_frame(&gpu, &pipelines, format, portrait, 1.0, &draw);
             pipelines.glass.resize(&gpu.device, landscape);
-            pipelines.write(&gpu.queue, 1.0, &draw).unwrap();
+            pipelines
+                .write(&gpu.device, &gpu.queue, 1.0, &draw)
+                .unwrap();
             let turned = read_frame(&gpu, &pipelines, format, landscape, 1.0, &draw);
             let mut fresh =
                 Pipelines::new(&gpu.device, &gpu.queue, format, landscape, stars(&star)).unwrap();
-            fresh.write(&gpu.queue, 1.0, &draw).unwrap();
+            fresh.write(&gpu.device, &gpu.queue, 1.0, &draw).unwrap();
             let expected = read_frame(&gpu, &fresh, format, landscape, 1.0, &draw);
             assert!(turned == expected, "{backend:?}");
             pipelines.glass.resize(&gpu.device, portrait);
-            pipelines.write(&gpu.queue, 1.0, &draw).unwrap();
+            pipelines
+                .write(&gpu.device, &gpu.queue, 1.0, &draw)
+                .unwrap();
             let last = read_frame(&gpu, &pipelines, format, portrait, 1.0, &draw);
             assert!(first == last, "{backend:?}");
         }

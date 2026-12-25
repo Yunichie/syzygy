@@ -28,7 +28,7 @@ pub(crate) fn from_pack(pack: &Pack) -> Result<Bodies, PackError> {
             pack.earth_moon_mass_ratio(),
             pack.series().iter().map(chebyshev).collect(),
         )?,
-        colours_linear: Body::ALL.map(|body| pack.star_colour(Some(b_v_mag(body)))),
+        colours_linear: Body::ALL.map(|body| pack.star_colours().linear(Some(b_v_mag(body)))),
     })
 }
 
@@ -90,17 +90,15 @@ impl Bodies {
     pub(crate) fn point(&self, body: usize, place: &BodyPlace) -> PointInstance {
         PointInstance {
             direction: place.direction.map(crate::to_f32),
-            size_dp: crate::appearance(place.v_mag).0,
-            color_linear: self.colour_linear(body, place).map(crate::to_f32),
+            color_linear: self.colours_linear[body].map(crate::to_f32),
             motion_rad_per_year: [0.0; 3],
             moves: false,
             v_mag: crate::to_f32(place.v_mag),
         }
     }
 
-    pub(crate) fn colour_linear(&self, body: usize, place: &BodyPlace) -> [f64; 3] {
-        let (_, brightness) = crate::appearance(place.v_mag);
-        self.colours_linear[body].map(|channel| channel * brightness)
+    pub(crate) fn colour_linear(&self, body: usize) -> [f64; 3] {
+        self.colours_linear[body]
     }
 }
 
@@ -159,7 +157,7 @@ mod tests {
             "{:?}",
             points[0]
         );
-        assert!((points[0].size_dp - 6.0).abs() <= 1e-6, "{:?}", points[0]);
+        assert!(points[0].v_mag < -26.0, "{:?}", points[0]);
         for point in &points {
             let [x, y, z] = point.direction.map(f64::from);
             assert!(
@@ -176,7 +174,7 @@ mod tests {
             let points = points(&bodies, unix_ms);
             assert_eq!(points.len(), BODY_COUNT);
             for point in points {
-                assert!(point.size_dp > 0.0, "{point:?} at {unix_ms} ms");
+                assert!(point.v_mag.is_finite(), "{point:?} at {unix_ms} ms");
             }
         }
     }

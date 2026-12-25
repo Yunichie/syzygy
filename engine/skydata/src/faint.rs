@@ -35,6 +35,10 @@ impl<B: AsRef<[u8]>> FaintStars<B> {
         })
     }
 
+    pub fn bytes(&self) -> &B {
+        &self.bytes
+    }
+
     pub fn star_count(&self) -> usize {
         self.stars.len() / STAR_LEN
     }

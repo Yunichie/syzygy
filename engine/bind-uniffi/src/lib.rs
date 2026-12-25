@@ -1,3 +1,4 @@
+use std::os::fd::RawFd;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use engine::Sky;
@@ -976,6 +977,36 @@ fn to_lenses(lenses: &[GlassLens]) -> Result<Vec<render::LensInstance>, SkyError
 }
 
 #[derive(uniffi::Object)]
+pub struct FaintPack(Arc<engine::FaintPack>);
+
+#[uniffi::export]
+impl FaintPack {
+    #[uniffi::constructor]
+    pub fn open(fd: RawFd, offset: u64, length: u64) -> Result<Arc<Self>, SkyError> {
+        let unusable = |reason: String| SkyError::InvalidArgument { reason };
+        let length = usize::try_from(length).map_err(|error| unusable(error.to_string()))?;
+        // SAFETY: `fd` is a pack inside the installed app, which Android never changes in place,
+        // and `offset` and `length` are the ones Android gives for that pack.
+        let map = unsafe {
+            memmap2::MmapOptions::new()
+                .offset(offset)
+                .len(length)
+                .map(fd)
+        }
+        .map_err(|error| unusable(error.to_string()))?;
+        let pack = engine::FaintPack::open(map)?;
+        // SAFETY: the map is read-only and backed by a file, so a page given back is read from
+        // the file again, with the same bytes, when it is next needed.
+        unsafe {
+            pack.bytes()
+                .unchecked_advise(memmap2::UncheckedAdvice::DontNeed)
+        }
+        .map_err(|error| unusable(error.to_string()))?;
+        Ok(Arc::new(Self(Arc::new(pack))))
+    }
+}
+
+#[derive(uniffi::Object)]
 pub struct SkyEngine {
     sky: Mutex<Sky>,
     pixels_per_dp: f32,
@@ -1032,6 +1063,11 @@ impl SkyEngine {
     pub fn set_glass(&self, lenses: Vec<GlassLens>, solid: bool) -> Result<(), SkyError> {
         let lenses = to_lenses(&lenses)?;
         self.sky()?.set_glass(lenses, solid);
+        Ok(())
+    }
+
+    pub fn add_faint_stars(&self, pack: &FaintPack) -> Result<(), SkyError> {
+        self.sky()?.add_faint_stars(Arc::clone(&pack.0));
         Ok(())
     }
 
@@ -1325,6 +1361,7 @@ mod tests {
     use super::*;
     use render::RenderError;
     use std::f64::consts::PI;
+    use std::os::fd::AsRawFd;
 
     #[test]
     fn tagged_arm64_heap_address_survives_the_jni_round_trip() {
@@ -2239,6 +2276,34 @@ mod tests {
 
     fn golden_engine() -> Arc<SkyEngine> {
         open_packs(GOLDEN, GOLDEN_DEEP_SKY).expect("golden packs open")
+    }
+
+    fn faint_pack(offset: u64, length: u64) -> Result<Arc<FaintPack>, SkyError> {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../skydata/tests/data/golden-faint-stars.syzp"
+        );
+        let file = std::fs::File::open(path).expect("the golden faint pack is there");
+        FaintPack::open(file.as_raw_fd(), offset, length)
+    }
+
+    #[test]
+    fn faint_stars_cross_the_binding() -> Result<(), SkyError> {
+        let engine = golden_engine();
+        let pack = faint_pack(0, 400)?;
+        assert!(!engine.sky()?.is_animating());
+        engine.add_faint_stars(&pack)?;
+        drop(pack);
+        assert!(engine.sky()?.is_animating());
+        assert!(matches!(
+            faint_pack(4, 396),
+            Err(SkyError::CorruptPack { .. })
+        ));
+        assert!(matches!(
+            FaintPack::open(-1, 0, 400),
+            Err(SkyError::InvalidArgument { .. })
+        ));
+        Ok(())
     }
 
     #[test]

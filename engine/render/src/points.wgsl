@@ -1,10 +1,9 @@
 struct Instance {
     @location(0) direction: vec3<f32>,
-    @location(1) size_dp: f32,
-    @location(2) color_linear: vec3<f32>,
-    @location(3) motion: vec3<f32>,
-    @location(4) moves: f32,
-    @location(5) v_mag: f32,
+    @location(1) color_linear: vec3<f32>,
+    @location(2) motion: vec3<f32>,
+    @location(3) moves: f32,
+    @location(4) v_mag: f32,
 }
 
 struct Varyings {
@@ -23,7 +22,8 @@ fn vertex_main(@builtin(vertex_index) vertex_index: u32, instance: Instance) -> 
     var out: Varyings;
     let corner = vec2<f32>(f32(vertex_index & 1u), f32(vertex_index >> 1u)) * 2.0 - 1.0;
     out.corner = corner;
-    let offset = corner * instance.size_dp * view.pixels_per_dp / view.viewport_px;
+    let size_dp = clamp(pow(10.0, 0.1 * (view.full_brightness_mag - instance.v_mag)), 1.0, 6.0);
+    let offset = corner * size_dp * view.pixels_per_dp / view.viewport_px;
     var direction = instance.direction;
     if instance.moves > 0.5 {
         direction = moved(direction, instance.motion);
@@ -32,7 +32,7 @@ fn vertex_main(@builtin(vertex_index) vertex_index: u32, instance: Instance) -> 
     let altitude = abs(asin(clamp(sin_altitude, -1.0, 1.0)));
     let extinction = view.atmosphere * 0.25 * (airmass(altitude) - 1.0);
     let visible = clamp(view.daylight.w - (instance.v_mag + extinction), 0.0, 1.0);
-    let dimming = max(instance.v_mag + extinction - max(instance.v_mag, 6.0), 0.0);
+    let dimming = max(instance.v_mag + extinction - view.full_brightness_mag, 0.0);
     out.color_linear = instance.color_linear * visible * pow(10.0, -0.4 * dimming);
     out.position = project(direction) + vec4<f32>(offset, 0.0, 0.0);
     return out;

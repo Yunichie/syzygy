@@ -32,6 +32,8 @@ android {
         }
     }
 
+    androidResources { noCompress += "faint-stars.syzp" }
+
     buildFeatures {
         compose = true
         buildConfig = true
@@ -59,13 +61,17 @@ private val packAssets = rootProject.layout.projectDirectory.dir("../pipeline/bu
 
 val checkPacks =
     tasks.register("checkPacks") {
-        val packs = listOf("core", "deep-sky", "cities").associateWith { packAssets.file("$it.syzp").asFile }
+        val packs = listOf("core", "deep-sky", "cities", "faint-stars").associateWith { packAssets.file("$it.syzp").asFile }
+        val goldenPacks = providers.gradleProperty("goldenPacks").isPresent
         doLast {
             for ((name, file) in packs) {
                 check(file.isFile) {
                     "$name.syzp is missing: run \"cd pipeline && uv run python -m syzygy_pipeline build-$name " +
                         "--cache build/cache --out build/assets/$name.syzp\""
                 }
+            }
+            check(goldenPacks || packs.getValue("faint-stars").length() > 50_000_000) {
+                "faint-stars.syzp is a small test pack: build the real one, or pass -PgoldenPacks to test without it"
             }
         }
     }
