@@ -2,6 +2,7 @@ package app.syzygy
 
 import android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK
 import android.animation.ValueAnimator
+import android.app.Activity
 import android.graphics.PointF
 import android.graphics.Rect
 import android.os.Build
@@ -31,6 +32,7 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.core.view.WindowCompat
 import androidx.core.view.accessibility.AccessibilityNodeInfoCompat
 import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
@@ -166,6 +168,36 @@ class TimeControlsTest {
             for (text in listOf("Sunset", "Darkness", "Midnight", "Moonrise", "Highest")) click(text)
             assertTrue(jumps.toString(), eventually { jumps.size >= 5 })
             assertEquals(listOf(Jump.SUNSET, Jump.DARKNESS, Jump.MIDNIGHT, Jump.MOONRISE, Jump.HIGHEST), jumps)
+        }
+    }
+
+    @Test
+    @Suppress("DEPRECATION")
+    fun theChosenSpeedIsMarked() {
+        withTimePanel(TimeState(SHOWN_MS, 3600.0, live = false, atLimit = false)) {
+            val speeds = listOf("−1 h/s", "−1 min/s", "Pause", "Real time", "1 min/s", "1 h/s")
+            assertEquals(
+                listOf("1 h/s"),
+                speeds.filter { speed ->
+                    generateSequence(node(speed)) { it.parent }.first { it.isCheckable }.isChecked
+                },
+            )
+        }
+    }
+
+    @Test
+    fun theSheetIsLightByDayOnly() {
+        withPausedSky(GREENWICH, MIDSUMMER_MS) { sky ->
+            val isLight = {
+                var light = false
+                InstrumentationRegistry.getInstrumentation().runOnMainSync {
+                    light = WindowCompat.getInsetsController((sky.context as Activity).window, sky).isAppearanceLightNavigationBars
+                }
+                light
+            }
+            assertTrue("dark at noon", eventually(isLight))
+            sky.post { sky.send(Command.SetTime(MIDSUMMER_MS + 12 * 3_600_000L)) }
+            assertTrue("light at midnight", eventually { !isLight() })
         }
     }
 

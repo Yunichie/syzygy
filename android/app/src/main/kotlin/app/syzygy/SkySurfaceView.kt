@@ -110,6 +110,7 @@ class SkySurfaceView(
     private var details: Details? = null
     private var shownMinute: TimeState? = null
     private var options = SkyOptions()
+    private var glassIsLight = false
 
     @Volatile private var glass = emptyList<GlassLens>()
 
@@ -124,6 +125,7 @@ class SkySurfaceView(
     @Volatile private var declinationDeg = 0f
 
     var onTouched: () -> Unit = {}
+    var onGlassIsLight: (Boolean) -> Unit = {}
 
     private val corePack: ByteArray by lazy { readPack(CORE_PACK) }
     private val deepSkyPack: ByteArray by lazy { readPack(DEEP_SKY_PACK) }
@@ -308,6 +310,11 @@ class SkySurfaceView(
             val minutePassed = time.toMinute() != shownMinute
             if (now != selected || minutePassed) publish(engine, now, minutePassed)
             if (minutePassed) publishTime(time)
+            val isLight = engine.glassIsLight()
+            if (isLight != glassIsLight) {
+                glassIsLight = isLight
+                post { onGlassIsLight(isLight) }
+            }
         }
         for (request in outcome.labelRequests) {
             val label = labels.rasterize(labelString(resources, request.text), request.style)

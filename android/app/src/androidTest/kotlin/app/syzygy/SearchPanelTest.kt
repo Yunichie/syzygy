@@ -299,6 +299,10 @@ class SearchPanelTest {
                         !bounds.isEmpty && bounds.bottom <= checkNotNull(keyboard)
                     },
                 )
+                val (bar, sheet) =
+                    listOf(checkNotNull(described("Layers")), checkNotNull(nodes().firstOrNull { it.isScrollable }))
+                        .map { Rect().also(it::getBoundsInScreen) }
+                assertTrue("$sheet covers $bar", sheet.top >= bar.bottom)
                 automation.performGlobalAction(GLOBAL_ACTION_BACK)
                 assertTrue("Back didn't close the keyboard", eventually { keyboardTop(scenario) == null })
                 assertTrue("Back closed the panel with the keyboard", field() != null)

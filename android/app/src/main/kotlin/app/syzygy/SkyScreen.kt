@@ -127,6 +127,7 @@ fun SkyScreen(
     val sky = remember { AtomicReference<SkySurfaceView>() }
     val glass = remember { GlassState { sky.get()?.setGlass(it) } }
     val solidGlass = wantsHighContrast()
+    var glassIsLight by remember { mutableStateOf(false) }
 
     fun send(command: Command) {
         missedJump = false
@@ -240,8 +241,7 @@ fun SkyScreen(
         }
     }
 
-    SyzygyTheme(options.night, glass, zone) {
-        DimSystemBars(options.night)
+    SyzygyTheme(options.night, glass, zone, glassIsLight) {
         Surface(modifier = modifier.fillMaxSize()) {
             if (failed) {
                 SkyUnavailable()
@@ -251,6 +251,7 @@ fun SkyScreen(
                         SkySurfaceView(context, backend, place?.place, onFirstFrame, onError, onSelected, onTime) { sources = it }
                             .also(sky::set)
                             .apply {
+                                onGlassIsLight = { glassIsLight = it }
                                 onTouched = {
                                     touches++
                                     if (panel == SkyPanel.LAYERS) panel = null
@@ -279,6 +280,7 @@ fun SkyScreen(
                     selected != null -> SheetKind.CARD
                     else -> null
                 }
+            DimSystemBars(options.night, overLight = glassIsLight && sheet != null)
             Box(
                 Modifier
                     .fillMaxSize()

@@ -1,21 +1,16 @@
 package app.syzygy
 
 import androidx.activity.compose.LocalActivity
-import androidx.compose.foundation.layout.size
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
-import androidx.compose.material3.Icon
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.window.DialogWindowProvider
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -31,7 +26,7 @@ private val quiet = Color.White.copy(alpha = 0.74f)
 private val fill = Color.White.copy(alpha = 0.13f)
 private val solid = Color(0xFF161514)
 
-private val dayColors =
+private val darkColors =
     darkColorScheme(
         primary = Color.White,
         onPrimary = ink,
@@ -47,6 +42,27 @@ private val dayColors =
         surfaceContainer = solid,
         surfaceContainerHigh = solid,
         surfaceContainerHighest = Color(0xFF2B2A29),
+    )
+
+private val lightQuiet = ink.copy(alpha = 0.85f)
+private val lightSolid = Color(0xFFF2F1EF)
+
+val lightColors =
+    lightColorScheme(
+        primary = ink,
+        onPrimary = Color.White,
+        secondaryContainer = ink.copy(alpha = 0.08f),
+        onSecondaryContainer = ink,
+        background = lightSolid,
+        onBackground = ink,
+        surface = lightSolid,
+        onSurface = ink,
+        onSurfaceVariant = lightQuiet,
+        outline = lightQuiet,
+        outlineVariant = ink.copy(alpha = 0.14f),
+        surfaceContainer = lightSolid,
+        surfaceContainerHigh = lightSolid,
+        surfaceContainerHighest = Color(0xFFE2E1DF),
     )
 
 val nightColors =
@@ -106,42 +122,33 @@ fun SyzygyTheme(
     night: Boolean = false,
     glass: GlassState? = null,
     zone: ZoneId = ZoneId.systemDefault(),
+    light: Boolean = false,
     content: @Composable () -> Unit,
 ) {
     CompositionLocalProvider(LocalGlass provides glass, LocalPlaceZone provides zone) {
-        MaterialTheme(colorScheme = if (night) nightColors else dayColors, content = content)
+        val colors =
+            when {
+                night -> nightColors
+                light -> lightColors
+                else -> darkColors
+            }
+        MaterialTheme(colorScheme = colors) {
+            CompositionLocalProvider(LocalIndication provides Glow, content = content)
+        }
     }
 }
 
 @Composable
-fun DimSystemBars(dim: Boolean) {
+fun DimSystemBars(
+    dim: Boolean,
+    overLight: Boolean = false,
+) {
     val view = LocalView.current
     val window = (view.parent as? DialogWindowProvider)?.window ?: LocalActivity.current?.window ?: return
-    LaunchedEffect(window, dim, LocalConfiguration.current) {
+    LaunchedEffect(window, dim, overLight, LocalConfiguration.current) {
         val bars = WindowCompat.getInsetsController(window, view)
         bars.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-        bars.isAppearanceLightNavigationBars = dim
+        bars.isAppearanceLightNavigationBars = dim || overLight
         if (dim) bars.hide(WindowInsetsCompat.Type.statusBars()) else bars.show(WindowInsetsCompat.Type.statusBars())
     }
-}
-
-@Composable
-fun ChoiceChip(
-    selected: Boolean,
-    onClick: () -> Unit,
-    text: String,
-    modifier: Modifier = Modifier,
-) {
-    FilterChip(
-        selected = selected,
-        onClick = onClick,
-        label = { Text(text) },
-        modifier = modifier,
-        leadingIcon =
-            if (selected) {
-                { Icon(painterResource(R.drawable.ic_check), null, Modifier.size(FilterChipDefaults.IconSize)) }
-            } else {
-                null
-            },
-    )
 }

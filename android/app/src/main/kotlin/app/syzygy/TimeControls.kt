@@ -2,7 +2,9 @@ package app.syzygy
 
 import android.icu.text.DateFormat
 import android.icu.util.TimeZone
+import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -11,7 +13,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.material3.AssistChip
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -35,6 +37,7 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
@@ -62,22 +65,23 @@ import kotlin.math.pow
 
 private val RATES =
     listOf(
-        R.string.time_rate_back_hour to -3600.0,
-        R.string.time_rate_back_minute to -60.0,
-        R.string.time_rate_pause to 0.0,
-        R.string.time_rate_real to 1.0,
-        R.string.time_rate_minute to 60.0,
-        R.string.time_rate_hour to 3600.0,
+        Triple(R.drawable.ic_back_hour, R.string.time_rate_back_hour, -3600.0),
+        Triple(R.drawable.ic_back_minute, R.string.time_rate_back_minute, -60.0),
+        Triple(R.drawable.ic_pause, R.string.time_rate_pause, 0.0),
+        Triple(R.drawable.ic_real_time, R.string.time_rate_real, 1.0),
+        Triple(R.drawable.ic_forward_minute, R.string.time_rate_minute, 60.0),
+        Triple(R.drawable.ic_forward_hour, R.string.time_rate_hour, 3600.0),
     )
 
 enum class Jump(
+    @param:DrawableRes val icon: Int,
     @param:StringRes val label: Int,
 ) {
-    SUNSET(R.string.jump_sunset),
-    DARKNESS(R.string.jump_darkness),
-    MIDNIGHT(R.string.jump_midnight),
-    MOONRISE(R.string.jump_moonrise),
-    HIGHEST(R.string.jump_highest),
+    SUNSET(R.drawable.ic_sunset, R.string.jump_sunset),
+    DARKNESS(R.drawable.ic_darkness, R.string.jump_darkness),
+    MIDNIGHT(R.drawable.ic_midnight, R.string.jump_midnight),
+    MOONRISE(R.drawable.ic_moonrise, R.string.jump_moonrise),
+    HIGHEST(R.drawable.ic_highest, R.string.jump_highest),
 }
 
 private const val TEN_MINUTES_MS = 600_000L
@@ -281,20 +285,14 @@ fun MoreTimeControls(
 ) {
     Column(modifier) {
         SectionTitle(R.string.time_jump)
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            for (jump in Jump.entries) {
-                AssistChip(
-                    onClick = { onJump(jump) },
-                    label = { Text(stringResource(jump.label)) },
-                    enabled = jump != Jump.HIGHEST || canJumpToHighest,
-                )
-            }
+        IconOptions(Jump.entries, Jump.entries.size) { jump ->
+            val enabled = jump != Jump.HIGHEST || canJumpToHighest
+            IconOption(jump.icon, jump.label, enabled, Modifier.clickable(enabled, role = Role.Button) { onJump(jump) })
         }
         SectionTitle(R.string.time_speed)
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            for ((name, rate) in RATES) {
-                ChoiceChip(time.rate == rate, { onCommand(Command.SetRate(rate)) }, stringResource(name))
-            }
+        IconOptions(RATES, RATES.size / 2) { (icon, name, rate) ->
+            val chosen = time.rate == rate
+            IconOption(icon, name, chosen, Modifier.selectable(chosen, role = Role.RadioButton) { onCommand(Command.SetRate(rate)) })
         }
     }
 }

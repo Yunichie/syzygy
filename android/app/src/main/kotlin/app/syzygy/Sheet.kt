@@ -83,6 +83,7 @@ private const val SPRING_RESPONSE_S = 0.36
 private const val FLICK_DAMPING = 0.82f
 private val FLICK_PER_S = 250.dp
 private val HANDLE_SPACE = 26.dp
+private val SPACE_ABOVE = 74.dp
 
 enum class SheetStop { HIDDEN, REST, FULL }
 
@@ -160,7 +161,8 @@ fun GlassSheet(
         val density = LocalDensity.current
         val screenPx = LocalWindowInfo.current.containerSize.height
         val bottomPx = with(density) { (navigationBar + 20.dp).toPx() }
-        val fullPx = minOf(contentPx.toFloat(), screenPx * SCREEN_SHARE, with(density) { minOf(740.dp, maxHeight - 16.dp).toPx() })
+        val limitPx = minOf(screenPx * SCREEN_SHARE, with(density) { minOf(740.dp, maxHeight - SPACE_ABOVE).toPx() })
+        val fullPx = minOf(contentPx.toFloat(), limitPx)
         val stops =
             buildList {
                 add(SheetStop.HIDDEN to 0f)
@@ -234,7 +236,7 @@ fun GlassSheet(
                 .widthIn(max = 640.dp)
                 .fillMaxWidth()
                 .layout { measurable, constraints ->
-                    val heightPx = maxOf(height.px, shownPx).roundToInt()
+                    val heightPx = maxOf(height.px, shownPx).coerceAtMost(limitPx).roundToInt()
                     val placeable = measurable.measure(constraints.copy(minHeight = heightPx, maxHeight = heightPx))
                     val slide = if (shownPx > 0) (shownPx - height.px).coerceAtLeast(0f) / shownPx else 1f
                     layout(placeable.width, heightPx) { placeable.place(0, (slide * (heightPx + 16.dp.toPx())).roundToInt()) }

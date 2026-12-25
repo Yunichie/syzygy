@@ -1,18 +1,27 @@
 package app.syzygy
 
+import android.graphics.Bitmap
 import android.graphics.Color
 import android.os.ParcelFileDescriptor
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.LocalIndication
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
+import androidx.compose.material3.Surface
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntOffset
@@ -61,6 +70,37 @@ class GlassTest {
             shown = false
             assertTrue("gone: $lenses", eventually { lenses.isEmpty() })
         }
+
+    @Test
+    fun aPressGlowsWithoutAnEdge() {
+        val presses = MutableInteractionSource()
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            var side = 0
+            scenario.onActivity { activity ->
+                side = (100 * activity.resources.displayMetrics.density).toInt()
+                activity.setContent {
+                    SyzygyTheme {
+                        Surface(Modifier.fillMaxSize()) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Box(Modifier.size(100.dp).clickable(presses, LocalIndication.current) {})
+                            }
+                        }
+                    }
+                }
+            }
+            val row = {
+                val image =
+                    checkNotNull(InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot())
+                        .copy(Bitmap.Config.ARGB_8888, false)
+                (0 until image.width).map { Color.red(image.getPixel(it, image.height / 2)) }
+            }
+            assertTrue("never dark", eventually { row().all { it == 0 } })
+            val press = PressInteraction.Press(Offset(side / 2f, side / 2f))
+            assertTrue("no glow", eventually { presses.tryEmit(press) && row().max() > 60 })
+            val glow = row()
+            assertTrue("$glow", glow.zipWithNext().all { (a, b) -> abs(a - b) <= 4 })
+        }
+    }
 
     @Test
     fun tooManyLensesKeepTheNewest() {

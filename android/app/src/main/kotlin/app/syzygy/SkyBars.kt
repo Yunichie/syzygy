@@ -3,6 +3,7 @@ package app.syzygy
 import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -22,7 +23,6 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -173,9 +173,9 @@ private fun BarButton(
     val scale by animateFloatAsState(if (pressed) 0.96f else 1f)
     val action =
         if (checked == null) {
-            Modifier.clickable(touches, ripple(), role = Role.Button, onClick = onClick)
+            Modifier.clickable(touches, LocalIndication.current, role = Role.Button, onClick = onClick)
         } else {
-            Modifier.toggleable(checked, touches, ripple(), role = Role.Switch) { onClick() }
+            Modifier.toggleable(checked, touches, LocalIndication.current, role = Role.Switch) { onClick() }
         }
     Row(
         modifier
@@ -257,32 +257,49 @@ fun LayersPopover(
             .semantics { paneTitle = title }
             .padding(horizontal = 6.dp, vertical = 8.dp),
     ) {
-        for (row in LAYERS.chunked(if (LocalDensity.current.fontScale > LARGE_TEXT) 2 else LAYERS_PER_ROW)) {
-            Row {
-                for (layer in row) {
-                    val on = layer.on(options)
-                    val strength by animateFloatAsState(if (on) 1f else DIM)
-                    Column(
-                        Modifier
-                            .weight(1f)
-                            .toggleable(on, role = Role.Switch) { onOptions(layer.flip) }
-                            .heightIn(min = 68.dp)
-                            .padding(vertical = 8.dp),
-                        verticalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterVertically),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                    ) {
-                        BarIcon(layer.icon, null, Modifier.size(26.dp).graphicsLayer { alpha = strength })
-                        Text(
-                            stringResource(layer.name),
-                            color = if (on) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            style = MaterialTheme.typography.labelMedium,
-                        )
-                    }
-                }
-            }
+        IconOptions(LAYERS, LAYERS_PER_ROW) { layer ->
+            val on = layer.on(options)
+            IconOption(layer.icon, layer.name, on, Modifier.toggleable(on, role = Role.Switch) { onOptions(layer.flip) })
         }
+    }
+}
+
+@Composable
+fun <T> IconOptions(
+    options: List<T>,
+    perRow: Int,
+    option: @Composable RowScope.(T) -> Unit,
+) {
+    for (row in options.chunked(if (LocalDensity.current.fontScale > LARGE_TEXT) 2 else perRow)) {
+        Row { for (shown in row) option(shown) }
+    }
+}
+
+@Composable
+fun RowScope.IconOption(
+    @DrawableRes icon: Int,
+    @StringRes name: Int,
+    on: Boolean,
+    action: Modifier,
+) {
+    val strength by animateFloatAsState(if (on) 1f else DIM)
+    Column(
+        Modifier
+            .weight(1f)
+            .then(action)
+            .heightIn(min = 68.dp)
+            .padding(vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterVertically),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        BarIcon(icon, null, Modifier.size(26.dp).graphicsLayer { alpha = strength })
+        Text(
+            stringResource(name),
+            color = if (on) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            style = MaterialTheme.typography.labelMedium,
+        )
     }
 }
 

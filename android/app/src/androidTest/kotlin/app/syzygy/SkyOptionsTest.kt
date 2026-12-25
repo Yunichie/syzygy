@@ -17,7 +17,6 @@ import android.view.MotionEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.width
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -174,6 +173,7 @@ class SkyOptionsTest {
 
     @Test
     fun iconsShowWhatIsOn() {
+        preferences.save(SkyOptions(atmosphere = false))
         ActivityScenario.launch(MainActivity::class.java).use {
             click("Layers")
             assertTrue(eventually { isOn("Lines") && inkOf("Lines") > 240 })
@@ -240,7 +240,7 @@ class SkyOptionsTest {
 
     @Test
     fun everyScreenIsRedAtNight() {
-        ActivityScenario.launch(MainActivity::class.java).use {
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             click("Night mode")
             assertTrue(eventually { preferences.skyOptions().night })
             assertRed("the sky")
@@ -263,7 +263,7 @@ class SkyOptionsTest {
             assertTrue(eventually { root() != null && chip("Drag handle") == null })
             assertRed("Sources")
             click("Close")
-            assertTrue(eventually { chip("Drag handle") != null })
+            assertTrue(eventually { chip("Drag handle") != null && scenario.hasFocus() })
             assertTrue(instrumentation.uiAutomation.performGlobalAction(GLOBAL_ACTION_BACK))
             click("Search the sky")
             type("moon")
@@ -319,32 +319,10 @@ class SkyOptionsTest {
         }
     }
 
-    @Test
-    fun chosenChipsHaveATick() {
-        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
-            scenario.onActivity {
-                it.setContent {
-                    SyzygyTheme {
-                        Column {
-                            ChoiceChip(true, {}, "Chosen")
-                            ChoiceChip(false, {}, "Closed")
-                        }
-                    }
-                }
-            }
-            assertTrue(eventually { chip("Chosen") != null && chip("Closed") != null })
-            val (chosen, closed) =
-                listOf("Chosen", "Closed").map { text ->
-                    Rect()
-                        .also {
-                            generateSequence(chip(text)) { node -> node.parent }
-                                .first { node ->
-                                    node.isClickable
-                                }.getBoundsInScreen(it)
-                        }.width()
-                }
-            assertTrue("$chosen, $closed", chosen > closed + 10)
-        }
+    private fun ActivityScenario<MainActivity>.hasFocus(): Boolean {
+        var focused = false
+        onActivity { focused = it.hasWindowFocus() }
+        return focused
     }
 
     private fun assertRed(screen: String) {

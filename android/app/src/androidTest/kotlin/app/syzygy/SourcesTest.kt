@@ -45,14 +45,7 @@ class SourcesTest {
                 },
             )
             assertEquals("the time chip shows through the dialog", null, nodes().firstOrNull(::isTimeChip))
-            var behind = false
-            assertTrue(
-                "the dialog has no focus",
-                eventually {
-                    scenario.onActivity { behind = !it.hasWindowFocus() }
-                    behind
-                },
-            )
+            assertTrue("the dialog has no focus", eventually { !scenario.hasFocus() })
             automation.performGlobalAction(GLOBAL_ACTION_BACK)
             assertTrue("the sky didn't come back", eventually { nodes().any(::isTimeChip) })
         }
@@ -65,7 +58,7 @@ class SourcesTest {
             openSources()
             assertTrue("no Sources from Tonight", eventually { showsSources() })
             press("Close")
-            assertTrue(eventually { find("Drag handle") != null })
+            assertTrue(eventually { find("Drag handle") != null && scenario.hasFocus() })
             assertTrue(automation.performGlobalAction(GLOBAL_ACTION_BACK))
             scenario.onActivity { checkNotNull(it.window.decorView.sky()).send(Command.SelectObject(MOON)) }
             assertTrue(eventually { find("Centre") != null })
@@ -74,6 +67,12 @@ class SourcesTest {
             press("Sources")
             assertTrue("no Sources from the card", eventually { showsSources() })
         }
+    }
+
+    private fun ActivityScenario<MainActivity>.hasFocus(): Boolean {
+        var focused = false
+        onActivity { focused = it.hasWindowFocus() }
+        return focused
     }
 
     private fun openSources() =
