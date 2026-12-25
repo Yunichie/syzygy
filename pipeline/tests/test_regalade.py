@@ -208,6 +208,7 @@ class NameTest(unittest.TestCase):
             "ESO123-045": "ESO 123-045",
             "Z  12-34": "Z 12-34",
             "V Zw 123": "V Zw 123",
+            "NAME Teacup AGN": "Teacup AGN",
             "PGC 017323": "PGC 17323",
             "UGC02936": "UGC 2936",
         }.items():

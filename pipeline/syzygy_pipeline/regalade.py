@@ -72,7 +72,7 @@ def download(source: Mapping[str, str], cache_dir: Path) -> np.ndarray:
 
 
 def tidy_name(raw: str) -> str:
-    name = " ".join(raw.split())
+    name = " ".join(raw.split()).removeprefix("NAME ")
     if " " not in name:
         name = re.sub(r"^(\d?[A-Za-z]+?)((?:[BJ](?=\d))?[-+]?\d)", r"\1 \2", name)
     name = re.sub(r"^([A-Z]+) 0+(?=\d+$)", r"\1 ", name)
