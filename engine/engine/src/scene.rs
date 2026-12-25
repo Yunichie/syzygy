@@ -18,6 +18,7 @@ const BRIGHTEST_DEEP_SKY_MAG: f64 = -1.0;
 const FULL_BRIGHTNESS_MAG: f64 = 6.0;
 const WIDEST_ZOOMED_FOV_RAD: f64 = PI / 4.0;
 const DEEPEST_ZOOM_GAIN_MAG: f64 = 4.3;
+const DEEPEST_ASTEROID_GAIN_MAG: f64 = 8.0;
 const SHOWN_MARGIN_MAG: f64 = 0.5;
 
 const REFRACTION_ROUNDS: usize = 8;
@@ -112,13 +113,27 @@ impl Scene {
         self.limit_mag + self.zoom_gain_mag(fov_rad)
     }
 
+    pub(crate) fn asteroid_limit_mag(&self, fov_rad: f64) -> f64 {
+        self.limit_mag
+            + (5.0 * (WIDEST_ZOOMED_FOV_RAD / fov_rad).log10())
+                .clamp(0.0, DEEPEST_ASTEROID_GAIN_MAG)
+    }
+
     pub(crate) fn full_brightness_mag(&self, fov_rad: f64) -> f64 {
         FULL_BRIGHTNESS_MAG + self.zoom_gain_mag(fov_rad)
     }
 
     pub(crate) fn fov_showing_rad(&self, icrs: [f64; 3], v_mag: f64) -> f64 {
+        self.fov_gaining_rad(icrs, v_mag, DEEPEST_ZOOM_GAIN_MAG)
+    }
+
+    pub(crate) fn fov_showing_asteroid_rad(&self, icrs: [f64; 3], v_mag: f64) -> f64 {
+        self.fov_gaining_rad(icrs, v_mag, DEEPEST_ASTEROID_GAIN_MAG)
+    }
+
+    fn fov_gaining_rad(&self, icrs: [f64; 3], v_mag: f64, most_mag: f64) -> f64 {
         let gain_mag = self.dimmed_mag(icrs, v_mag) - self.limit_mag + SHOWN_MARGIN_MAG;
-        WIDEST_ZOOMED_FOV_RAD / 10.0_f64.powf(gain_mag.clamp(0.0, DEEPEST_ZOOM_GAIN_MAG) / 5.0)
+        WIDEST_ZOOMED_FOV_RAD / 10.0_f64.powf(gain_mag.clamp(0.0, most_mag) / 5.0)
     }
 
     fn zoom_gain_mag(&self, fov_rad: f64) -> f64 {

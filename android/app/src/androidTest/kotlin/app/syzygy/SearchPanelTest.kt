@@ -251,6 +251,25 @@ class SearchPanelTest {
     }
 
     @Test
+    fun ceresCardShowsItsNumber() {
+        ActivityScenario.launch(MainActivity::class.java).use {
+            openSearch()
+            type("Ceres")
+            row("1 Ceres", null)
+            press("1 Ceres")
+            assertTrue(eventually { field() == null && "1 Ceres" in texts() && texts().any { it.startsWith("Dwarf planet") } })
+        }
+    }
+
+    @Test
+    fun anAsteroidIn1950SaysWhyItIsMissing() {
+        withPanel("ceres", listOf(Hit(1u, SkyObject.Asteroid(1u, "Ceres"), null))) {
+            assertTrue(eventually { "1 Ceres" in texts() && "Asteroid positions are available from 2000 to 2050." in texts() })
+            assertNull(clickable(checkNotNull(node("1 Ceres"))))
+        }
+    }
+
+    @Test
     fun brokenTextIsHarmless() {
         ActivityScenario.launch(MainActivity::class.java).use {
             openSearch()

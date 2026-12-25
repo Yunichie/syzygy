@@ -45,7 +45,7 @@ echo "cold start ms:     ${startup_ms[*]}"
 echo "cold start median: ${median} ms, max ${max} ms (n=$runs)"
 echo "total PSS / RSS:   $(( pss_kb / 1024 )) MB / $(( rss_kb / 1024 )) MB"
 echo "arm64 .so:         $(( so_raw / 1024 )) KB raw, $(( so_gzip / 1024 )) KB gzip -9"
-for pack in core deep-sky cities faint-stars; do
+for pack in core deep-sky cities faint-stars asteroids; do
     pack_raw=$(unzip -p "$apk" "assets/$pack.syzp" | wc -c)
     pack_gzip=$(unzip -p "$apk" "assets/$pack.syzp" | gzip -9 | wc -c)
     printf '%-18s %s KB raw, %s KB gzip -9\n' "$pack pack:" "$(( pack_raw / 1024 ))" "$(( pack_gzip / 1024 ))"

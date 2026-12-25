@@ -11,6 +11,7 @@ import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.view.ViewConfiguration
 import android.view.animation.AnimationUtils
+import app.syzygy.engine.AsteroidPack
 import app.syzygy.engine.BodyKind
 import app.syzygy.engine.Command
 import app.syzygy.engine.Details
@@ -114,7 +115,7 @@ class SkySurfaceView(
     private var searchAgain: (() -> Unit)? = null
     private var options: SkyOptions? = null
     private var tapped = false
-    private var faintStarsAsked = false
+    private var bigPacksAsked = false
 
     @Volatile private var glass = emptyList<GlassLens>()
 
@@ -319,7 +320,7 @@ class SkySurfaceView(
             stage = Stage.DRAWN
             if (BuildConfig.DEBUG) FirstFrames.record()
             post(onFirstFrame)
-            if (!faintStarsAsked) loadFaintStars()
+            if (!bigPacksAsked) loadBigPacks()
         }
         if (outcome.drew) {
             val now = engine.selected()
@@ -366,25 +367,38 @@ class SkySurfaceView(
         }
     }
 
-    private fun loadFaintStars() {
-        faintStarsAsked = true
+    private fun loadBigPacks() {
+        bigPacksAsked = true
         thread {
-            val pack =
-                try {
-                    context.assets.openFd(FAINT_PACK).use {
-                        FaintPack.open(it.parcelFileDescriptor.fd, it.startOffset.toULong(), it.length.toULong())
-                    }
-                } catch (error: Exception) {
-                    Log.e(TAG, "Couldn't read the faint stars", error)
-                    return@thread
+            loadBigPack(ASTEROID_PACK, AsteroidPack::open) { engine, pack ->
+                engine.addAsteroids(pack)
+                val sources = engine.sources()
+                post { onSources(sources) }
+            }
+            loadBigPack(FAINT_PACK, FaintPack::open, SkyEngine::addFaintStars)
+        }
+    }
+
+    private fun <P : AutoCloseable> loadBigPack(
+        name: String,
+        open: (Int, ULong, ULong) -> P,
+        add: (SkyEngine, P) -> Unit,
+    ) {
+        val pack =
+            try {
+                context.assets.openFd(name).use {
+                    open(it.parcelFileDescriptor.fd, it.startOffset.toULong(), it.length.toULong())
                 }
-            post {
-                onEngine {
-                    pack.use { engine?.addFaintStars(it) }
-                    post {
-                        requestFrame()
-                        searchAgain?.invoke()
-                    }
+            } catch (error: Exception) {
+                Log.e(TAG, "Couldn't read $name", error)
+                return
+            }
+        post {
+            onEngine {
+                pack.use { pack -> engine?.let { add(it, pack) } }
+                post {
+                    requestFrame()
+                    searchAgain?.invoke()
                 }
             }
         }
@@ -473,6 +487,7 @@ class SkySurfaceView(
         const val CORE_PACK = "core.syzp"
         const val DEEP_SKY_PACK = "deep-sky.syzp"
         const val FAINT_PACK = "faint-stars.syzp"
+        const val ASTEROID_PACK = "asteroids.syzp"
         const val MINUTE_MS = 60_000L
     }
 }

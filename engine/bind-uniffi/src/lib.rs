@@ -2,6 +2,7 @@ use std::os::fd::RawFd;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use engine::Sky;
+use memmap2::{Mmap, MmapOptions, UncheckedAdvice};
 
 uniffi::setup_scaffolding!();
 
@@ -609,6 +610,10 @@ pub enum SkyObject {
         minor_arcmin: Option<f64>,
         blue_mag: Option<f64>,
     },
+    Asteroid {
+        number: u32,
+        name: Option<String>,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, uniffi::Record)]
@@ -623,7 +628,7 @@ pub struct VisibleObject {
 pub struct Hit {
     pub id: u32,
     pub object: SkyObject,
-    pub up: bool,
+    pub up: Option<bool>,
 }
 
 #[derive(Clone, Debug, PartialEq, uniffi::Record)]
@@ -654,6 +659,13 @@ fn to_object(core: &engine::Core, target: engine::Target) -> Option<SkyObject> {
             name: None,
             designation: core.faint_designation(index)?.into(),
         },
+        engine::Target::Asteroid(index) => {
+            let (number, name) = core.asteroid(index)?;
+            SkyObject::Asteroid {
+                number,
+                name: name.map(str::to_owned),
+            }
+        }
         engine::Target::Constellation(index) => SkyObject::Constellation {
             name: core.constellation_name(index)?.to_owned(),
         },
@@ -980,6 +992,39 @@ fn to_lenses(lenses: &[GlassLens]) -> Result<Vec<render::LensInstance>, SkyError
         .collect())
 }
 
+fn unusable(error: &impl ToString) -> SkyError {
+    SkyError::InvalidArgument {
+        reason: error.to_string(),
+    }
+}
+
+fn map_pack(fd: RawFd, offset: u64, length: u64) -> Result<Mmap, SkyError> {
+    let length = usize::try_from(length).map_err(|error| unusable(&error))?;
+    // SAFETY: `fd` is a pack inside the installed app, which Android never changes in place,
+    // and `offset` and `length` are the ones Android gives for that pack.
+    unsafe { MmapOptions::new().offset(offset).len(length).map(fd) }
+        .map_err(|error| unusable(&error))
+}
+
+fn give_back(map: &Mmap) -> Result<(), SkyError> {
+    // SAFETY: the map is read-only and backed by a file, so a page given back is read from
+    // the file again, with the same bytes, when it is next needed.
+    unsafe { map.unchecked_advise(UncheckedAdvice::DontNeed) }.map_err(|error| unusable(&error))
+}
+
+#[derive(uniffi::Object)]
+pub struct AsteroidPack(Arc<engine::AsteroidPack>);
+
+#[uniffi::export]
+impl AsteroidPack {
+    #[uniffi::constructor]
+    pub fn open(fd: RawFd, offset: u64, length: u64) -> Result<Arc<Self>, SkyError> {
+        let pack = engine::AsteroidPack::open(map_pack(fd, offset, length)?)?;
+        give_back(pack.bytes())?;
+        Ok(Arc::new(Self(Arc::new(pack))))
+    }
+}
+
 #[derive(uniffi::Object)]
 pub struct FaintPack(Arc<engine::FaintPack>);
 
@@ -987,25 +1032,8 @@ pub struct FaintPack(Arc<engine::FaintPack>);
 impl FaintPack {
     #[uniffi::constructor]
     pub fn open(fd: RawFd, offset: u64, length: u64) -> Result<Arc<Self>, SkyError> {
-        let unusable = |reason: String| SkyError::InvalidArgument { reason };
-        let length = usize::try_from(length).map_err(|error| unusable(error.to_string()))?;
-        // SAFETY: `fd` is a pack inside the installed app, which Android never changes in place,
-        // and `offset` and `length` are the ones Android gives for that pack.
-        let map = unsafe {
-            memmap2::MmapOptions::new()
-                .offset(offset)
-                .len(length)
-                .map(fd)
-        }
-        .map_err(|error| unusable(error.to_string()))?;
-        let pack = engine::FaintPack::open(map)?;
-        // SAFETY: the map is read-only and backed by a file, so a page given back is read from
-        // the file again, with the same bytes, when it is next needed.
-        unsafe {
-            pack.bytes()
-                .unchecked_advise(memmap2::UncheckedAdvice::DontNeed)
-        }
-        .map_err(|error| unusable(error.to_string()))?;
+        let pack = engine::FaintPack::open(map_pack(fd, offset, length)?)?;
+        give_back(pack.bytes())?;
         Ok(Arc::new(Self(Arc::new(pack))))
     }
 }
@@ -1072,6 +1100,11 @@ impl SkyEngine {
 
     pub fn add_faint_stars(&self, pack: &FaintPack) -> Result<(), SkyError> {
         self.sky()?.add_faint_stars(Arc::clone(&pack.0));
+        Ok(())
+    }
+
+    pub fn add_asteroids(&self, pack: &AsteroidPack) -> Result<(), SkyError> {
+        self.sky()?.add_asteroids(Arc::clone(&pack.0));
         Ok(())
     }
 
@@ -2316,6 +2349,34 @@ mod tests {
             FaintPack::open(-1, 0, 400),
             Err(SkyError::InvalidArgument { .. })
         ));
+        Ok(())
+    }
+
+    #[test]
+    fn asteroids_cross_the_binding() -> Result<(), SkyError> {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../skydata/tests/data/golden-asteroids.syzp"
+        );
+        let file = std::fs::File::open(path).expect("the golden asteroid pack is there");
+        let length = file.metadata().expect("the file has a length").len();
+        let pack = AsteroidPack::open(file.as_raw_fd(), 0, length)?;
+        let engine = golden_engine();
+        let sources = engine.sources()?.len();
+        engine.add_asteroids(&pack)?;
+        assert_eq!(engine.sources()?.len(), sources + 1);
+        let asteroid = |number, name: Option<&str>| SkyObject::Asteroid {
+            number,
+            name: name.map(str::to_owned),
+        };
+        for (text, expected) in [
+            ("ceres", asteroid(1, Some("Ceres"))),
+            ("5000", asteroid(5000, None)),
+        ] {
+            let hits = engine.search(text.to_owned(), vec!["Sun".to_owned(); 9])?;
+            assert_eq!(hits[0].object, expected);
+            assert!(hits[0].up.is_some());
+        }
         Ok(())
     }
 

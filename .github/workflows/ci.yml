@@ -161,8 +161,10 @@ jobs:
           path: pipeline/build/assets
           key: ${{ needs.pack.outputs.key }}
           fail-on-cache-miss: true
-      - name: Use the small faint star pack
-        run: cp ../engine/skydata/tests/data/golden-faint-stars.syzp ../pipeline/build/assets/faint-stars.syzp
+      - name: Use the small faint star and asteroid packs
+        run: |
+          cp ../engine/skydata/tests/data/golden-faint-stars.syzp ../pipeline/build/assets/faint-stars.syzp
+          cp ../engine/skydata/tests/data/golden-asteroids.syzp ../pipeline/build/assets/asteroids.syzp
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin

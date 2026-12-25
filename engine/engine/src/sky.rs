@@ -7,6 +7,7 @@ use astro::rotate;
 use render::{AtlasRect, LensInstance, LensKind, MAX_LABELS, MAX_LENSES};
 use skydata::Magnitude;
 
+use crate::asteroids::{self, AsteroidPack, AsteroidView, Asteroids};
 use crate::bodies::BodyPlace;
 use crate::camera::{Camera, azimuth_rad};
 use crate::clock::{Clock, TimeState};
@@ -131,6 +132,7 @@ pub struct Sky {
     labels: Labels,
     maps: Maps,
     faint: FaintView,
+    pub(crate) asteroids: AsteroidView,
     dirty: bool,
     deadline_ns: Option<u64>,
 }
@@ -201,6 +203,7 @@ impl Sky {
             glass: Vec::new(),
             labels: Labels::new(),
             faint: FaintView::default(),
+            asteroids: AsteroidView::default(),
             dirty: true,
             deadline_ns: None,
         }
@@ -209,6 +212,13 @@ impl Sky {
     pub fn add_faint_stars(&mut self, pack: Arc<FaintPack>) {
         self.core.faint = Some(pack);
         self.scene.layers.set(Layer::FaintStars, true, true);
+        self.dirty = true;
+    }
+
+    pub fn add_asteroids(&mut self, pack: Arc<AsteroidPack>) {
+        self.core.sources.extend(pack.credits().iter().cloned());
+        self.core.asteroids = Some(Asteroids::new(pack));
+        self.index = None;
         self.dirty = true;
     }
 
@@ -290,6 +300,9 @@ impl Sky {
                     .deep_sky
                     .visible(&self.scene, limit_mag, &near)
                     .map(|(index, icrs, mag)| (Target::DeepSky(index), icrs, mag, 0.0));
+                let asteroids = self.asteroids.shown().iter().map(|&(index, place)| {
+                    (Target::Asteroid(index), place.direction, place.v_mag, 0.0)
+                });
                 let candidates = bodies
                     .chain(stars)
                     .chain(faint_stars)
@@ -297,6 +310,7 @@ impl Sky {
                         self.scene.dimmed_mag(icrs, v_mag) < star_limit_mag
                     })
                     .chain(objects)
+                    .chain(asteroids)
                     .filter_map(|(target, icrs, v_mag, reach_px)| {
                         let px = self.scene.screen_px(&self.camera, icrs)?;
                         Some((target, px, v_mag, reach_px))
@@ -431,6 +445,14 @@ impl Sky {
             &mut self.draw.bodies,
             &mut self.draw.discs,
         );
+        self.asteroids.refresh(
+            &self.core,
+            scene,
+            self.observer,
+            &self.camera,
+            self.selection,
+            &mut self.draw,
+        );
         self.draw.milky_way_alpha = to_f32(
             layers.amount(Layer::MilkyWay)
                 * atmosphere::milky_way_alpha(scene.limit_mag, self.camera.fov_rad),
@@ -516,6 +538,7 @@ impl Sky {
                 selection: self.selection,
                 figure,
                 lenses: &self.glass,
+                asteroids: self.asteroids.shown(),
             },
             &mut self.draw.labels,
         );
@@ -560,8 +583,9 @@ impl Sky {
         ids.into_iter()
             .filter_map(|id| {
                 let target = self.core.target(id)?;
-                let (icrs, _) = self.place(target)?;
-                let up = self.is_up(target, icrs)?;
+                let up = self
+                    .place(target)
+                    .and_then(|(icrs, _)| self.is_up(target, icrs));
                 Some(Hit { id, target, up })
             })
             .collect()
@@ -780,15 +804,26 @@ impl Sky {
             }
             Target::FaintStar(index) => faint::place(&self.core, &self.scene, index)
                 .map(|(icrs, v_mag)| (icrs, Some(v_mag))),
+            Target::Asteroid(index) => {
+                let place = self.asteroid_place(index)?;
+                Some((place.direction, Some(place.v_mag)))
+            }
         }
     }
 
+    pub(crate) fn asteroid_place(&self, index: usize) -> Option<BodyPlace> {
+        asteroids::place(&self.core, self.scene.utc, self.observer, index)
+    }
+
     fn showing_fov_rad(&self, target: Target) -> Option<f64> {
-        let Target::FaintStar(index) = target else {
+        let (icrs, Some(v_mag)) = self.place(target)? else {
             return None;
         };
-        let (icrs, v_mag) = faint::place(&self.core, &self.scene, index)?;
-        let fov_rad = self.scene.fov_showing_rad(icrs, v_mag);
+        let fov_rad = match target {
+            Target::FaintStar(_) => self.scene.fov_showing_rad(icrs, v_mag),
+            Target::Asteroid(_) => self.scene.fov_showing_asteroid_rad(icrs, v_mag),
+            _ => return None,
+        };
         (fov_rad < self.camera.fov_rad).then_some(fov_rad)
     }
 
@@ -801,7 +836,10 @@ impl Sky {
                 let fov_rad = framing(major_rad.unwrap_or(0.0) / 2.0);
                 Some(fov_rad.clamp(CLOSEST_DEEP_SKY_FOV_RAD, FRAC_PI_2))
             }
-            Target::Star(_) | Target::Constellation(_) | Target::FaintStar(_) => None,
+            Target::Star(_)
+            | Target::Constellation(_)
+            | Target::FaintStar(_)
+            | Target::Asteroid(_) => None,
         }
     }
 
@@ -871,6 +909,11 @@ impl Sky {
     pub(crate) fn sight(&self, target: Target) -> Option<Sight> {
         let star = match target {
             Target::Body(body) => return Some(Sight::Body(body)),
+            Target::Asteroid(index) => {
+                let asteroids = self.core.asteroids.as_ref()?;
+                let orbit = asteroids.orbit(index, astro::tdb_jd(self.scene.utc))?;
+                return Some(Sight::Orbit(orbit));
+            }
             Target::Star(index) => self.core.stars.get(index).copied()?,
             Target::Constellation(index) => astro::StarVectors {
                 position: *self.core.constellations.label_directions.get(index)?,
@@ -5338,7 +5381,7 @@ pub(crate) mod tests {
     fn hits(sky: &mut Sky, text: &str) -> Vec<(u32, Target, bool)> {
         sky.search(text, &shell_names())
             .iter()
-            .map(|hit| (hit.id, hit.target, hit.up))
+            .map(|hit| (hit.id, hit.target, hit.up.unwrap()))
             .collect()
     }
 

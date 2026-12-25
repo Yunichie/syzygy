@@ -64,6 +64,11 @@
     </string-array>
     <string name="kind_planet">Planet</string>
     <string name="kind_moon">Moon</string>
+    <string name="kind_asteroid">Asteroid</string>
+    <string name="kind_dwarf_planet">Dwarf planet</string>
+    <string name="asteroid_named" translatable="false">%1$s %2$s</string>
+    <string name="asteroid_unnamed" translatable="false">(%1$s)</string>
+    <string name="asteroid_years">Asteroid positions are available from 2000 to 2050.</string>
     <string name="kind_constellation">Constellation</string>
     <string name="kind_galaxy">Galaxy</string>
     <string name="kind_galaxy_group">Galaxy group</string>

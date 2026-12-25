@@ -93,6 +93,7 @@ fun kindName(sky: SkyObject): Int =
                 BodyKind.MOON -> R.string.kind_moon
                 else -> R.string.kind_planet
             }
+        is SkyObject.Asteroid -> if (sky.number in DWARF_PLANETS) R.string.kind_dwarf_planet else R.string.kind_asteroid
     }
 
 fun objectTitle(
@@ -104,7 +105,12 @@ fun objectTitle(
         is SkyObject.Body -> resources.getString(bodyName(sky.body))
         is SkyObject.Constellation -> sky.name
         is SkyObject.DeepSky -> sky.name ?: sky.designations.first()
+        is SkyObject.Asteroid ->
+            sky.name?.let { resources.getString(R.string.asteroid_named, sky.number.toString(), it) }
+                ?: resources.getString(R.string.asteroid_unnamed, sky.number.toString())
     }
+
+private val DWARF_PLANETS = setOf(1u, 134_340u, 136_108u, 136_199u, 136_472u)
 
 @Composable
 private fun kindText(

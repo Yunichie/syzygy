@@ -32,7 +32,7 @@ android {
         }
     }
 
-    androidResources { noCompress += "faint-stars.syzp" }
+    androidResources { noCompress += listOf("faint-stars.syzp", "asteroids.syzp") }
 
     buildFeatures {
         compose = true
@@ -61,7 +61,7 @@ private val packAssets = rootProject.layout.projectDirectory.dir("../pipeline/bu
 
 val checkPacks =
     tasks.register("checkPacks") {
-        val packs = listOf("core", "deep-sky", "cities", "faint-stars").associateWith { packAssets.file("$it.syzp").asFile }
+        val packs = listOf("core", "deep-sky", "cities", "faint-stars", "asteroids").associateWith { packAssets.file("$it.syzp").asFile }
         val goldenPacks = providers.gradleProperty("goldenPacks").isPresent
         doLast {
             for ((name, file) in packs) {

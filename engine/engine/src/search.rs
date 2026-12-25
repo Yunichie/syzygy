@@ -1,6 +1,6 @@
 use skydata::{Designation, StarFacts};
 
-use crate::{BODY_COUNT, Core};
+use crate::{BODY_COUNT, Core, Target};
 
 const MAX_HITS: usize = 20;
 const MAX_CHARS: usize = 64;
@@ -61,7 +61,7 @@ pub(crate) struct Name {
     pub(crate) word_starts: Vec<usize>,
     greek: bool,
     numbered: bool,
-    star_designation: bool,
+    comes_last: bool,
 }
 
 impl Name {
@@ -79,19 +79,19 @@ impl Name {
             word_starts,
             greek: is_greek(&folded),
             numbered: folded.contains(char::is_numeric),
-            star_designation: false,
+            comes_last: false,
         }
     }
 
-    fn star_designation(id: u32, text: &str) -> Self {
+    fn last(id: u32, text: &str) -> Self {
         Self {
-            star_designation: true,
+            comes_last: true,
             ..Self::new(id, text)
         }
     }
 
     fn order(&self, rank: usize) -> (bool, usize) {
-        (self.star_designation && rank > 0, rank)
+        (self.comes_last && rank > 0, rank)
     }
 
     fn rank(&self, query: &str) -> Option<usize> {
@@ -146,7 +146,15 @@ impl Index {
         let stars = core.star_designations.iter();
         index
             .names
-            .extend(stars.filter_map(|(at, name)| Some(Name::star_designation(id(*at)?, name))));
+            .extend(stars.filter_map(|(at, name)| Some(Name::last(id(*at)?, name))));
+        if let Some(asteroids) = &core.asteroids {
+            let names = asteroids.pack().names().iter();
+            index.names.extend(
+                names.filter_map(|(at, name)| {
+                    Some(Name::last(core.id(Target::Asteroid(*at))?, name))
+                }),
+            );
+        }
         index
     }
 
@@ -169,6 +177,10 @@ impl Index {
         let folded = folded.strip_prefix("the ").unwrap_or(&folded);
         if let Some(star) = designation(folded).and_then(|wanted| core.find_star(wanted)) {
             return core.id(star).into_iter().collect();
+        }
+        let numbered = numbered_asteroid(core, folded);
+        if let Some((id, true)) = numbered {
+            return vec![id];
         }
         if let Some(star) = catalogue_star(core, folded) {
             return u32::try_from(BODY_COUNT + star).into_iter().collect();
@@ -193,18 +205,40 @@ impl Index {
             }
             found
         };
-        let hits = best(&|name| name.rank(&query).filter(|&rank| rank < 3 || !greek));
+        let is_asteroid = |id: u32| matches!(core.target(id), Some(Target::Asteroid(_)));
+        let mut hits = best(&|name| {
+            name.rank(&query)
+                .filter(|&rank| rank < 3 || !(greek || is_asteroid(name.id)))
+        });
+        if let Some((id, _)) = numbered {
+            hits.insert(hits.len().min(1), id);
+            hits.truncate(MAX_HITS);
+        }
         let typos = match query.chars().count() {
             0..4 => 0,
             4..8 => 1,
             _ => 2,
         };
-        if !hits.is_empty() || typos == 0 || greek || query.chars().any(char::is_numeric) {
+        let is_exact = self
+            .names
+            .iter()
+            .any(|name| name.letters == query && hits.contains(&name.id));
+        if is_exact
+            || !hits.iter().all(|&id| is_asteroid(id))
+            || typos == 0
+            || greek
+            || query.chars().any(char::is_numeric)
+        {
             return hits;
         }
-        best(&|name| {
-            distance(&query, &name.letters, typos).filter(|_| !name.greek && !name.numbered)
-        })
+        let mut corrected = best(&|name| {
+            distance(&query, &name.letters, typos)
+                .filter(|_| !name.greek && !name.numbered)
+                .filter(|_| hits.is_empty() || !is_asteroid(name.id))
+        });
+        corrected.extend(hits);
+        corrected.truncate(MAX_HITS);
+        corrected
     }
 }
 
@@ -224,6 +258,19 @@ fn designation(folded: &str) -> Option<Designation> {
     let number = folded.strip_prefix("gaia")?.trim();
     let number = number.strip_prefix("dr3").unwrap_or(number).trim();
     Some(Designation::GaiaDr3(number.parse().ok()?))
+}
+
+fn numbered_asteroid(core: &Core, folded: &str) -> Option<(u32, bool)> {
+    let (number, name) = folded.split_once(' ').unwrap_or((folded, ""));
+    let number: u32 = number.parse().ok()?;
+    let pack = core.asteroids.as_ref()?.pack();
+    let mut asteroids = pack.asteroids().iter();
+    let index = asteroids.position(|asteroid| asteroid.number == number)?;
+    let known = pack.name(index).map(fold).unwrap_or_default();
+    let id = core.id(Target::Asteroid(index))?;
+    known
+        .starts_with(name)
+        .then_some((id, !name.is_empty() && known == name))
 }
 
 fn catalogue_star(core: &Core, folded: &str) -> Option<usize> {
@@ -520,7 +567,7 @@ mod tests {
     fn a_bare_number_finds_catalogue_objects_before_flamsteed_stars() {
         let mut index = Index::of([(30, "M 42"), (40, "NGC 42")].into_iter());
         let stars = [(10, "42 Orionis"), (20, "χ Per"), (10, "42 Ori")];
-        let stars = stars.map(|(id, text)| Name::star_designation(id, text));
+        let stars = stars.map(|(id, text)| Name::last(id, text));
         index.names.splice(0..0, stars);
         index.names.push(Name::new(50, "Chi Persei Cluster"));
         let core = golden();

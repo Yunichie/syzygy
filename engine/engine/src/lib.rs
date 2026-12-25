@@ -1,5 +1,6 @@
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
+mod asteroids;
 mod atmosphere;
 mod bodies;
 mod camera;
@@ -21,6 +22,8 @@ mod select;
 mod sky;
 
 pub use almanac::{Curve, Events, Highlight, MoonNight, MoonPhase, Night, PlanetNight, Span};
+pub use asteroids::AsteroidPack;
+use asteroids::Asteroids;
 use bodies::{BODY_COUNT, Bodies};
 use camera::Camera;
 pub use cities::{Cities, City};
@@ -49,6 +52,7 @@ pub const DEFAULT_OBSERVER: astro::Observer = astro::Observer {
 };
 
 const FIRST_FAINT_STAR: usize = 1 << 24;
+const FIRST_ASTEROID: usize = 1 << 25;
 const STAR_EPOCH_JD: f64 = 2_457_389.0;
 const RAD_PER_MAS: f64 = std::f64::consts::PI / 648_000_000.0;
 
@@ -73,6 +77,7 @@ pub struct Core {
     maps: [Box<[u8]>; maps::COUNT],
     deep_sky: DeepSky,
     faint: Option<Arc<FaintPack>>,
+    asteroids: Option<Asteroids>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -105,6 +110,11 @@ impl Core {
         Some(StarIdentity { designation, name })
     }
 
+    pub fn asteroid(&self, index: usize) -> Option<(u32, Option<&str>)> {
+        let pack = self.asteroids.as_ref()?.pack();
+        Some((pack.asteroids().get(index)?.number, pack.name(index)))
+    }
+
     pub fn faint_designation(&self, index: usize) -> Option<Designation> {
         self.faint.as_ref()?.designation(index)
     }
@@ -123,6 +133,10 @@ impl Core {
 
     pub(crate) fn target(&self, id: u32) -> Option<Target> {
         let index = usize::try_from(id).ok()?;
+        if let Some(asteroid) = index.checked_sub(FIRST_ASTEROID) {
+            let count = self.asteroids.as_ref()?.pack().asteroids().len();
+            return (asteroid < count).then_some(Target::Asteroid(asteroid));
+        }
         if let Some(star) = index.checked_sub(FIRST_FAINT_STAR) {
             let count = self.faint.as_ref()?.star_count();
             return (star < count).then_some(Target::FaintStar(star));
@@ -148,6 +162,7 @@ impl Core {
                 BODY_COUNT + self.star_count() + self.constellations.names.len() + index
             }
             Target::FaintStar(index) => FIRST_FAINT_STAR + index,
+            Target::Asteroid(index) => FIRST_ASTEROID + index,
         };
         u32::try_from(index).ok()
     }
@@ -262,6 +277,7 @@ pub fn open_core(
             maps,
             deep_sky: DeepSky::default(),
             faint: None,
+            asteroids: None,
         },
         observer,
     ))

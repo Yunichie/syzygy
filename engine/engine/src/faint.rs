@@ -171,7 +171,7 @@ pub(crate) mod tests {
         sky
     }
 
-    fn look_at(sky: &mut Sky, icrs: [f64; 3], fov_deg: f64) {
+    pub(crate) fn look_at(sky: &mut Sky, icrs: [f64; 3], fov_deg: f64) {
         let [x, y, z] = sky.scene.drawn_horizontal(icrs);
         sky.camera.azimuth_rad = azimuth_rad([x, y, z]);
         sky.camera.altitude_rad = z.asin();

@@ -98,12 +98,14 @@ fun SearchPanel(
             PanelRow(
                 title = objectTitle(LocalResources.current, hit.`object`),
                 details =
-                    stringResource(
-                        R.string.joined_texts,
-                        stringResource(kindName(hit.`object`)),
-                        stringResource(if (hit.up) R.string.search_up else R.string.search_down),
-                    ),
-                onClick = { onPick(hit.id) },
+                    hit.up?.let { up ->
+                        stringResource(
+                            R.string.joined_texts,
+                            stringResource(kindName(hit.`object`)),
+                            stringResource(if (up) R.string.search_up else R.string.search_down),
+                        )
+                    } ?: stringResource(R.string.asteroid_years),
+                onClick = if (hit.up == null) null else ({ onPick(hit.id) }),
             )
         }
     }

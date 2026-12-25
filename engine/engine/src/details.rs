@@ -90,6 +90,10 @@ impl Sky {
                 details.size_rad = Some(2.0 * place.radius_rad);
                 details.lit = (body != Body::Sun).then_some(f64::midpoint(1.0, towards));
             }
+            Target::Asteroid(index) => {
+                let place = self.asteroid_place(index)?;
+                details.distance = Some(Distance::Kilometres(place.distance_au * astro::AU_KM));
+            }
             Target::Star(index) => {
                 let core = self.core();
                 let facts = core.star_facts.get(index)?;

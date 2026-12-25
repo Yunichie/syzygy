@@ -4,7 +4,7 @@ mod highlights;
 mod tonight;
 
 use astro::{
-    Body, Ephemeris, Observer, StarVectors, Utc, horizontal_from_icrs, julian_years_since,
+    Body, Ephemeris, Observer, Orbit, StarVectors, Utc, horizontal_from_icrs, julian_years_since,
     moved_direction, rotate,
 };
 
@@ -44,6 +44,7 @@ impl Crossing {
 pub enum Sight {
     Body(Body),
     Star { star: StarVectors, epoch_jd: f64 },
+    Orbit(Orbit),
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -187,7 +188,7 @@ pub fn sun_crossing(
 pub fn rise_level_rad(sight: Sight) -> f64 {
     match sight {
         Sight::Body(Body::Sun | Body::Moon) => SUN_MOON_RISE_RAD,
-        Sight::Body(_) | Sight::Star { .. } => RISE_RAD,
+        Sight::Body(_) | Sight::Star { .. } | Sight::Orbit(_) => RISE_RAD,
     }
 }
 
@@ -200,6 +201,12 @@ fn altitude_and_west(
     let utc = Utc::from_unix_ms(unix_ms)?;
     let direction = match sight {
         Sight::Body(body) => ephemeris.apparent(body, utc, observer).ok()?.direction,
+        Sight::Orbit(orbit) => {
+            ephemeris
+                .apparent_orbit(&orbit, utc, observer)
+                .ok()?
+                .direction
+        }
         Sight::Star { star, epoch_jd } => moved_direction(
             &star,
             julian_years_since(epoch_jd, utc),

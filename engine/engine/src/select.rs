@@ -7,13 +7,14 @@ pub enum Target {
     Constellation(usize),
     DeepSky(usize),
     FaintStar(usize),
+    Asteroid(usize),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Hit {
     pub id: u32,
     pub target: Target,
-    pub up: bool,
+    pub up: Option<bool>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -60,10 +61,12 @@ mod tests {
     fn among_faint_objects_the_nearest_wins() {
         let [star, other] = [Target::FaintStar(0), Target::FaintStar(1)];
         let (bright, galaxy) = (Target::Star(0), Target::DeepSky(0));
+        let (asteroid, planet) = (Target::Asteroid(0), Target::Body(astro::Body::ALL[4]));
         let cases = [
             (vec![(star, 1.0, 12.0), (other, 9.0, 8.5)], star),
             (vec![(star, 9.0, 8.5), (galaxy, 0.0, 10.0)], galaxy),
             (vec![(star, 1.0, 8.5), (bright, 9.0, 7.9)], bright),
+            (vec![(asteroid, 0.0, 12.0), (planet, 9.0, 1.0)], planet),
         ];
         for (candidates, expected) in cases {
             let found = pick(

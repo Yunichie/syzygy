@@ -73,7 +73,9 @@ pub(crate) fn radius_px(core: &Core, scene: &Scene, camera: &Camera, target: Tar
     let body = match target {
         Target::Body(body) => body,
         Target::DeepSky(index) => return core.deep_sky.radius_px(scene, camera, index),
-        Target::Star(_) | Target::Constellation(_) | Target::FaintStar(_) => return 0.0,
+        Target::Star(_) | Target::Constellation(_) | Target::FaintStar(_) | Target::Asteroid(_) => {
+            return 0.0;
+        }
     };
     let Some(index) = Body::ALL.iter().position(|&each| each == body) else {
         return 0.0;

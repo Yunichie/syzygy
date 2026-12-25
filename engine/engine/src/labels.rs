@@ -3,6 +3,7 @@ use std::f64::consts::{FRAC_PI_2, PI};
 
 use render::{AtlasRect, LabelInstance, LensInstance, MAX_LABELS};
 
+use crate::bodies::BodyPlace;
 use crate::camera::{Camera, rotate_back};
 use crate::discs::{self, Drawn};
 use crate::fades::Layer;
@@ -32,6 +33,7 @@ const CONSTELLATION_SPOTS: [Spot; 5] = [
 ];
 const BODY_NAME: f64 = 1.0;
 const DEEP_SKY_NAME: f64 = 0.62;
+const MAX_ASTEROID_NAMES: usize = 20;
 pub(crate) const CONSTELLATION_NAME: f64 = 0.75;
 pub(crate) const CHOSEN_CONSTELLATION_NAME: f64 = 0.95;
 const OTHER_CONSTELLATION_NAME: f64 = 0.4;
@@ -77,6 +79,10 @@ pub(crate) fn text(core: &Core, id: u32) -> Option<LabelText<'_>> {
         }
         Target::DeepSky(index) => core.deep_sky.title(index).map(LabelText::Name),
         Target::FaintStar(_) => None,
+        Target::Asteroid(index) => {
+            let title = core.asteroids.as_ref()?.title(index)?;
+            Some(LabelText::Name(title))
+        }
     }
 }
 
@@ -91,7 +97,9 @@ pub(crate) fn style(core: &Core, id: u32) -> Option<LabelStyle> {
     Some(match core.target(id)? {
         Target::Body(_) => LabelStyle::Planet,
         Target::Star(index) if core.star_v_mag(index)? < BRIGHT_STAR_MAG => LabelStyle::BrightStar,
-        Target::Star(_) | Target::DeepSky(_) | Target::FaintStar(_) => LabelStyle::FaintStar,
+        Target::Star(_) | Target::DeepSky(_) | Target::FaintStar(_) | Target::Asteroid(_) => {
+            LabelStyle::FaintStar
+        }
         Target::Constellation(_) => LabelStyle::Constellation,
     })
 }
@@ -111,6 +119,7 @@ pub(crate) struct Surroundings<'a> {
     pub(crate) selection: Option<Target>,
     pub(crate) figure: Option<usize>,
     pub(crate) lenses: &'a [LensInstance],
+    pub(crate) asteroids: &'a [(usize, BodyPlace)],
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -258,12 +267,24 @@ impl Labels {
                 Some((core.id(Target::DeepSky(index))?, icrs, mag, DEEP_SKY_NAME))
             })
             .peekable();
+        let mut asteroids = around
+            .asteroids
+            .iter()
+            .take(MAX_ASTEROID_NAMES)
+            .filter_map(|&(index, place)| {
+                let id = core.id(Target::Asteroid(index))?;
+                Some((id, place.direction, place.v_mag, DEEP_SKY_NAME))
+            })
+            .peekable();
         let candidates = std::iter::from_fn(|| {
             let mag = |next: Option<&(u32, [f64; 3], f64, f64)>| {
                 next.map_or(f64::INFINITY, |candidate| candidate.2)
             };
             let [body, star, object] = [mag(bodies.peek()), mag(stars.peek()), mag(objects.peek())];
-            if object < star.min(body) {
+            let asteroid = mag(asteroids.peek());
+            if asteroid < object.min(star).min(body) {
+                asteroids.next()
+            } else if object < star.min(body) {
                 objects.next()
             } else if star < body {
                 stars.next()
