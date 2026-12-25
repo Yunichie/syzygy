@@ -601,7 +601,7 @@ class SkyEngineTest {
     @Test
     fun findTimeOnTheRealPack() {
         SkyEngine(corePack(), deepSkyPack(), OPEN_MS, null, "Etc/UTC", 1f).use { engine ->
-            val sunsetMs = checkNotNull(engine.findTime(TimeJump.SUNSET))
+            val sunsetMs = checkNotNull(engine.findTime(TimeJump.SUNSET, OPEN_MS, OPEN_MS + JUMP_WINDOW_MS))
             assertTrue(sunsetMs.toString(), sunsetMs in OPEN_MS + 1..OPEN_MS + JUMP_WINDOW_MS)
         }
     }
@@ -609,7 +609,7 @@ class SkyEngineTest {
     @Test
     fun darknessIsMissingUnderTheMidnightSun() {
         SkyEngine(corePack(), deepSkyPack(), MIDSUMMER_MS, TROMSO, "Etc/UTC", 1f).use { engine ->
-            assertEquals(null, engine.findTime(TimeJump.DARKNESS))
+            assertEquals(null, engine.findTime(TimeJump.DARKNESS, MIDSUMMER_MS, MIDSUMMER_MS + JUMP_WINDOW_MS))
         }
     }
 

@@ -140,7 +140,7 @@ fun SkyScreen(
         onFound: () -> Unit = {},
     ) {
         missedJump = false
-        sky.get()?.findTime(jump) { unixMs ->
+        sky.get()?.findTime(jump, zone) { unixMs ->
             if (unixMs == null) {
                 missedJump = true
             } else {
@@ -198,7 +198,7 @@ fun SkyScreen(
         when (jump) {
             Jump.SUNSET -> find(TimeJump.SUNSET)
             Jump.DARKNESS -> find(TimeJump.DARKNESS)
-            Jump.MIDNIGHT -> sky.get()?.headingTime { moveTo(nextMidnight(it, zone)) }
+            Jump.MIDNIGHT -> sky.get()?.headingTime { moveTo(dayOf(it, zone).first) }
             Jump.MOONRISE -> find(TimeJump.MOONRISE)
             Jump.HIGHEST -> find(TimeJump.HIGHEST, ::centre)
         }

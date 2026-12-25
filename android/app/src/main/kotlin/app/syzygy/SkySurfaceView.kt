@@ -30,6 +30,7 @@ import app.syzygy.engine.TonightReport
 import app.syzygy.engine.VisibleObject
 import app.syzygy.engine.engineVersion
 import java.text.NumberFormat
+import java.time.ZoneId
 import java.util.TimeZone
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.ExecutorService
@@ -247,12 +248,14 @@ class SkySurfaceView(
 
     fun findTime(
         jump: TimeJump,
+        zone: ZoneId,
         onResult: (Long?) -> Unit,
     ) {
         onEngine {
             val engine = engine ?: return@onEngine
             sendQueued(engine)
-            val unixMs = engine.findTime(jump)
+            val day = dayOf(engine.headingUnixMs(), zone)
+            val unixMs = engine.findTime(jump, day.first, day.last)
             post { onResult(unixMs) }
         }
     }

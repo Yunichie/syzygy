@@ -317,11 +317,19 @@ class TimeControlsTest {
             click("Pause")
             assertTrue(eventually { chipMoved("Now") })
             val midnightMs = shownAfter("Midnight")
-            assertEquals(midnightMs, nextMidnight(midnightMs - 1, ZoneId.systemDefault()))
+            val day = dayOf(midnightMs, ZoneId.systemDefault())
+            assertEquals(day.first, midnightMs)
             val sunsetMs = shownAfter("Sunset")
-            assertTrue("$midnightMs to $sunsetMs", sunsetMs in midnightMs + 1..midnightMs + 95_040_000)
-            val nextSunsetMs = shownAfter("Sunset")
-            assertTrue("$sunsetMs to $nextSunsetMs", nextSunsetMs - sunsetMs in 82_800_000..90_000_000)
+            assertTrue("$midnightMs to $sunsetMs", sunsetMs in day)
+        }
+    }
+
+    @Test
+    fun jumpsStayInTheShownDay() {
+        val date = { unixMs: Long -> Instant.ofEpochMilli(unixMs).atZone(ZoneId.systemDefault()).toLocalDate() }
+        withPausedSky(GREENWICH, SHOWN_MS) {
+            val jumps = listOf("Midnight", "Sunset", "Midnight", "Darkness", "Sunset")
+            assertEquals(jumps.map { it to date(SHOWN_MS) }, jumps.map { it to date(shownAfter(it)) })
         }
     }
 
@@ -329,7 +337,7 @@ class TimeControlsTest {
     fun aJumpShowsTheMinuteTheCardShows() {
         withPausedSky(GREENWICH, SHOWN_MS) { sky ->
             val found = CompletableFuture<Long?>()
-            sky.findTime(TimeJump.SUNSET, found::complete)
+            sky.findTime(TimeJump.SUNSET, ZoneId.systemDefault(), found::complete)
             val foundMs = checkNotNull(found.get(30, TimeUnit.SECONDS))
             assertTrue("${Instant.ofEpochMilli(foundMs)} rounds down", foundMs % 60_000 >= 30_000)
             val sunsetMs = shownAfter("Sunset")
@@ -337,8 +345,6 @@ class TimeControlsTest {
             val onCard = eventTime(foundMs, sunsetMs, Locale.getDefault(), ZoneId.systemDefault(), resources)
             val onChip = checkNotNull(chipText())
             assertTrue("$onChip, not $onCard", onChip.endsWith(onCard))
-            val nextSunsetMs = shownAfter("Sunset")
-            assertTrue("$sunsetMs to $nextSunsetMs", nextSunsetMs - sunsetMs in 82_800_000..90_000_000)
         }
     }
 
@@ -390,7 +396,7 @@ class TimeControlsTest {
                 change()
                 assertTrue(eventually { composed == place to selected })
                 val later = CompletableFuture<Long?>()
-                sky.findTime(TimeJump.DARKNESS, later::complete)
+                sky.findTime(TimeJump.DARKNESS, ZoneId.systemDefault(), later::complete)
                 held.countDown()
                 assertEquals(null, later.get(30, TimeUnit.SECONDS))
                 Thread.sleep(500)
@@ -467,13 +473,15 @@ class TimeControlsTest {
     }
 
     @Test
-    fun midnightTwiceInARowIsTwoMidnights() {
+    fun midnightTwiceInARowIsOneMidnight() {
         withPausedSky(GREENWICH, SHOWN_MS) {
-            val first = nextMidnight(SHOWN_MS, ZoneId.systemDefault())
+            val midnightMs = dayOf(SHOWN_MS, ZoneId.systemDefault()).first
             click("Midnight")
             assertTrue(eventually { time?.unixMs != SHOWN_MS })
             click("Midnight")
-            assertTrue(eventually { time?.unixMs == nextMidnight(first, ZoneId.systemDefault()) })
+            assertTrue(eventually { time?.unixMs == midnightMs })
+            Thread.sleep(1_000)
+            assertEquals(midnightMs, time?.unixMs)
         }
     }
 
@@ -482,10 +490,10 @@ class TimeControlsTest {
         withPausedSky(GREENWICH, SHOWN_MS) {
             val seen = CopyOnWriteArrayList<Long>()
             onTime = { seen.add(it.unixMs) }
-            val midnightMs = nextMidnight(SHOWN_MS, ZoneId.systemDefault())
+            val midnightMs = dayOf(SHOWN_MS, ZoneId.systemDefault()).first
             click("Midnight")
             assertTrue("$seen", eventually { seen.lastOrNull() == midnightMs })
-            assertTrue("$seen", seen.first() in SHOWN_MS + 1..<midnightMs && seen == seen.sorted())
+            assertTrue("$seen", seen.first() in midnightMs + 1..<SHOWN_MS && seen == seen.sortedDescending())
         }
     }
 
@@ -1111,7 +1119,7 @@ class TimeControlsTest {
 
     private companion object {
         const val SHOWN_MS = 1_797_885_000_000L
-        const val MISSED = "Not in the next day"
+        const val MISSED = "Not on this day"
         const val MIDNIGHT_SUN = "The Sun doesn't set"
         const val MIDSUMMER_MS = 1_782_043_200_000L
         const val LAST_DAY_MS = 4_133_937_600_000L

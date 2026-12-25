@@ -127,10 +127,10 @@ class MainActivityTest {
             scenario.onActivity { activity ->
                 val sky = checkNotNull(activity.window.decorView.sky())
                 sky.send(Command.SetTime(QUEUED_MS, animated = false))
-                sky.findTime(TimeJump.SUNSET, found::complete)
+                sky.findTime(TimeJump.SUNSET, ZoneId.systemDefault(), found::complete)
             }
             val sunsetMs = checkNotNull(found.get(30, TimeUnit.SECONDS))
-            assertTrue(sunsetMs.toString(), sunsetMs in QUEUED_MS + 1..QUEUED_MS + 95_040_000)
+            assertTrue(sunsetMs.toString(), sunsetMs in dayOf(QUEUED_MS, ZoneId.systemDefault()))
         }
     }
 

@@ -130,13 +130,17 @@ class PlainFunctionsTest {
     }
 
     @Test
-    fun nextMidnightInLondon() {
-        assertEquals(1_797_897_600_000, nextMidnight(1_797_885_000_000, ZoneId.of("Europe/London")))
+    fun aDayRunsFromMidnightToMidnight() {
+        val london = ZoneId.of("Europe/London")
+        val day = 1_797_811_200_000..<1_797_897_600_000
+        for (unixMs in listOf(day.first, 1_797_885_000_000, day.last)) assertEquals(day, dayOf(unixMs, london))
     }
 
     @Test
-    fun nextMidnightSkippedByDst() {
-        assertEquals(1_772_946_000_000, nextMidnight(1_772_902_800_000, ZoneId.of("America/Havana")))
+    fun aDayWithoutMidnightStartsLater() {
+        val havana = ZoneId.of("America/Havana")
+        assertEquals(1_772_946_000_000 - 1, dayOf(1_772_902_800_000, havana).last)
+        assertEquals(1_772_946_000_000..<1_772_946_000_000 + 23 * 3_600_000, dayOf(1_772_946_000_000, havana))
     }
 
     @Test
@@ -148,6 +152,7 @@ class PlainFunctionsTest {
                 "2026-12-21T15:53:29.999Z" to "2026-12-21T15:53:29.999Z",
                 "2026-12-21T15:53:02Z" to "2026-12-21T15:53:02Z",
                 "2026-12-21T15:53:00Z" to "2026-12-21T15:53:00Z",
+                "2026-12-21T23:59:40Z" to "2026-12-21T23:59:59.999Z",
             )
         assertEquals(
             times,

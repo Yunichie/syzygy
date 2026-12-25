@@ -127,18 +127,14 @@ fun dateText(
         .withDecimalStyle(DecimalStyle.of(locale))
         .format(nearestMinute(unixMs, zone))
 
-fun nextMidnight(
+fun dayOf(
     unixMs: Long,
     zone: ZoneId,
-): Long =
-    Instant
-        .ofEpochMilli(unixMs)
-        .atZone(zone)
-        .toLocalDate()
-        .plusDays(1)
-        .atStartOfDay(zone)
-        .toInstant()
-        .toEpochMilli()
+): LongRange {
+    val date = Instant.ofEpochMilli(unixMs).atZone(zone).toLocalDate()
+    val (from, until) = listOf(date, date.plusDays(1)).map { it.atStartOfDay(zone).toInstant().toEpochMilli() }
+    return from..<until
+}
 
 fun nearestMinute(
     unixMs: Long,
@@ -153,7 +149,11 @@ fun nearestMinute(
 fun landingTime(
     foundUnixMs: Long,
     zone: ZoneId,
-): Long = maxOf(foundUnixMs, nearestMinute(foundUnixMs, zone).toInstant().toEpochMilli())
+): Long =
+    nearestMinute(foundUnixMs, zone)
+        .toInstant()
+        .toEpochMilli()
+        .coerceIn(foundUnixMs, dayOf(foundUnixMs, zone).last)
 
 private data class ScrubStop(
     val speedDpPerS: Double,

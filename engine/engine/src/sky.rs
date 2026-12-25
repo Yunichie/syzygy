@@ -1,4 +1,5 @@
 use std::f64::consts::{FRAC_PI_2, TAU};
+use std::ops::RangeInclusive;
 
 use almanac::{Crossing, Events, Sight};
 use astro::rotate;
@@ -585,8 +586,8 @@ impl Sky {
         self.clock.is_gliding()
     }
 
-    pub fn find_time(&self, jump: TimeJump) -> Option<i64> {
-        let from_ms = self.clock.heading_ms();
+    pub fn find_time(&self, jump: TimeJump, day: RangeInclusive<i64>) -> Option<i64> {
+        let from_ms = *day.start();
         let ephemeris = self.core.bodies.ephemeris();
         let sun_sets_to = |level_rad| {
             almanac::sun_crossing(
@@ -597,7 +598,7 @@ impl Sky {
                 from_ms,
             )
         };
-        match jump {
+        let found = match jump {
             TimeJump::Sunset => sun_sets_to(almanac::SUN_MOON_RISE_RAD),
             TimeJump::Darkness => sun_sets_to(almanac::ASTRONOMICAL_RAD),
             TimeJump::Moonrise => {
@@ -608,7 +609,8 @@ impl Sky {
                 let sight = self.sight(self.selection?)?;
                 almanac::highest(ephemeris, sight, self.observer, from_ms)
             }
-        }
+        };
+        found.filter(|unix_ms| day.contains(unix_ms))
     }
 
     pub fn tonight(&self) -> Option<almanac::Night> {
@@ -1775,18 +1777,14 @@ pub(crate) mod tests {
     fn the_next_jump_starts_from_where_the_last_one_is_going() {
         let mut sky = phone();
         assert!(draw_at(&mut sky, 0));
-        let Some(first_ms) = sky.find_time(TimeJump::Sunset) else {
-            panic!("no sunset");
-        };
+        let unix_ms = found(&sky, TimeJump::Sunset);
         sky.handle(Command::SetTime {
-            unix_ms: first_ms + 60_000,
+            unix_ms,
             animated: true,
         });
         assert!(draw_at(&mut sky, FRAME_NS));
-        let Some(next_ms) = sky.find_time(TimeJump::Sunset) else {
-            panic!("no next sunset");
-        };
-        assert!(next_ms > first_ms + 80_000_000, "{first_ms} {next_ms}");
+        assert!(sky.is_time_gliding());
+        assert_eq!(sky.heading_unix_ms(), unix_ms);
     }
 
     #[test]
@@ -5623,8 +5621,13 @@ pub(crate) mod tests {
             .to_degrees()
     }
 
+    fn next(sky: &Sky, jump: TimeJump) -> Option<i64> {
+        let from_ms = sky.heading_unix_ms();
+        sky.find_time(jump, from_ms..=from_ms + almanac::WINDOW_MS)
+    }
+
     fn found(sky: &Sky, jump: TimeJump) -> i64 {
-        let Some(unix_ms) = sky.find_time(jump) else {
+        let Some(unix_ms) = next(sky, jump) else {
             panic!("no {jump:?}");
         };
         unix_ms
@@ -5885,7 +5888,7 @@ pub(crate) mod tests {
 
     #[test]
     fn highest_needs_a_selection() {
-        assert_eq!(sky_at_the_tap().find_time(TimeJump::Highest), None);
+        assert_eq!(next(&sky_at_the_tap(), TimeJump::Highest), None);
         let mut sky = sky_with_sirius();
         let unix_ms = found(&sky, TimeJump::Highest);
         show(&mut sky, unix_ms);
@@ -5905,20 +5908,26 @@ pub(crate) mod tests {
             sky.selected()
                 .is_some_and(|selected| selected.events.transit_ms.is_some())
         );
-        assert_eq!(sky.find_time(TimeJump::Highest), None);
+        assert_eq!(next(&sky, TimeJump::Highest), None);
     }
 
     #[test]
-    fn jumps_search_from_shown_time() {
-        let mut sky = sky_at_the_tap();
-        sky.handle(Command::ShiftTime { by_ms: 172_800_000 });
-        assert!(draw_at(&mut sky, TAP_NS));
-        let shown_ms = wall_at(TAP_NS) + 172_800_000;
-        let unix_ms = found(&sky, TimeJump::Sunset);
-        assert!(
-            (shown_ms + 1..=shown_ms + almanac::WINDOW_MS).contains(&unix_ms),
-            "{unix_ms} from {shown_ms}"
-        );
+    fn jumps_stay_in_their_day() {
+        let sky = sky_with_sirius();
+        for jump in JUMPS {
+            let unix_ms = found(&sky, jump);
+            let hour_ms = 3_600_000;
+            for (day, wanted) in [
+                (unix_ms - hour_ms..=unix_ms + hour_ms, true),
+                (unix_ms - 2 * hour_ms..=unix_ms - hour_ms, false),
+                (unix_ms + hour_ms..=unix_ms + 2 * hour_ms, false),
+            ] {
+                let found_ms = sky.find_time(jump, day);
+                let is_near = found_ms.is_some_and(|found_ms| (found_ms - unix_ms).abs() <= 1_000);
+                assert_eq!(is_near, wanted, "{jump:?} {found_ms:?}");
+                assert_eq!(found_ms.is_some(), wanted, "{jump:?}");
+            }
+        }
     }
 
     #[test]
@@ -5928,8 +5937,8 @@ pub(crate) mod tests {
             observer: observer_at(89.0, 0.0),
         });
         assert!(draw_at(&mut sky, TAP_NS));
-        assert_eq!(sky.find_time(TimeJump::Darkness), None);
-        assert!(sky.find_time(TimeJump::Sunset).is_some());
+        assert_eq!(next(&sky, TimeJump::Darkness), None);
+        assert!(next(&sky, TimeJump::Sunset).is_some());
     }
 
     const JUMPS: [TimeJump; 4] = [
@@ -5946,7 +5955,7 @@ pub(crate) mod tests {
         for before_end_ms in [86_400_000, 3_600_000, 1] {
             show(&mut sky, end_ms - before_end_ms);
             for jump in JUMPS {
-                let unix_ms = sky.find_time(jump);
+                let unix_ms = next(&sky, jump);
                 assert!(
                     unix_ms.is_none_or(|unix_ms| unix_ms < end_ms),
                     "{jump:?} gave {unix_ms:?}"

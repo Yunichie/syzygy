@@ -1068,8 +1068,15 @@ impl SkyEngine {
         Ok(self.sky()?.heading_unix_ms())
     }
 
-    pub fn find_time(&self, jump: TimeJump) -> Result<Option<i64>, SkyError> {
-        Ok(self.sky()?.find_time(jump.into()))
+    pub fn find_time(
+        &self,
+        jump: TimeJump,
+        first_unix_ms: i64,
+        last_unix_ms: i64,
+    ) -> Result<Option<i64>, SkyError> {
+        Ok(self
+            .sky()?
+            .find_time(jump.into(), first_unix_ms..=last_unix_ms))
     }
 
     pub fn tonight(&self) -> Result<Option<TonightReport>, SkyError> {
@@ -1591,10 +1598,13 @@ mod tests {
     fn find_time_needs_no_surface() {
         let engine = golden_engine();
         assert!(matches!(
-            engine.find_time(TimeJump::Sunset),
+            engine.find_time(TimeJump::Sunset, OPEN_MS, OPEN_MS + 86_400_000),
             Ok(Some(unix_ms)) if unix_ms > OPEN_MS
         ));
-        assert_eq!(engine.find_time(TimeJump::Highest), Ok(None));
+        assert_eq!(
+            engine.find_time(TimeJump::Highest, OPEN_MS, OPEN_MS + 86_400_000),
+            Ok(None)
+        );
     }
 
     #[test]
