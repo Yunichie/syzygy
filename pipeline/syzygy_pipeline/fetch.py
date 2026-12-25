@@ -4,12 +4,14 @@ import time
 import urllib.parse
 import urllib.request
 from collections.abc import Mapping
+from concurrent.futures import ThreadPoolExecutor
 from http.client import HTTPResponse
 from pathlib import Path
 
 POLL_INTERVAL_S = 2
 POLL_LIMIT_S = 600
 TAP_ROW_LIMIT = 50_000
+QUERIES_AT_ONCE = 4
 TIMEOUT_S = 60
 USER_AGENT = "syzygy-pipeline/0.1"
 WDQS = "https://query.wikidata.org/sparql"
@@ -56,14 +58,17 @@ def _save(path: Path, data: bytes) -> None:
 
 
 def _query_parts(source: Mapping[str, str], cache_dir: Path) -> bytes:
-    header, rows = b"", b""
-    for part in range(source["parts"]):
-        path = cache_dir / f"{source['file']}-parts" / f"{part}.csv"
+    query = hashlib.sha256(source["adql"].encode()).hexdigest()[:8]
+
+    def read_part(part: int) -> list[bytes]:
+        path = cache_dir / f"{source['file']}-parts-{query}" / f"{part}.csv"
         if not path.exists():
             _save(path, _query(source, source["adql"].format(part=part)))
-        header, more = path.read_bytes().split(b"\n", 1)
-        rows += more
-    return header + b"\n" + rows
+        return path.read_bytes().split(b"\n", 1)
+
+    with ThreadPoolExecutor(QUERIES_AT_ONCE) as pool:
+        parts = list(pool.map(read_part, range(source["parts"])))
+    return parts[0][0] + b"\n" + b"".join(rows for _, rows in parts)
 
 
 def fetch(source: Mapping[str, str], cache_dir: Path) -> Path:

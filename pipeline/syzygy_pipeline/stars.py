@@ -1,6 +1,6 @@
 import csv
 import math
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -64,9 +64,9 @@ class TychoRow:
     vt_mag: float | None
 
 
-def _read_csv(path: Path) -> list[dict[str, str]]:
+def _read_csv(path: Path) -> Iterator[dict[str, str]]:
     with path.open(newline="") as file:
-        return list(csv.DictReader(file))
+        yield from csv.DictReader(file)
 
 
 def read_gaia_rows(path: Path) -> list[GaiaRow]:
@@ -81,7 +81,7 @@ def read_gaia_rows(path: Path) -> list[GaiaRow]:
             bp_rp_mag=optional_float(row["bp_rp"]),
             ruwe=optional_float(row["ruwe"]),
             hip=int(row["hip"]) if row["hip"] else None,
-            tyc=row["tyc"] or None,
+            tyc=row.get("tyc") or None,
         )
         for row in _read_csv(path)
     ]
@@ -109,7 +109,7 @@ def read_hipparcos_rows(path: Path) -> list[HipparcosRow]:
 
 
 def read_tycho_rows(path: Path) -> tuple[list[TychoRow], int]:
-    all_rows = _read_csv(path)
+    all_rows = list(_read_csv(path))
     rows = [
         TychoRow(
             tyc=row["id"],

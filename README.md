@@ -37,6 +37,9 @@ uv run python -m syzygy_pipeline build-deep-sky --cache build/cache --out build/
 # Cities pack (also needed by the app build; reads reference/cities.csv, builds in seconds)
 uv run python -m syzygy_pipeline build-cities --cache build/cache --out build/assets/cities.syzp
 
+# Faint star pack (also needed by the app build; the first run asks the Gaia archive 768 questions, about an hour, then builds in minutes)
+uv run python -m syzygy_pipeline build-faint-stars --cache build/cache --out build/assets/faint-stars.syzp
+
 # Cities (to refresh reference/cities.csv, put the new sha256 of both GeoNames files in sources.toml, review the diff and commit; GeoNames changes them daily)
 uv run python -m syzygy_pipeline cities --cache build/cache --out reference/cities.csv
 

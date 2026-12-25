@@ -14,6 +14,7 @@ __pycache__/
 !/engine/skydata/tests/data/golden.syzp
 !/engine/skydata/tests/data/golden-deep-sky.syzp
 !/engine/skydata/tests/data/golden-cities.syzp
+!/engine/skydata/tests/data/golden-faint-stars.syzp
 
 .idea/
 .vscode/

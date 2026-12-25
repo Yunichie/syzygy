@@ -13,6 +13,7 @@ from syzygy_pipeline import (
     constellations,
     deep_sky,
     ephemeris,
+    faint,
     merge,
     names,
     pack,
@@ -39,6 +40,8 @@ NICKNAMES = PIPELINE / "reference" / "nicknames.csv"
 CONSTELLATION_LINES = PIPELINE / "reference" / "constellation-lines.csv"
 V_LIMIT_MAG = 8.0
 CORE_STAR_COUNT = range(40_000, 60_001)
+FAINT_V_LIMIT_MAG = 12.3
+FAINT_STAR_COUNT = range(2_900_000, 3_100_001)
 SOURCES = {
     "gaia_dr3_bright": "Gaia DR3 (ESA/Gaia/DPAC), stars and Milky Way",
     "hipparcos": "Hipparcos (ESA)",
@@ -233,6 +236,39 @@ def golden_deep_sky(out: Path) -> None:
     )
 
 
+def _write_faint_stars(
+    out: Path,
+    pack_id: str,
+    manifest: Sequence[tuple[str, str]],
+    known: Sequence[pack.StarRecord],
+) -> None:
+    sections = [
+        (pack.MANIFEST, pack.encode_manifest(manifest)),
+        *pack.encode_faint_stars(*faint.in_tiles(known)),
+    ]
+    pack.write_pack(out, pack_id, 1, sections)
+
+
+def golden_faint_stars(out: Path) -> None:
+    _write_faint_stars(
+        out,
+        "golden-faint",
+        [
+            ("pack", "golden-faint"),
+            ("licence", "CC0-1.0"),
+            ("source", "Test faint stars, CC0 1.0"),
+            ("credit", "Syzygy"),
+        ],
+        [
+            pack.StarRecord(5 << 51, 60, 20, None, None, 12.0, 0.65),
+            pack.StarRecord((5 << 51) + 1, 61, 21, -20, 30, 8.5, None),
+            pack.StarRecord((5 << 51) + 2, 67, 20, 0, 0, 10.25, 1.5),
+            pack.StarRecord(9 << 51, 269.45, 4.74, -801.551, 10362.394, 9.54, 1.57, hip=87937),
+            pack.StarRecord(10**19 + 4, 270, 5, None, None, 11.0, 0.0, hip=4),
+        ],
+    )
+
+
 def _validate(
     core: Sequence[pack.StarRecord],
     rows: Sequence[tuple[float, ...]],
@@ -421,6 +457,37 @@ def build_core(cache: Path, out: Path) -> None:
     print(f"{len(core)} stars, V {core[0].v_mag:.3f} to {core[-1].v_mag:.3f}, {out}")
 
 
+def build_faint_stars(cache: Path, out: Path) -> None:
+    sources = _sources()
+    gaia, hipparcos = (
+        fetch(sources[name], cache) for name in ("gaia_dr3_faint", "hipparcos_faint")
+    )
+    core, _ = _merged_stars(sources, cache)
+    found, report = merge.merge(
+        stars.read_gaia_rows(gaia), stars.read_hipparcos_rows(hipparcos), [], FAINT_V_LIMIT_MAG
+    )
+    for name, value in vars(report).items():
+        print(f"{name}: {value}")
+    known = faint.without_core(found, core)
+    if len(known) not in FAINT_STAR_COUNT:
+        raise SystemExit(f"{len(known)} faint stars, expected 2900000-3100000")
+    manifest = [("pack", "faint-stars"), ("licence", "CC BY-NC 4.0")]
+    for name, title in (
+        ("gaia_dr3_faint", "Gaia DR3 (ESA/Gaia/DPAC)"),
+        ("hipparcos_faint", "Hipparcos (ESA)"),
+    ):
+        manifest += [
+            ("source", f"{title}, {sources[name]['licence']}"),
+            ("credit", sources[name]["credit"]),
+        ]
+    out.parent.mkdir(parents=True, exist_ok=True)
+    _write_faint_stars(out, "faint-stars", manifest, known)
+    print(
+        f"{len(known)} stars, V {known[0].v_mag:.3f} to {known[-1].v_mag:.3f},"
+        f" {out.stat().st_size} bytes, {out}"
+    )
+
+
 def build_deep_sky(cache: Path, out: Path) -> None:
     sources = _sources()
     objects, left_over = deep_sky.read_objects(
@@ -544,6 +611,14 @@ def main(argv: Sequence[str] | None = None) -> None:
     )
     milky_way_parser.add_argument("--cache", type=Path, required=True)
     milky_way_parser.add_argument("--out", type=Path, required=True)
+    faint_parser = commands.add_parser(
+        "build-faint-stars", help="build the faint star pack from Gaia and Hipparcos"
+    )
+    faint_parser.add_argument("--cache", type=Path, required=True)
+    faint_parser.add_argument("--out", type=Path, required=True)
+    commands.add_parser(
+        "golden-faint-stars", help="write the tiny golden faint star pack"
+    ).add_argument("--out", type=Path, required=True)
     deep_sky_parser = commands.add_parser(
         "build-deep-sky", help="build the deep-sky pack from OpenNGC"
     )
@@ -568,6 +643,10 @@ def main(argv: Sequence[str] | None = None) -> None:
         write_names(arguments.cache, arguments.out)
     elif arguments.command == "milky-way":
         write_milky_way(arguments.cache, arguments.out)
+    elif arguments.command == "build-faint-stars":
+        build_faint_stars(arguments.cache, arguments.out)
+    elif arguments.command == "golden-faint-stars":
+        golden_faint_stars(arguments.out)
     elif arguments.command == "build-deep-sky":
         build_deep_sky(arguments.cache, arguments.out)
     elif arguments.command == "golden-deep-sky":

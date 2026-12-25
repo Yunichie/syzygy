@@ -20,6 +20,7 @@ METEOR_SHOWERS, BODY_MAPS = 12, 13
 DEEP_SKY, DEEP_SKY_DESIGNATIONS = 14, 15
 STAR_FACTS, SPECTRAL_TYPES, STAR_DESIGNATIONS = 16, 17, 18
 CITIES, CITY_NAMES, CITY_REGIONS, CITY_ZONES = 19, 20, 21, 22
+TILES, STAR_NUMBERS = 23, 24
 HIPPARCOS, TYCHO2, GAIA_DR3 = 1, 2, 3
 UNKNOWN_B_V = UNKNOWN_MAG = -32768
 UNKNOWN_ANGLE = 255
@@ -44,6 +45,8 @@ MAPS_HEADER = struct.Struct("<I4x")
 MAP_ENTRY = struct.Struct("<II")
 DEEP_SKY_RECORD = struct.Struct("<IiHHhhBBBx")
 CITY = struct.Struct("<iiIHH")
+TILE = struct.Struct("<ffffI")
+STAR_NUMBER = struct.Struct("<Q")
 CITY_UNITS_PER_DEGREE = 100_000
 MAX_MAPS, MAX_MAP_BYTES = 16, 2**20
 MAX_NAME_BYTES = 64
@@ -68,6 +71,13 @@ class StarRecord:
     b_v_mag: float | None
     hip: int | None = None
     tyc: str | None = None
+
+
+@dataclass(frozen=True)
+class Tile:
+    centre: tuple[float, float, float]
+    radius_rad: float
+    first: int
 
 
 @dataclass(frozen=True)
@@ -134,6 +144,16 @@ def _encode_star(star: StarRecord) -> bytes:
 
 def encode_stars(stars: Iterable[StarRecord]) -> bytes:
     return b"".join(map(_encode_star, core_order(stars)))
+
+
+def encode_faint_stars(
+    stars: Sequence[StarRecord], tiles: Sequence[Tile]
+) -> list[tuple[int, bytes]]:
+    return [
+        (TILES, b"".join(TILE.pack(*tile.centre, tile.radius_rad, tile.first) for tile in tiles)),
+        (STARS, b"".join(map(_encode_star, stars))),
+        (STAR_NUMBERS, b"".join(STAR_NUMBER.pack(star.hip or star.source_id) for star in stars)),
+    ]
 
 
 def tycho_number(tyc: str) -> int:

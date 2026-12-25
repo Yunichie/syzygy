@@ -29,11 +29,33 @@ licence_url = "https://www.cosmos.esa.int/web/gaia-users/license"
 terms = "https://www.cosmos.esa.int/web/esdc/terms-and-conditions"
 credit = "ESA, Gaia DPAC"
 
+[gaia_dr3_faint]
+tap = "https://gea.esac.esa.int/tap-server/tap"
+adql = "SELECT g.source_id, g.ra, g.dec, g.pmra, g.pmdec, g.phot_g_mean_mag, g.bp_rp, g.ruwe, h.original_ext_source_id AS hip FROM gaiadr3.gaia_source AS g LEFT OUTER JOIN gaiadr3.hipparcos2_best_neighbour AS h ON h.source_id = g.source_id WHERE g.source_id >= {part} * 9007199254740992 AND g.source_id < ({part} + 1) * 9007199254740992 AND g.phot_g_mean_mag < 12.4 AND (g.bp_rp IS NULL OR g.bp_rp < -0.5 OR g.bp_rp > 5.0 OR g.phot_g_mean_mag + 0.02704 - 0.01424 * g.bp_rp + 0.2156 * g.bp_rp * g.bp_rp - 0.01426 * g.bp_rp * g.bp_rp * g.bp_rp < 12.31) ORDER BY g.source_id"
+parts = 768
+file = "gaia-dr3-faint.csv"
+sha256 = "5206f82d942d355cf88d4b503c5f8f1721e0366a0929e217b5c8a15114120795"
+licence = "CC BY-NC 3.0 IGO"
+licence_url = "https://www.cosmos.esa.int/web/gaia-users/license"
+terms = "https://www.cosmos.esa.int/web/esdc/terms-and-conditions"
+credit = "ESA, Gaia DPAC"
+
 [hipparcos]
 tap = "https://gea.esac.esa.int/tap-server/tap"
 adql = "SELECT h.hip, h.vmag, h.b_v, h.hpmag, n.ra AS new_ra, n.dec AS new_de, n.plx AS new_plx, n.pm_ra AS new_pmra, n.pm_de AS new_pmde, h.ra, h.de, h.plx, h.pmra, h.pmde FROM public.hipparcos AS h LEFT OUTER JOIN public.hipparcos_newreduction AS n ON n.hip = h.hip WHERE h.vmag <= 8.0 OR (h.vmag IS NULL AND h.hpmag < 8.3) ORDER BY h.hip"
 file = "hipparcos-bright.csv"
 sha256 = "d3c1bb08a27a84500889df60997d5f0105f874013b330eb4b1efaa2c4e6e15ee"
+licence = "CC BY-NC 3.0 IGO"
+licence_url = "https://www.cosmos.esa.int/web/esdc/terms-and-conditions"
+terms = "https://www.cosmos.esa.int/web/esdc/terms-and-conditions"
+credit = "ESA"
+
+[hipparcos_faint]
+tap = "https://gea.esac.esa.int/tap-server/tap"
+adql = "SELECT h.hip, h.vmag, h.b_v, h.hpmag, n.ra AS new_ra, n.dec AS new_de, n.plx AS new_plx, n.pm_ra AS new_pmra, n.pm_de AS new_pmde, h.ra, h.de, h.plx, h.pmra, h.pmde FROM public.hipparcos AS h LEFT OUTER JOIN public.hipparcos_newreduction AS n ON n.hip = h.hip WHERE h.hip >= {part} * 45000 AND h.hip < ({part} + 1) * 45000 AND (h.vmag <= 12.3 OR (h.vmag IS NULL AND h.hpmag < 12.6)) ORDER BY h.hip"
+parts = 3
+file = "hipparcos-faint.csv"
+sha256 = "e942d32dd4222ab9adfa6a871d3d4648103879517fbfc16f19ea0bd91adb27ff"
 licence = "CC BY-NC 3.0 IGO"
 licence_url = "https://www.cosmos.esa.int/web/esdc/terms-and-conditions"
 terms = "https://www.cosmos.esa.int/web/esdc/terms-and-conditions"

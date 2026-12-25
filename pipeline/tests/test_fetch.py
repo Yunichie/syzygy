@@ -1,6 +1,8 @@
 import hashlib
 import tempfile
+import threading
 import unittest
+from collections.abc import Callable
 from pathlib import Path
 from unittest import mock
 
@@ -75,15 +77,29 @@ class FetchSparqlTest(unittest.TestCase):
 
 
 class FetchPartsTest(unittest.TestCase):
-    def fetch(self, answers: list[bytes], sha256: str, cache: Path) -> Path:
+    def fetch(
+        self,
+        answers: list[bytes | SystemExit] | Callable,
+        sha256: str,
+        cache: Path,
+        adql: str = "SELECT x FROM y WHERE part = {part}",
+    ) -> Path:
         source = {
             "tap": "https://archive.test/tap",
-            "adql": "SELECT x FROM y WHERE part = {part}",
+            "adql": adql,
             "parts": 2,
             "file": "sums.csv",
             "sha256": sha256,
         }
-        with mock.patch("syzygy_pipeline.fetch._run_query", side_effect=answers) as self.query:
+
+        def answer(_: str, adql: str) -> bytes:
+            result = answers[int(adql.split()[-1])]
+            if isinstance(result, SystemExit):
+                raise result
+            return result
+
+        side_effect = answers if callable(answers) else answer
+        with mock.patch("syzygy_pipeline.fetch._run_query", side_effect=side_effect) as self.query:
             return fetch(source, cache)
 
     def test_parts_are_joined_under_one_header(self) -> None:
@@ -92,7 +108,7 @@ class FetchPartsTest(unittest.TestCase):
             digest = hashlib.sha256(joined).hexdigest()
             path = self.fetch([b"x\n1\n2\n", b"x\n3\n"], digest, Path(directory))
             self.assertEqual(path.read_bytes(), joined)
-        self.assertEqual(
+        self.assertCountEqual(
             [call.args[1] for call in self.query.call_args_list],
             ["SELECT x FROM y WHERE part = 0", "SELECT x FROM y WHERE part = 1"],
         )
@@ -102,11 +118,34 @@ class FetchPartsTest(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 self.fetch([b"x\n1\n", SystemExit("ABORTED")], "", Path(directory))
             digest = hashlib.sha256(b"x\n1\n2\n").hexdigest()
-            self.fetch([b"x\n2\n"], digest, Path(directory))
+            self.fetch([SystemExit("asked twice"), b"x\n2\n"], digest, Path(directory))
         self.assertEqual(self.query.call_count, 1)
 
+    def test_parts_of_an_older_query_are_not_used(self) -> None:
+        digest = hashlib.sha256(b"x\n3\n4\n").hexdigest()
+        with tempfile.TemporaryDirectory() as directory:
+            with self.assertRaises(SystemExit):
+                self.fetch([b"x\n1\n", b"x\n2\n"], "", Path(directory))
+            newer = "SELECT x FROM z WHERE part = {part}"
+            path = self.fetch([b"x\n3\n", b"x\n4\n"], digest, Path(directory), newer)
+            self.assertEqual(path.read_bytes(), b"x\n3\n4\n")
+
+    def test_parts_download_side_by_side(self) -> None:
+        both = threading.Barrier(2, timeout=5)
+
+        def answer(_: str, adql: str) -> bytes:
+            both.wait()
+            return f"x\n{adql.split()[-1]}\n".encode()
+
+        digest = hashlib.sha256(b"x\n0\n1\n").hexdigest()
+        with tempfile.TemporaryDirectory() as directory:
+            self.fetch(answer, digest, Path(directory))
+
     def test_a_truncated_part_is_refused(self) -> None:
-        with tempfile.TemporaryDirectory() as directory, self.assertRaises(SystemExit):
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            self.assertRaisesRegex(SystemExit, "truncated"),
+        ):
             self.fetch([b"x\n" + b"1\n" * 50_000, b"x\n1\n"], "", Path(directory))
 
 
