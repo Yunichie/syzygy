@@ -41,7 +41,7 @@ impl Sky {
         let of = (target, self.events_from_ms()?, self.observer());
         let is_fresh = |outlook: &Outlook| {
             let fits = |curve: Curve| (curve.fits.from_ms..curve.fits.until_ms).contains(&shown_ms);
-            outlook.of == of && outlook.curve.is_none_or(fits)
+            outlook.of == of && (self.is_time_gliding() || outlook.curve.is_none_or(fits))
         };
         if self.outlook.as_ref().is_some_and(is_fresh) {
             return Some(());

@@ -1,6 +1,7 @@
 package app.syzygy
 
 import android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK
+import android.app.UiAutomation
 import android.content.Context.MODE_PRIVATE
 import android.graphics.Rect
 import android.os.Build
@@ -113,7 +114,7 @@ class SearchPanelTest {
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             show(scenario, FULL_MOON)
             openSearch()
-            assertTrue(eventually { whatsUp().isNotEmpty() })
+            awaitWhatsUp()
             val brightest = whatsUp().first()
             press(brightest)
             assertTrue(eventually { field() == null && "Centre" in texts() && brightest in texts() })
@@ -126,7 +127,7 @@ class SearchPanelTest {
             val sky = sky(scenario)
             show(scenario, FULL_MOON)
             openSearch()
-            assertTrue(eventually { whatsUp().isNotEmpty() })
+            awaitWhatsUp()
             val before = whatsUp()
             val held = hold(sky)
             type("ma")
@@ -145,9 +146,9 @@ class SearchPanelTest {
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             show(scenario, FULL_MOON)
             openSearch()
-            assertTrue(eventually { whatsUp().isNotEmpty() })
+            awaitWhatsUp()
             val before = whatsUp()
-            show(scenario, Command.SetTime(FULL_MOON.unixMs + 43_200_000))
+            show(scenario, Command.SetTime(FULL_MOON.unixMs + 43_200_000, animated = false))
             assertTrue(eventually { whatsUp().isNotEmpty() && whatsUp() != before })
         }
     }
@@ -313,6 +314,24 @@ class SearchPanelTest {
     }
 
     @Test
+    fun theBarsMakeWayForSearchInALowWindow() {
+        automation.setRotation(UiAutomation.ROTATION_FREEZE_90)
+        try {
+            withKeyboard {
+                ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                    openSearch()
+                    assertTrue("the keyboard never opened", eventually { keyboardTop(scenario) != null })
+                    assertTrue("the bars stayed under the search", eventually { field() != null && described("Layers") == null })
+                    automation.performGlobalAction(GLOBAL_ACTION_BACK)
+                    assertTrue("the bars never came back", eventually { field() != null && described("Layers") != null })
+                }
+            }
+        } finally {
+            automation.setRotation(UiAutomation.ROTATION_UNFREEZE)
+        }
+    }
+
+    @Test
     fun atNightTheKeyboardWaitsForATap() {
         val options = instrumentation.targetContext.getSharedPreferences("options", MODE_PRIVATE)
         options.edit(commit = true) { putBoolean("night", true) }
@@ -415,6 +434,10 @@ class SearchPanelTest {
         scenario.onActivity { sky.send(time) }
     }
 
+    private fun awaitWhatsUp() {
+        if (!eventually { whatsUp().isNotEmpty() }) throw AssertionError("only ${texts()}")
+    }
+
     private fun whatsUp(): List<String> = texts().dropWhile { it != "What's up" }.drop(1)
 
     private fun openSearch() {
@@ -490,7 +513,7 @@ class SearchPanelTest {
         const val KEYBOARD_SETTING = "show_ime_with_hard_keyboard"
         val MARS = Hit(3u, SkyObject.Body(BodyKind.MARS), true)
         val JUPITER = VisibleObject(5u, SkyObject.Body(BodyKind.JUPITER), 60.0, 225.0)
-        val FULL_MOON = Command.SetTime(1_767_477_600_000L)
+        val FULL_MOON = Command.SetTime(1_767_477_600_000L, animated = false)
         val GEMINIDS = Highlight(50_037u, 1_765_677_600_000L, SkyEvent.Shower("Geminids", "Gemini", moonlit = false))
         val LEONIDS = Highlight(50_045u, 1_763_443_524_022L, SkyEvent.Shower("Leonids", "Leo", moonlit = false))
         val ANDROMEDA =

@@ -12,16 +12,22 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
@@ -32,6 +38,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
@@ -84,6 +91,25 @@ private const val FLICK_DAMPING = 0.82f
 private val FLICK_PER_S = 250.dp
 private val HANDLE_SPACE = 26.dp
 private val SPACE_ABOVE = 74.dp
+private val LEAST_HEIGHT = 200.dp
+
+val screenEdges: WindowInsets
+    @Composable get() = WindowInsets.systemBars.union(WindowInsets.displayCutout)
+
+@Composable
+fun sheetCoversBars(): Boolean {
+    val density = LocalDensity.current
+    val edges = screenEdges
+    val keyboard = WindowInsets.ime
+    val windowPx = LocalWindowInfo.current.containerSize.height
+    val covers by remember(density, edges, keyboard, windowPx) {
+        derivedStateOf {
+            val spacePx = windowPx - edges.getTop(density) - keyboard.getBottom(density)
+            spacePx < with(density) { (SPACE_ABOVE + LEAST_HEIGHT).toPx() }
+        }
+    }
+    return covers
+}
 
 enum class SheetStop { HIDDEN, REST, FULL }
 
@@ -157,11 +183,15 @@ fun GlassSheet(
     var touched by remember { mutableStateOf(false) }
     var byHandle by remember { mutableStateOf(false) }
     val navigationBar = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    BoxWithConstraints(modifier.fillMaxSize().statusBarsPadding().imePadding(), contentAlignment = Alignment.BottomCenter) {
+    BoxWithConstraints(
+        modifier.fillMaxSize().windowInsetsPadding(screenEdges.only(WindowInsetsSides.Top)).imePadding(),
+        contentAlignment = Alignment.BottomCenter,
+    ) {
         val density = LocalDensity.current
         val screenPx = LocalWindowInfo.current.containerSize.height
         val bottomPx = with(density) { (navigationBar + 20.dp).toPx() }
-        val limitPx = minOf(screenPx * SCREEN_SHARE, with(density) { minOf(740.dp, maxHeight - SPACE_ABOVE).toPx() })
+        val space = maxOf(maxHeight - SPACE_ABOVE, minOf(maxHeight - 8.dp, LEAST_HEIGHT)).coerceIn(0.dp, 740.dp)
+        val limitPx = minOf(screenPx * SCREEN_SHARE, with(density) { space.toPx() })
         val fullPx = minOf(contentPx.toFloat(), limitPx)
         val stops =
             buildList {

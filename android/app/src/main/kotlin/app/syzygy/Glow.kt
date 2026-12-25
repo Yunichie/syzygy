@@ -13,7 +13,6 @@ import androidx.compose.ui.geometry.isSpecified
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.ContentDrawScope
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.node.CompositionLocalConsumerModifierNode
 import androidx.compose.ui.node.DelegatableNode
 import androidx.compose.ui.node.DrawModifierNode
@@ -73,8 +72,7 @@ private class GlowNode(
 
     override fun ContentDrawScope.draw() {
         if (strength.value > 0) {
-            val ink = currentValueOf(LocalContentColor)
-            val color = if (ink.luminance() < 0.1f) Color.White.copy(alpha = 0.7f) else ink.copy(alpha = 0.36f)
+            val color = currentValueOf(LocalContentColor).copy(alpha = 0.36f)
             val centre = finger.takeIf { it.isSpecified } ?: center
             val radius = 64.dp.toPx() * (0.6f + 0.4f * strength.value)
             val light = Brush.radialGradient(listOf(color.copy(alpha = color.alpha * strength.value), Color.Transparent), centre, radius)

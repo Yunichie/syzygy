@@ -1,5 +1,6 @@
 package app.syzygy
 
+import android.animation.ValueAnimator
 import android.hardware.Sensor
 import android.hardware.SensorManager
 import androidx.activity.compose.BackHandler
@@ -10,15 +11,11 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.systemBars
-import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -63,6 +60,7 @@ import app.syzygy.engine.TonightReport
 import app.syzygy.engine.VisibleObject
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.first
 import java.time.ZoneId
 import java.util.Optional
 import java.util.concurrent.atomic.AtomicReference
@@ -73,6 +71,8 @@ private const val WHATS_UP_MAX_AGE_MS = 600_000
 private const val POPOVER_STIFFNESS = 500f
 
 enum class SkyPanel { TIME, LAYERS, SEARCH, TONIGHT, PLACE }
+
+private enum class UnderBar { LAYERS, COMPASS_HINT, LOCATION_BUTTON }
 
 private enum class SheetKind(
     @param:StringRes val title: Int?,
@@ -127,12 +127,13 @@ fun SkyScreen(
     val sky = remember { AtomicReference<SkySurfaceView>() }
     val glass = remember { GlassState { sky.get()?.setGlass(it) } }
     val solidGlass = wantsHighContrast()
-    var glassIsLight by remember { mutableStateOf(false) }
 
     fun send(command: Command) {
         missedJump = false
         sky.get()?.send(command)
     }
+
+    fun moveTo(unixMs: Long) = send(Command.SetTime(unixMs, ValueAnimator.areAnimatorsEnabled()))
 
     fun find(
         jump: TimeJump,
@@ -143,7 +144,7 @@ fun SkyScreen(
             if (unixMs == null) {
                 missedJump = true
             } else {
-                send(Command.SetTime(landingTime(unixMs, zone)))
+                moveTo(landingTime(unixMs, zone))
                 onFound()
             }
         }
@@ -189,7 +190,7 @@ fun SkyScreen(
         unixMs: Long,
     ) {
         if (shownTime != null && abs(shownTime.rate) > 1) send(Command.SetRate(1.0))
-        send(Command.SetTime(landingTime(unixMs, zone)))
+        moveTo(landingTime(unixMs, zone))
         pick(id)
     }
 
@@ -197,7 +198,7 @@ fun SkyScreen(
         when (jump) {
             Jump.SUNSET -> find(TimeJump.SUNSET)
             Jump.DARKNESS -> find(TimeJump.DARKNESS)
-            Jump.MIDNIGHT -> shownTime?.let { send(Command.SetTime(nextMidnight(it.unixMs, zone))) }
+            Jump.MIDNIGHT -> sky.get()?.headingTime { moveTo(nextMidnight(it, zone)) }
             Jump.MOONRISE -> find(TimeJump.MOONRISE)
             Jump.HIGHEST -> find(TimeJump.HIGHEST, ::centre)
         }
@@ -241,7 +242,7 @@ fun SkyScreen(
         }
     }
 
-    SyzygyTheme(options.night, glass, zone, glassIsLight) {
+    SyzygyTheme(options.night, glass, zone) {
         Surface(modifier = modifier.fillMaxSize()) {
             if (failed) {
                 SkyUnavailable()
@@ -251,7 +252,7 @@ fun SkyScreen(
                         SkySurfaceView(context, backend, place?.place, onFirstFrame, onError, onSelected, onTime) { sources = it }
                             .also(sky::set)
                             .apply {
-                                onGlassIsLight = { glassIsLight = it }
+                                onObjectTapped = { panel = null }
                                 onTouched = {
                                     touches++
                                     if (panel == SkyPanel.LAYERS) panel = null
@@ -280,15 +281,24 @@ fun SkyScreen(
                     selected != null -> SheetKind.CARD
                     else -> null
                 }
-            DimSystemBars(options.night, overLight = glassIsLight && sheet != null)
+            val barsShown = shownTime != null && controlsShown && !(sheet != null && sheetCoversBars())
+            val underBar =
+                when {
+                    panel == SkyPanel.LAYERS && shownTime != null -> UnderBar.LAYERS
+                    sheet != null -> null
+                    pointing && compassPoor -> UnderBar.COMPASS_HINT
+                    askForLocation -> UnderBar.LOCATION_BUTTON
+                    else -> null
+                }
+            DimSystemBars(options.night)
             Box(
                 Modifier
                     .fillMaxSize()
-                    .windowInsetsPadding(WindowInsets.systemBars.union(WindowInsets.displayCutout))
+                    .windowInsetsPadding(screenEdges)
                     .padding(horizontal = 14.dp, vertical = 8.dp),
             ) {
                 Column(horizontalAlignment = Alignment.Start, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Fading(visible = shownTime != null && controlsShown) { shown ->
+                    Fading(visible = barsShown) { shown ->
                         shownTime?.let {
                             SkyTopBar(
                                 place = place?.let { saved -> placeName(LocalResources.current, saved) },
@@ -302,22 +312,23 @@ fun SkyScreen(
                             )
                         }
                     }
-                    Fading(visible = panel == SkyPanel.LAYERS && shownTime != null) { shown ->
-                        LayersPopover(
-                            options,
-                            onOptions,
-                            Modifier.graphicsLayer {
-                                val scale = 0.9f + 0.1f * shown()
-                                scaleX = scale
-                                scaleY = scale
-                                transformOrigin = TransformOrigin(if (leftToRight) 0.8f else 0.2f, 0f)
-                            },
-                            shown,
-                        )
-                    }
-                    if (panel != SkyPanel.LAYERS) {
-                        if (askForLocation) LocationButton(::useLocation)
-                        if (pointing && compassPoor) CompassHint(Modifier.fillMaxWidth())
+                    OneAtATime(underBar) { shownThing, shown ->
+                        when (shownThing) {
+                            UnderBar.LAYERS ->
+                                LayersPopover(
+                                    options,
+                                    onOptions,
+                                    Modifier.graphicsLayer {
+                                        val scale = 0.9f + 0.1f * shown()
+                                        scaleX = scale
+                                        scaleY = scale
+                                        transformOrigin = TransformOrigin(if (leftToRight) 0.8f else 0.2f, 0f)
+                                    },
+                                    shown,
+                                )
+                            UnderBar.COMPASS_HINT -> CompassHint(Modifier.fillMaxWidth().graphicsLayer { alpha = shown() })
+                            UnderBar.LOCATION_BUTTON -> LocationButton(::useLocation, shown)
+                        }
                     }
                 }
                 Fading(visible = shownTime != null && controlsShown && sheet == null, Modifier.align(Alignment.BottomCenter)) { shown ->
@@ -460,10 +471,27 @@ private fun Fading(
 }
 
 @Composable
-private fun LocationButton(onClick: () -> Unit) {
+private fun <T : Any> OneAtATime(
+    wanted: T?,
+    content: @Composable (T, shown: () -> Float) -> Unit,
+) {
+    var current by remember { mutableStateOf(wanted) }
+    val strength = animateFloatAsState(if (current != null && current == wanted) 1f else 0f, spring(stiffness = POPOVER_STIFFNESS))
+    LaunchedEffect(wanted) {
+        snapshotFlow { current == wanted || strength.value <= 0f }.first { it }
+        current = wanted
+    }
+    current?.let { Box { content(it) { strength.value } } }
+}
+
+@Composable
+private fun LocationButton(
+    onClick: () -> Unit,
+    shown: () -> Float,
+) {
     Box(
         Modifier
-            .glass(GlassKind.BAR, corner = 24.dp, edge = 16.dp)
+            .glass(GlassKind.BAR, corner = 24.dp, edge = 16.dp, alpha = shown)
             .clickable(role = Role.Button, onClick = onClick)
             .heightIn(min = 48.dp)
             .padding(horizontal = 16.dp),

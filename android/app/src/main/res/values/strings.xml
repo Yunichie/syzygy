@@ -97,8 +97,10 @@
     <string name="fact_spectral_type">Spectral type</string>
     <string name="fact_size">Size in the sky</string>
     <string name="fact_lit">Lit</string>
-    <string name="fact_equatorial">RA / Dec</string>
-    <string name="fact_horizontal">Az / Alt</string>
+    <string name="fact_right_ascension">Right ascension</string>
+    <string name="fact_declination">Declination</string>
+    <string name="fact_azimuth">Azimuth</string>
+    <string name="fact_altitude">Altitude</string>
     <string name="fact_names">Also known as</string>
     <string name="distance_light_years">%1$s light years</string>
     <string name="distance_about_light_years">About %1$s light years</string>

@@ -88,7 +88,6 @@ pub struct DrawList {
     pub night: bool,
     pub lenses: Vec<LensInstance>,
     pub glass_shade: f32,
-    pub glass_frost: f32,
     pub glass_solid: bool,
 }
 
@@ -791,7 +790,6 @@ mod tests {
             night: false,
             lenses: Vec::new(),
             glass_shade: 0.0,
-            glass_frost: 0.0,
             glass_solid: false,
         }
     }
@@ -3828,7 +3826,7 @@ mod tests {
     }
 
     #[test]
-    fn shade_darkens_glass_and_frost_whitens_it() {
+    fn shade_darkens_glass_and_zero_adds_nothing() {
         let grey = DrawList {
             sky_linear: [0.2; 3],
             ground: false,
@@ -3836,21 +3834,19 @@ mod tests {
         };
         let encoded = 1.055 * 0.2_f32.powf(1.0 / 2.4) - 0.055;
         for backend in BOTH_BACKENDS {
-            for (glass_shade, glass_frost, expected) in [
-                (0.0, 0.0, encoded + 0.028),
-                (0.5, 0.0, (encoded + 0.055) / 2.0 + 0.028),
-                (0.0, 0.5, (encoded + 1.0) / 2.0 + 0.028),
+            for (glass_shade, expected) in [
+                (0.0, encoded + 0.028),
+                (0.5, (encoded + 0.055) / 2.0 + 0.028),
             ] {
                 let draw = DrawList {
                     glass_shade,
-                    glass_frost,
                     ..grey.clone()
                 };
                 let panel = lens(LensKind::Panel, [40.0, 40.0, 176.0, 176.0]);
                 let red = pixel(&through(backend, 1.0, panel, draw), 256, 128, 128)[0];
                 assert!(
                     (f32::from(red) - expected * 255.0).abs() < 2.5,
-                    "{backend:?} {glass_shade} {glass_frost}: {red}"
+                    "{backend:?} {glass_shade}: {red}"
                 );
             }
         }

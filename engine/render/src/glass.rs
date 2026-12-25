@@ -151,7 +151,6 @@ impl GlassPipeline {
             solid,
             night,
             encode_srgb,
-            draw.glass_frost,
         ];
         let mut bytes = [0; UNIFORM_BYTES];
         write_f32s(&mut bytes, values);

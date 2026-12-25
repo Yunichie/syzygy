@@ -64,6 +64,7 @@ pub enum Command {
     },
     SetTime {
         unix_ms: i64,
+        animated: bool,
     },
     ShiftTime {
         by_ms: i64,
@@ -71,7 +72,9 @@ pub enum Command {
     SetRate {
         rate: f64,
     },
-    Now,
+    Now {
+        animated: bool,
+    },
     SetAtmosphere {
         on: bool,
     },
@@ -214,7 +217,6 @@ impl Sky {
                 night: false,
                 lenses: Vec::with_capacity(MAX_LENSES),
                 glass_shade: 0.0,
-                glass_frost: 0.0,
                 glass_solid: false,
             },
             glass: Vec::new(),
@@ -307,8 +309,8 @@ impl Sky {
                 self.events = None;
                 self.dirty = true;
             }
-            Command::SetTime { unix_ms } => {
-                self.clock.set_time(unix_ms);
+            Command::SetTime { unix_ms, animated } => {
+                self.clock.set_time(unix_ms, animated);
                 self.dirty = true;
             }
             Command::ShiftTime { by_ms } => {
@@ -319,8 +321,8 @@ impl Sky {
                 self.clock.set_rate(rate);
                 self.dirty = true;
             }
-            Command::Now => {
-                self.clock.follow_wall();
+            Command::Now { animated } => {
+                self.clock.follow_wall(animated);
                 self.dirty = true;
             }
             Command::SetAtmosphere { on } => {
@@ -411,12 +413,8 @@ impl Sky {
         }
     }
 
-    pub fn glass_is_light(&self) -> bool {
-        self.draw.glass_frost > 0.0 && !self.draw.glass_solid
-    }
-
     pub fn frame(&mut self, now_ns: u64, wall_unix_ms: i64) -> Option<&render::DrawList> {
-        self.dirty |= self.camera.step_glide(now_ns) || self.camera.is_travelling();
+        self.dirty |= self.camera.step_glide(now_ns) || self.is_animating();
         let shown_ms = self.clock.advance(wall_unix_ms);
         let due = self
             .deadline_ns
@@ -432,8 +430,11 @@ impl Sky {
             .and_then(|target| self.place(target))
             .map(|(icrs, _)| icrs);
         let selected_horizontal = selected.map(|icrs| self.scene.drawn_horizontal(icrs));
-        self.camera
-            .step_turn(now_ns, selected_horizontal.map(azimuth_altitude_rad));
+        self.camera.step_turn(
+            now_ns,
+            selected_horizontal.map(azimuth_altitude_rad),
+            self.clock.is_gliding(),
+        );
         self.camera.step_zoom(now_ns);
         self.camera.step_point(now_ns);
         let object = selected_horizontal.zip(self.selection);
@@ -480,9 +481,10 @@ impl Sky {
             direction_view: astro::rotate(self.camera.view_from_horizontal(), sun).map(to_f32),
             low: to_f32(atmosphere::low_sun(scene.sun_altitude_rad)),
         });
-        let veil = atmosphere::glass_veil(scene.sun_altitude_rad, self.draw.night);
-        self.draw.glass_shade = to_f32(veil.shade);
-        self.draw.glass_frost = to_f32(veil.frost);
+        self.draw.glass_shade = to_f32(atmosphere::glass_shade(
+            scene.sun_altitude_rad,
+            self.draw.night,
+        ));
         self.draw.arcs.clear();
         for grid in grids::shown(scene, &self.camera) {
             grid.add_arcs(scene, &self.camera, &mut self.draw.arcs);
@@ -627,8 +629,16 @@ impl Sky {
         self.clock.state()
     }
 
+    pub fn heading_unix_ms(&self) -> i64 {
+        self.clock.heading_ms()
+    }
+
+    pub(crate) fn is_time_gliding(&self) -> bool {
+        self.clock.is_gliding()
+    }
+
     pub fn find_time(&self, jump: TimeJump) -> Option<i64> {
-        let from_ms = self.time().unix_ms;
+        let from_ms = self.clock.heading_ms();
         let ephemeris = self.core.bodies.ephemeris();
         let sun_sets_to = |level_rad| {
             almanac::sun_crossing(
@@ -657,7 +667,7 @@ impl Sky {
         almanac::night(
             self.core.bodies.ephemeris(),
             self.observer,
-            self.time().unix_ms,
+            self.clock.heading_ms(),
         )
     }
 
@@ -753,7 +763,7 @@ impl Sky {
     }
 
     pub fn is_animating(&self) -> bool {
-        self.camera.is_gliding() || self.camera.is_travelling()
+        self.camera.is_gliding() || self.camera.is_travelling() || self.clock.is_gliding()
     }
 
     pub(crate) fn selection(&self) -> Option<Target> {
@@ -836,6 +846,9 @@ impl Sky {
         let Some(target) = self.selection else {
             return;
         };
+        if self.clock.is_gliding() && self.events.is_some_and(|(of, ..)| of == target) {
+            return;
+        }
         let reverse_slack_ms = -self.clock.state().rate * REVERSE_EVENTS_INTERVAL_MS;
         let fresh = self.events.is_some_and(|(of, from_ms, events)| {
             let stale_ms = [events.rise_ms, events.transit_ms, events.set_ms]
@@ -1731,6 +1744,89 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_turn_lands_after_a_long_time_jump() {
+        let mut sky = sky_with_sirius_selected();
+        sky.handle(Command::SetTime {
+            unix_ms: wall_at(TAP_NS) + 7_200_000,
+            animated: true,
+        });
+        turn_until_settled(&mut sky, true);
+        assert_eq!(sky.clock.heading_ms(), sky.time().unix_ms);
+        assert_near(sirius_px(&sky), [540.0, 1200.0], 1.0);
+    }
+
+    #[test]
+    fn an_animated_jump_draws_every_frame_until_it_lands() {
+        let mut sky = phone();
+        sky.handle(Command::SetRate { rate: 0.0 });
+        assert!(draw_at(&mut sky, 0));
+        let to_ms = EVENING_UNIX_MS + 36_000_000;
+        sky.handle(Command::SetTime {
+            unix_ms: to_ms,
+            animated: true,
+        });
+        let mut last_ms = EVENING_UNIX_MS;
+        let mut frames = 1;
+        assert!(draw_at(&mut sky, FRAME_NS));
+        while sky.is_animating() {
+            frames += 1;
+            assert!(frames < 200 && draw_at(&mut sky, frames * FRAME_NS));
+            let shown_ms = sky.time().unix_ms;
+            assert!(shown_ms >= last_ms && shown_ms - last_ms < 1_500_000);
+            last_ms = shown_ms;
+        }
+        assert_eq!(last_ms, to_ms);
+        assert!(frames > 50, "{frames}");
+        assert!(!draw_at(&mut sky, (frames + 1) * FRAME_NS));
+    }
+
+    #[test]
+    fn rise_and_set_wait_until_an_animated_jump_lands() {
+        for by_ms in [-36_000_000, 172_800_000] {
+            let mut sky = sky_with_sirius_selected();
+            let before = sky.events_from_ms();
+            assert!(before.is_some() && sky.details().is_some());
+            let curve_from_ms = |sky: &mut Sky| {
+                let curve = sky.details().and_then(|details| details.curve);
+                curve.map(|curve| curve.fits.from_ms)
+            };
+            let curve_before = curve_from_ms(&mut sky);
+            sky.handle(Command::SetTime {
+                unix_ms: wall_at(TAP_NS) + by_ms,
+                animated: true,
+            });
+            let mut step = 1;
+            assert!(draw_at(&mut sky, TAP_NS + step * FRAME_NS));
+            while sky.is_animating() {
+                assert_eq!(sky.events_from_ms(), before);
+                assert_eq!(curve_from_ms(&mut sky), curve_before);
+                step += 1;
+                assert!(draw_at(&mut sky, TAP_NS + step * FRAME_NS));
+            }
+            assert_eq!(sky.events_from_ms(), Some(sky.time().unix_ms));
+            assert_ne!(curve_from_ms(&mut sky), curve_before);
+        }
+    }
+
+    #[test]
+    fn the_next_jump_starts_from_where_the_last_one_is_going() {
+        let mut sky = phone();
+        assert!(draw_at(&mut sky, 0));
+        let Some(first_ms) = sky.find_time(TimeJump::Sunset) else {
+            panic!("no sunset");
+        };
+        sky.handle(Command::SetTime {
+            unix_ms: first_ms + 60_000,
+            animated: true,
+        });
+        assert!(draw_at(&mut sky, FRAME_NS));
+        let Some(next_ms) = sky.find_time(TimeJump::Sunset) else {
+            panic!("no next sunset");
+        };
+        assert!(next_ms > first_ms + 80_000_000, "{first_ms} {next_ms}");
+    }
+
+    #[test]
     fn centre_without_animation_jumps() {
         let mut sky = sky_with_sirius_selected();
         assert_eq!(turn_until_settled(&mut sky, false), TAP_NS + TURN_STEP_NS);
@@ -2367,7 +2463,7 @@ pub(crate) mod tests {
         camera.start_turn(true, None);
         let mut path = Vec::new();
         for step in 0..200 {
-            camera.step_turn(step * TURN_STEP_NS, Some(target_at(step)));
+            camera.step_turn(step * TURN_STEP_NS, Some(target_at(step)), false);
             assert!(
                 camera
                     .to_render([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]])
@@ -2428,7 +2524,7 @@ pub(crate) mod tests {
         let mut camera = Camera::new(1080, 2400, 2.625);
         camera.start_turn(true, None);
         for now_ns in [0, 799_999_999, 799_999_999, 800_000_000] {
-            camera.step_turn(now_ns, Some([1.0, 0.5]));
+            camera.step_turn(now_ns, Some([1.0, 0.5]), false);
             assert!(camera.azimuth_rad.is_finite(), "at {now_ns} ns");
         }
         assert!(!camera.is_travelling());
@@ -4362,6 +4458,7 @@ pub(crate) mod tests {
         let from = sirius_after(&mut sky, 0, 1_451_649_600_000);
         sky.handle(Command::SetTime {
             unix_ms: 3_976_257_600_000,
+            animated: false,
         });
         let to = sirius_after(&mut sky, FRAME_NS, 1_451_649_600_000);
         let cross = [
@@ -4635,18 +4732,11 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn glass_turns_light_by_day_only() {
+    fn only_red_mode_darkens_glass_by_day() {
         let (mut sky, _) = sky_when(|sun_z, _| sun_z > 0.0);
-        assert!(sky.glass_is_light() && sky.draw.glass_frost > 0.1 && sky.draw.glass_shade <= 0.0);
-        sky.set_glass(Vec::new(), true);
-        assert!(!sky.glass_is_light());
-        sky.set_glass(Vec::new(), false);
+        assert!(sky.draw.glass_shade <= 0.0);
         switch(&mut sky, Command::SetNight { on: true });
-        assert!(!sky.glass_is_light() && sky.draw.glass_shade > 0.5);
-        switch(&mut sky, Command::SetNight { on: false });
-        switch(&mut sky, Command::SetAtmosphere { on: false });
-        assert!(!sky.glass_is_light());
-        assert!(!night().glass_is_light());
+        assert!(sky.draw.glass_shade > 0.5);
     }
 
     #[test]
@@ -4991,7 +5081,10 @@ pub(crate) mod tests {
         ] {
             let mut up_at = |unix_ms| {
                 sky.selection = Some(target);
-                sky.handle(Command::SetTime { unix_ms });
+                sky.handle(Command::SetTime {
+                    unix_ms,
+                    animated: false,
+                });
                 assert!(draw_at(&mut sky, 0));
                 let Some(selected) = sky.selected() else {
                     panic!("{target:?} is not selected");
@@ -5050,7 +5143,10 @@ pub(crate) mod tests {
     }
 
     fn show(sky: &mut Sky, unix_ms: i64) {
-        sky.handle(Command::SetTime { unix_ms });
+        sky.handle(Command::SetTime {
+            unix_ms,
+            animated: false,
+        });
         assert!(draw_at(sky, TAP_NS));
     }
 
@@ -5278,10 +5374,11 @@ pub(crate) mod tests {
         for command in [
             Command::SetTime {
                 unix_ms: EVENING_UNIX_MS,
+                animated: false,
             },
             Command::ShiftTime { by_ms: 1 },
             Command::SetRate { rate: 60.0 },
-            Command::Now,
+            Command::Now { animated: false },
         ] {
             let mut sky = phone();
             assert!(draw_at(&mut sky, 0));
@@ -5501,7 +5598,10 @@ pub(crate) mod tests {
             (end_ms - 12 * HOUR_MS, false),
             (end_ms - 1, false),
         ] {
-            sky.handle(Command::SetTime { unix_ms });
+            sky.handle(Command::SetTime {
+                unix_ms,
+                animated: false,
+            });
             assert_eq!(sky.tonight().is_some(), covered, "at {unix_ms}");
         }
     }

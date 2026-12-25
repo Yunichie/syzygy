@@ -1,6 +1,8 @@
 package app.syzygy
 
+import android.animation.ValueAnimator
 import android.graphics.PixelFormat
+import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import android.view.InputDevice
 import android.view.MotionEvent
@@ -24,6 +26,26 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
 internal fun View.sky(): SkySurfaceView? = this as? SkySurfaceView ?: (this as? ViewGroup)?.children?.firstNotNullOfOrNull { it.sky() }
+
+internal fun withAnimationsScaled(
+    by: Int,
+    block: () -> Unit,
+) {
+    val setting = "global animator_duration_scale"
+    val before = shell("settings get $setting")
+    shell("settings put $setting $by")
+    try {
+        block()
+    } finally {
+        shell("settings put $setting ${if (before == "null") "1" else before}")
+        assertTrue((1..100).any { Thread.sleep(100).let { ValueAnimator.areAnimatorsEnabled() == (before.toFloatOrNull() != 0f) } })
+    }
+}
+
+private fun shell(command: String): String {
+    val output = InstrumentationRegistry.getInstrumentation().uiAutomation.executeShellCommand(command)
+    return ParcelFileDescriptor.AutoCloseInputStream(output).use { it.readBytes().decodeToString().trim() }
+}
 
 internal fun Place.here() = SavedPlace(this, null, ZoneId.systemDefault(), chosen = false)
 
@@ -103,7 +125,7 @@ class MainActivityTest {
             assertTrue("sky never drew after launch", FirstFrames.awaitOne())
             scenario.onActivity { activity ->
                 val sky = checkNotNull(activity.window.decorView.sky())
-                sky.send(Command.SetTime(QUEUED_MS))
+                sky.send(Command.SetTime(QUEUED_MS, animated = false))
                 sky.findTime(TimeJump.SUNSET, found::complete)
             }
             val sunsetMs = checkNotNull(found.get(30, TimeUnit.SECONDS))

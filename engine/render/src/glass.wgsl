@@ -5,7 +5,6 @@ struct Glass {
     solid: f32,
     night: f32,
     encode_srgb: f32,
-    frost: f32,
 }
 
 const RING: f32 = 2.0;

@@ -200,6 +200,7 @@ pub enum Command {
     },
     SetTime {
         unix_ms: i64,
+        animated: bool,
     },
     ShiftTime {
         by_ms: i64,
@@ -207,7 +208,9 @@ pub enum Command {
     SetRate {
         rate: f64,
     },
-    Now,
+    Now {
+        animated: bool,
+    },
     SetAtmosphere {
         on: bool,
     },
@@ -329,9 +332,11 @@ fn to_engine(command: Command) -> Result<engine::Command, SkyError> {
                 velocity_y_px_per_s: f64::from(velocity_y_px_per_s),
             },
         ),
-        Command::SetTime { unix_ms } => return Ok(engine::Command::SetTime { unix_ms }),
+        Command::SetTime { unix_ms, animated } => {
+            return Ok(engine::Command::SetTime { unix_ms, animated });
+        }
         Command::ShiftTime { by_ms } => return Ok(engine::Command::ShiftTime { by_ms }),
-        Command::Now => return Ok(engine::Command::Now),
+        Command::Now { animated } => return Ok(engine::Command::Now { animated }),
         Command::SetAtmosphere { on } => return Ok(engine::Command::SetAtmosphere { on }),
         Command::SetGround { on } => return Ok(engine::Command::SetGround { on }),
         Command::SetNames { on } => return Ok(engine::Command::SetNames { on }),
@@ -1023,10 +1028,6 @@ impl SkyEngine {
         Ok(())
     }
 
-    pub fn glass_is_light(&self) -> Result<bool, SkyError> {
-        Ok(self.sky()?.glass_is_light())
-    }
-
     pub fn sources(&self) -> Result<Vec<Source>, SkyError> {
         Ok(self
             .sky()?
@@ -1054,6 +1055,10 @@ impl SkyEngine {
             live: time.live,
             at_limit: time.at_limit,
         })
+    }
+
+    pub fn heading_unix_ms(&self) -> Result<i64, SkyError> {
+        Ok(self.sky()?.heading_unix_ms())
     }
 
     pub fn find_time(&self, jump: TimeJump) -> Result<Option<i64>, SkyError> {
@@ -1413,8 +1418,14 @@ mod tests {
             })
         );
         assert_eq!(
-            to_engine(Command::SetTime { unix_ms: -5 }),
-            Ok(engine::Command::SetTime { unix_ms: -5 })
+            to_engine(Command::SetTime {
+                unix_ms: -5,
+                animated: true
+            }),
+            Ok(engine::Command::SetTime {
+                unix_ms: -5,
+                animated: true
+            })
         );
         assert_eq!(
             to_engine(Command::ShiftTime { by_ms: i64::MAX }),
@@ -1428,7 +1439,10 @@ mod tests {
             to_engine(Command::SelectObject { id: 7 }),
             Ok(engine::Command::SelectObject { id: 7 })
         );
-        assert_eq!(to_engine(Command::Now), Ok(engine::Command::Now));
+        assert_eq!(
+            to_engine(Command::Now { animated: true }),
+            Ok(engine::Command::Now { animated: true })
+        );
         assert_eq!(to_engine(Command::Deselect), Ok(engine::Command::Deselect));
         for on in [true, false] {
             assert_eq!(
@@ -2067,6 +2081,7 @@ mod tests {
         engine
             .send(Command::SetTime {
                 unix_ms: 4_133_980_799_999,
+                animated: false,
             })
             .expect("send");
         assert_eq!(engine.tonight(), Ok(None));

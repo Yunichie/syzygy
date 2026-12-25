@@ -2,11 +2,9 @@ package app.syzygy
 
 import android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK
 import android.animation.ValueAnimator
-import android.app.Activity
 import android.graphics.PointF
 import android.graphics.Rect
 import android.os.Build
-import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import android.view.Choreographer
 import android.view.InputDevice
@@ -32,7 +30,6 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
-import androidx.core.view.WindowCompat
 import androidx.core.view.accessibility.AccessibilityNodeInfoCompat
 import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
@@ -138,7 +135,7 @@ class TimeControlsTest {
         val commands = CopyOnWriteArrayList<Command>()
         withTimePanel(TimeState(SHOWN_MS, 3600.0, live = false, atLimit = false), onCommand = commands::add) {
             click("Now")
-            assertTrue(eventually { commands == listOf(Command.Now) })
+            assertTrue(eventually { commands == listOf(Command.Now(animated = true)) })
         }
     }
 
@@ -182,22 +179,6 @@ class TimeControlsTest {
                     generateSequence(node(speed)) { it.parent }.first { it.isCheckable }.isChecked
                 },
             )
-        }
-    }
-
-    @Test
-    fun theSheetIsLightByDayOnly() {
-        withPausedSky(GREENWICH, MIDSUMMER_MS) { sky ->
-            val isLight = {
-                var light = false
-                InstrumentationRegistry.getInstrumentation().runOnMainSync {
-                    light = WindowCompat.getInsetsController((sky.context as Activity).window, sky).isAppearanceLightNavigationBars
-                }
-                light
-            }
-            assertTrue("dark at noon", eventually(isLight))
-            sky.post { sky.send(Command.SetTime(MIDSUMMER_MS + 12 * 3_600_000L)) }
-            assertTrue("light at midnight", eventually { !isLight() })
         }
     }
 
@@ -439,13 +420,71 @@ class TimeControlsTest {
 
     @Test
     fun closingTheTimeSheetBringsTheCardBack() {
-        withoutAnimations {
+        withAnimationsScaled(0) {
             selected = SIRIUS
             withPausedSky(GREENWICH, SHOWN_MS) {
                 repeat(2) { drag(10, 0f, 10 * DENSITY) }
                 isGone("Now")
                 node("Centre")
             }
+        }
+    }
+
+    @Test
+    fun aTappedObjectShowsItsCardInPlaceOfAnyPanel() {
+        withPausedSky(SIRIUS_DUE_SOUTH_AT_30_DEG, SIRIUS_TRANSIT_MS, { selected = it }) { sky ->
+            val tapSirius = { sky.post { sky.send(Command.Select(sky.width / 2f, sky.height / 2f)) } }
+            tapSirius()
+            node("Centre")
+            isGone("Now")
+            clickTimeChip()
+            node("Now")
+            isGone("Centre")
+            tapSirius()
+            node("Centre")
+            isGone("Now")
+            openTonight()
+            isGone("Centre")
+            tapSirius()
+            node("Centre")
+            isGone("Moon")
+        }
+    }
+
+    @Test
+    fun aTapOnEmptySkyKeepsTheTimeOpen() {
+        withAnimationsScaled(0) {
+            withPausedSky(SIRIUS_DUE_SOUTH_AT_30_DEG, SIRIUS_TRANSIT_MS, { selected = it }) { sky ->
+                sky.post { sky.send(Command.Select(sky.width / 2f, sky.height - 1f)) }
+                awaitFrames()
+                assertTrue(eventually { queued(sky).isEmpty() })
+                engineThread(sky).submit {}.get(30, TimeUnit.SECONDS)
+                Thread.sleep(500)
+                assertTrue("the time left", find("Now") != null)
+            }
+        }
+    }
+
+    @Test
+    fun midnightTwiceInARowIsTwoMidnights() {
+        withPausedSky(GREENWICH, SHOWN_MS) {
+            val first = nextMidnight(SHOWN_MS, ZoneId.systemDefault())
+            click("Midnight")
+            assertTrue(eventually { time?.unixMs != SHOWN_MS })
+            click("Midnight")
+            assertTrue(eventually { time?.unixMs == nextMidnight(first, ZoneId.systemDefault()) })
+        }
+    }
+
+    @Test
+    fun aJumpPassesTheTimesBetween() {
+        withPausedSky(GREENWICH, SHOWN_MS) {
+            val seen = CopyOnWriteArrayList<Long>()
+            onTime = { seen.add(it.unixMs) }
+            val midnightMs = nextMidnight(SHOWN_MS, ZoneId.systemDefault())
+            click("Midnight")
+            assertTrue("$seen", eventually { seen.lastOrNull() == midnightMs })
+            assertTrue("$seen", seen.first() in SHOWN_MS + 1..<midnightMs && seen == seen.sorted())
         }
     }
 
@@ -480,7 +519,7 @@ class TimeControlsTest {
             for (jump in listOf("Sunset", "Midnight")) {
                 shownAfter(jump)
                 shownAfter("+1 day")
-                sky.post { sky.send(Command.SetTime(SIRIUS_TRANSIT_MS)) }
+                sky.post { sky.send(Command.SetTime(SIRIUS_TRANSIT_MS, animated = false)) }
                 shownAfter("+1 day")
                 assertEquals(jump, SIRIUS.`object`, objectAt(sky, OFF_CENTRE_DP))
             }
@@ -489,7 +528,7 @@ class TimeControlsTest {
 
     @Test
     fun tonightTurnsToAPlanet() {
-        withoutAnimations {
+        withAnimationsScaled(0) {
             ActivityScenario.launch(MainActivity::class.java).use { scenario ->
                 assertTrue(eventually { chipText() != null && !ValueAnimator.areAnimatorsEnabled() })
                 lateinit var sky: SkySurfaceView
@@ -497,7 +536,7 @@ class TimeControlsTest {
                 scenario.onActivity {
                     sky = checkNotNull(it.window.decorView.sky())
                     sky.send(Command.SetPlace(GREENWICH))
-                    sky.send(Command.SetTime(PLANETS_MS))
+                    sky.send(Command.SetTime(PLANETS_MS, animated = false))
                     sky.tonight(report::complete)
                 }
                 val night = checkNotNull(report.get(30, TimeUnit.SECONDS))
@@ -528,7 +567,7 @@ class TimeControlsTest {
 
     @Test
     fun pickingAShowerTurnsToItsConstellation() {
-        withoutAnimations {
+        withAnimationsScaled(0) {
             withPausedSky(GREENWICH, GEMINIDS_MS, { selected = it }) { sky ->
                 assertTrue(eventually { !ValueAnimator.areAnimatorsEnabled() })
                 val report = CompletableFuture<TonightReport?>()
@@ -538,7 +577,7 @@ class TimeControlsTest {
                 for (open in listOf(::openTonight, ::openSearch)) {
                     closeSheet()
                     sky.post {
-                        sky.send(Command.SetTime(GEMINIDS_MS))
+                        sky.send(Command.SetTime(GEMINIDS_MS, animated = false))
                         sky.send(Command.SelectObject(night.moon.id))
                         sky.centre()
                     }
@@ -557,7 +596,7 @@ class TimeControlsTest {
 
     @Test
     fun pickingTheSuggestionShowsIt() {
-        withoutAnimations {
+        withAnimationsScaled(0) {
             withPausedSky(GREENWICH, PLANETS_MS, { selected = it }) { sky ->
                 assertTrue(eventually { !ValueAnimator.areAnimatorsEnabled() })
                 sky.post { sky.send(Command.SetDeepSky(false)) }
@@ -627,7 +666,7 @@ class TimeControlsTest {
             val picked =
                 listOf(
                     Command.SetRate(1.0),
-                    Command.SetTime(landingTime(jupiter.bestUnixMs, ZoneId.systemDefault())),
+                    Command.SetTime(landingTime(jupiter.bestUnixMs, ZoneId.systemDefault()), animated = true),
                     Command.SelectObject(jupiter.id),
                 )
             assertTrue("${queued(sky)}", eventually { queued(sky).filter { it !is Command.Centre } == picked })
@@ -857,16 +896,17 @@ class TimeControlsTest {
     }
 
     private fun withSiriusOffCentre(test: (SkySurfaceView) -> Unit) {
-        withoutAnimations {
+        withAnimationsScaled(0) {
             withPausedSky(SIRIUS_DUE_SOUTH_AT_30_DEG, SIRIUS_TRANSIT_MS, { selected = it }) { sky ->
                 assertTrue(eventually { !ValueAnimator.areAnimatorsEnabled() })
                 sky.post { sky.send(Command.Select(sky.width / 2f, sky.height / 2f)) }
-                assertTrue(eventually { selected != null })
+                node("Centre")
                 sky.post {
                     sky.send(Command.DragStart(sky.width / 2f, sky.height / 2f))
                     sky.send(Command.DragTo(sky.width / 2f, below(sky, OFF_CENTRE_DP)))
                     sky.send(Command.DragEnd(0f, 0f))
                 }
+                openTime()
                 test(sky)
             }
         }
@@ -897,27 +937,11 @@ class TimeControlsTest {
         return tapped.get(30, TimeUnit.SECONDS)
     }
 
-    private fun withoutAnimations(block: () -> Unit) {
-        val scale = "global animator_duration_scale"
-        val before = shell("settings get $scale")
-        shell("settings put $scale 0")
-        try {
-            block()
-        } finally {
-            shell("settings put $scale ${if (before == "null") "1" else before}")
-            assertTrue(eventually { ValueAnimator.areAnimatorsEnabled() == (before.toFloatOrNull() != 0f) })
-        }
-    }
-
-    private fun shell(command: String): String {
-        val output = InstrumentationRegistry.getInstrumentation().uiAutomation.executeShellCommand(command)
-        return ParcelFileDescriptor.AutoCloseInputStream(output).use { it.readBytes().decodeToString().trim() }
-    }
-
     private var failed by mutableStateOf(false)
     private var place by mutableStateOf(GREENWICH)
     private var selected by mutableStateOf<Selected?>(null)
     private var time by mutableStateOf<TimeState?>(null)
+    private var onTime: (TimeState) -> Unit = {}
 
     @Volatile private var composed: Pair<Place, Selected?>? = null
 
@@ -932,7 +956,10 @@ class TimeControlsTest {
             scenario.onActivity {
                 it.setContent {
                     val onSky = { shown: Selected?, _: Details? -> onSelected(shown) }
-                    SkyScreen(failed, GraphicsBackend.AUTO, place.here(), false, selected, null, time, {}, {}, {}, onSky, { time = it })
+                    SkyScreen(failed, GraphicsBackend.AUTO, place.here(), false, selected, null, time, {}, {}, {}, onSky, {
+                        time = it
+                        onTime(it)
+                    })
                     val shown = place to selected
                     SideEffect { composed = shown }
                 }
@@ -945,7 +972,7 @@ class TimeControlsTest {
             lateinit var sky: SkySurfaceView
             scenario.onActivity {
                 sky = checkNotNull(it.window.decorView.sky())
-                sky.send(Command.SetTime(startMs))
+                sky.send(Command.SetTime(startMs, animated = false))
             }
             val start = timeText(startMs, Locale.getDefault(), ZoneId.systemDefault())
             assertTrue(eventually { chipText() == start })
@@ -1024,6 +1051,7 @@ class TimeControlsTest {
         val before = chipText()
         click(jump)
         assertTrue(jump, eventually { chipMoved(before) })
+        assertTrue("$jump never landed", eventually { chipText().let { Thread.sleep(1_000).run { it == chipText() } } })
         val format = DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM, FormatStyle.SHORT).withZone(ZoneId.systemDefault())
         return Instant.from(format.parse(chipText())).toEpochMilli()
     }

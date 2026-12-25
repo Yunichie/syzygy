@@ -3,7 +3,6 @@ package app.syzygy
 import android.hardware.SensorManager
 import androidx.compose.material3.ColorScheme
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.luminance
 import app.syzygy.engine.Command
 import app.syzygy.engine.Place
@@ -115,16 +114,6 @@ class PlainFunctionsTest {
                 listOf(colors.onPrimary to colors.primary, colors.onSecondaryContainer to colors.secondaryContainer)
         for ((text, behind) in pairs) assertTrue("$text on $behind", contrast(text, behind) >= 4.5f)
         assertTrue(contrast(colors.outline, colors.surfaceContainer) >= 3f)
-    }
-
-    @Test
-    fun lightTextIsReadable() {
-        val colors = lightColors
-        for (text in listOf(colors.onSurface, colors.onSurfaceVariant, colors.primary)) {
-            for (behind in listOf(colors.surface, colors.surfaceContainerHigh, colors.surfaceContainerHighest)) {
-                assertTrue("$text on $behind", contrast(text.compositeOver(behind), behind) >= 4.5f)
-            }
-        }
     }
 
     private fun contrast(

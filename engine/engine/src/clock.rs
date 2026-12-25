@@ -1,3 +1,7 @@
+use crate::camera::smooth;
+
+const GLIDE_MS: i64 = 1500;
+const SIDEREAL_DAY_MS: i64 = 86_164_091;
 const RANGE: std::ops::Range<i64> = astro::Utc::RANGE_UNIX_MS;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -17,6 +21,13 @@ pub(crate) struct Clock {
     at_limit: bool,
     last_wall_ms: i64,
     pending: Option<Pending>,
+    glide: Option<Glide>,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Glide {
+    offset_ms: i64,
+    from_wall_ms: i64,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -25,6 +36,7 @@ struct Pending {
     shift_ms: i64,
     rate: f64,
     live: bool,
+    animated: bool,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -44,6 +56,7 @@ impl Clock {
             at_limit: false,
             last_wall_ms: wall_unix_ms,
             pending: None,
+            glide: None,
         };
         clock.advance(wall_unix_ms);
         clock
@@ -55,14 +68,16 @@ impl Clock {
             shift_ms: 0,
             rate: self.rate,
             live: self.live,
+            animated: false,
         })
     }
 
-    pub(crate) fn set_time(&mut self, unix_ms: i64) {
+    pub(crate) fn set_time(&mut self, unix_ms: i64, animated: bool) {
         let pending = self.pending();
         pending.base = Base::At(unix_ms);
         pending.shift_ms = 0;
         pending.live = false;
+        pending.animated = animated;
     }
 
     pub(crate) fn shift(&mut self, by_ms: i64) {
@@ -77,19 +92,21 @@ impl Clock {
         pending.live = pending.live && is_one(rate);
     }
 
-    pub(crate) fn follow_wall(&mut self) {
+    pub(crate) fn follow_wall(&mut self, animated: bool) {
         self.pending = Some(Pending {
             base: Base::Wall,
             shift_ms: 0,
             rate: 1.0,
             live: true,
+            animated,
         });
     }
 
     pub(crate) fn advance(&mut self, wall_unix_ms: i64) -> i64 {
+        let shown_ms = self.shown_at(wall_unix_ms);
         if let Some(pending) = self.pending.take() {
             let base_ms = match pending.base {
-                Base::Shown => self.shown_at(wall_unix_ms),
+                Base::Shown => self.heading_at(wall_unix_ms),
                 Base::At(unix_ms) => unix_ms,
                 Base::Wall => wall_unix_ms,
             };
@@ -98,19 +115,35 @@ impl Clock {
             self.rate = pending.rate;
             self.live = pending.live;
             self.at_limit = false;
+            if !matches!(pending.base, Base::Shown) {
+                self.glide = pending.animated.then(|| Glide {
+                    offset_ms: (shown_ms - self.anchor_sky_ms.clamp(RANGE.start, RANGE.end - 1))
+                        % SIDEREAL_DAY_MS,
+                    from_wall_ms: wall_unix_ms,
+                });
+            }
         }
         self.last_wall_ms = wall_unix_ms;
-        let shown_ms = self.shown_at(wall_unix_ms);
-        if RANGE.contains(&shown_ms) {
-            return shown_ms;
+        let heading_ms = self.heading_at(wall_unix_ms);
+        if !RANGE.contains(&heading_ms) {
+            self.anchor_wall_ms = wall_unix_ms;
+            self.anchor_sky_ms = heading_ms.clamp(RANGE.start, RANGE.end - 1);
+            self.rate = 0.0;
+            self.live = false;
+            self.at_limit = true;
         }
-        let clamped_ms = shown_ms.clamp(RANGE.start, RANGE.end - 1);
-        self.anchor_wall_ms = wall_unix_ms;
-        self.anchor_sky_ms = clamped_ms;
-        self.rate = 0.0;
-        self.live = false;
-        self.at_limit = true;
-        clamped_ms
+        self.glide = self.glide.filter(|glide| glide.left_ms(wall_unix_ms) != 0);
+        self.shown_at(wall_unix_ms)
+    }
+
+    pub(crate) fn is_gliding(&self) -> bool {
+        self.glide.is_some()
+    }
+
+    pub(crate) fn heading_ms(&self) -> i64 {
+        let mut clock = *self;
+        clock.advance(self.last_wall_ms);
+        clock.heading_at(self.last_wall_ms)
     }
 
     pub(crate) fn state(&self) -> TimeState {
@@ -125,11 +158,27 @@ impl Clock {
     }
 
     fn shown_at(&self, wall_unix_ms: i64) -> i64 {
+        let left_ms = self.glide.map_or(0, |glide| glide.left_ms(wall_unix_ms));
+        (self.heading_at(wall_unix_ms).saturating_add(left_ms)).clamp(RANGE.start, RANGE.end - 1)
+    }
+
+    fn heading_at(&self, wall_unix_ms: i64) -> i64 {
         let elapsed_ms = wall_unix_ms.saturating_sub(self.anchor_wall_ms);
         if is_one(self.rate) {
             return self.anchor_sky_ms.saturating_add(elapsed_ms);
         }
         whole_ms(self.anchor_sky_ms as f64 + self.rate * elapsed_ms as f64)
+    }
+}
+
+impl Glide {
+    fn left_ms(self, wall_unix_ms: i64) -> i64 {
+        let elapsed_ms = wall_unix_ms.saturating_sub(self.from_wall_ms);
+        if !(-GLIDE_MS..GLIDE_MS).contains(&elapsed_ms) {
+            return 0;
+        }
+        let left = 1.0 - smooth(elapsed_ms as f64 / GLIDE_MS as f64);
+        whole_ms(self.offset_ms as f64 * left)
     }
 }
 
@@ -207,7 +256,7 @@ mod tests {
         clock.set_rate(0.0);
         let later_ms = WALL_MS + 30_000;
         clock.advance(later_ms);
-        clock.follow_wall();
+        clock.follow_wall(false);
         assert_eq!(clock.advance(later_ms + 5000), later_ms + 5000);
         assert_state(&clock, later_ms + 5000, 1.0, true, false);
     }
@@ -215,16 +264,16 @@ mod tests {
     #[test]
     fn time_stops_at_the_supported_range() {
         let mut clock = Clock::new(WALL_MS);
-        clock.set_time(RANGE.end - 1000);
+        clock.set_time(RANGE.end - 1000, false);
         clock.set_rate(3600.0);
         clock.advance(WALL_MS);
         assert_eq!(clock.advance(WALL_MS + 1000), RANGE.end - 1);
         assert_state(&clock, RANGE.end - 1, 0.0, false, true);
         assert_eq!(clock.advance(WALL_MS + 60_000), RANGE.end - 1);
-        clock.set_time(RANGE.start - 5);
+        clock.set_time(RANGE.start - 5, false);
         assert_eq!(clock.advance(WALL_MS + 60_000), RANGE.start);
         assert_state(&clock, RANGE.start, 0.0, false, true);
-        clock.set_time(WALL_MS);
+        clock.set_time(WALL_MS, false);
         assert_state(&clock, WALL_MS, 0.0, false, false);
     }
 
@@ -280,5 +329,92 @@ mod tests {
         clock.advance(WALL_MS);
         clock.shift(3_600_000);
         assert_eq!(clock.advance(WALL_MS + 10_000), WALL_MS + 3_610_000);
+    }
+
+    #[test]
+    fn an_animated_jump_moves_there_and_keeps_running() {
+        let mut clock = Clock::new(WALL_MS);
+        let to_ms = WALL_MS + 36_000_000;
+        clock.set_time(to_ms, true);
+        assert_eq!(clock.advance(WALL_MS), WALL_MS);
+        let middle_ms = clock.advance(WALL_MS + GLIDE_MS / 2);
+        assert!(
+            (middle_ms - (WALL_MS + to_ms) / 2).abs() < 1000,
+            "{middle_ms}"
+        );
+        assert_eq!(clock.heading_ms(), to_ms + GLIDE_MS / 2);
+        assert!(clock.is_gliding());
+        assert_eq!(clock.advance(WALL_MS + GLIDE_MS), to_ms + GLIDE_MS);
+        assert!(!clock.is_gliding());
+    }
+
+    #[test]
+    fn a_far_jump_turns_the_sky_less_than_once() {
+        for years in [-20, 20] {
+            let mut clock = Clock::new(WALL_MS);
+            let to_ms = WALL_MS + years * 31_557_600_000;
+            clock.set_time(to_ms, true);
+            let first_ms = clock.advance(WALL_MS);
+            assert!((first_ms - to_ms).abs() < SIDEREAL_DAY_MS);
+            assert_eq!((first_ms - WALL_MS) % SIDEREAL_DAY_MS, 0);
+            assert_eq!(clock.advance(WALL_MS + GLIDE_MS), to_ms + GLIDE_MS);
+        }
+    }
+
+    #[test]
+    fn a_shift_during_an_animated_jump_counts_from_its_end() {
+        let mut clock = Clock::new(WALL_MS);
+        clock.set_rate(0.0);
+        let to_ms = WALL_MS + 36_000_000;
+        clock.set_time(to_ms, true);
+        clock.advance(WALL_MS);
+        let shown_ms = clock.advance(WALL_MS + GLIDE_MS / 2);
+        clock.shift(1000);
+        assert_eq!(clock.advance(WALL_MS + GLIDE_MS / 2), shown_ms + 1000);
+        assert_eq!(clock.advance(WALL_MS + GLIDE_MS), to_ms + 1000);
+    }
+
+    #[test]
+    fn a_frame_timed_slightly_early_does_not_end_an_animated_jump() {
+        let mut clock = Clock::new(WALL_MS);
+        clock.set_time(WALL_MS + 36_000_000, true);
+        assert_eq!(clock.advance(WALL_MS), WALL_MS);
+        let shown_ms = clock.advance(WALL_MS - 2);
+        assert!((shown_ms - WALL_MS).abs() < 1000, "{shown_ms}");
+        assert!(clock.is_gliding());
+    }
+
+    #[test]
+    fn a_new_speed_does_not_stop_an_animated_jump() {
+        let mut clock = Clock::new(WALL_MS);
+        let to_ms = WALL_MS + 36_000_000;
+        clock.set_time(to_ms, true);
+        clock.advance(WALL_MS);
+        clock.set_rate(0.0);
+        clock.advance(WALL_MS);
+        assert!(clock.is_gliding());
+        assert_eq!(clock.advance(WALL_MS + GLIDE_MS), to_ms);
+    }
+
+    #[test]
+    fn an_animated_return_to_now_lands_on_the_wall() {
+        let mut clock = Clock::new(WALL_MS);
+        clock.shift(-36_000_000);
+        clock.advance(WALL_MS);
+        clock.follow_wall(true);
+        assert_eq!(clock.advance(WALL_MS), WALL_MS - 36_000_000);
+        assert_state(&clock, WALL_MS - 36_000_000, 1.0, true, false);
+        assert_eq!(clock.advance(WALL_MS + GLIDE_MS), WALL_MS + GLIDE_MS);
+    }
+
+    #[test]
+    fn an_animated_jump_stays_in_the_supported_range() {
+        let mut clock = Clock::new(RANGE.end - 1000);
+        clock.set_time(i64::MAX, true);
+        for step in 0..=20 {
+            let shown_ms = clock.advance(RANGE.end - 1000 + step * GLIDE_MS / 10);
+            assert!(RANGE.contains(&shown_ms), "{shown_ms}");
+        }
+        assert_state(&clock, RANGE.end - 1, 0.0, false, true);
     }
 }

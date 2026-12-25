@@ -110,7 +110,7 @@ class SkySurfaceView(
     private var details: Details? = null
     private var shownMinute: TimeState? = null
     private var options = SkyOptions()
-    private var glassIsLight = false
+    private var tapped = false
 
     @Volatile private var glass = emptyList<GlassLens>()
 
@@ -125,7 +125,7 @@ class SkySurfaceView(
     @Volatile private var declinationDeg = 0f
 
     var onTouched: () -> Unit = {}
-    var onGlassIsLight: (Boolean) -> Unit = {}
+    var onObjectTapped: () -> Unit = {}
 
     private val corePack: ByteArray by lazy { readPack(CORE_PACK) }
     private val deepSkyPack: ByteArray by lazy { readPack(DEEP_SKY_PACK) }
@@ -239,6 +239,15 @@ class SkySurfaceView(
         send(if (closer) Command.LookCloser(animated) else Command.LookWide(animated))
     }
 
+    fun headingTime(onResult: (Long) -> Unit) {
+        onEngine {
+            val engine = engine ?: return@onEngine
+            sendQueued(engine)
+            val unixMs = engine.headingUnixMs()
+            post { onResult(unixMs) }
+        }
+    }
+
     fun findTime(
         jump: TimeJump,
         onResult: (Long?) -> Unit,
@@ -284,7 +293,10 @@ class SkySurfaceView(
     }
 
     private fun sendQueued(engine: SkyEngine) {
-        generateSequence { commands.poll() }.forEach { engine.send(it) }
+        generateSequence { commands.poll() }.forEach {
+            engine.send(it)
+            tapped = tapped || it is Command.Select
+        }
     }
 
     private fun requestFrame() {
@@ -310,11 +322,8 @@ class SkySurfaceView(
             val minutePassed = time.toMinute() != shownMinute
             if (now != selected || minutePassed) publish(engine, now, minutePassed)
             if (minutePassed) publishTime(time)
-            val isLight = engine.glassIsLight()
-            if (isLight != glassIsLight) {
-                glassIsLight = isLight
-                post { onGlassIsLight(isLight) }
-            }
+            if (tapped && now != null) post(onObjectTapped)
+            tapped = false
         }
         for (request in outcome.labelRequests) {
             val label = labels.rasterize(labelString(resources, request.text), request.style)

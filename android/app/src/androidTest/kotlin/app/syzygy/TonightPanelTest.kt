@@ -356,7 +356,11 @@ class TonightPanelTest {
                 }
             }
             assertTrue(eventually { time != null })
-            scenario.onActivity { checkNotNull(it.window.decorView.sky()).send(Command.SetTime(ms("2025-01-21T18:00:00Z"))) }
+            scenario.onActivity {
+                checkNotNull(
+                    it.window.decorView.sky(),
+                ).send(Command.SetTime(ms("2025-01-21T18:00:00Z"), animated = false))
+            }
             test(scenario)
         }
     }

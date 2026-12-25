@@ -3,14 +3,18 @@ package app.syzygy
 import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogWindowProvider
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -26,7 +30,22 @@ private val quiet = Color.White.copy(alpha = 0.74f)
 private val fill = Color.White.copy(alpha = 0.13f)
 private val solid = Color(0xFF161514)
 
-private val darkColors =
+private fun glassText(blurPx: Float): Typography {
+    val shadow = Shadow(Color.Black.copy(alpha = 0.6f), blurRadius = blurPx)
+    return Typography().run {
+        copy(
+            headlineSmall = headlineSmall.copy(shadow = shadow),
+            titleMedium = titleMedium.copy(shadow = shadow),
+            titleSmall = titleSmall.copy(shadow = shadow),
+            bodyLarge = bodyLarge.copy(shadow = shadow),
+            bodyMedium = bodyMedium.copy(shadow = shadow),
+            bodySmall = bodySmall.copy(shadow = shadow),
+            labelMedium = labelMedium.copy(shadow = shadow),
+        )
+    }
+}
+
+private val dayColors =
     darkColorScheme(
         primary = Color.White,
         onPrimary = ink,
@@ -42,27 +61,6 @@ private val darkColors =
         surfaceContainer = solid,
         surfaceContainerHigh = solid,
         surfaceContainerHighest = Color(0xFF2B2A29),
-    )
-
-private val lightQuiet = ink.copy(alpha = 0.85f)
-private val lightSolid = Color(0xFFF2F1EF)
-
-val lightColors =
-    lightColorScheme(
-        primary = ink,
-        onPrimary = Color.White,
-        secondaryContainer = ink.copy(alpha = 0.08f),
-        onSecondaryContainer = ink,
-        background = lightSolid,
-        onBackground = ink,
-        surface = lightSolid,
-        onSurface = ink,
-        onSurfaceVariant = lightQuiet,
-        outline = lightQuiet,
-        outlineVariant = ink.copy(alpha = 0.14f),
-        surfaceContainer = lightSolid,
-        surfaceContainerHigh = lightSolid,
-        surfaceContainerHighest = Color(0xFFE2E1DF),
     )
 
 val nightColors =
@@ -122,33 +120,25 @@ fun SyzygyTheme(
     night: Boolean = false,
     glass: GlassState? = null,
     zone: ZoneId = ZoneId.systemDefault(),
-    light: Boolean = false,
     content: @Composable () -> Unit,
 ) {
+    val blurPx = with(LocalDensity.current) { 4.dp.toPx() }
+    val text = remember(blurPx) { glassText(blurPx) }
     CompositionLocalProvider(LocalGlass provides glass, LocalPlaceZone provides zone) {
-        val colors =
-            when {
-                night -> nightColors
-                light -> lightColors
-                else -> darkColors
-            }
-        MaterialTheme(colorScheme = colors) {
+        MaterialTheme(colorScheme = if (night) nightColors else dayColors, typography = text) {
             CompositionLocalProvider(LocalIndication provides Glow, content = content)
         }
     }
 }
 
 @Composable
-fun DimSystemBars(
-    dim: Boolean,
-    overLight: Boolean = false,
-) {
+fun DimSystemBars(dim: Boolean) {
     val view = LocalView.current
     val window = (view.parent as? DialogWindowProvider)?.window ?: LocalActivity.current?.window ?: return
-    LaunchedEffect(window, dim, overLight, LocalConfiguration.current) {
+    LaunchedEffect(window, dim, LocalConfiguration.current) {
         val bars = WindowCompat.getInsetsController(window, view)
         bars.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-        bars.isAppearanceLightNavigationBars = dim || overLight
+        bars.isAppearanceLightNavigationBars = dim
         if (dim) bars.hide(WindowInsetsCompat.Type.statusBars()) else bars.show(WindowInsetsCompat.Type.statusBars())
     }
 }

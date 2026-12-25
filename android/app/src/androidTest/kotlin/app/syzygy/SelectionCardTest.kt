@@ -214,7 +214,8 @@ class SelectionCardTest {
                 *arrayOf("Betelgeuse", "Red supergiant in Orion", "20° up in the south-west, doesn't set in the next day", "Centre"),
                 *arrayOf("Rises", "17:24", "Highest", "23:49", "Sets", "06:14"),
                 *arrayOf("Magnitude", "0.45", "Distance", "About 500 light years", "Spectral type", "M2Ib"),
-                *arrayOf("RA / Dec", "05h 56m 40s", "+07° 24′ 42″", "Az / Alt", "225° 00′ 00″", "+20° 00′ 00″"),
+                *arrayOf("Right ascension", "05h 56m 40s", "Declination", "+07° 24′ 42″"),
+                *arrayOf("Azimuth", "225° 00′ 00″", "Altitude", "+20° 00′ 00″"),
                 *arrayOf("Also known as", "α Ori", "58 Ori", "HD 39801", "Sources"),
             ),
             textsOf(betelgeuse, details),
@@ -225,7 +226,7 @@ class SelectionCardTest {
     fun aStarWithoutFactsShowsNoEmptyRows() {
         val texts = textsOf(star(20.0, null, null).copy(vMag = 8.0), NOTHING)
         assertEquals("Star", texts[1])
-        assertEquals(listOf("Magnitude", "8.00", "RA / Dec"), texts.subList(4, 7))
+        assertEquals(listOf("Magnitude", "8.00", "Right ascension"), texts.subList(4, 7))
         assertTrue("$texts", "Also known as" !in texts && "Distance" !in texts)
     }
 
@@ -247,7 +248,7 @@ class SelectionCardTest {
             )
         val texts = textsOf(moon, details)
         assertEquals("Waning gibbous in Gemini", texts[1])
-        val facts = listOf("Magnitude", "−12.47", "Distance", "352,004 km", "Size in the sky", "34′", "Lit", "97%", "RA / Dec")
+        val facts = listOf("Magnitude", "−12.47", "Distance", "352,004 km", "Size in the sky", "34′", "Lit", "97%", "Right ascension")
         assertEquals("$texts", facts, texts.dropWhile { it != "Magnitude" }.take(facts.size))
     }
 
@@ -268,8 +269,8 @@ class SelectionCardTest {
         val orion = star(20.0, null, null).copy(`object` = SkyObject.Constellation("Orion"), vMag = null)
         val texts = textsOf(orion, NOTHING)
         assertEquals(listOf("Orion", "Constellation"), texts.take(2))
-        assertEquals(listOf("Az / Alt", "225° 00′ 00″", "+20° 00′ 00″", "Sources"), texts.takeLast(4))
-        assertTrue("$texts", "Magnitude" !in texts && "RA / Dec" !in texts)
+        assertEquals(listOf("Azimuth", "225° 00′ 00″", "Altitude", "+20° 00′ 00″", "Sources"), texts.takeLast(5))
+        assertTrue("$texts", "Magnitude" !in texts && "Right ascension" !in texts)
     }
 
     @Test
@@ -324,6 +325,26 @@ class SelectionCardTest {
             val name = Rect().also(checkNotNull(shown()?.first { it.text?.toString() == "Distance" })::getBoundsInScreen)
             val value = Rect().also(checkNotNull(shown()?.first { "٥٠٠" in it.text?.toString().orEmpty() })::getBoundsInScreen)
             assertTrue("$name $value", value.right <= name.left)
+        }
+    }
+
+    @Test
+    fun aChangingPositionMovesNothing() {
+        val details = NOTHING.copy(otherNames = listOf("M 31"))
+        inUtc { scenario ->
+            for (widthDp in 260..360 step 20) {
+                val tops =
+                    listOf(1.0 to 1.0, 259.9999 to -89.9999).map { (azimuthDeg, altitudeDeg) ->
+                        val sky = star(altitudeDeg, null, null).copy(azimuthDeg = azimuthDeg)
+                        scenario.onActivity { it.setContent { Box(Modifier.width(widthDp.dp)) { BritishCard(sky, details) } } }
+                        assertTrue(appears(angleText(resources, azimuthDeg, signed = false)))
+                        listOf("Azimuth", "M 31").map { text ->
+                            Rect().also(checkNotNull(shown()?.first { it.text?.toString() == text })::getBoundsInScreen).top
+                        }
+                    }
+                val (short, long) = tops.map { (position, names) -> names - position }
+                assertEquals("$widthDp dp wide", short, long)
+            }
         }
     }
 
@@ -474,7 +495,7 @@ class SelectionCardTest {
         var texts = emptyList<String>()
         inUtc { scenario ->
             scenario.onActivity { it.setContent { BritishCard(selected, details) } }
-            assertTrue("${shownTexts()}", appears("Az / Alt"))
+            assertTrue("${shownTexts()}", appears("Azimuth"))
             texts = shownTexts()
         }
         return texts

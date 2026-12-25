@@ -732,7 +732,7 @@ class SkyEngineTest {
                     for (day in listOf(1, 15)) {
                         val evening = LocalDate.of(2027, month, day).atTime(18, 0).toInstant(ZoneOffset.UTC)
                         val eveningMs = evening.toEpochMilli() - (place.longitudeEastDeg * DAY_MS / 360).toLong()
-                        engine.send(Command.SetTime(eveningMs))
+                        engine.send(Command.SetTime(eveningMs, animated = false))
                         val night = checkNotNull(engine.tonight())
                         if (night.dark != null) darkNights++
                         val found = night.highlights.filter { it.event is SkyEvent.WellPlaced }
@@ -741,7 +741,7 @@ class SkyEngineTest {
                         suggestions++
                         val name = "${place.latitudeDeg} on 2027-$month-$day: $suggestion"
                         assertEquals(name, suggestion, night.highlights.last())
-                        engine.send(Command.SetTime(suggestion.bestUnixMs))
+                        engine.send(Command.SetTime(suggestion.bestUnixMs, animated = false))
                         nowNs += FRAME_NS
                         assertTrue(engine.frameAt(nowNs).drew)
                         val shown = altitudeOf(suggestion.id)

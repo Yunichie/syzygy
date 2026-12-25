@@ -152,12 +152,7 @@ private fun facts(
         details.otherNames +
             listOfNotNull((sky as? SkyObject.Star)?.takeIf { it.name != null && it.designation !is Designation.Hipparcos })
                 .map { designationText(resources, it.designation) }
-    val equatorial = listOf(hoursText(resources, details.raDeg), angleText(resources, details.decDeg, signed = true))
-    val horizontal =
-        listOf(
-            angleText(resources, selected.azimuthDeg, signed = false),
-            angleText(resources, selected.altitudeDeg, signed = true),
-        )
+    val hasOnePlace = sky !is SkyObject.Constellation
     return listOfNotNull(
         selected.vMag?.let { R.string.fact_magnitude to listOf(magnitude.format(it).replace('-', '−')) },
         deepSky?.blueMag?.let { R.string.fact_blue_magnitude to listOf(magnitude.format(it)) },
@@ -165,8 +160,10 @@ private fun facts(
         details.spectralType?.let { R.string.fact_spectral_type to listOf(it) },
         details.sizeArcsec?.let { R.string.fact_size to listOf(sizeText(resources, it / 60, deepSky?.minorArcmin, locale)) },
         details.lit?.let { R.string.fact_lit to listOf(percent.format(it)) },
-        (R.string.fact_equatorial to equatorial).takeIf { sky !is SkyObject.Constellation },
-        R.string.fact_horizontal to horizontal,
+        (R.string.fact_right_ascension to listOf(hoursText(resources, details.raDeg))).takeIf { hasOnePlace },
+        (R.string.fact_declination to listOf(angleText(resources, details.decDeg, signed = true))).takeIf { hasOnePlace },
+        R.string.fact_azimuth to listOf(angleText(resources, selected.azimuthDeg, signed = false)),
+        R.string.fact_altitude to listOf(angleText(resources, selected.altitudeDeg, signed = true)),
         (R.string.fact_names to otherNames).takeIf { otherNames.isNotEmpty() },
     )
 }
@@ -195,8 +192,8 @@ private fun Fact(
     val content =
         @Composable { modifier: Modifier ->
             FlowRow(modifier, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                val direction = if (values.size > 1) TextDirection.Ltr else TextDirection.Unspecified
-                for (value in values) Text(value, style = MaterialTheme.typography.titleMedium.copy(textDirection = direction))
+                val style = MaterialTheme.typography.titleMedium.copy(textDirection = TextDirection.ContentOrLtr)
+                for (value in values) Text(value, style = style)
             }
         }
     val spaced = Modifier.fillMaxWidth().padding(vertical = 5.dp).semantics(mergeDescendants = true) {}

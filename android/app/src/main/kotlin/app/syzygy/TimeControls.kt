@@ -1,5 +1,6 @@
 package app.syzygy
 
+import android.animation.ValueAnimator
 import android.icu.text.DateFormat
 import android.icu.util.TimeZone
 import androidx.annotation.DrawableRes
@@ -258,7 +259,9 @@ fun TimePanel(
             for ((name, byMs) in SHIFTS) {
                 SheetButton(stringResource(name), onClick = { onCommand(Command.ShiftTime(byMs)) }, Modifier.weight(1f))
             }
-            Button(onClick = { onCommand(Command.Now) }, Modifier.weight(1f).heightIn(min = 48.dp), enabled = !time.live) {
+            Button(onClick = {
+                onCommand(Command.Now(ValueAnimator.areAnimatorsEnabled()))
+            }, Modifier.weight(1f).heightIn(min = 48.dp), enabled = !time.live) {
                 Text(stringResource(R.string.time_now))
             }
         }

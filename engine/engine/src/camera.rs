@@ -286,7 +286,12 @@ impl Camera {
         self.altitude_rad = (self.altitude_rad + altitude_rad).clamp(-FRAC_PI_2, FRAC_PI_2);
     }
 
-    pub(crate) fn step_turn(&mut self, now_ns: u64, target_rad: Option<[f64; 2]>) {
+    pub(crate) fn step_turn(
+        &mut self,
+        now_ns: u64,
+        target_rad: Option<[f64; 2]>,
+        is_target_travelling: bool,
+    ) {
         let Motion::Turn {
             start_ns,
             eased: eased_before,
@@ -307,6 +312,9 @@ impl Camera {
             self.azimuth_rad = azimuth_rad;
             self.altitude_rad = altitude_rad;
             self.roll_rad = 0.0;
+            if is_target_travelling && animated {
+                return;
+            }
             self.motion = Motion::Still;
             if let Some(to_fov_rad) = then_fov_rad {
                 self.start_zoom(animated, to_fov_rad);
@@ -444,8 +452,12 @@ impl Camera {
 }
 
 fn eased(start_ns: u64, now_ns: u64, length_s: f64) -> f64 {
-    let s = (now_ns.saturating_sub(start_ns) as f64 / 1e9 / length_s).min(1.0);
-    s * s * (3.0 - 2.0 * s)
+    smooth(now_ns.saturating_sub(start_ns) as f64 / 1e9 / length_s)
+}
+
+pub(crate) fn smooth(share: f64) -> f64 {
+    let share = share.clamp(0.0, 1.0);
+    share * share * (3.0 - 2.0 * share)
 }
 
 pub(crate) fn view_from_horizontal(

@@ -283,6 +283,7 @@ class PlacePanelTest {
     private fun withScreen(
         locale: Locale = Locale.US,
         fontScale: Float = 1f,
+        askForLocation: Boolean = false,
         test: (Screen) -> Unit,
     ) {
         val screen = Screen()
@@ -300,7 +301,7 @@ class PlacePanelTest {
                             failed = false,
                             backend = GraphicsBackend.AUTO,
                             place = screen.place,
-                            askForLocation = false,
+                            askForLocation = askForLocation,
                             selected = screen.selected,
                             details = screen.details,
                             time = screen.time,
@@ -321,10 +322,35 @@ class PlacePanelTest {
             scenario.onActivity {
                 val sky = checkNotNull(it.window.decorView.sky())
                 sky.send(Command.SetRate(0.0))
-                sky.send(Command.SetTime(SHOWN_MS))
+                sky.send(Command.SetTime(SHOWN_MS, animated = false))
             }
             assertTrue(eventually { screen.time?.unixMs == SHOWN_MS })
             test(screen)
+        }
+    }
+
+    @Test
+    fun theLocationButtonNeverSharesItsPlace() {
+        withScreen(askForLocation = true) {
+            assertTrue(eventually { node(LOCATION) != null })
+            withAnimationsScaled(10) {
+                assertTrue(eventually { press("Layers") })
+                assertTrue("it stayed under Layers", eventually { node("Names") != null && node(LOCATION) == null })
+                back()
+                assertTrue(
+                    eventually {
+                        val shown = texts()
+                        assertTrue("it came before Layers left", "Names" !in shown || LOCATION !in shown)
+                        LOCATION in shown
+                    },
+                )
+            }
+            for (panel in listOf("Tonight", "Search the sky")) {
+                assertTrue(panel, eventually { press(panel) })
+                assertTrue("it stayed above $panel", eventually { node("Drag handle") != null && node(LOCATION) == null })
+                assertTrue("no Close in $panel", eventually { press("Close") })
+                assertTrue("it did not return after $panel", eventually { node(LOCATION) != null })
+            }
         }
     }
 
@@ -396,6 +422,7 @@ class PlacePanelTest {
         }
 
     private companion object {
+        const val LOCATION = "Use my location"
         const val REFUSED = "Syzygy may not use your location. Search for a city instead."
         val SHOWN_MS = Instant.parse("2026-12-21T15:00:00Z").toEpochMilli()
         val TOKYO = SavedPlace(Place(35.6895, 139.6917), "Tokyo", ZoneId.of("Asia/Tokyo"), chosen = true)

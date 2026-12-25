@@ -8,8 +8,11 @@ import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.systemBars
 import androidx.compose.material3.Text
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -90,6 +93,18 @@ class GlassSheetTest {
         }
 
     @Test
+    fun aSheetWorksInLittleSpace() {
+        for ((spaceDp, leastDp) in listOf(60 to 40, 140 to 120, 300 to 200)) {
+            stop = SheetStop.FULL
+            withSheet(moreDp = 2_000, spaceDp = spaceDp) {
+                val heightDp = checkNotNull(lens).heightPx / density
+                assertTrue("$heightDp dp high in $spaceDp dp", heightDp >= leastDp && heightDp <= spaceDp)
+            }
+            lens = null
+        }
+    }
+
+    @Test
     fun aScreenReaderScrollPullsTheSheetUp() =
         withSheet {
             assertTrue(eventually { scrollable()?.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD) == true })
@@ -167,6 +182,7 @@ class GlassSheetTest {
 
     private fun withSheet(
         moreDp: Int = 240,
+        spaceDp: Int? = null,
         onStop: (SheetStop) -> Unit = { stop = it },
         test: (restTop: Float) -> Unit,
     ) {
@@ -174,12 +190,14 @@ class GlassSheetTest {
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             scenario.onActivity { activity ->
                 activity.setContent {
+                    val space = if (spaceDp == null) Modifier else Modifier.height(spaceDp.dp).consumeWindowInsets(WindowInsets.systemBars)
                     SyzygyTheme(glass = glass) {
                         if (!hidden) {
                             GlassSheet(
                                 title = title,
                                 stop = stop,
                                 onStop = onStop,
+                                modifier = space,
                                 onHidden = { hidden = true },
                                 more = { Box(Modifier.fillMaxWidth().height(moreDp.dp)) { Text("More") } },
                             ) { Box(Modifier.fillMaxWidth().height(160.dp)) { Text("Rest") } }
