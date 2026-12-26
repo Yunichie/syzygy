@@ -1,43 +1,43 @@
-use wgpu::util::DeviceExt;
+use crate::caps::{Caps, Placed, Window, place_on_curve};
+use crate::frame::{FrameInstances, count_up_to};
+use crate::records::{self, PADDING_BYTES, RECORD_BYTES};
+use crate::{ADDED, MAX_BODIES, PackedPoint, PointInstance, RenderError, create_pipeline_of};
 
-use crate::{ADDED, MAX_BODIES, PointInstance, RenderError, create_pipeline, write_f32s};
+const FASTEST_RAD_PER_YEAR: f32 = 5.1e-5;
+const MOST: f32 = i16::MAX as f32;
+const MILLIMAG: f32 = 1000.0;
+const CHUNK: u32 = 128;
+const WIDEST_GAP: u32 = 1;
 
-const INSTANCE_BYTES: usize = 44;
+pub(crate) const MOST_BYTES: usize = MAX_BODIES * RECORD_BYTES;
 
-pub(crate) fn instance_bytes(point: &PointInstance) -> [u8; INSTANCE_BYTES] {
-    let mut bytes = [0; INSTANCE_BYTES];
-    write_f32s(
-        &mut bytes,
-        [
-            point.direction[0],
-            point.direction[1],
-            point.direction[2],
-            point.color_linear[0],
-            point.color_linear[1],
-            point.color_linear[2],
-            point.motion_rad_per_year[0],
-            point.motion_rad_per_year[1],
-            point.motion_rad_per_year[2],
-            if point.moves { 1.0 } else { 0.0 },
-            point.v_mag,
-        ],
-    );
-    bytes
+impl PointInstance {
+    #[must_use]
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "every value is clamped to the range of its bits"
+    )]
+    pub fn packed(&self) -> PackedPoint {
+        let [x, y, z] = self.direction.map(f32::to_bits);
+        let [r, g, b] = self
+            .color_linear
+            .map(|part| (part.clamp(0.0, 1.0) * 1023.0).round() as u32);
+        let color = r | g << 10 | b << 20 | u32::from(self.moves) << 30;
+        let half = |value: f32| u32::from((value.round() as i16).cast_unsigned());
+        let [east, north, up] = self
+            .motion_rad_per_year
+            .map(|part| half((part / FASTEST_RAD_PER_YEAR * MOST).clamp(-MOST, MOST)));
+        let mag = half((self.v_mag * MILLIMAG).clamp(-MOST, MOST));
+        records::from_words([x, y, z, color, east | north << 16, up | mag << 16])
+    }
 }
 
-pub(crate) fn body_bytes(
+pub(crate) fn pack_bodies(
     bodies: &[PointInstance],
-) -> Result<[u8; MAX_BODIES * INSTANCE_BYTES], RenderError> {
-    if bodies.len() > MAX_BODIES {
-        return Err(RenderError::InvalidArgument {
-            reason: format!("too many bodies: {}, at most {MAX_BODIES}", bodies.len()),
-        });
-    }
-    let mut bytes = [0; MAX_BODIES * INSTANCE_BYTES];
-    for (chunk, body) in bytes.as_chunks_mut().0.iter_mut().zip(bodies) {
-        *chunk = instance_bytes(body);
-    }
-    Ok(bytes)
+) -> Result<(u32, impl Iterator<Item = PackedPoint>), RenderError> {
+    let count = count_up_to(MAX_BODIES, "bodies", bodies.len())?;
+    Ok((count, bodies.iter().map(PointInstance::packed)))
 }
 
 pub(crate) struct PointsPipeline {
@@ -45,31 +45,54 @@ pub(crate) struct PointsPipeline {
     stars: Points,
     faint: Points,
     faint_version: u32,
-    bodies: Points,
+    frame: wgpu::Buffer,
+    first_body_byte: u64,
+    body_count: u32,
 }
 
 struct Points {
     buffer: wgpu::Buffer,
-    count: u32,
+    caps: Caps,
 }
 
 impl Points {
     fn new(device: &wgpu::Device, points: &[PointInstance]) -> Result<Self, RenderError> {
-        let bytes: Vec<u8> = points.iter().flat_map(instance_bytes).collect();
+        let mut ordered: Vec<_> = points.iter().map(PointInstance::packed).collect();
+        ordered.sort_by_cached_key(|point| place_on_curve(placed(point).direction));
+        Self::from_packed(device, &ordered)
+    }
+
+    fn from_packed(device: &wgpu::Device, points: &[PackedPoint]) -> Result<Self, RenderError> {
         Ok(Self {
-            buffer: device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("points"),
-                contents: &bytes,
-                usage: wgpu::BufferUsages::VERTEX,
-            }),
-            count: count(points)?,
+            buffer: records::buffer(device, "points", points)?,
+            caps: Caps::new(count(points.len())?, CHUNK, points.iter().map(placed)),
         })
     }
 }
 
-fn count(points: &[PointInstance]) -> Result<u32, RenderError> {
-    u32::try_from(points.len()).map_err(|_| RenderError::InvalidArgument {
-        reason: format!("too many points: {}", points.len()),
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "each half is read by itself"
+)]
+pub(crate) fn placed(point: &PackedPoint) -> Placed {
+    let mut words = [0; RECORD_BYTES / 4];
+    for (word, chunk) in words.iter_mut().zip(point.as_chunks().0) {
+        *word = u32::from_ne_bytes(*chunk);
+    }
+    let [x, y, z, _, east_north, up_mag] = words;
+    let half = |word: u32| f32::from((word as u16).cast_signed());
+    let motion = [half(east_north), half(east_north >> 16), half(up_mag)];
+    Placed {
+        direction: [x, y, z].map(f32::from_bits),
+        reach_rad: 0.0,
+        motion_rad_per_year: motion.map(|part| part / MOST * FASTEST_RAD_PER_YEAR),
+        mag: half(up_mag >> 16) / MILLIMAG,
+    }
+}
+
+fn count(points: usize) -> Result<u32, RenderError> {
+    u32::try_from(points).map_err(|_| RenderError::InvalidArgument {
+        reason: format!("too many points: {points}"),
     })
 }
 
@@ -79,30 +102,20 @@ impl PointsPipeline {
         format: wgpu::TextureFormat,
         view_layout: &wgpu::BindGroupLayout,
         points: &[PointInstance],
+        frame: &wgpu::Buffer,
     ) -> Result<Self, RenderError> {
         let stars = Points::new(device, points)?;
-        let bodies = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("bodies"),
-            size: (MAX_BODIES * INSTANCE_BYTES) as u64,
-            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-        let pipeline = create_pipeline(
+        let pipeline = create_pipeline_of(
+            wgpu::PrimitiveTopology::TriangleList,
             device,
             "points",
             &[Some(view_layout)],
-            concat!(include_str!("view.wgsl"), include_str!("points.wgsl")),
-            &[Some(wgpu::VertexBufferLayout {
-                array_stride: INSTANCE_BYTES as u64,
-                step_mode: wgpu::VertexStepMode::Instance,
-                attributes: &wgpu::vertex_attr_array![
-                    0 => Float32x3,
-                    1 => Float32x3,
-                    2 => Float32x3,
-                    3 => Float32,
-                    4 => Float32,
-                ],
-            })],
+            concat!(
+                include_str!("view.wgsl"),
+                include_str!("records.wgsl"),
+                include_str!("points.wgsl")
+            ),
+            &records::slots(),
             wgpu::ColorTargetState {
                 format,
                 blend: Some(ADDED),
@@ -112,12 +125,11 @@ impl PointsPipeline {
         Ok(Self {
             pipeline,
             stars,
-            faint: Points::new(device, &[])?,
+            faint: Points::from_packed(device, &[])?,
             faint_version: 0,
-            bodies: Points {
-                buffer: bodies,
-                count: 0,
-            },
+            frame: frame.clone(),
+            first_body_byte: 0,
+            body_count: 0,
         })
     }
 
@@ -132,46 +144,70 @@ impl PointsPipeline {
 
     pub(crate) fn write_bodies(
         &mut self,
-        queue: &wgpu::Queue,
+        frame: &mut FrameInstances,
         bodies: &[PointInstance],
     ) -> Result<(), RenderError> {
-        let bytes = body_bytes(bodies)?;
-        self.bodies.count = count(bodies)?;
-        queue.write_buffer(&self.bodies.buffer, 0, &bytes);
+        let (count, packed) = pack_bodies(bodies)?;
+        self.first_body_byte = frame.push(packed);
+        self.body_count = count;
         Ok(())
     }
 
     pub(crate) fn write_faint(
         &mut self,
         device: &wgpu::Device,
-        points: &[PointInstance],
+        points: &[PackedPoint],
         version: u32,
     ) -> Result<(), RenderError> {
         if self.faint_version != version {
-            self.faint = Points::new(device, points)?;
+            self.faint = Points::from_packed(device, points)?;
             self.faint_version = version;
         }
         Ok(())
     }
 
-    pub(crate) fn draw_stars(&self, pass: &mut wgpu::RenderPass<'_>, view: &wgpu::BindGroup) {
-        self.draw(pass, view, &self.stars);
+    pub(crate) fn draw_stars(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        view: &wgpu::BindGroup,
+        window: &Window,
+        limit_mag: f32,
+    ) {
+        self.draw_seen(pass, view, &self.stars, window, limit_mag);
     }
 
-    pub(crate) fn draw_faint(&self, pass: &mut wgpu::RenderPass<'_>, view: &wgpu::BindGroup) {
-        self.draw(pass, view, &self.faint);
+    pub(crate) fn draw_faint(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        view: &wgpu::BindGroup,
+        window: &Window,
+        limit_mag: f32,
+    ) {
+        self.draw_seen(pass, view, &self.faint, window, limit_mag);
+    }
+
+    fn draw_seen(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        view: &wgpu::BindGroup,
+        points: &Points,
+        window: &Window,
+        limit_mag: f32,
+    ) {
+        let seen = points.caps.seen(window, limit_mag, WIDEST_GAP);
+        let first_byte = PADDING_BYTES as u64;
+        records::draw(pass, &self.pipeline, view, &points.buffer, first_byte, seen);
     }
 
     pub(crate) fn draw_bodies(&self, pass: &mut wgpu::RenderPass<'_>, view: &wgpu::BindGroup) {
-        self.draw(pass, view, &self.bodies);
-    }
-
-    fn draw(&self, pass: &mut wgpu::RenderPass<'_>, view: &wgpu::BindGroup, points: &Points) {
-        if points.count > 0 {
-            pass.set_pipeline(&self.pipeline);
-            pass.set_bind_group(0, view, &[]);
-            pass.set_vertex_buffer(0, points.buffer.slice(..));
-            pass.draw(0..4, 0..points.count);
-        }
+        let all = Some(0..self.body_count);
+        records::draw(
+            pass,
+            &self.pipeline,
+            view,
+            &self.frame,
+            self.first_body_byte,
+            all,
+        );
     }
 }

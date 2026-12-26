@@ -21,7 +21,7 @@ pub use deep_sky::{DeepSkyKind, DeepSkyObject, DeepSkyPack, Magnitude};
 pub use faint::{FaintStar, FaintStars};
 pub use galaxies::{Galaxies, GalaxyPlace};
 use std::collections::BTreeMap;
-use std::f64::consts::{PI, TAU};
+use std::f64::consts::{FRAC_PI_2, PI, TAU};
 use std::ops::Range;
 use table::Table;
 pub use tiles::Tile;
@@ -31,6 +31,11 @@ const HEADER_LEN: usize = 32;
 const TOC_ENTRY_LEN: usize = 24;
 const COLOURS_HEADER_LEN: usize = 16;
 const COLOUR_ROW_LEN: usize = 12;
+const AROUND_MARGIN_RAD: f64 = 1e-9;
+const RA_ZONE: u32 = 1 << 27;
+const DEC_ZONE: u32 = 1 << 28;
+const DEC_ZONES: u32 = 8;
+const QUARTER_TURN: u32 = 1 << 30;
 const EPHEMERIS_HEADER_LEN: usize = 16;
 const SERIES_HEADER_LEN: usize = 32;
 const MAX_SERIES: usize = 64;
@@ -313,6 +318,7 @@ pub struct Pack<B> {
     bytes: B,
     sections: BTreeMap<u32, Range<usize>>,
     stars: Range<usize>,
+    star_zones: Vec<u8>,
     designations: Range<usize>,
     star_facts: Range<usize>,
     star_colours: StarColours,
@@ -329,7 +335,8 @@ impl<B: AsRef<[u8]>> Pack<B> {
         let pack = bytes.as_ref();
         let section = sections(pack, &CORE_SECTIONS)?;
         let range = |kind| range_in(pack, section(kind)?);
-        let star_count = check_stars(section(STARS)?)?;
+        let star_zones = star_zones(section(STARS)?)?;
+        let star_count = star_zones.len();
         let (earth_moon_mass_ratio, series) = read_ephemeris(section(EPHEMERIS)?)?;
         let (series, coefficients): (_, Vec<_>) = series.into_iter().unzip();
         let coefficients = coefficients
@@ -374,6 +381,7 @@ impl<B: AsRef<[u8]>> Pack<B> {
         Ok(Self {
             sections,
             stars,
+            star_zones,
             designations,
             star_facts,
             star_colours,
@@ -408,6 +416,41 @@ impl<B: AsRef<[u8]>> Pack<B> {
 
     pub fn star(&self, index: usize) -> Option<Star> {
         read_core_star(self.table(&self.stars)?.get(index)?)
+    }
+
+    pub fn stars_around(
+        &self,
+        [x, y, z]: [f64; 3],
+        reach_rad: f64,
+        limit_mag: f64,
+    ) -> impl Iterator<Item = (usize, Star)> {
+        let (ra_rad, dec_rad) = (y.atan2(x), z.atan2(x.hypot(y)));
+        let reach_rad = reach_rad + AROUND_MARGIN_RAD;
+        let ra_reach_rad = if reach_rad < FRAC_PI_2 - dec_rad.abs() {
+            (reach_rad.sin() / dec_rad.cos()).min(1.0).asin()
+        } else {
+            PI
+        };
+        let centre = [ra_rad, dec_rad].map(turn_units);
+        let reach = [ra_reach_rad, reach_rad].map(|reach_rad| reach_rad / RAD_PER_UNIT);
+        let is_near = move |place: [i32; 2], margin: [u32; 2]| {
+            (0..2).all(|axis: usize| {
+                let apart = place[axis].wrapping_sub(centre[axis]).unsigned_abs();
+                f64::from(apart) - f64::from(margin[axis]) <= reach[axis]
+            })
+        };
+        let mut zones = [false; 256];
+        for (zone, is_touched) in (0..=u8::MAX).zip(&mut zones) {
+            *is_touched = is_near(middle_of_zone(zone), [RA_ZONE / 2, DEC_ZONE / 2]);
+        }
+        let stars = self.table(&self.stars);
+        (0..)
+            .zip(&self.star_zones)
+            .filter(move |(_, zone)| zones[usize::from(**zone)])
+            .filter_map(move |(index, _)| Some((index, stars?.get::<6>(index)?)))
+            .filter(move |&(_, [ra, dec, ..])| is_near([ra, dec], [1; 2]))
+            .filter_map(|(index, row)| Some((index, read_core_star(row)?)))
+            .take_while(move |(_, star)| star.v_mag <= limit_mag)
     }
 
     pub fn designation(&self, index: usize) -> Option<Designation> {
@@ -586,13 +629,35 @@ fn bad_section(kind: u32, reason: &str) -> PackError {
     }
 }
 
-fn check_stars(section: &[u8]) -> Result<usize, PackError> {
+fn star_zones(section: &[u8]) -> Result<Vec<u8>, PackError> {
     let bad = |reason| bad_section(STARS, reason);
     let stars = Table::whole(section).ok_or_else(|| bad("not a whole table"))?;
-    if !(0..stars.len()).all(|star| stars.get(star).and_then(read_core_star).is_some()) {
-        return Err(bad("a value is out of range"));
-    }
-    Ok(stars.len())
+    let zone = |index| {
+        let row = stars.get(index)?;
+        read_core_star(row)?;
+        zone_of(row)
+    };
+    (0..stars.len())
+        .map(|index| zone(index).ok_or_else(|| bad("a value is out of range")))
+        .collect()
+}
+
+fn zone_of([ra, dec, ..]: [i32; 6]) -> Option<u8> {
+    let from_pole = dec.wrapping_add_unsigned(QUARTER_TURN).cast_unsigned();
+    let dec_zone = (from_pole / DEC_ZONE).min(DEC_ZONES - 1);
+    u8::try_from(ra.cast_unsigned() / RA_ZONE * DEC_ZONES + dec_zone).ok()
+}
+
+fn middle_of_zone(zone: u8) -> [i32; 2] {
+    let (ra_zone, dec_zone) = (u32::from(zone) / DEC_ZONES, u32::from(zone) % DEC_ZONES);
+    let ra = ra_zone * RA_ZONE + RA_ZONE / 2;
+    let dec = dec_zone * DEC_ZONE + DEC_ZONE / 2;
+    [ra, dec.wrapping_sub(QUARTER_TURN)].map(u32::cast_signed)
+}
+
+#[expect(clippy::cast_possible_truncation, reason = "a turn fits in 33 bits")]
+fn turn_units(angle_rad: f64) -> i32 {
+    ((angle_rad % TAU / RAD_PER_UNIT).round() as i64 as u32).cast_signed()
 }
 
 fn read_core_star([ra, dec, pm_ra, pm_dec, v, b_v]: [i32; 6]) -> Option<Star> {
@@ -1221,6 +1286,43 @@ mod tests {
     }
 
     #[test]
+    fn stars_around_a_place_are_the_ones_a_full_scan_finds() {
+        let pack = Pack::open(GOLDEN).unwrap();
+        let stars: Vec<_> = (0..).map_while(|index| pack.star(index)).collect();
+        assert_eq!(stars.len(), pack.star_count());
+        let place = |ra_rad: f64, dec_rad: f64| {
+            let (sin, cos) = dec_rad.sin_cos();
+            [ra_rad.cos() * cos, ra_rad.sin() * cos, sin]
+        };
+        let mut found_count = 0;
+        for step in 0..2_000 {
+            let step = f64::from(step);
+            let centre = place(step * 2.4, (step / 1_000.0 - 1.0).asin());
+            let reach_rad = step % 40.0 * 0.05;
+            let around: Vec<_> = pack
+                .stars_around(centre, reach_rad, f64::INFINITY)
+                .collect();
+            for (index, star) in stars.iter().enumerate() {
+                let at = place(star.ra_rad, star.dec_rad);
+                let cos_apart: f64 = (0..3).map(|axis| at[axis] * centre[axis]).sum();
+                if cos_apart >= reach_rad.cos() {
+                    found_count += 1;
+                    assert!(around.contains(&(index, *star)), "{index} {step}");
+                }
+            }
+        }
+        assert!(found_count > 1_000, "{found_count}");
+        let nearest = |reach_rad, limit_mag| {
+            let centre = place(stars[0].ra_rad, stars[0].dec_rad);
+            let mut around = pack.stars_around(centre, reach_rad, limit_mag);
+            (around.next().map(|(index, _)| index), around.count())
+        };
+        assert_eq!(nearest(1e-6, f64::INFINITY), (Some(0), 0));
+        assert_eq!(nearest(PI, f64::INFINITY), (Some(0), stars.len() - 1));
+        assert_eq!(nearest(PI, stars[0].v_mag - 1.0), (None, 0));
+    }
+
+    #[test]
     fn reads_golden_pack() {
         let pack = Pack::open(GOLDEN).unwrap();
         let stars: Vec<Star> = (0..).map_while(|index| pack.star(index)).collect();
@@ -1457,13 +1559,13 @@ mod tests {
             assert_eq!(Pack::open(&pack).err(), expected);
         }
         let star = |dec| [0, dec, 0, 0, 0, 0];
-        assert_eq!(check_stars(&table_of(&[star(-(1 << 30))])), Ok(1));
+        assert_eq!(star_zones(&table_of(&[star(-(1 << 30))])), Ok(vec![0]));
         assert_eq!(
-            check_stars(&table_of(&[star((1 << 30) + 1)])).err(),
+            star_zones(&table_of(&[star((1 << 30) + 1)])).err(),
             Some(bad_section(STARS, "a value is out of range"))
         );
         assert_eq!(
-            check_stars(&[table_of(&[star(0)]), vec![0]].concat()).err(),
+            star_zones(&[table_of(&[star(0)]), vec![0]].concat()).err(),
             Some(bad_section(STARS, "not a whole table"))
         );
     }

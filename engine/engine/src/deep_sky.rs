@@ -46,7 +46,12 @@ impl DeepSky {
             pack: Some(pack),
             ..Self::default()
         };
+        let is_bright = |&index: &usize| {
+            let object = deep_sky.object(index);
+            object.is_some_and(|object| object.display_mag <= EASY_V_MAG)
+        };
         (deep_sky.candidate_objects, deep_sky.candidates) = (0..deep_sky.object_count())
+            .take_while(is_bright)
             .filter_map(|index| Some((index, candidate(&deep_sky.identity(index)?)?)))
             .unzip();
         deep_sky

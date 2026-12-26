@@ -1,18 +1,23 @@
 mod arcs;
+mod caps;
 mod deep_sky;
 mod discs;
+mod frame;
 mod glass;
 mod ground;
 mod labels;
 mod lines;
 mod milky_way;
 mod points;
+mod records;
 mod sky;
 mod view;
 
 use arcs::ArcsPipeline;
+use caps::Window;
 use deep_sky::DeepSkyPipeline;
 use discs::DiscsPipeline;
+use frame::FrameInstances;
 use glass::{GlassPipeline, SKY_FORMAT};
 use ground::GroundPipeline;
 use labels::LabelsPipeline;
@@ -72,9 +77,9 @@ pub struct DrawList {
     pub camera: Camera,
     pub star_motion: StarMotion,
     pub bodies: Vec<PointInstance>,
-    pub faint_stars: Vec<PointInstance>,
+    pub faint_stars: Vec<PackedPoint>,
     pub faint_version: u32,
-    pub galaxies: Vec<DeepSkyInstance>,
+    pub galaxies: Vec<PackedObject>,
     pub galaxy_version: u32,
     pub discs: Vec<DiscInstance>,
     pub labels: Vec<LabelInstance>,
@@ -139,6 +144,8 @@ pub struct PointInstance {
     pub v_mag: f32,
 }
 
+pub type PackedPoint = [u8; records::RECORD_BYTES];
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct LineInstance {
     pub from: [f32; 3],
@@ -164,6 +171,8 @@ pub struct DeepSkyInstance {
     pub display_mag: f32,
     pub shape: DeepSkyShape,
 }
+
+pub type PackedObject = [u8; records::RECORD_BYTES];
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Geometry<'a> {
@@ -448,6 +457,7 @@ struct Pipelines {
     ground: GroundPipeline,
     labels: LabelsPipeline,
     glass: GlassPipeline,
+    frame: FrameInstances,
 }
 
 impl Pipelines {
@@ -459,19 +469,28 @@ impl Pipelines {
         geometry: Geometry<'_>,
     ) -> Result<Self, RenderError> {
         let view = ViewUniforms::new(device);
-        let discs = DiscsPipeline::new(device, queue, SKY_FORMAT, view.layout());
+        let frame = FrameInstances::new(device);
+        let buffer = frame.buffer();
+        let discs = DiscsPipeline::new(device, queue, SKY_FORMAT, view.layout(), buffer);
         Ok(Self {
             sky: SkyPipeline::new(device, SKY_FORMAT, view.layout()),
             milky_way: MilkyWayPipeline::new(device, SKY_FORMAT, view.layout(), discs.map_layout()),
             deep_sky: DeepSkyPipeline::new(device, SKY_FORMAT, view.layout(), geometry.deep_sky)?,
-            arcs: ArcsPipeline::new(device, SKY_FORMAT, view.layout()),
+            arcs: ArcsPipeline::new(device, SKY_FORMAT, view.layout(), buffer),
             lines: LinesPipeline::new(device, SKY_FORMAT, view.layout(), geometry.lines)?,
-            points: PointsPipeline::new(device, SKY_FORMAT, view.layout(), geometry.points)?,
+            points: PointsPipeline::new(
+                device,
+                SKY_FORMAT,
+                view.layout(),
+                geometry.points,
+                buffer,
+            )?,
             discs,
             ground: GroundPipeline::new(device, SKY_FORMAT, view.layout()),
-            labels: LabelsPipeline::new(device, SKY_FORMAT, view.layout()),
+            labels: LabelsPipeline::new(device, SKY_FORMAT, view.layout(), buffer),
             glass: GlassPipeline::new(device, format, size_px),
             view,
+            frame,
         })
     }
 
@@ -493,15 +512,18 @@ impl Pipelines {
         draw: &DrawList,
     ) -> Result<(), RenderError> {
         self.deep_sky.check(draw.deep_sky_count)?;
-        self.points.write_bodies(queue, &draw.bodies)?;
+        self.frame.clear();
+        self.points.write_bodies(&mut self.frame, &draw.bodies)?;
         self.points
             .write_faint(device, &draw.faint_stars, draw.faint_version)?;
         self.deep_sky
             .write_galaxies(device, &draw.galaxies, draw.galaxy_version)?;
-        self.discs.write(queue, &draw.discs)?;
+        self.discs.write(&mut self.frame, &draw.discs)?;
         self.glass.write(queue, pixels_per_dp, draw)?;
-        self.arcs.write(queue, &draw.arcs)?;
-        self.labels.write_labels(queue, &draw.labels)
+        self.arcs.write(&mut self.frame, &draw.arcs)?;
+        self.labels.write_labels(&mut self.frame, &draw.labels)?;
+        self.frame.write(queue);
+        Ok(())
     }
 }
 
@@ -627,8 +649,10 @@ fn draw_frame(
         ground,
         labels,
         glass,
+        ..
     } = pipelines;
     let size = target.texture().size();
+    let window = Window::new([size.width, size.height], pixels_per_dp, draw);
     view.write(&gpu.queue, size.width, size.height, pixels_per_dp, draw);
     let [r, g, b] = draw.sky_linear.map(f64::from);
     let sky_color = wgpu::Color { r, g, b, a: 1.0 };
@@ -651,10 +675,10 @@ fn draw_frame(
         }
         arcs.draw(&mut pass, view.bind_group());
         if draw.line_alpha > 0.0 {
-            lines.draw(&mut pass, view.bind_group());
+            lines.draw(&mut pass, view.bind_group(), &window);
         }
-        points.draw_stars(&mut pass, view.bind_group());
-        points.draw_faint(&mut pass, view.bind_group());
+        points.draw_stars(&mut pass, view.bind_group(), &window, draw.limit_mag);
+        points.draw_faint(&mut pass, view.bind_group(), &window, draw.limit_mag);
         discs.draw(&mut pass, view.bind_group());
         points.draw_bodies(&mut pass, view.bind_group());
         if draw.ground_level > -1.0 {
@@ -779,6 +803,27 @@ fn create_pipeline(
     buffers: &[Option<wgpu::VertexBufferLayout<'_>>],
     target: wgpu::ColorTargetState,
 ) -> wgpu::RenderPipeline {
+    let strip = wgpu::PrimitiveTopology::TriangleStrip;
+    create_pipeline_of(
+        strip,
+        device,
+        label,
+        bind_group_layouts,
+        shader,
+        buffers,
+        target,
+    )
+}
+
+fn create_pipeline_of(
+    topology: wgpu::PrimitiveTopology,
+    device: &wgpu::Device,
+    label: &str,
+    bind_group_layouts: &[Option<&wgpu::BindGroupLayout>],
+    shader: &str,
+    buffers: &[Option<wgpu::VertexBufferLayout<'_>>],
+    target: wgpu::ColorTargetState,
+) -> wgpu::RenderPipeline {
     let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
         label: Some(label),
         bind_group_layouts,
@@ -798,7 +843,7 @@ fn create_pipeline(
             buffers,
         },
         primitive: wgpu::PrimitiveState {
-            topology: wgpu::PrimitiveTopology::TriangleStrip,
+            topology,
             ..wgpu::PrimitiveState::default()
         },
         depth_stencil: None,
@@ -1452,7 +1497,7 @@ mod tests {
     #[test]
     fn a_new_version_replaces_the_faint_stars() {
         let at = |x: f32, version| DrawList {
-            faint_stars: vec![point([x, 0.0, -(1.0 - x * x).sqrt()], 6.0)],
+            faint_stars: vec![point([x, 0.0, -(1.0 - x * x).sqrt()], 6.0).packed()],
             faint_version: version,
             ..list(IDENTITY, &[])
         };
@@ -1644,62 +1689,64 @@ mod tests {
     fn too_many_bodies_are_rejected() {
         let draw = list(IDENTITY, &[point([0.0, 0.0, -1.0], 8.0); MAX_BODIES + 1]);
         assert!(matches!(
-            points::body_bytes(&draw.bodies),
+            points::pack_bodies(&draw.bodies),
             Err(RenderError::InvalidArgument { .. })
         ));
     }
 
-    fn floats(bytes: &[u8]) -> Vec<f32> {
-        bytes
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .map(|chunk| f32::from_ne_bytes(*chunk))
-            .collect()
-    }
-
     #[test]
-    fn instances_carry_motion() {
-        let moving = PointInstance {
-            motion_rad_per_year: [1e-6, 2e-6, 3e-6],
-            moves: true,
-            ..point([0.0, 0.0, -1.0], 8.0)
-        };
-        let bytes = points::instance_bytes(&moving);
-        assert_eq!(bytes.len(), 44);
-        let values = floats(&bytes);
-        for (value, expected) in values[6..9].iter().zip([1e-6, 2e-6, 3e-6]) {
-            assert!((value - expected).abs() < 1e-12, "{values:?}");
-        }
-        assert!((values[9] - 1.0).abs() < f32::EPSILON, "{values:?}");
-        let still = floats(&points::instance_bytes(&PointInstance {
-            moves: false,
-            ..moving
-        }));
-        assert!(still[9].abs() < f32::EPSILON, "{still:?}");
-    }
-
-    #[test]
-    fn body_bytes_fit_every_body() {
-        let bytes = points::body_bytes(&[point([0.0, 0.0, -1.0], 1.0); MAX_BODIES]).unwrap();
-        assert_eq!(bytes.len(), MAX_BODIES * 44);
-        let values = floats(&bytes);
-        assert!((values[(MAX_BODIES - 1) * 11 + 10] - 6.0).abs() < f32::EPSILON);
-    }
-
-    #[test]
-    fn instances_carry_magnitude() {
+    fn packed_points_carry_every_value() {
         let star = PointInstance {
-            motion_rad_per_year: [1e-6, 2e-6, 3e-6],
+            direction: [0.6, -0.48, 0.64],
+            color_linear: [1.0, 0.25, 0.0],
+            motion_rad_per_year: [1e-6, -2e-6, 5.05e-5],
             moves: true,
-            v_mag: 4.25,
-            ..point([0.0, 0.0, -1.0], 8.0)
+            v_mag: -1.46,
         };
-        let bytes = points::instance_bytes(&star);
-        assert_eq!(bytes.len(), 44);
-        let values = floats(&bytes);
-        assert!((values[10] - 4.25).abs() < f32::EPSILON, "{values:?}");
-        assert!((values[9] - 1.0).abs() < f32::EPSILON, "{values:?}");
+        let packed = star.packed();
+        let placed = points::placed(&packed);
+        assert_eq!(placed.direction, star.direction);
+        assert!((placed.mag - star.v_mag).abs() < 1e-6, "{placed:?}");
+        for (value, expected) in placed
+            .motion_rad_per_year
+            .iter()
+            .zip(star.motion_rad_per_year)
+        {
+            assert!((value - expected).abs() < 8e-10, "{placed:?}");
+        }
+        let color = |point: &PointInstance| {
+            let bytes = point.packed();
+            u32::from_ne_bytes([bytes[12], bytes[13], bytes[14], bytes[15]])
+        };
+        assert_eq!(color(&star), 1023 | 256 << 10 | 1 << 30);
+        let still = PointInstance {
+            moves: false,
+            ..star
+        };
+        assert_eq!(color(&still), 1023 | 256 << 10);
+    }
+
+    #[test]
+    fn values_past_the_range_are_held_at_its_end() {
+        let star = PointInstance {
+            color_linear: [2.0, -1.0, f32::NAN],
+            motion_rad_per_year: [1.0, -1.0, 0.0],
+            v_mag: 99.0,
+            ..point([0.0, 0.0, -1.0], 1.0)
+        };
+        let placed = points::placed(&star.packed());
+        assert!((placed.mag - 32.767).abs() < 1e-5, "{placed:?}");
+        let [east, north, _] = placed.motion_rad_per_year;
+        assert!((east - 5.1e-5).abs() < 1e-10, "{placed:?}");
+        assert!((north + 5.1e-5).abs() < 1e-10, "{placed:?}");
+    }
+
+    #[test]
+    fn every_body_is_packed() {
+        let bodies = [point([0.0, 0.0, -1.0], 1.0); MAX_BODIES];
+        let (count, packed) = points::pack_bodies(&bodies).unwrap();
+        assert_eq!(count as usize, MAX_BODIES);
+        assert!((points::placed(&packed.last().unwrap()).mag - 6.0).abs() < f32::EPSILON);
     }
 
     const SKEWED: Camera = Camera {
@@ -1793,14 +1840,14 @@ mod tests {
     #[test]
     fn moving_star_lands_at_its_moved_and_aberrated_direction() {
         let moving = PointInstance {
-            motion_rad_per_year: [0.0, 0.01, 0.0],
+            motion_rad_per_year: [0.0, 5e-5, 0.0],
             moves: true,
             ..point([0.0, -0.1, -1.0], 8.0)
         };
         let draw = DrawList {
             star_motion: StarMotion {
                 earth_beta: [0.6, 0.0, 0.0],
-                years: 10.0,
+                years: 2000.0,
             },
             ..list(IDENTITY, &[])
         };
@@ -3640,7 +3687,7 @@ mod tests {
     #[test]
     fn a_new_version_replaces_the_galaxies() {
         let galaxy = |version, galaxies: &[DeepSkyInstance]| DrawList {
-            galaxies: galaxies.to_vec(),
+            galaxies: galaxies.iter().map(DeepSkyInstance::packed).collect(),
             galaxy_version: version,
             ..deep(0.0, 0.0, 0)
         };
@@ -3769,6 +3816,54 @@ mod tests {
         for backend in BOTH_BACKENDS {
             let radius_px = farthest_px(&draw_deep(backend, 2.0, &tiny, &deep(0.0, 0.0, 1)));
             assert!((3.0..=6.0).contains(&radius_px), "{backend:?}: {radius_px}");
+        }
+    }
+
+    #[test]
+    fn packed_objects_carry_every_value() {
+        let words = |object: &DeepSkyInstance| {
+            let bytes = object.packed();
+            [0, 1, 2, 3, 4, 5].map(|at| {
+                let start = 4 * at;
+                u32::from_ne_bytes([0, 1, 2, 3].map(|byte| bytes[start + byte]))
+            })
+        };
+        let object = DeepSkyInstance {
+            color_linear: [1.0, 0.25, 0.0],
+            display_mag: 12.345,
+            shape: DeepSkyShape::GlobularCluster,
+            ..ellipse(40.0, -30.0, [2.0, 1.0], 60.0)
+        };
+        let [x, y, z, color, sizes, turn_and_mag] = words(&object);
+        assert_eq!([x, y, z].map(f32::from_bits), object.direction);
+        assert_eq!(color, 1023 | 512 << 10 | 2 << 30);
+        let long_deg = f32::from_bits(((sizes & 0x7_ffff) << 9) + (97 << 23)).to_degrees();
+        assert!((long_deg - 1.0).abs() < 4e-5, "{long_deg}");
+        assert_eq!(sizes >> 19, 1024);
+        assert_eq!(turn_and_mag >> 16, 12_345);
+        for (angle_deg, expected_deg) in [
+            (0.0, 0.0),
+            (60.0, 60.0),
+            (90.0, 90.0),
+            (150.0, -30.0),
+            (200.0, 20.0),
+        ] {
+            let [.., tall, _] = words(&ellipse(40.0, -30.0, [1.0, 2.0], angle_deg));
+            assert_eq!(tall, sizes, "{angle_deg}");
+            for (ra_deg, dec_deg) in [(40.0, -30.0), (200.0, 89.9)] {
+                let turned = ellipse(ra_deg, dec_deg, [2.0, 1.0], angle_deg);
+                let [.., turn_and_mag] = words(&turned);
+                let half_tan = (turn_and_mag & 0xffff) as u16;
+                let turn_deg = 2.0
+                    * (f64::from(half_tan.cast_signed()) / 32767.0)
+                        .atan()
+                        .to_degrees();
+                let away_deg = (turn_deg - expected_deg).rem_euclid(180.0);
+                assert!(
+                    away_deg.min(180.0 - away_deg) < 0.01,
+                    "{angle_deg} at {dec_deg}: {turn_deg}"
+                );
+            }
         }
     }
 

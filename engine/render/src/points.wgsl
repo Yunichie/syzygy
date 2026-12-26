@@ -1,10 +1,5 @@
-struct Instance {
-    @location(0) direction: vec3<f32>,
-    @location(1) color_linear: vec3<f32>,
-    @location(2) motion: vec3<f32>,
-    @location(3) moves: f32,
-    @location(4) v_mag: f32,
-}
+const MOTION_RAD_PER_YEAR: f32 = 5.1e-5;
+const MAG: f32 = 32.767;
 
 struct Varyings {
     @builtin(position) position: vec4<f32>,
@@ -18,23 +13,30 @@ fn airmass(apparent_altitude: f32) -> f32 {
 }
 
 @vertex
-fn vertex_main(@builtin(vertex_index) vertex_index: u32, instance: Instance) -> Varyings {
+fn vertex_main(@builtin(vertex_index) vertex_index: u32, pairs: Pairs) -> Varyings {
     var out: Varyings;
-    let corner = vec2<f32>(f32(vertex_index & 1u), f32(vertex_index >> 1u)) * 2.0 - 1.0;
-    out.corner = corner;
-    let size_dp = clamp(pow(10.0, 0.1 * (view.full_brightness_mag - instance.v_mag)), 1.0, 6.0);
-    let offset = corner * size_dp * view.pixels_per_dp / view.viewport_px;
-    var direction = instance.direction;
-    if instance.moves > 0.5 {
-        direction = moved(direction, instance.motion);
+    let point = record(pairs, vertex_index);
+    var direction = bitcast<vec3<f32>>(vec3<u32>(point.first, point.second.x));
+    let motion_z_and_mag = unpack2x16snorm(point.third.y);
+    if point.second.y >> 30u != 0u {
+        let motion = vec3<f32>(unpack2x16snorm(point.third.x), motion_z_and_mag.x);
+        direction = moved(direction, motion * MOTION_RAD_PER_YEAR);
     }
-    let sin_altitude = dot(refract_view(view.view_from_icrs * direction), view.zenith_view);
-    let altitude = abs(asin(clamp(sin_altitude, -1.0, 1.0)));
+    let v_mag = motion_z_and_mag.y * MAG;
+    let apparent = refract_view(view.view_from_icrs * direction);
+    let altitude = abs(asin(clamp(dot(apparent, view.zenith_view), -1.0, 1.0)));
     let extinction = view.atmosphere * 0.25 * (airmass(altitude) - 1.0);
-    let visible = clamp(view.daylight.w - (instance.v_mag + extinction), 0.0, 1.0);
-    let dimming = max(instance.v_mag + extinction - view.full_brightness_mag, 0.0);
-    out.color_linear = instance.color_linear * visible * pow(10.0, -0.4 * dimming);
-    out.position = project(direction) + vec4<f32>(offset, 0.0, 0.0);
+    let visible = clamp(view.daylight.w - (v_mag + extinction), 0.0, 1.0);
+    if visible <= 0.0 {
+        out.position = vec4<f32>(2.0, 2.0, 2.0, 1.0);
+        return out;
+    }
+    let dimming = max(v_mag + extinction - view.full_brightness_mag, 0.0);
+    let size_dp = clamp(pow(10.0, 0.1 * (view.full_brightness_mag - v_mag)), 1.0, 6.0);
+    let offset = point.corner * size_dp * view.pixels_per_dp / view.viewport_px;
+    out.corner = point.corner;
+    out.color_linear = color_of(point.second.y) * visible * pow(10.0, -0.4 * dimming);
+    out.position = project_view(apparent) + vec4<f32>(offset, 0.0, 0.0);
     return out;
 }
 

@@ -4,15 +4,9 @@ const DOT_SPACING_DP: f32 = 4.0;
 const DOT_RADIUS_DP: f32 = 0.65;
 const OPEN_CLUSTER: f32 = 1.0;
 const TAU: f32 = 6.2831853;
-
-struct Instance {
-    @location(0) direction: vec3<f32>,
-    @location(1) major: vec3<f32>,
-    @location(2) minor: vec3<f32>,
-    @location(3) color_linear: vec3<f32>,
-    @location(4) display_mag: f32,
-    @location(5) shape: f32,
-}
+const SMALLEST_SIZE_BITS: u32 = 0x30800000u;
+const MAG: f32 = 32.767;
+const REFRACTION_RAD: f32 = 0.012;
 
 struct Varyings {
     @builtin(position) position: vec4<f32>,
@@ -24,32 +18,52 @@ struct Varyings {
 }
 
 @vertex
-fn vertex_main(@builtin(vertex_index) vertex_index: u32, instance: Instance) -> Varyings {
+fn vertex_main(@builtin(vertex_index) vertex_index: u32, pairs: Pairs) -> Varyings {
     var out: Varyings;
-    let centre = moved(instance.direction, vec3<f32>(0.0));
-    let behind = (view.view_from_icrs * centre).z;
-    let fade = clamp(view.deep_sky_limit_mag - instance.display_mag, 0.0, 1.0);
-    if behind > 0.9 || fade <= 0.0 {
-        out.position = vec4<f32>(2.0, 2.0, 2.0, 1.0);
+    out.position = vec4<f32>(2.0, 2.0, 2.0, 1.0);
+    let object = record(pairs, vertex_index);
+    let direction = bitcast<vec3<f32>>(vec3<u32>(object.first, object.second.x));
+    let turn_and_mag = unpack2x16snorm(object.third.y);
+    let fade = clamp(view.deep_sky_limit_mag - turn_and_mag.y * MAG, 0.0, 1.0);
+    let centre = moved(direction, vec3<f32>(0.0));
+    let seen = view.view_from_icrs * centre;
+    if seen.z > 0.9 || fade <= 0.0 {
         return out;
     }
-    let is_symbol = instance.shape > 0.5;
-    let px_per_rad = 0.5 * view.viewport_px.x * view.projection_scale.x / (1.0 - behind);
+    let shape = object.second.y >> 30u;
+    let is_symbol = shape > 0u;
+    let sizes = object.third.x;
+    let long_rad = bitcast<f32>(((sizes & 0x7ffffu) << 9u) + SMALLEST_SIZE_BITS);
+    let half_rad = long_rad * vec2<f32>(1.0, f32((sizes >> 19u) & 0x7ffu) / 2047.0);
+    let px_per_rad = 0.5 * view.viewport_px.x * view.projection_scale.x / (1.0 - seen.z);
     let smallest_px = select(SMALLEST_GLOW_DP, SMALLEST_SYMBOL_DP, is_symbol) * view.pixels_per_dp;
-    let half_px = max(
-        vec2<f32>(length(instance.major), length(instance.minor)) * px_per_rad,
-        vec2<f32>(smallest_px),
-    );
+    let half_px = max(half_rad * px_per_rad, vec2<f32>(smallest_px));
     let margin_px = select(0.0, view.pixels_per_dp + 1.0, is_symbol);
-    let corner = vec2<f32>(f32(vertex_index & 1u), f32(vertex_index >> 1u)) * 2.0 - 1.0;
+    let from_middle_px = abs(seen.xy) / (1.0 - seen.z) * view.projection_scale * 0.5 * view.viewport_px;
+    let reach_px = half_px.x + margin_px + REFRACTION_RAD * px_per_rad;
+    if any(from_middle_px > 0.5 * view.viewport_px + 1.5 * reach_px) {
+        return out;
+    }
+    let across = length(direction.xy);
+    let east = select(vec3<f32>(0.0, 1.0, 0.0), vec3<f32>(-direction.y, direction.x, 0.0) / across, across > 0.0);
+    let north = cross(direction, east);
+    let half_tan = turn_and_mag.x;
+    let turn = vec2<f32>(1.0 - half_tan * half_tan, 2.0 * half_tan) / (1.0 + half_tan * half_tan);
+    let major = turn.x * north + turn.y * east;
+    let minor = turn.x * east - turn.y * north;
+    var corner = object.corner;
+    if (sizes & (1u << 30u)) != 0u {
+        let at = vertex_index % 3u + (sizes >> 31u);
+        corner = vec2<f32>(f32(at & 1u), f32(at >> 1u)) * 2.0 - 1.0;
+    }
     out.from_centre = corner * (1.0 + margin_px / half_px);
     let reach_rad = out.from_centre * half_px / px_per_rad;
-    let edge = centre + reach_rad.x * normalize(instance.major) + reach_rad.y * normalize(instance.minor);
-    out.position = project(normalize(edge));
+    out.position = project(normalize(centre + reach_rad.x * major + reach_rad.y * minor));
     out.clip = out.position.xy;
-    out.color_linear = instance.color_linear * fade * view.deep_sky_alpha;
+    let root = color_of(object.second.y);
+    out.color_linear = root * root * fade * view.deep_sky_alpha;
     out.radius_px = half_px.x;
-    out.shape = instance.shape;
+    out.shape = f32(shape);
     return out;
 }
 

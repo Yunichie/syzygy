@@ -1,12 +1,16 @@
+use crate::frame::{FrameInstances, count_up_to};
 use crate::{ArcInstance, MAX_ARCS, RenderError, create_pipeline, write_f32s};
 
 const INSTANCE_BYTES: usize = 64;
 const VERTICES: u32 = 194;
 
-fn instance_values(arc: &ArcInstance) -> [f32; 16] {
+pub(crate) const MOST_BYTES: usize = MAX_ARCS * INSTANCE_BYTES;
+
+fn instance_bytes(arc: &ArcInstance) -> [u8; INSTANCE_BYTES] {
     let ([a, b, c], [d, e, f], [g, h, i]) = (arc.centre, arc.cosine, arc.sine);
     let refracted = if arc.refracted { 1.0 } else { 0.0 };
-    [
+    let mut bytes = [0; INSTANCE_BYTES];
+    let values = [
         a,
         b,
         c,
@@ -23,12 +27,15 @@ fn instance_values(arc: &ArcInstance) -> [f32; 16] {
         arc.alpha,
         arc.half_width_dp,
         refracted,
-    ]
+    ];
+    write_f32s(&mut bytes, values);
+    bytes
 }
 
 pub(crate) struct ArcsPipeline {
     pipeline: wgpu::RenderPipeline,
-    arcs: wgpu::Buffer,
+    frame: wgpu::Buffer,
+    first_byte: u64,
     arc_count: u32,
 }
 
@@ -37,13 +44,8 @@ impl ArcsPipeline {
         device: &wgpu::Device,
         format: wgpu::TextureFormat,
         view_layout: &wgpu::BindGroupLayout,
+        frame: &wgpu::Buffer,
     ) -> Self {
-        let arcs = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("arcs"),
-            size: (MAX_ARCS * INSTANCE_BYTES) as u64,
-            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
         let pipeline = create_pipeline(
             device,
             "arcs",
@@ -71,28 +73,19 @@ impl ArcsPipeline {
         );
         Self {
             pipeline,
-            arcs,
+            frame: frame.clone(),
+            first_byte: 0,
             arc_count: 0,
         }
     }
 
     pub(crate) fn write(
         &mut self,
-        queue: &wgpu::Queue,
+        frame: &mut FrameInstances,
         arcs: &[ArcInstance],
     ) -> Result<(), RenderError> {
-        let count = u32::try_from(arcs.len())
-            .ok()
-            .filter(|_| arcs.len() <= MAX_ARCS)
-            .ok_or_else(|| RenderError::InvalidArgument {
-                reason: format!("too many arcs: {}, at most {MAX_ARCS}", arcs.len()),
-            })?;
-        if count > 0 {
-            let mut bytes = [0; MAX_ARCS * INSTANCE_BYTES];
-            write_f32s(&mut bytes, arcs.iter().flat_map(instance_values));
-            queue.write_buffer(&self.arcs, 0, &bytes);
-        }
-        self.arc_count = count;
+        self.arc_count = count_up_to(MAX_ARCS, "arcs", arcs.len())?;
+        self.first_byte = frame.push(arcs.iter().map(instance_bytes));
         Ok(())
     }
 
@@ -102,7 +95,7 @@ impl ArcsPipeline {
         }
         pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(0, view, &[]);
-        pass.set_vertex_buffer(0, self.arcs.slice(..));
+        pass.set_vertex_buffer(0, self.frame.slice(self.first_byte..));
         pass.draw(0..VERTICES, 0..self.arc_count);
     }
 }

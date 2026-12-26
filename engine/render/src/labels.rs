@@ -1,3 +1,4 @@
+use crate::frame::{FrameInstances, count_up_to};
 use crate::{
     ATLAS_SIZE_PX, AtlasRect, LabelInstance, MAX_LABELS, RenderError, create_pipeline,
     texture_group, texture_layout, write_f32s,
@@ -6,36 +7,29 @@ use crate::{
 const INSTANCE_BYTES: usize = 52;
 const FIRST_ATLAS_HEIGHT_PX: u32 = 256;
 
-fn instance_values(label: &LabelInstance) -> [f32; 13] {
-    [
-        label.direction[0],
-        label.direction[1],
-        label.direction[2],
-        label.offset_px[0],
-        label.offset_px[1],
-        label.size_px[0],
-        label.size_px[1],
-        label.atlas_px[0],
-        label.atlas_px[1],
-        label.ink_linear[0],
-        label.ink_linear[1],
-        label.ink_linear[2],
-        label.alpha,
-    ]
+pub(crate) const MOST_BYTES: usize = MAX_LABELS * INSTANCE_BYTES;
+
+fn instance_bytes(label: &LabelInstance) -> [u8; INSTANCE_BYTES] {
+    let mut bytes = [0; INSTANCE_BYTES];
+    write_f32s(
+        &mut bytes,
+        label
+            .direction
+            .into_iter()
+            .chain(label.offset_px)
+            .chain(label.size_px)
+            .chain(label.atlas_px)
+            .chain(label.ink_linear)
+            .chain([label.alpha]),
+    );
+    bytes
 }
 
 pub(crate) fn label_bytes(
     labels: &[LabelInstance],
-) -> Result<([u8; MAX_LABELS * INSTANCE_BYTES], u32), RenderError> {
-    let count = u32::try_from(labels.len())
-        .ok()
-        .filter(|_| labels.len() <= MAX_LABELS)
-        .ok_or_else(|| RenderError::InvalidArgument {
-            reason: format!("too many labels: {}, at most {MAX_LABELS}", labels.len()),
-        })?;
-    let mut bytes = [0; MAX_LABELS * INSTANCE_BYTES];
-    write_f32s(&mut bytes, labels.iter().flat_map(instance_values));
-    Ok((bytes, count))
+) -> Result<(u32, impl Iterator<Item = [u8; INSTANCE_BYTES]>), RenderError> {
+    let count = count_up_to(MAX_LABELS, "labels", labels.len())?;
+    Ok((count, labels.iter().map(instance_bytes)))
 }
 
 pub(crate) fn check_upload(rect: AtlasRect, ink_and_halo: &[u8]) -> Result<(), RenderError> {
@@ -109,7 +103,8 @@ pub(crate) struct LabelsPipeline {
     atlas_layout: wgpu::BindGroupLayout,
     atlas: wgpu::Texture,
     atlas_bind_group: wgpu::BindGroup,
-    labels: wgpu::Buffer,
+    frame: wgpu::Buffer,
+    first_byte: u64,
     label_count: u32,
 }
 
@@ -118,15 +113,10 @@ impl LabelsPipeline {
         device: &wgpu::Device,
         format: wgpu::TextureFormat,
         view_layout: &wgpu::BindGroupLayout,
+        frame: &wgpu::Buffer,
     ) -> Self {
         let atlas_layout = texture_layout(device, "atlas");
         let (atlas, atlas_bind_group) = create_atlas(device, &atlas_layout, FIRST_ATLAS_HEIGHT_PX);
-        let labels = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("labels"),
-            size: (MAX_LABELS * INSTANCE_BYTES) as u64,
-            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
         let pipeline = create_pipeline(
             device,
             "labels",
@@ -155,7 +145,8 @@ impl LabelsPipeline {
             atlas_layout,
             atlas,
             atlas_bind_group,
-            labels,
+            frame: frame.clone(),
+            first_byte: 0,
             label_count: 0,
         }
     }
@@ -213,11 +204,11 @@ impl LabelsPipeline {
 
     pub(crate) fn write_labels(
         &mut self,
-        queue: &wgpu::Queue,
+        frame: &mut FrameInstances,
         labels: &[LabelInstance],
     ) -> Result<(), RenderError> {
-        let (bytes, count) = label_bytes(labels)?;
-        queue.write_buffer(&self.labels, 0, &bytes);
+        let (count, bytes) = label_bytes(labels)?;
+        self.first_byte = frame.push(bytes);
         self.label_count = count;
         Ok(())
     }
@@ -229,7 +220,7 @@ impl LabelsPipeline {
         pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(0, view, &[]);
         pass.set_bind_group(1, &self.atlas_bind_group, &[]);
-        pass.set_vertex_buffer(0, self.labels.slice(..));
+        pass.set_vertex_buffer(0, self.frame.slice(self.first_byte..));
         pass.draw(0..4, 0..self.label_count);
     }
 }

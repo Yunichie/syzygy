@@ -290,21 +290,18 @@ impl Sky {
                         select::distance_px(px, [x_px, y_px], reach_px) <= radius_px
                     })
                 };
-                let declinations_rad =
-                    self.scene
-                        .declinations_rad(&self.camera, [x_px, y_px], radius_px);
-                let stars = (0..)
-                    .map_while(|index| {
-                        let star = self.core.catalogue_star(index)?;
+                let stars = self
+                    .scene
+                    .cone(&self.camera, [x_px, y_px], radius_px)
+                    .into_iter()
+                    .flat_map(|(centre, reach_rad)| {
+                        self.core.stars_around(centre, reach_rad, star_limit_mag)
+                    })
+                    .map(|(index, star)| {
                         let v_mag = f64::from(crate::shown_v_mag(&star));
-                        (v_mag < star_limit_mag).then_some((index, star, v_mag))
+                        (index, crate::vectors(&star), v_mag)
                     })
-                    .filter(|(_, star, _)| {
-                        let nearby = declinations_rad.as_ref();
-                        nearby.is_some_and(|nearby| nearby.contains(&star.dec_rad))
-                    })
-                    .map(|(index, star, v_mag)| (index, crate::vectors(&star), v_mag))
-                    .filter(|(_, star, _)| near(star.position))
+                    .filter(|&(_, star, v_mag)| v_mag < star_limit_mag && near(star.position))
                     .map(|(index, star, v_mag)| {
                         (Target::Star(index), self.scene.moved(&star), v_mag, 0.0)
                     });
@@ -649,6 +646,7 @@ impl Sky {
             .core
             .named_stars
             .iter()
+            .filter(|star| f64::from(star.v_mag) <= FAINTEST_LISTED_STAR_MAG)
             .map(|star| (Target::Star(star.index), FAINTEST_LISTED_STAR_MAG));
         let mut seen: Vec<(f64, Visible)> = bodies
             .chain(stars)

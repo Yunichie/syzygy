@@ -1,9 +1,12 @@
+use crate::frame::{FrameInstances, count_up_to};
 use crate::{
     DiscInstance, MAX_DISCS, MAX_MAPS, RenderError, Shading, create_pipeline, texture_group,
     texture_layout, write_f32s,
 };
 
 const INSTANCE_BYTES: usize = 124;
+
+pub(crate) const MOST_BYTES: usize = MAX_DISCS * INSTANCE_BYTES;
 
 fn instance_bytes(disc: &DiscInstance) -> [u8; INSTANCE_BYTES] {
     let shading = match disc.shading {
@@ -64,7 +67,8 @@ fn half_size(rgba: &[u8], [width_px, height_px]: [usize; 2]) -> Vec<u8> {
 
 pub(crate) struct DiscsPipeline {
     pipeline: wgpu::RenderPipeline,
-    discs: wgpu::Buffer,
+    frame: wgpu::Buffer,
+    first_byte: u64,
     layout: wgpu::BindGroupLayout,
     blank: wgpu::BindGroup,
     maps: [Option<wgpu::BindGroup>; MAX_MAPS],
@@ -78,13 +82,8 @@ impl DiscsPipeline {
         queue: &wgpu::Queue,
         format: wgpu::TextureFormat,
         view_layout: &wgpu::BindGroupLayout,
+        frame: &wgpu::Buffer,
     ) -> Self {
-        let discs = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("discs"),
-            size: (MAX_DISCS * INSTANCE_BYTES) as u64,
-            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
         let layout = texture_layout(device, "map");
         let blank = map_group(device, queue, &layout, [1, 1], &[255; 4]);
         let pipeline = create_pipeline(
@@ -119,7 +118,8 @@ impl DiscsPipeline {
         );
         Self {
             pipeline,
-            discs,
+            frame: frame.clone(),
+            first_byte: 0,
             layout,
             blank,
             maps: [const { None }; MAX_MAPS],
@@ -130,29 +130,18 @@ impl DiscsPipeline {
 
     pub(crate) fn write(
         &mut self,
-        queue: &wgpu::Queue,
+        frame: &mut FrameInstances,
         discs: &[DiscInstance],
     ) -> Result<(), RenderError> {
-        if discs.len() > MAX_DISCS {
-            return Err(RenderError::InvalidArgument {
-                reason: format!("too many discs: {}, at most {MAX_DISCS}", discs.len()),
-            });
-        }
-        let loaded = |slot: &usize| self.maps.get(*slot).is_some_and(Option::is_some);
-        let mut bytes = [0; MAX_DISCS * INSTANCE_BYTES];
-        for ((chunk, drawn), disc) in bytes
-            .as_chunks_mut()
-            .0
-            .iter_mut()
-            .zip(&mut self.drawn)
-            .zip(discs)
-        {
+        self.count = count_up_to(MAX_DISCS, "discs", discs.len())? as usize;
+        let maps = &self.maps;
+        let loaded = |slot: &usize| maps.get(*slot).is_some_and(Option::is_some);
+        let shown = discs.iter().zip(&mut self.drawn).map(|(disc, drawn)| {
             let ring = disc.ring.filter(|ring| loaded(&ring.map));
-            *chunk = instance_bytes(&DiscInstance { ring, ..*disc });
             *drawn = [disc.map.filter(loaded), ring.map(|ring| ring.map)];
-        }
-        queue.write_buffer(&self.discs, 0, &bytes);
-        self.count = discs.len();
+            instance_bytes(&DiscInstance { ring, ..*disc })
+        });
+        self.first_byte = frame.push(shown);
         Ok(())
     }
 
@@ -195,7 +184,11 @@ impl DiscsPipeline {
                 let map = slot.and_then(|slot| self.map(slot));
                 pass.set_bind_group(group, map.unwrap_or(&self.blank), &[]);
             }
-            pass.set_vertex_buffer(0, self.discs.slice((index * INSTANCE_BYTES) as u64..));
+            pass.set_vertex_buffer(
+                0,
+                self.frame
+                    .slice(self.first_byte + (index * INSTANCE_BYTES) as u64..),
+            );
             pass.draw(0..4, 0..1);
         }
     }

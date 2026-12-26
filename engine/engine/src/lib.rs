@@ -217,6 +217,24 @@ impl Core {
         self.pack.star(index)
     }
 
+    pub(crate) fn stars_around(
+        &self,
+        centre: [f64; 3],
+        reach_rad: f64,
+        limit_mag: f64,
+    ) -> impl Iterator<Item = (usize, Star)> {
+        let stars = self.pack.stars_around(centre, reach_rad, limit_mag);
+        #[cfg(test)]
+        let stars = stars
+            .filter(|(index, _)| !self.edited_stars.contains_key(index))
+            .chain(
+                self.edited_stars
+                    .iter()
+                    .map(|(&index, &star)| (index, star)),
+            );
+        stars
+    }
+
     pub(crate) fn star_vectors(&self, index: usize) -> Option<astro::StarVectors> {
         Some(vectors(&self.catalogue_star(index)?))
     }
@@ -264,13 +282,16 @@ pub fn open_core(
 ) -> Result<(Core, Option<astro::Observer>), PackError> {
     let pack = Arc::new(Pack::open(core_pack)?);
     let bodies = bodies::from_pack(&pack)?;
-    let star_points = star_points(&pack);
+    let line_end = |index| {
+        let star = pack.star(index)?;
+        Some(star_point(&star, &vectors(&star), pack.star_colours()))
+    };
     let lines = pack
         .lines()
         .iter()
         .filter_map(|line| {
             let [from, to] = line.stars;
-            let (from, to) = (star_points.get(from)?, star_points.get(to)?);
+            let (from, to) = (line_end(from)?, line_end(to)?);
             Some(LineInstance {
                 from: from.direction,
                 from_motion_rad_per_year: from.motion_rad_per_year,

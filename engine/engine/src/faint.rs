@@ -32,13 +32,14 @@ pub(crate) fn refresh(
         });
         for tile in area.tiles(pack.tiles()) {
             pack.stars_to(tile, area.limit_mag).for_each(|(_, star)| {
-                draw.faint_stars.push(PointInstance {
+                let point = PointInstance {
                     direction: star.direction.map(to_f32),
                     color_linear: colours[usize::from(star.colour)],
                     motion_rad_per_year: star.motion_rad_per_year.map(to_f32),
                     moves: true,
                     v_mag: to_f32(star.v_mag),
-                });
+                };
+                draw.faint_stars.push(point.packed());
             });
         }
     }
@@ -132,6 +133,10 @@ pub(crate) mod tests {
         sky.camera.fov_rad = fov_deg.to_radians();
     }
 
+    fn v_mag(star: &render::PackedPoint) -> f32 {
+        f32::from(i16::from_ne_bytes([star[22], star[23]])) / 1000.0
+    }
+
     #[test]
     fn sent_stars_are_forgotten_until_the_next_surface() {
         let mut sky = settled();
@@ -163,7 +168,7 @@ pub(crate) mod tests {
             let sent = draw
                 .faint_stars
                 .iter()
-                .any(|star| (star.v_mag - 9.54).abs() < 1e-3);
+                .any(|star| (v_mag(star) - 9.54).abs() < 1e-3);
             let px = sky.camera.project(sky.scene.drawn_horizontal(barnard));
             let on_screen = px.is_some_and(|[x_px, y_px]| {
                 (0.0..=1080.0).contains(&x_px) && (0.0..=2400.0).contains(&y_px)
@@ -179,7 +184,7 @@ pub(crate) mod tests {
         let mut sky = settled();
         look_at(&mut sky, towards([67.0, 20.0]), 1.0);
         let draw = frame(&mut sky, 2_000_000_000);
-        let mags: Vec<f32> = draw.faint_stars.iter().map(|star| star.v_mag).collect();
+        let mags: Vec<f32> = draw.faint_stars.iter().map(v_mag).collect();
         assert_eq!(mags, [8.5, 10.25, 12.0]);
     }
 

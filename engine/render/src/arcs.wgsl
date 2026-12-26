@@ -28,9 +28,12 @@ fn angle_at(instance: Instance, step: u32) -> f32 {
 fn point_on(instance: Instance, step: u32) -> vec4<f32> {
     let half_angle = angle_at(instance, step) * 0.5;
     let half_sine = sin(half_angle);
-    let direction = instance.centre + instance.cosine
+    var direction = instance.centre + instance.cosine
         + 2.0 * half_sine * (cos(half_angle) * instance.sine - half_sine * instance.cosine);
-    return project_view(select(direction, refract_view(direction), instance.refracted > 0.5));
+    if instance.refracted > 0.5 {
+        direction = refract_view(direction);
+    }
+    return project_view(direction);
 }
 
 @vertex

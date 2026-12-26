@@ -1,9 +1,11 @@
 use wgpu::util::DeviceExt;
 
+use crate::caps::{Caps, Placed, Window};
 use crate::{LineInstance, RenderError, create_pipeline, write_f32s};
 
 const INSTANCE_BYTES: usize = 52;
 const VERTICES: u32 = 34;
+const CHUNK: u32 = 8;
 
 fn instance_bytes(line: &LineInstance) -> [u8; INSTANCE_BYTES] {
     let mut bytes = [0; INSTANCE_BYTES];
@@ -25,13 +27,27 @@ fn instance_bytes(line: &LineInstance) -> [u8; INSTANCE_BYTES] {
 pub(crate) struct LinesPipeline {
     pipeline: wgpu::RenderPipeline,
     instances: wgpu::Buffer,
-    instance_count: u32,
+    caps: Caps,
+}
+
+fn placed(line: &LineInstance) -> Placed {
+    let length = |v: [f32; 3]| (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+    let sum = [0, 1, 2].map(|axis| line.from[axis] + line.to[axis]);
+    let apart = [0, 1, 2].map(|axis| line.from[axis] - line.to[axis]);
+    let double = length(sum);
+    let [from, to] = [line.from_motion_rad_per_year, line.to_motion_rad_per_year];
+    Placed {
+        direction: sum.map(|part| part / double.max(f32::MIN_POSITIVE)),
+        reach_rad: length(apart).atan2(double),
+        motion_rad_per_year: if length(from) > length(to) { from } else { to },
+        mag: 0.0,
+    }
 }
 
 fn upload(
     device: &wgpu::Device,
     lines: &[LineInstance],
-) -> Result<(wgpu::Buffer, u32), RenderError> {
+) -> Result<(wgpu::Buffer, Caps), RenderError> {
     let count = u32::try_from(lines.len()).map_err(|_| RenderError::InvalidArgument {
         reason: format!("too many lines: {}", lines.len()),
     })?;
@@ -41,7 +57,7 @@ fn upload(
         contents: &bytes,
         usage: wgpu::BufferUsages::VERTEX,
     });
-    Ok((buffer, count))
+    Ok((buffer, Caps::new(count, CHUNK, lines.iter().map(placed))))
 }
 
 impl LinesPipeline {
@@ -51,7 +67,7 @@ impl LinesPipeline {
         view_layout: &wgpu::BindGroupLayout,
         lines: &[LineInstance],
     ) -> Result<Self, RenderError> {
-        let (instances, instance_count) = upload(device, lines)?;
+        let (instances, caps) = upload(device, lines)?;
         let pipeline = create_pipeline(
             device,
             "lines",
@@ -77,7 +93,7 @@ impl LinesPipeline {
         Ok(Self {
             pipeline,
             instances,
-            instance_count,
+            caps,
         })
     }
 
@@ -86,17 +102,25 @@ impl LinesPipeline {
         device: &wgpu::Device,
         lines: &[LineInstance],
     ) -> Result<(), RenderError> {
-        (self.instances, self.instance_count) = upload(device, lines)?;
+        (self.instances, self.caps) = upload(device, lines)?;
         Ok(())
     }
 
-    pub(crate) fn draw(&self, pass: &mut wgpu::RenderPass<'_>, view: &wgpu::BindGroup) {
-        if self.instance_count == 0 {
+    pub(crate) fn draw(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        view: &wgpu::BindGroup,
+        window: &Window,
+    ) {
+        let mut seen = self.caps.seen(window, f32::INFINITY, 0).peekable();
+        if seen.peek().is_none() {
             return;
         }
         pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(0, view, &[]);
         pass.set_vertex_buffer(0, self.instances.slice(..));
-        pass.draw(0..VERTICES, 0..self.instance_count);
+        for range in seen {
+            pass.draw(0..VERTICES, range);
+        }
     }
 }

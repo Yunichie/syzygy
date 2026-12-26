@@ -8,7 +8,7 @@ from syzygy_pipeline.ephemeris import END_JD, START_JD
 from syzygy_pipeline.pack import SeriesRecord
 
 COARSE_GRID = np.linspace(START_JD, END_JD, 2_000)
-PLANET_SCALE = 1e5
+PLANET_SCALE = 2.5e4
 
 
 def cubic(jd: np.ndarray) -> np.ndarray:

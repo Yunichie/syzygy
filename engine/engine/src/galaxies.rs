@@ -32,7 +32,7 @@ pub(crate) fn refresh(
         let reach_rad = area.reach_rad + LARGEST_RADIUS_RAD;
         let galaxies = pack.galaxies_around(area.centre, reach_rad, area.limit_mag);
         draw.galaxies
-            .extend(galaxies.map(|galaxy| deep_sky::instance(&galaxy)));
+            .extend(galaxies.map(|galaxy| deep_sky::instance(&galaxy).packed()));
     }
     draw.galaxy_version = draw.galaxy_version.wrapping_add(1);
 }
@@ -146,7 +146,11 @@ mod tests {
     }
 
     fn mags(draw: &DrawList) -> Vec<f32> {
-        draw.galaxies.iter().map(|each| each.display_mag).collect()
+        let mag = |each: &render::PackedObject| i16::from_ne_bytes([each[22], each[23]]);
+        draw.galaxies
+            .iter()
+            .map(|each| f32::from(mag(each)) / 1000.0)
+            .collect()
     }
 
     #[test]

@@ -49,6 +49,15 @@ impl ViewUniforms {
     }
 }
 
+pub(crate) fn projection_scale([width_px, height_px]: [u32; 2], fov_rad: f32) -> [f32; 2] {
+    let (width, height) = (width_px as f32, height_px as f32);
+    let scale = 1.0 / (fov_rad / 4.0).tan();
+    [
+        scale * height.min(width) / width,
+        scale * height.min(width) / height,
+    ]
+}
+
 pub(crate) fn uniform_values(
     width_px: u32,
     height_px: u32,
@@ -57,11 +66,7 @@ pub(crate) fn uniform_values(
 ) -> [f32; 52] {
     let (width, height) = (width_px as f32, height_px as f32);
     let camera = &draw.camera;
-    let scale = 1.0 / (camera.fov_rad / 4.0).tan();
-    let projection_scale = [
-        scale * height.min(width) / width,
-        scale * height.min(width) / height,
-    ];
+    let projection_scale = projection_scale([width_px, height_px], camera.fov_rad);
     let m = &camera.view_from_icrs;
     let z = &camera.zenith_view;
     let beta = &draw.star_motion.earth_beta;
