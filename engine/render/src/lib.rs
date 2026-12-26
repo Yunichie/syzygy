@@ -163,7 +163,7 @@ pub struct DeepSkyInstance {
     pub shape: DeepSkyShape,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Default)]
 pub struct Geometry<'a> {
     pub points: &'a [PointInstance],
     pub lines: &'a [LineInstance],
@@ -251,10 +251,10 @@ impl SurfaceRenderer {
     pub unsafe fn new(
         window: RawWindowHandle,
         display: RawDisplayHandle,
-        width_px: u32,
-        height_px: u32,
+        [width_px, height_px]: [u32; 2],
         pixels_per_dp: f32,
         backend: Backend,
+        early: Option<EarlyRenderer>,
         geometry: Geometry<'_>,
     ) -> Result<Self, RenderError> {
         check_pixels_per_dp(pixels_per_dp)?;
@@ -271,7 +271,21 @@ impl SurfaceRenderer {
                     reason: error.to_string(),
                 })
         };
-        let (gpu, surface) = open_gpu(backend, &make_surface)?;
+        let early = early.and_then(|EarlyRenderer { gpu, pipelines }| {
+            let surface = make_surface(&gpu.instance).ok()??;
+            gpu.adapter.is_surface_supported(&surface).then_some((
+                gpu,
+                Some(surface),
+                Some(pipelines),
+            ))
+        });
+        let (gpu, surface, early_pipelines) = match early {
+            Some(opened) => opened,
+            None => {
+                let (gpu, surface) = open_gpu(backend, &make_surface)?;
+                (gpu, surface, None)
+            }
+        };
         let surface = surface.ok_or_else(|| RenderError::Setup {
             reason: "no surface was created".to_owned(),
         })?;
@@ -300,7 +314,16 @@ impl SurfaceRenderer {
                 .unwrap_or(wgpu::CompositeAlphaMode::Auto),
             view_formats: Vec::new(),
         };
-        let pipelines = Pipelines::new(&gpu.device, &gpu.queue, format, [1, 1], geometry)?;
+        let pipelines = match early_pipelines {
+            Some(mut pipelines) => {
+                if format != LIKELY_FORMAT {
+                    pipelines.glass = GlassPipeline::new(&gpu.device, format, [1, 1]);
+                }
+                pipelines.set_geometry(&gpu.device, geometry)?;
+                pipelines
+            }
+            None => Pipelines::new(&gpu.device, &gpu.queue, format, [1, 1], geometry)?,
+        };
         let mut renderer = Self {
             surface,
             config,
@@ -450,6 +473,16 @@ impl Pipelines {
         })
     }
 
+    fn set_geometry(
+        &mut self,
+        device: &wgpu::Device,
+        geometry: Geometry<'_>,
+    ) -> Result<(), RenderError> {
+        self.points.set_stars(device, geometry.points)?;
+        self.lines.set_lines(device, geometry.lines)?;
+        self.deep_sky.set_objects(device, geometry.deep_sky)
+    }
+
     fn write(
         &mut self,
         device: &wgpu::Device,
@@ -471,9 +504,31 @@ impl Pipelines {
 }
 
 struct Gpu {
+    instance: wgpu::Instance,
     adapter: wgpu::Adapter,
     device: wgpu::Device,
     queue: wgpu::Queue,
+}
+
+const LIKELY_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
+
+pub struct EarlyRenderer {
+    gpu: Gpu,
+    pipelines: Pipelines,
+}
+
+impl EarlyRenderer {
+    pub fn open(backend: Backend) -> Result<Self, RenderError> {
+        let (gpu, _) = open_gpu(backend, &|_| Ok(None))?;
+        let pipelines = Pipelines::new(
+            &gpu.device,
+            &gpu.queue,
+            LIKELY_FORMAT,
+            [1, 1],
+            Geometry::default(),
+        )?;
+        Ok(Self { gpu, pipelines })
+    }
 }
 
 type MakeSurface<'a> =
@@ -504,7 +559,9 @@ fn open_gpu(
     for &backends in backends_to_try(backend) {
         let mut descriptor = wgpu::InstanceDescriptor::new_without_display_handle();
         descriptor.backends = backends;
-        descriptor.flags.remove(wgpu::InstanceFlags::DEBUG);
+        descriptor
+            .flags
+            .remove(wgpu::InstanceFlags::DEBUG | wgpu::InstanceFlags::VALIDATION_INDIRECT_CALL);
         descriptor.flags |= wgpu::InstanceFlags::DISCARD_HAL_LABELS;
         let instance = wgpu::Instance::new(descriptor);
         let Ok(surface) = make_surface(&instance) else {
@@ -529,6 +586,7 @@ fn open_gpu(
         };
         return Ok((
             Gpu {
+                instance,
                 adapter,
                 device,
                 queue,
@@ -3570,6 +3628,45 @@ mod tests {
 
     fn brightest(image: &[u8]) -> u8 {
         image.as_chunks::<4>().0.iter().map(|p| p[0]).max().unwrap()
+    }
+
+    #[test]
+    fn an_early_renderer_draws_the_same_sky() {
+        let star = [point(direction(0.0, 0.0), 6.0)];
+        let line = [line(direction(-5.0, 0.0), direction(5.0, 0.0))];
+        let glow = [ellipse(0.0, 0.0, [10.0, 5.0], 0.0)];
+        let only_line = Geometry {
+            lines: &line,
+            ..Geometry::default()
+        };
+        for backend in BOTH_BACKENDS {
+            for geometry in [stars(&star), only_line, objects(&glow)] {
+                let draw = DrawList {
+                    line_alpha: 1.0,
+                    deep_sky_count: u32::try_from(geometry.deep_sky.len()).unwrap(),
+                    ..deep(0.0, 0.0, 0)
+                };
+                let EarlyRenderer { gpu, mut pipelines } = EarlyRenderer::open(backend).unwrap();
+                pipelines.set_geometry(&gpu.device, geometry).unwrap();
+                pipelines.glass.resize(&gpu.device, [64, 64]);
+                pipelines
+                    .write(&gpu.device, &gpu.queue, 1.0, &draw)
+                    .unwrap();
+                let early = read_frame(&gpu, &pipelines, LIKELY_FORMAT, [64, 64], 1.0, &draw);
+                let usual = render_offscreen_as(
+                    backend,
+                    LIKELY_FORMAT,
+                    [64, 64],
+                    1.0,
+                    geometry,
+                    &[],
+                    &draw,
+                )
+                .unwrap();
+                assert!(!is_black(&usual), "{backend:?} {geometry:?}");
+                assert_eq!(early, usual, "{backend:?} {geometry:?}");
+            }
+        }
     }
 
     #[test]

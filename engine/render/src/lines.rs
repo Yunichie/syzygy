@@ -28,6 +28,22 @@ pub(crate) struct LinesPipeline {
     instance_count: u32,
 }
 
+fn upload(
+    device: &wgpu::Device,
+    lines: &[LineInstance],
+) -> Result<(wgpu::Buffer, u32), RenderError> {
+    let count = u32::try_from(lines.len()).map_err(|_| RenderError::InvalidArgument {
+        reason: format!("too many lines: {}", lines.len()),
+    })?;
+    let bytes: Vec<u8> = lines.iter().flat_map(instance_bytes).collect();
+    let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        label: Some("lines"),
+        contents: &bytes,
+        usage: wgpu::BufferUsages::VERTEX,
+    });
+    Ok((buffer, count))
+}
+
 impl LinesPipeline {
     pub(crate) fn new(
         device: &wgpu::Device,
@@ -35,16 +51,7 @@ impl LinesPipeline {
         view_layout: &wgpu::BindGroupLayout,
         lines: &[LineInstance],
     ) -> Result<Self, RenderError> {
-        let instance_count =
-            u32::try_from(lines.len()).map_err(|_| RenderError::InvalidArgument {
-                reason: format!("too many lines: {}", lines.len()),
-            })?;
-        let bytes: Vec<u8> = lines.iter().flat_map(instance_bytes).collect();
-        let instances = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("lines"),
-            contents: &bytes,
-            usage: wgpu::BufferUsages::VERTEX,
-        });
+        let (instances, instance_count) = upload(device, lines)?;
         let pipeline = create_pipeline(
             device,
             "lines",
@@ -72,6 +79,15 @@ impl LinesPipeline {
             instances,
             instance_count,
         })
+    }
+
+    pub(crate) fn set_lines(
+        &mut self,
+        device: &wgpu::Device,
+        lines: &[LineInstance],
+    ) -> Result<(), RenderError> {
+        (self.instances, self.instance_count) = upload(device, lines)?;
+        Ok(())
     }
 
     pub(crate) fn draw(&self, pass: &mut wgpu::RenderPass<'_>, view: &wgpu::BindGroup) {

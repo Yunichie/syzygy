@@ -49,6 +49,9 @@ object NativeWindows {
 
     @JvmStatic
     external fun fromSurface(surface: Surface): Long
+
+    @JvmStatic
+    external fun openRenderer(backend: Int)
 }
 
 fun labelString(
@@ -148,6 +151,8 @@ class SkySurfaceView(
 
     init {
         holder.addCallback(this)
+        val density = resources.displayMetrics.density
+        onEngine { open(density) }
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
@@ -448,8 +453,6 @@ class SkySurfaceView(
         SkyEngine(corePack, deepSkyPack, System.currentTimeMillis(), place, TimeZone.getDefault().id, density).also {
             engine = it
             updateDeclination(it)
-            val sources = it.sources()
-            post { onSources(sources) }
         }
 
     private fun attach(
@@ -458,6 +461,8 @@ class SkySurfaceView(
         width: Int,
         height: Int,
     ) {
+        val sources = engine.sources()
+        post { onSources(sources) }
         val gpu = engine.attach(NativeWindows.fromSurface(surface).toULong(), width.toUInt(), height.toUInt(), backend)
         Log.i(TAG, "Engine ${engineVersion()} on $gpu")
         stage = Stage.ATTACHED

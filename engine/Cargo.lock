@@ -140,6 +140,7 @@ version = "0.1.0"
 dependencies = [
  "astro",
  "engine",
+ "log",
  "memmap2",
  "raw-window-handle",
  "render",

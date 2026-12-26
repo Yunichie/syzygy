@@ -47,10 +47,11 @@ pub(crate) fn near(
         .into_iter()
         .flat_map(move |(pack, area)| {
             let spans = area.spans();
+            let holds = area.holds();
             in_area(pack, area).filter_map(move |index| {
                 let star = pack.star(index).filter(|star| spans(star.dec_rad))?;
                 let vectors = vectors(&star);
-                area.holds(vectors.position).then(|| {
+                holds(vectors.position).then(|| {
                     let icrs = scene.moved(&vectors);
                     (Target::FaintStar(index), icrs, star.v_mag, 0.0)
                 })

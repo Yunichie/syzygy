@@ -1,3 +1,4 @@
+use std::f64::consts::PI;
 use std::ops::Range;
 
 use astro::{dot, separation_rad};
@@ -8,7 +9,8 @@ use crate::scene::Scene;
 
 const LIMIT_STEP_MAG: f64 = 0.5;
 const REACH_MARGIN: f64 = 1.25;
-const REFRACTION_MARGIN_RAD: f64 = std::f64::consts::PI / 270.0;
+const REFRACTION_MARGIN_RAD: f64 = PI / 270.0;
+const LENGTH_MARGIN: f64 = 2e-3;
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Area {
@@ -38,8 +40,21 @@ impl Area {
         move |dec_rad| (dec_rad - centre_dec_rad).abs() <= self.reach_rad
     }
 
-    pub(crate) fn holds(&self, direction: [f64; 3]) -> bool {
-        dot(direction, self.centre) >= self.reach_rad.cos()
+    pub(crate) fn holds(&self) -> impl Fn([f64; 3]) -> bool + use<> {
+        let (centre, cos_reach) = (self.centre, self.reach_rad.min(PI).cos());
+        move |direction| dot(direction, centre) >= cos_reach
+    }
+
+    pub(crate) fn tiles(self, tiles: &[Tile]) -> impl Iterator<Item = usize> {
+        let widest_rad = tiles
+            .iter()
+            .fold(0.0, |widest_rad, tile| tile.radius_rad.max(widest_rad));
+        let cos_farthest = (self.reach_rad + widest_rad).min(PI).cos() - LENGTH_MARGIN;
+        let near = tiles.iter().enumerate().filter(move |(_, tile)| {
+            dot(tile.centre, self.centre) >= cos_farthest
+                && separation_rad(tile.centre, self.centre) <= tile.radius_rad + self.reach_rad
+        });
+        near.map(|(index, _)| index)
     }
 
     pub(crate) fn indices(
@@ -47,13 +62,8 @@ impl Area {
         tiles: &[Tile],
         tile_to: impl Fn(usize, f64) -> Range<usize>,
     ) -> impl Iterator<Item = usize> {
-        tiles
-            .iter()
-            .enumerate()
-            .filter(move |(_, tile)| {
-                separation_rad(tile.centre, self.centre) <= tile.radius_rad + self.reach_rad
-            })
-            .flat_map(move |(index, _)| tile_to(index, self.limit_mag))
+        self.tiles(tiles)
+            .flat_map(move |tile| tile_to(tile, self.limit_mag))
     }
 }
 
@@ -113,5 +123,42 @@ mod tests {
         .spans();
         assert!(spans(FRAC_PI_2) && spans(FRAC_PI_2 - 0.09));
         assert!(!spans(FRAC_PI_2 - 0.11));
+    }
+
+    #[test]
+    fn an_area_finds_every_tile_it_touches() {
+        let tiles: Vec<Tile> = (0..200)
+            .map(|step| {
+                let angle_rad = f64::from(step) * PI / 199.0;
+                Tile {
+                    centre: [angle_rad.sin(), 0.0, angle_rad.cos()].map(|axis| axis * 0.9995),
+                    radius_rad: 0.01 + f64::from(step % 7) * 0.01,
+                    first: 0,
+                }
+            })
+            .collect();
+        for reach_rad in [0.0, 1e-4, 0.3, 2.0, 3.12, 3.2, 7.0] {
+            let area = Area {
+                centre: [0.0, 0.0, 1.0],
+                reach_rad,
+                limit_mag: 12.0,
+            };
+            let holds = area.holds();
+            let touched: Vec<usize> = area.tiles(&tiles).collect();
+            for (index, tile) in tiles.iter().enumerate() {
+                let apart_rad = separation_rad(tile.centre, area.centre);
+                assert_eq!(
+                    touched.contains(&index),
+                    apart_rad <= tile.radius_rad + reach_rad,
+                    "{index} {reach_rad}"
+                );
+                let direction = tile.centre.map(|axis| axis / 0.9995);
+                assert_eq!(
+                    holds(direction),
+                    apart_rad <= reach_rad,
+                    "{index} {reach_rad}"
+                );
+            }
+        }
     }
 }

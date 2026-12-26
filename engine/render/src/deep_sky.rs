@@ -92,6 +92,15 @@ impl DeepSkyPipeline {
         })
     }
 
+    pub(crate) fn set_objects(
+        &mut self,
+        device: &wgpu::Device,
+        objects: &[DeepSkyInstance],
+    ) -> Result<(), RenderError> {
+        self.objects = Objects::new(device, objects)?;
+        Ok(())
+    }
+
     pub(crate) fn write_galaxies(
         &mut self,
         device: &wgpu::Device,

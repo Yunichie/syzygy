@@ -9,7 +9,7 @@ const TILE_LEN: usize = 20;
 pub struct Tile {
     pub centre: [f64; 3],
     pub radius_rad: f64,
-    first: usize,
+    pub first: usize,
 }
 
 pub(crate) fn tile_to<T>(

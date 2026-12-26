@@ -1,10 +1,12 @@
 use std::ffi::c_void;
 use std::ptr::NonNull;
+use std::sync::Mutex;
+use std::thread::{Builder, JoinHandle};
 
 use raw_window_handle::{
     AndroidDisplayHandle, AndroidNdkWindowHandle, RawDisplayHandle, RawWindowHandle,
 };
-use render::SurfaceRenderer;
+use render::{EarlyRenderer, RenderError, SurfaceRenderer};
 
 use crate::{Attached, GpuInfo, GraphicsBackend, SkyEngine, SkyError};
 
@@ -30,6 +32,39 @@ pub unsafe extern "system" fn Java_app_syzygy_NativeWindows_fromSurface(
         .map_or(0, |window| {
             crate::window_to_jlong(window.expose_provenance())
         })
+}
+
+struct Opening {
+    backend: render::Backend,
+    thread: JoinHandle<Result<EarlyRenderer, RenderError>>,
+}
+
+static OPENING: Mutex<Option<Opening>> = Mutex::new(None);
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_app_syzygy_NativeWindows_openRenderer(
+    _env: *mut c_void,
+    _class: *mut c_void,
+    backend: i32,
+) {
+    let backend = match backend {
+        1 => render::Backend::Vulkan,
+        2 => render::Backend::Gles,
+        _ => render::Backend::Auto,
+    };
+    std::panic::catch_unwind(|| {
+        let thread = Builder::new().spawn(move || EarlyRenderer::open(backend));
+        if let (Ok(thread), Ok(mut opening)) = (thread, OPENING.lock()) {
+            *opening = Some(Opening { backend, thread });
+        }
+    })
+    .unwrap_or_default();
+}
+
+fn take_early_renderer(backend: render::Backend) -> Option<EarlyRenderer> {
+    let opening = OPENING.lock().ok()?.take()?;
+    let renderer = opening.thread.join().ok()?.ok()?;
+    (opening.backend == backend).then_some(renderer)
 }
 
 struct NativeWindow(NonNull<c_void>);
@@ -74,10 +109,10 @@ impl SkyEngine {
             SurfaceRenderer::new(
                 RawWindowHandle::AndroidNdk(AndroidNdkWindowHandle::new(window.0)),
                 RawDisplayHandle::Android(AndroidDisplayHandle::new()),
-                width_px,
-                height_px,
+                [width_px, height_px],
                 self.pixels_per_dp,
                 backend.into(),
+                take_early_renderer(backend.into()),
                 sky.geometry(),
             )
         }?;

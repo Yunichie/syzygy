@@ -17,10 +17,12 @@ import app.syzygy.engine.GraphicsBackend
 import app.syzygy.engine.Place
 import app.syzygy.engine.Selected
 import app.syzygy.engine.TimeState
+import app.syzygy.engine.uniffiEnsureInitialized
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.ZoneId
+import kotlin.concurrent.thread
 
 class MainActivity : ComponentActivity() {
     private var skyFailed by mutableStateOf(false)
@@ -47,17 +49,19 @@ class MainActivity : ComponentActivity() {
         }
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
-        enableEdgeToEdge(
-            statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
-            navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
-        )
         val backend =
             when (intent.getStringExtra("backend")) {
                 "vulkan" -> GraphicsBackend.VULKAN
                 "gles" -> GraphicsBackend.GLES
                 else -> GraphicsBackend.AUTO
             }
+        NativeWindows.openRenderer(backend.ordinal)
+        thread { uniffiEnsureInitialized() }
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
+        )
         places = Places(getSharedPreferences("places", MODE_PRIVATE))
         place = places.saved()
         val optionsStore = getSharedPreferences("options", MODE_PRIVATE)

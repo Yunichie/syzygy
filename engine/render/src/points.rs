@@ -121,6 +121,15 @@ impl PointsPipeline {
         })
     }
 
+    pub(crate) fn set_stars(
+        &mut self,
+        device: &wgpu::Device,
+        stars: &[PointInstance],
+    ) -> Result<(), RenderError> {
+        self.stars = Points::new(device, stars)?;
+        Ok(())
+    }
+
     pub(crate) fn write_bodies(
         &mut self,
         queue: &wgpu::Queue,

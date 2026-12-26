@@ -1,0 +1,2 @@
+[target.'cfg(target_os = "android")']
+rustflags = ["-Clink-arg=-Wl,--icf=all"]

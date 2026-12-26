@@ -21,6 +21,7 @@ pollster = { version = "1.0.3", default-features = false }
 thiserror = { version = "2.0.21", default-features = false }
 memmap2 = "0.9.12"
 raw-window-handle = { version = "0.6.2", default-features = false }
+log = { version = "0.4.35", default-features = false, features = ["release_max_level_off"] }
 
 [workspace.lints.clippy]
 unwrap_used = "deny"
@@ -38,3 +39,9 @@ unsafe_op_in_unsafe_fn = "deny"
 [profile.release]
 lto = true
 codegen-units = 1
+
+[profile.release.package."*"]
+opt-level = "z"
+
+[profile.release.package.bind-uniffi]
+opt-level = "z"

@@ -34,6 +34,12 @@ android {
 
     androidResources { noCompress += listOf("faint-stars.syzp", "asteroids.syzp", "galaxies.syzp") }
 
+    packaging {
+        jniLibs.useLegacyPackaging = true
+        resources.excludes +=
+            listOf("DebugProbesKt.bin", "kotlin/**", "META-INF/LGPL2.1", "META-INF/*.version", "META-INF/androidx/**/LICENSE.txt")
+    }
+
     buildFeatures {
         compose = true
         buildConfig = true

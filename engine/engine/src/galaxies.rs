@@ -47,10 +47,11 @@ pub(crate) fn near(
         .into_iter()
         .flat_map(move |(pack, area)| {
             let spans = area.spans();
+            let holds = area.holds();
             in_area(pack, area).filter_map(move |index| {
                 let galaxy = pack.galaxy(index).filter(|galaxy| spans(galaxy.dec_rad))?;
                 let vectors = deep_sky::vectors(&galaxy);
-                if !area.holds(vectors.position) {
+                if !holds(vectors.position) {
                     return None;
                 }
                 let icrs = scene.moved(&vectors);
