@@ -96,15 +96,15 @@ impl Sky {
             }
             Target::Star(index) => {
                 let core = self.core();
-                let facts = core.star_facts.get(index)?;
+                let facts = core.star_facts(index)?;
                 details.distance = facts.distance_ly.map(|value| Distance::LightYears {
                     value: value.into(),
                     exact: facts.exact,
                 });
                 details.spectral_type = facts
                     .spectral_type
-                    .and_then(|at| core.spectral_types.get(usize::from(at)))
-                    .map(|name| &**name);
+                    .and_then(|at| core.pack.spectral_types().get(usize::from(at)))
+                    .map(|(_, name)| name);
                 details.other_names = other_star_names(core, index)?;
             }
             Target::DeepSky(index) => {
@@ -123,15 +123,9 @@ impl Sky {
 
 fn other_star_names(core: &Core, index: usize) -> Option<Vec<String>> {
     let StarIdentity { designation, name } = core.star(index)?;
-    let facts = core.star_facts.get(index)?;
-    let first = core
-        .star_designations
-        .partition_point(|(star, _)| *star < index);
-    let mut names: Vec<String> = core.star_designations[first..]
-        .iter()
-        .take_while(|(star, _)| *star == index)
-        .map(|(_, name)| name.to_string())
-        .collect();
+    let facts = core.star_facts(index)?;
+    let known = core.pack.star_designations().of(index);
+    let mut names: Vec<String> = known.map(str::to_owned).collect();
     let mut add = |catalogue: &str, number: u32| {
         if number > 0 {
             names.push(format!("{catalogue} {number}"));
@@ -156,7 +150,10 @@ mod tests {
 
     fn selected(target: Target) -> Sky {
         let mut core = golden_core();
-        assert!(core.add_deep_sky(crate::tests::GOLDEN_DEEP_SKY).is_ok());
+        assert!(
+            core.add_deep_sky(crate::tests::mapped(crate::tests::GOLDEN_DEEP_SKY))
+                .is_ok()
+        );
         let Some(id) = core.id(target) else {
             panic!("{target:?} has no id");
         };

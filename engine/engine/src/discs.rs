@@ -73,8 +73,8 @@ pub(crate) fn radius_px(core: &Core, scene: &Scene, camera: &Camera, target: Tar
     let body = match target {
         Target::Body(body) => body,
         Target::DeepSky(index) => {
-            let object = core.deep_sky.objects.get(index);
-            return object.map_or(0.0, |object| deep_sky::radius_px(scene, camera, object));
+            let object = core.deep_sky.object(index);
+            return object.map_or(0.0, |object| deep_sky::radius_px(scene, camera, &object));
         }
         Target::Galaxy(index) => {
             let galaxy = core.galaxy(index);
@@ -324,9 +324,7 @@ mod tests {
     }
 
     fn maps() -> Maps {
-        let mut images: [Box<[u8]>; crate::maps::COUNT] = Default::default();
-        images[1..].fill(Box::from(*b"map"));
-        Maps::new(&images)
+        Maps::new(|id| id > 0)
     }
 
     fn drawing_with(maps: &mut Maps, scene: &Scene, altitude_deg: f64, fov_deg: f64) -> Drawing {

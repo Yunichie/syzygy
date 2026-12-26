@@ -1,4 +1,5 @@
 use std::os::fd::RawFd;
+use std::ptr::NonNull;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use engine::Sky;
@@ -8,6 +9,7 @@ uniffi::setup_scaffolding!();
 
 #[cfg(target_os = "android")]
 mod android;
+mod memory;
 
 #[uniffi::export]
 pub fn engine_version() -> String {
@@ -70,7 +72,7 @@ pub enum SkyError {
     CorruptPack { reason: String },
 }
 
-const MAX_PACK_BYTES: usize = 64 * 1024 * 1024;
+const MAX_PACK_BYTES: u64 = 64 * 1024 * 1024;
 const LOST_FRAME_RETRY_NS: u64 = 100_000_000;
 
 fn sky_time(utc_unix_ms: i64) -> Result<astro::Utc, SkyError> {
@@ -79,25 +81,20 @@ fn sky_time(utc_unix_ms: i64) -> Result<astro::Utc, SkyError> {
     })
 }
 
-fn check_size(pack: &[u8]) -> Result<(), SkyError> {
-    if pack.len() > MAX_PACK_BYTES {
+fn check_size(length: u64) -> Result<(), SkyError> {
+    if length > MAX_PACK_BYTES {
         return Err(SkyError::InvalidArgument {
-            reason: format!(
-                "a pack is {} bytes, over the {MAX_PACK_BYTES}-byte limit",
-                pack.len()
-            ),
+            reason: format!("a pack is {length} bytes, over the {MAX_PACK_BYTES}-byte limit"),
         });
     }
     Ok(())
 }
 
 fn open_core(
-    core_pack: &[u8],
-    deep_sky_pack: &[u8],
+    core_pack: Mmap,
+    deep_sky_pack: Mmap,
     time_zone: &str,
 ) -> Result<(engine::Core, Option<astro::Observer>), SkyError> {
-    check_size(core_pack)?;
-    check_size(deep_sky_pack)?;
     let (mut core, zone) = engine::open_core(core_pack, time_zone)?;
     core.add_deep_sky(deep_sky_pack)?;
     Ok((core, zone))
@@ -128,9 +125,9 @@ fn core_observer(
 
 #[cfg_attr(
     all(not(target_os = "android"), not(test)),
-    expect(dead_code, reason = "only the Android JNI entry point calls it")
+    expect(dead_code, reason = "only the Android JNI entry points call it")
 )]
-fn window_to_jlong(address: usize) -> i64 {
+fn address_to_jlong(address: usize) -> i64 {
     u64::try_from(address).map_or(0, u64::cast_signed)
 }
 
@@ -141,6 +138,21 @@ fn window_to_jlong(address: usize) -> i64 {
 fn window_address(native_window: u64) -> Result<usize, SkyError> {
     usize::try_from(native_window).map_err(|_| SkyError::InvalidArgument {
         reason: format!("native_window {native_window} is not an address"),
+    })
+}
+
+fn map_pixels(
+    [width_px, height_px]: [u32; 2],
+    address: u64,
+) -> Result<(NonNull<u8>, usize), SkyError> {
+    let length = width_px
+        .checked_mul(height_px)
+        .and_then(|count| usize::try_from(count).ok()?.checked_mul(4));
+    let start = usize::try_from(address)
+        .ok()
+        .and_then(|address| NonNull::new(std::ptr::with_exposed_provenance_mut(address)));
+    start.zip(length).ok_or_else(|| SkyError::InvalidArgument {
+        reason: format!("no pixels for a {width_px}×{height_px} map at {address}"),
     })
 }
 
@@ -676,7 +688,7 @@ fn to_object(core: &engine::Core, target: engine::Target) -> Option<SkyObject> {
                 designations,
             } = core.deep_sky(index)?;
             to_deep_sky(
-                object,
+                &object,
                 name.map(str::to_owned),
                 designations.into_iter().map(str::to_owned).collect(),
             )
@@ -1027,6 +1039,24 @@ fn give_back(map: &Mmap) -> Result<(), SkyError> {
     unsafe { map.unchecked_advise(UncheckedAdvice::DontNeed) }.map_err(|error| unusable(&error))
 }
 
+fn give_back_packs(core: &engine::Core) -> Result<(), SkyError> {
+    core.pack_maps().try_for_each(give_back)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct PackFile {
+    pub fd: RawFd,
+    pub offset: u64,
+    pub length: u64,
+}
+
+impl PackFile {
+    fn map(self) -> Result<Mmap, SkyError> {
+        check_size(self.length)?;
+        map_pack(self.fd, self.offset, self.length)
+    }
+}
+
 #[derive(uniffi::Object)]
 pub struct AsteroidPack(Arc<engine::AsteroidPack>);
 
@@ -1077,8 +1107,8 @@ pub struct SkyEngine {
 impl SkyEngine {
     #[uniffi::constructor]
     pub fn new(
-        core_pack: Vec<u8>,
-        deep_sky_pack: Vec<u8>,
+        core_pack: PackFile,
+        deep_sky_pack: PackFile,
         utc_unix_ms: i64,
         place: Option<Place>,
         time_zone: String,
@@ -1086,7 +1116,8 @@ impl SkyEngine {
     ) -> Result<Arc<Self>, SkyError> {
         render::check_pixels_per_dp(pixels_per_dp)?;
         sky_time(utc_unix_ms)?;
-        let (core, zone) = open_core(&core_pack, &deep_sky_pack, &time_zone)?;
+        let (core, zone) = open_core(core_pack.map()?, deep_sky_pack.map()?, &time_zone)?;
+        give_back_packs(&core)?;
         let observer = core_observer(zone, place)?;
         Ok(Arc::new(Self {
             sky: Mutex::new(Sky::new(
@@ -1268,7 +1299,9 @@ impl SkyEngine {
         let mut drew = false;
         if let Some(draw) = sky.frame(now_ns, utc_unix_ms) {
             drew = attached.renderer.render(draw)?;
-            if !drew {
+            if drew {
+                sky.forget_sent_points();
+            } else {
                 sky.redraw_at(now_ns.saturating_add(LOST_FRAME_RETRY_NS));
             }
         }
@@ -1308,12 +1341,15 @@ impl SkyEngine {
         id: u32,
         width_px: u32,
         height_px: u32,
-        rgba: Vec<u8>,
+        rgba_address: u64,
     ) -> Result<(), SkyError> {
         if let Some(attached) = self.surface()?.as_mut() {
-            attached
-                .renderer
-                .upload_map(id as usize, [width_px, height_px], &rgba)?;
+            let size_px = [width_px, height_px];
+            let (start, length) = map_pixels(size_px, rgba_address)?;
+            // SAFETY: `rgba_address` comes from `NativeWindows.lockPixels`, and the bitmap of
+            // this size stays locked and unchanged until this call returns.
+            let rgba = unsafe { std::slice::from_raw_parts(start.as_ptr(), length) };
+            attached.renderer.upload_map(id as usize, size_px, rgba)?;
         }
         self.sky()?.map_loaded(id);
         Ok(())
@@ -1382,11 +1418,11 @@ pub struct City {
     pub population: u32,
 }
 
-impl From<&engine::City> for City {
-    fn from(city: &engine::City) -> Self {
+impl From<engine::City<'_>> for City {
+    fn from(city: engine::City<'_>) -> Self {
         Self {
             name: city.name.to_string(),
-            region: city.region.as_deref().map(str::to_owned),
+            region: city.region.map(str::to_owned),
             country_code: city.country_code.to_string(),
             place: Place {
                 latitude_deg: city.latitude_deg,
@@ -1405,8 +1441,8 @@ pub struct Cities(engine::Cities);
 impl Cities {
     #[uniffi::constructor]
     pub fn open(pack: Vec<u8>) -> Result<Arc<Self>, SkyError> {
-        check_size(&pack)?;
-        Ok(Arc::new(Self(engine::Cities::open(&pack)?)))
+        check_size(pack.len() as u64)?;
+        Ok(Arc::new(Self(engine::Cities::open(pack)?)))
     }
 
     pub fn search(&self, text: String) -> Vec<City> {
@@ -1432,11 +1468,12 @@ mod tests {
     use render::RenderError;
     use std::f64::consts::PI;
     use std::os::fd::AsRawFd;
+    use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 
     #[test]
     fn tagged_arm64_heap_address_survives_the_jni_round_trip() {
         let tagged_address = 0xB400_007A_1234_5678_usize;
-        let from_kotlin = window_to_jlong(tagged_address).cast_unsigned();
+        let from_kotlin = address_to_jlong(tagged_address).cast_unsigned();
         assert_eq!(window_address(from_kotlin), Ok(tagged_address));
     }
 
@@ -2278,7 +2315,7 @@ mod tests {
             longitude_east_deg: -0.1,
         };
         let core_observer = |place, time_zone: &str| {
-            let (_, zone) = open_core(GOLDEN, GOLDEN_DEEP_SKY, time_zone)?;
+            let (_, zone) = open_core(mapped(GOLDEN)?, mapped(GOLDEN_DEEP_SKY)?, time_zone)?;
             core_observer(zone, place)
         };
         assert!(
@@ -2310,7 +2347,7 @@ mod tests {
             )));
         }
         assert!(matches!(
-            open_core(b"nope", GOLDEN_DEEP_SKY, "Etc/UTC").map(|_| ()),
+            open_packs(b"nope", GOLDEN_DEEP_SKY).map(|_| ()),
             Err(SkyError::CorruptPack { .. })
         ));
     }
@@ -2333,10 +2370,36 @@ mod tests {
     const GOLDEN_DEEP_SKY: &[u8] = include_bytes!("../../skydata/tests/data/golden-deep-sky.syzp");
     const OPEN_MS: i64 = 1_796_760_000_000;
 
+    fn file_of(bytes: &[u8]) -> std::fs::File {
+        static COUNT: AtomicU32 = AtomicU32::new(0);
+        let name = format!(
+            "syzygy-pack-{}-{}",
+            std::process::id(),
+            COUNT.fetch_add(1, Relaxed)
+        );
+        let path = std::env::temp_dir().join(name);
+        std::fs::write(&path, bytes).expect("a pack is written");
+        let file = std::fs::File::open(&path).expect("the pack opens");
+        std::fs::remove_file(&path).expect("the pack's name goes");
+        file
+    }
+
+    fn pack_file(file: &std::fs::File) -> PackFile {
+        PackFile {
+            fd: file.as_raw_fd(),
+            offset: 0,
+            length: file.metadata().expect("the pack has a size").len(),
+        }
+    }
+
+    fn mapped(bytes: &[u8]) -> Result<Mmap, SkyError> {
+        pack_file(&file_of(bytes)).map()
+    }
+
     fn open_packs(core: &[u8], deep_sky: &[u8]) -> Result<Arc<SkyEngine>, SkyError> {
         SkyEngine::new(
-            core.to_vec(),
-            deep_sky.to_vec(),
+            pack_file(&file_of(core)),
+            pack_file(&file_of(deep_sky)),
             OPEN_MS,
             None,
             "Etc/UTC".to_owned(),
@@ -2556,12 +2619,30 @@ mod tests {
     }
 
     #[test]
+    fn a_map_needs_pixels_of_its_size() {
+        let address = [0_u8; 4].as_ptr().expose_provenance() as u64;
+        assert_eq!(
+            map_pixels([2, 3], address).map(|(_, length)| length),
+            Ok(24)
+        );
+        for (size_px, address) in [([2, 3], 0), ([u32::MAX, u32::MAX], address)] {
+            assert!(
+                matches!(
+                    map_pixels(size_px, address),
+                    Err(SkyError::InvalidArgument { .. })
+                ),
+                "{size_px:?}"
+            );
+        }
+    }
+
+    #[test]
     fn maps_are_read_from_the_pack() {
         let engine = golden_engine();
         assert_eq!(engine.map_image(4), Ok(Some(b"Jupiter".to_vec())));
         assert_eq!(engine.map_image(1), Ok(None));
         assert_eq!(engine.map_image(u32::MAX), Ok(None));
-        assert_eq!(engine.add_map(4, 1, 1, vec![0; 4]), Ok(()));
+        assert_eq!(engine.add_map(4, 1, 1, 0), Ok(()));
         let outcome = engine.frame(0, OPEN_MS).expect("frame");
         assert!(outcome.map_requests.is_empty());
     }
@@ -2608,8 +2689,8 @@ mod tests {
     fn rejects_bad_density_size_and_time() {
         let open = |pack: &[u8], utc_unix_ms, pixels_per_dp| {
             SkyEngine::new(
-                pack.to_vec(),
-                GOLDEN_DEEP_SKY.to_vec(),
+                pack_file(&file_of(pack)),
+                pack_file(&file_of(GOLDEN_DEEP_SKY)),
                 utc_unix_ms,
                 None,
                 "Etc/UTC".to_owned(),
@@ -2617,6 +2698,7 @@ mod tests {
             )
             .map(|_| ())
         };
+        let too_big = vec![0; usize::try_from(MAX_PACK_BYTES).expect("it fits") + 1];
         for pixels_per_dp in [0.0, -1.0, f32::NAN] {
             assert!(matches!(
                 open(GOLDEN, OPEN_MS, pixels_per_dp),
@@ -2624,7 +2706,7 @@ mod tests {
             ));
         }
         assert!(matches!(
-            open(&vec![0; MAX_PACK_BYTES + 1], OPEN_MS, 2.0),
+            open(&too_big, OPEN_MS, 2.0),
             Err(SkyError::InvalidArgument { .. })
         ));
         assert!(matches!(
@@ -2636,7 +2718,7 @@ mod tests {
             Err(SkyError::CorruptPack { .. })
         ));
         assert!(matches!(
-            open_packs(GOLDEN, &vec![0; MAX_PACK_BYTES + 1]).map(|_| ()),
+            open_packs(GOLDEN, &too_big).map(|_| ()),
             Err(SkyError::InvalidArgument { .. })
         ));
         assert!(matches!(

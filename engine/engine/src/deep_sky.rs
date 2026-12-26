@@ -1,6 +1,7 @@
 use std::f64::consts::{FRAC_PI_2, FRAC_PI_4};
 
 use almanac::Candidate;
+use memmap2::Mmap;
 use render::{DeepSkyInstance, DeepSkyShape};
 use skydata::{DeepSkyKind, DeepSkyObject, DeepSkyPack, Magnitude};
 
@@ -21,75 +22,73 @@ const EASY_SURFACE_BRIGHTNESS: f64 = 14.0;
 
 #[derive(Debug, Default)]
 pub(crate) struct DeepSky {
-    pub instances: Vec<DeepSkyInstance>,
-    pub objects: Vec<DeepSkyObject>,
-    pub names: Vec<(usize, Box<str>)>,
-    pub designations: Vec<(usize, Box<str>)>,
+    pack: Option<DeepSkyPack<Mmap>>,
+    pub directions: Vec<[f32; 3]>,
     pub candidates: Vec<Candidate>,
     pub candidate_objects: Vec<usize>,
+    #[cfg(test)]
+    pub edited: Vec<(DeepSkyObject, &'static str)>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct DeepSkyIdentity<'a> {
-    pub object: &'a DeepSkyObject,
+    pub object: DeepSkyObject,
     pub name: Option<&'a str>,
     pub designations: Vec<&'a str>,
 }
 
 impl DeepSky {
-    pub(crate) fn from_pack<B: AsRef<[u8]>>(pack: &DeepSkyPack<B>) -> Self {
-        let objects: Vec<DeepSkyObject> = (0..pack.object_count())
-            .filter_map(|index| pack.object(index))
-            .collect();
+    pub(crate) fn new(pack: DeepSkyPack<Mmap>) -> Self {
         let mut deep_sky = Self {
-            instances: objects.iter().map(instance).collect(),
-            objects,
-            names: crate::owned(pack.names()),
-            designations: crate::owned(pack.designations()),
+            directions: (0..pack.object_count())
+                .filter_map(|index| Some(place(&pack.object(index)?)))
+                .collect(),
+            pack: Some(pack),
             ..Self::default()
         };
-        (deep_sky.candidate_objects, deep_sky.candidates) = (0..deep_sky.objects.len())
-            .filter_map(|index| Some((index, deep_sky.candidate(index)?)))
+        (deep_sky.candidate_objects, deep_sky.candidates) = (0..deep_sky.object_count())
+            .filter_map(|index| Some((index, candidate(&deep_sky.identity(index)?)?)))
             .unzip();
         deep_sky
     }
 
-    fn candidate(&self, index: usize) -> Option<Candidate> {
-        let DeepSkyIdentity {
-            object,
-            name,
-            designations,
-        } = self.identity(index)?;
-        let Some(Magnitude::Visual(v_mag)) = object.magnitude else {
-            return None;
-        };
-        let known = name.is_some() || designations.iter().any(|text| text.starts_with("M "));
-        let major_rad = object.major_rad?;
-        let glows = !matches!(
-            object.kind,
-            DeepSkyKind::OpenCluster | DeepSkyKind::StarGroup | DeepSkyKind::GlobularCluster
-        );
-        let brightness =
-            surface_brightness(v_mag, major_rad, object.minor_rad.unwrap_or(major_rad));
-        (known
-            && v_mag <= EASY_V_MAG
-            && object.kind != DeepSkyKind::DarkNebula
-            && !(glows && brightness > EASY_SURFACE_BRIGHTNESS))
-            .then_some(Candidate {
-                direction: direction(object.ra_rad, object.dec_rad),
-                v_mag,
-                glows,
-            })
+    pub(crate) fn bytes(&self) -> Option<&Mmap> {
+        self.pack.as_ref().map(DeepSkyPack::bytes)
     }
 
-    pub(crate) fn drawn_to(&self, scene: &Scene, limit_mag: f64) -> &[DeepSkyObject] {
-        if scene.deep_sky_alpha() <= 0.0 {
-            return &[];
+    pub(crate) fn object_count(&self) -> usize {
+        self.directions.len()
+    }
+
+    pub(crate) fn object(&self, index: usize) -> Option<DeepSkyObject> {
+        #[cfg(test)]
+        if let Some(&(object, _)) = self.edited.get(index) {
+            return Some(object);
         }
-        let count = self
-            .objects
-            .partition_point(|object| object.display_mag <= limit_mag);
-        &self.objects[..count]
+        self.pack.as_ref()?.object(index)
+    }
+
+    pub(crate) fn instances(&self) -> Vec<DeepSkyInstance> {
+        (0..self.object_count())
+            .filter_map(|index| Some(instance(&self.object(index)?)))
+            .collect()
+    }
+
+    pub(crate) fn drawn_count(&self, scene: &Scene, limit_mag: f64) -> usize {
+        if scene.deep_sky_alpha() <= 0.0 {
+            return 0;
+        }
+        let (mut drawn, mut end) = (0, self.object_count());
+        while drawn < end {
+            let middle = usize::midpoint(drawn, end);
+            let object = self.object(middle);
+            if object.is_some_and(|object| object.display_mag <= limit_mag) {
+                drawn = middle + 1;
+            } else {
+                end = middle;
+            }
+        }
+        drawn
     }
 
     pub(crate) fn visible(
@@ -98,33 +97,42 @@ impl DeepSky {
         limit_mag: f64,
         near: impl Fn([f64; 3]) -> bool,
     ) -> impl Iterator<Item = (usize, [f64; 3], f64)> {
-        (0..)
-            .zip(self.drawn_to(scene, limit_mag))
-            .filter_map(move |(index, object)| {
+        (0..self.drawn_count(scene, limit_mag))
+            .filter_map(move |index| {
                 self.vectors(index).filter(|star| near(star.position))?;
                 let icrs = self.direction(index, &scene.epoch)?;
-                Some((index, icrs, object.display_mag))
+                Some((index, icrs, self.object(index)?.display_mag))
             })
             .filter(move |&(_, icrs, mag)| scene.dimmed_mag(icrs, mag) <= limit_mag)
     }
 
     pub(crate) fn identity(&self, index: usize) -> Option<DeepSkyIdentity<'_>> {
+        let pack = self.pack.as_ref()?;
         Some(DeepSkyIdentity {
-            object: self.objects.get(index)?,
-            name: texts_of(&self.names, index).next(),
-            designations: texts_of(&self.designations, index).collect(),
+            object: self.object(index)?,
+            name: pack.names().of(index).next(),
+            designations: pack.designations().of(index).collect(),
         })
     }
 
+    pub(crate) fn names(&self) -> impl Iterator<Item = (usize, &str)> {
+        let packs = self.pack.iter();
+        packs.flat_map(|pack| pack.names().iter().chain(pack.designations().iter()))
+    }
+
     pub(crate) fn title(&self, index: usize) -> Option<&str> {
-        texts_of(&self.names, index)
-            .chain(texts_of(&self.designations, index))
-            .next()
+        #[cfg(test)]
+        if let Some(&(_, title)) = self.edited.get(index) {
+            return Some(title);
+        }
+        let pack = self.pack.as_ref()?;
+        let mut texts = pack.names().of(index).chain(pack.designations().of(index));
+        texts.next()
     }
 
     pub(crate) fn vectors(&self, index: usize) -> Option<astro::StarVectors> {
         Some(astro::StarVectors {
-            position: self.instances.get(index)?.direction.map(f64::from),
+            position: self.directions.get(index)?.map(f64::from),
             motion_rad_per_year: [0.0; 3],
         })
     }
@@ -133,6 +141,37 @@ impl DeepSky {
         let star = self.vectors(index)?;
         Some(astro::moved_direction(&star, epoch.years, epoch.earth_beta))
     }
+}
+
+fn candidate(identity: &DeepSkyIdentity<'_>) -> Option<Candidate> {
+    let DeepSkyIdentity {
+        object,
+        name,
+        designations,
+    } = identity;
+    let Some(Magnitude::Visual(v_mag)) = object.magnitude else {
+        return None;
+    };
+    let known = name.is_some() || designations.iter().any(|text| text.starts_with("M "));
+    let major_rad = object.major_rad?;
+    let glows = !matches!(
+        object.kind,
+        DeepSkyKind::OpenCluster | DeepSkyKind::StarGroup | DeepSkyKind::GlobularCluster
+    );
+    let brightness = surface_brightness(v_mag, major_rad, object.minor_rad.unwrap_or(major_rad));
+    (known
+        && v_mag <= EASY_V_MAG
+        && object.kind != DeepSkyKind::DarkNebula
+        && !(glows && brightness > EASY_SURFACE_BRIGHTNESS))
+        .then_some(Candidate {
+            direction: direction(object.ra_rad, object.dec_rad),
+            v_mag,
+            glows,
+        })
+}
+
+fn place(object: &DeepSkyObject) -> [f32; 3] {
+    direction(object.ra_rad, object.dec_rad).map(to_f32)
 }
 
 pub(crate) fn vectors(object: &DeepSkyObject) -> astro::StarVectors {
@@ -151,14 +190,6 @@ pub(crate) fn radius_px(scene: &Scene, camera: &Camera, object: &DeepSkyObject) 
     true_px
         .unwrap_or(0.0)
         .max(SMALLEST_RADIUS_DP * camera.pixels_per_dp)
-}
-
-fn texts_of(texts: &[(usize, Box<str>)], index: usize) -> impl Iterator<Item = &str> {
-    let first = texts.partition_point(|&(object, _)| object < index);
-    texts[first..]
-        .iter()
-        .take_while(move |&&(object, _)| object == index)
-        .map(|(_, text)| &**text)
 }
 
 pub(crate) fn limit_mag(fov_rad: f64) -> f64 {
@@ -210,7 +241,7 @@ pub(crate) fn instance(object: &DeepSkyObject) -> DeepSkyInstance {
     };
     let angle_rad = object.position_angle_rad.unwrap_or(0.0);
     DeepSkyInstance {
-        direction: direction(object.ra_rad, object.dec_rad).map(to_f32),
+        direction: place(object),
         major: axis(angle_rad, major_rad / 2.0),
         minor: axis(angle_rad + FRAC_PI_2, minor_rad / 2.0),
         color_linear: color_linear.map(to_f32),
@@ -333,8 +364,8 @@ mod tests {
 
     #[test]
     fn candidates_are_easy_objects() {
-        let pack = DeepSkyPack::open(crate::tests::GOLDEN_DEEP_SKY).unwrap();
-        let deep_sky = DeepSky::from_pack(&pack);
+        let pack = crate::tests::mapped(crate::tests::GOLDEN_DEEP_SKY);
+        let deep_sky = DeepSky::new(DeepSkyPack::open(pack).unwrap());
         assert_eq!(deep_sky.candidate_objects, [0, 1]);
         let easy = |mag, major, kind, name: Option<&str>, text: &str| {
             let object = DeepSkyObject {
@@ -344,13 +375,12 @@ mod tests {
                 magnitude: mag,
                 ..galaxy(0.0, 0.0, None)
             };
-            let deep_sky = DeepSky {
-                objects: vec![object],
-                names: name.map(|name| (0, name.into())).into_iter().collect(),
-                designations: vec![(0, text.into())],
-                ..DeepSky::default()
+            let identity = DeepSkyIdentity {
+                object,
+                name,
+                designations: vec![text],
             };
-            deep_sky.candidate(0).map(|candidate| candidate.glows)
+            candidate(&identity).map(|candidate| candidate.glows)
         };
         let seven = Some(Magnitude::Visual(7.0));
         let (small, wide) = (Some(arcmin(20.0)), Some(arcmin(40.0)));

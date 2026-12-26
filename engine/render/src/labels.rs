@@ -4,6 +4,7 @@ use crate::{
 };
 
 const INSTANCE_BYTES: usize = 52;
+const FIRST_ATLAS_HEIGHT_PX: u32 = 256;
 
 fn instance_values(label: &LabelInstance) -> [f32; 13] {
     [
@@ -63,8 +64,49 @@ pub(crate) fn check_upload(rect: AtlasRect, ink_and_halo: &[u8]) -> Result<(), R
     Ok(())
 }
 
+fn atlas_height_px(rect: AtlasRect) -> u32 {
+    let end_px = rect.y_px.saturating_add(rect.height_px);
+    let with_empty_row_px = end_px.saturating_add(1).min(ATLAS_SIZE_PX);
+    with_empty_row_px
+        .next_power_of_two()
+        .max(FIRST_ATLAS_HEIGHT_PX)
+}
+
+fn create_atlas(
+    device: &wgpu::Device,
+    layout: &wgpu::BindGroupLayout,
+    height_px: u32,
+) -> (wgpu::Texture, wgpu::BindGroup) {
+    let atlas = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("atlas"),
+        size: wgpu::Extent3d {
+            width: ATLAS_SIZE_PX,
+            height: height_px,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rg8Unorm,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING
+            | wgpu::TextureUsages::COPY_DST
+            | wgpu::TextureUsages::COPY_SRC,
+        view_formats: &[],
+        texture_binding_view_dimension: None,
+    });
+    let bind_group = texture_group(
+        device,
+        "atlas",
+        layout,
+        &atlas.create_view(&wgpu::TextureViewDescriptor::default()),
+        wgpu::AddressMode::ClampToEdge,
+    );
+    (atlas, bind_group)
+}
+
 pub(crate) struct LabelsPipeline {
     pipeline: wgpu::RenderPipeline,
+    atlas_layout: wgpu::BindGroupLayout,
     atlas: wgpu::Texture,
     atlas_bind_group: wgpu::BindGroup,
     labels: wgpu::Buffer,
@@ -77,29 +119,8 @@ impl LabelsPipeline {
         format: wgpu::TextureFormat,
         view_layout: &wgpu::BindGroupLayout,
     ) -> Self {
-        let atlas = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("atlas"),
-            size: wgpu::Extent3d {
-                width: ATLAS_SIZE_PX,
-                height: ATLAS_SIZE_PX,
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::Rg8Unorm,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-            view_formats: &[],
-            texture_binding_view_dimension: None,
-        });
         let atlas_layout = texture_layout(device, "atlas");
-        let atlas_bind_group = texture_group(
-            device,
-            "atlas",
-            &atlas_layout,
-            &atlas.create_view(&wgpu::TextureViewDescriptor::default()),
-            wgpu::AddressMode::ClampToEdge,
-        );
+        let (atlas, atlas_bind_group) = create_atlas(device, &atlas_layout, FIRST_ATLAS_HEIGHT_PX);
         let labels = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("labels"),
             size: (MAX_LABELS * INSTANCE_BYTES) as u64,
@@ -131,6 +152,7 @@ impl LabelsPipeline {
         );
         Self {
             pipeline,
+            atlas_layout,
             atlas,
             atlas_bind_group,
             labels,
@@ -138,13 +160,31 @@ impl LabelsPipeline {
         }
     }
 
+    fn grow_atlas(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, height_px: u32) {
+        let (atlas, bind_group) = create_atlas(device, &self.atlas_layout, height_px);
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        encoder.copy_texture_to_texture(
+            self.atlas.as_image_copy(),
+            atlas.as_image_copy(),
+            self.atlas.size(),
+        );
+        queue.submit([encoder.finish()]);
+        self.atlas = atlas;
+        self.atlas_bind_group = bind_group;
+    }
+
     pub(crate) fn upload(
-        &self,
+        &mut self,
+        device: &wgpu::Device,
         queue: &wgpu::Queue,
         rect: AtlasRect,
         ink_and_halo: &[u8],
     ) -> Result<(), RenderError> {
         check_upload(rect, ink_and_halo)?;
+        let height_px = atlas_height_px(rect);
+        if height_px > self.atlas.height() {
+            self.grow_atlas(device, queue, height_px);
+        }
         queue.write_texture(
             wgpu::TexelCopyTextureInfo {
                 texture: &self.atlas,

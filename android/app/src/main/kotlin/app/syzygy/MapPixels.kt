@@ -1,17 +1,21 @@
 package app.syzygy
 
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
-import java.nio.ByteBuffer
+import app.syzygy.engine.SkyEngine
 
-class MapPixels(
-    val widthPx: Int,
-    val heightPx: Int,
-    val rgba: ByteArray,
-)
+fun decodeMap(image: ByteArray): Bitmap? =
+    BitmapFactory.decodeByteArray(image, 0, image.size, BitmapFactory.Options().apply { inPremultiplied = false })
 
-fun decodeMap(image: ByteArray): MapPixels? {
-    val options = BitmapFactory.Options().apply { inPremultiplied = false }
-    val bitmap = BitmapFactory.decodeByteArray(image, 0, image.size, options) ?: return null
-    val rgba = ByteBuffer.allocate(bitmap.byteCount).also { bitmap.copyPixelsToBuffer(it) }.array()
-    return MapPixels(bitmap.width, bitmap.height, rgba).also { bitmap.recycle() }
+fun SkyEngine.addMap(
+    id: UInt,
+    map: Bitmap,
+) {
+    val address = NativeWindows.lockPixels(map)
+    try {
+        addMap(id, map.width.toUInt(), map.height.toUInt(), address.toULong())
+    } finally {
+        if (address != 0L) NativeWindows.unlockPixels(map)
+        map.recycle()
+    }
 }

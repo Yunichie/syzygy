@@ -93,8 +93,6 @@ fn limit_mag(scene: &Scene, camera: &Camera) -> f64 {
 mod tests {
     use std::sync::Arc;
 
-    use memmap2::MmapMut;
-
     use super::*;
     use crate::faint::tests::look_at;
     use crate::sky::tests::{sky, wall_at};
@@ -106,14 +104,7 @@ mod tests {
     const WISEA: usize = 3;
 
     fn golden() -> Arc<GalaxyPack> {
-        let Ok(mut map) = MmapMut::map_anon(GOLDEN.len()) else {
-            panic!("no memory to map");
-        };
-        map.copy_from_slice(GOLDEN);
-        let Ok(map) = map.make_read_only() else {
-            panic!("the map stayed writable");
-        };
-        let Ok(pack) = GalaxyPack::open(map) else {
+        let Ok(pack) = GalaxyPack::open(crate::tests::mapped(GOLDEN)) else {
             panic!("the golden galaxy pack did not read");
         };
         Arc::new(pack)
@@ -254,7 +245,9 @@ mod tests {
             ("PGC 101", &[Target::Star(0)]),
         ] {
             let mut sky = with_galaxies();
-            sky.core.names.push((0, name.into()));
+            let mut index = crate::search::Index::new(&sky.core);
+            index.add(sky.object_id(Target::Star(0)).unwrap(), name);
+            sky.index = Some(index);
             let hits = sky.search("PGC 101", &[]);
             let targets: Vec<_> = hits.iter().map(|hit| hit.target).collect();
             assert_eq!(targets, expected, "{name}");

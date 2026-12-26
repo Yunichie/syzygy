@@ -14,8 +14,8 @@ pub use atmosphere::{
     DAY_SKY_MAG, NIGHT_SKY_MAG, extinction_mag, naked_eye_limit, refraction_rad, sky_brightness,
 };
 pub use ephemeris::{
-    AU_KM, Apparent, Body, CatalogueStar, ChebyshevSeries, Ephemeris, EphemerisError, StarVectors,
-    Vantage, cross, dot, julian_years_since, moved_direction, separation_rad,
+    AU_KM, Apparent, Body, CatalogueStar, ChebyshevSeries, Coefficients, Ephemeris, EphemerisError,
+    StarVectors, Vantage, cross, dot, julian_years_since, moved_direction, separation_rad,
 };
 pub use frames::{
     Observer, b1875_from_icrs, equator_from_icrs, horizontal_from_icrs, multiply, rotate,
@@ -33,6 +33,7 @@ mod tests {
     use super::nutation::nutation_rad;
     use super::time::{Tt, Ut1, tt_from_utc, ut1_from_utc};
     use super::*;
+    use std::sync::Arc;
 
     const ARCSEC_RAD: f64 = std::f64::consts::PI / 648_000.0;
     const GREENWICH: Observer = Observer {
@@ -292,10 +293,12 @@ mod tests {
                 start_jd: cells[3].parse().unwrap(),
                 interval_days: cells[4].parse().unwrap(),
                 degree: cells[5].parse().unwrap(),
-                coefficients: cells[6]
-                    .split(' ')
-                    .map(|value| value.parse().unwrap())
-                    .collect(),
+                coefficients: Arc::new(
+                    cells[6]
+                        .split(' ')
+                        .map(|value| value.parse().unwrap())
+                        .collect::<Vec<f64>>(),
+                ),
             });
         }
         (ratio, series)
@@ -323,7 +326,7 @@ mod tests {
             start_jd: 100.0,
             interval_days: 4.0,
             degree: 3,
-            coefficients: [0.0, 2.0, 0.0, 1.0].repeat(3),
+            coefficients: Arc::new([0.0, 2.0, 0.0, 1.0].repeat(3)),
         };
         for step in -3..=3 {
             let x = f64::from(step) / 3.0;
@@ -635,7 +638,7 @@ mod tests {
         );
         let mut truncated = series.clone();
         let width = 3 * (truncated[4].degree + 1);
-        truncated[4].coefficients = vec![0.0; width * 2 - 1];
+        truncated[4].coefficients = Arc::new(vec![0.0; width * 2 - 1]);
         assert_eq!(
             Ephemeris::new(ratio, truncated).err(),
             Some(EphemerisError::BadSeries {

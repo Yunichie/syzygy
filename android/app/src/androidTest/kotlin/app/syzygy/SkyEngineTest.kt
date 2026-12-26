@@ -4,6 +4,7 @@ import android.graphics.ImageFormat
 import android.media.ImageReader
 import android.os.Handler
 import android.os.Looper
+import android.os.ParcelFileDescriptor
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import app.syzygy.engine.BodyKind
@@ -20,6 +21,7 @@ import app.syzygy.engine.GraphicsBackend
 import app.syzygy.engine.Hit
 import app.syzygy.engine.LabelText
 import app.syzygy.engine.MoonPhase
+import app.syzygy.engine.PackFile
 import app.syzygy.engine.Place
 import app.syzygy.engine.SkyEngine
 import app.syzygy.engine.SkyEvent
@@ -27,6 +29,7 @@ import app.syzygy.engine.SkyException
 import app.syzygy.engine.SkyLayer
 import app.syzygy.engine.SkyObject
 import app.syzygy.engine.TimeJump
+import app.syzygy.engine.giveBackMemory
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -35,6 +38,7 @@ import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.io.File
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -44,10 +48,12 @@ import kotlin.math.cos
 @RunWith(AndroidJUnit4::class)
 class SkyEngineTest {
     private val reader = emptiedReader()
+    private val files = mutableListOf<ParcelFileDescriptor>()
 
     @After
     fun releaseSurface() {
         reader.close()
+        files.forEach { it.close() }
     }
 
     private fun window(): ULong = NativeWindows.fromSurface(reader.surface).toULong()
@@ -61,16 +67,30 @@ class SkyEngineTest {
         emptiedReader().use { block(NativeWindows.fromSurface(it.surface).toULong()) }
     }
 
-    private fun corePack(): ByteArray = pack("core.syzp")
+    private val assets get() = InstrumentationRegistry.getInstrumentation().targetContext.assets
 
-    private fun deepSkyPack(): ByteArray = pack("deep-sky.syzp")
+    private fun corePack(): PackFile = packFile("core.syzp")
 
-    private fun pack(name: String): ByteArray =
-        InstrumentationRegistry
-            .getInstrumentation()
-            .targetContext.assets
-            .open(name)
-            .use { it.readBytes() }
+    private fun deepSkyPack(): PackFile = packFile("deep-sky.syzp")
+
+    private fun packFile(name: String): PackFile {
+        val asset = assets.openFd(name)
+        files += asset.parcelFileDescriptor
+        return asset.packFile()
+    }
+
+    private fun packFile(bytes: ByteArray): PackFile {
+        val file = File.createTempFile("pack", null, InstrumentationRegistry.getInstrumentation().targetContext.cacheDir)
+        file.writeBytes(bytes)
+        val descriptor = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
+        files += descriptor
+        file.delete()
+        return PackFile(descriptor.fd, 0uL, bytes.size.toULong())
+    }
+
+    private fun corePackWithoutSection(kindOffset: Int): PackFile = packFile(pack("core.syzp").also { it[kindOffset] = 98 })
+
+    private fun pack(name: String): ByteArray = assets.open(name).use { it.readBytes() }
 
     @Test
     fun citiesAreFoundQuickly() {
@@ -122,7 +142,7 @@ class SkyEngineTest {
         open: (Int, ULong, ULong) -> P,
         skipped: ULong = 0uL,
     ): P =
-        InstrumentationRegistry.getInstrumentation().targetContext.assets.openFd(name).use {
+        assets.openFd(name).use {
             open(it.parcelFileDescriptor.fd, it.startOffset.toULong() + skipped, it.length.toULong() - skipped)
         }
 
@@ -303,37 +323,31 @@ class SkyEngineTest {
     @Test
     fun rejectsCorruptPacks() {
         assertThrows(SkyException.CorruptPack::class.java) {
-            SkyEngine("nope".toByteArray(), deepSkyPack(), OPEN_MS, null, "Etc/UTC", 1f)
+            SkyEngine(packFile("nope".toByteArray()), deepSkyPack(), OPEN_MS, null, "Etc/UTC", 1f)
         }
         assertThrows(SkyException.CorruptPack::class.java) {
-            SkyEngine(corePack(), "nope".toByteArray(), OPEN_MS, null, "Etc/UTC", 1f)
+            SkyEngine(corePack(), packFile("nope".toByteArray()), OPEN_MS, null, "Etc/UTC", 1f)
         }
     }
 
     @Test
     fun rejectsPackWithoutEphemeris() {
-        val pack = corePack()
-        pack[EPHEMERIS_KIND_OFFSET] = 98
         assertThrows(SkyException.CorruptPack::class.java) {
-            SkyEngine(pack, deepSkyPack(), OPEN_MS, null, "Etc/UTC", 1f)
+            SkyEngine(corePackWithoutSection(EPHEMERIS_KIND_OFFSET), deepSkyPack(), OPEN_MS, null, "Etc/UTC", 1f)
         }
     }
 
     @Test
     fun rejectsPackWithoutTimeZones() {
-        val pack = corePack()
-        pack[TIME_ZONES_KIND_OFFSET] = 98
         assertThrows(SkyException.CorruptPack::class.java) {
-            SkyEngine(pack, deepSkyPack(), OPEN_MS, null, "Etc/UTC", 1f)
+            SkyEngine(corePackWithoutSection(TIME_ZONES_KIND_OFFSET), deepSkyPack(), OPEN_MS, null, "Etc/UTC", 1f)
         }
     }
 
     @Test
     fun rejectsPackWithoutDesignations() {
-        val pack = corePack()
-        pack[DESIGNATIONS_KIND_OFFSET] = 98
         assertThrows(SkyException.CorruptPack::class.java) {
-            SkyEngine(pack, deepSkyPack(), OPEN_MS, null, "Etc/UTC", 1f)
+            SkyEngine(corePackWithoutSection(DESIGNATIONS_KIND_OFFSET), deepSkyPack(), OPEN_MS, null, "Etc/UTC", 1f)
         }
     }
 
@@ -528,8 +542,7 @@ class SkyEngineTest {
                 for ((id, maps) in listOf(8u to listOf(8u), 5u to listOf(5u, 9u))) {
                     assertEquals(maps, engine.closeUpOf(id, nowNs))
                     for (map in maps) {
-                        val pixels = checkNotNull(decodeMap(checkNotNull(engine.mapImage(map))))
-                        engine.addMap(map, pixels.widthPx.toUInt(), pixels.heightPx.toUInt(), pixels.rgba)
+                        engine.addMap(map, checkNotNull(decodeMap(checkNotNull(engine.mapImage(map)))))
                     }
                     nowNs += FRAME_NS
                     val next = engine.frameAt(nowNs)
@@ -545,7 +558,7 @@ class SkyEngineTest {
         SkyEngine(corePack(), deepSkyPack(), OPEN_MS, null, "Etc/UTC", 1f).use { engine ->
             val sizes =
                 (0u..10u).associateWith { id ->
-                    engine.mapImage(id)?.let(::decodeMap)?.let { it.widthPx to it.heightPx }
+                    engine.mapImage(id)?.let(::decodeMap)?.let { it.width to it.height }
                 }
             val planets = (1u..7u).associateWith { 1024 to 512 }
             assertEquals(planets + mapOf(0u to null, 8u to (2048 to 1024), 9u to (1024 to 8), 10u to (1024 to 512)), sizes)
@@ -558,12 +571,25 @@ class SkyEngineTest {
             SkyEngine(corePack(), deepSkyPack(), MOONLIT_EVENING_MS, GREENWICH, "Etc/UTC", 1f).use { engine ->
                 engine.attach(window(), SIZE_PX, SIZE_PX, backend)
                 assertEquals(listOf(10u), engine.frameAt(0uL).mapRequests)
-                val pixels = checkNotNull(decodeMap(checkNotNull(engine.mapImage(10u))))
-                engine.addMap(10u, pixels.widthPx.toUInt(), pixels.heightPx.toUInt(), pixels.rgba)
+                engine.addMap(10u, checkNotNull(decodeMap(checkNotNull(engine.mapImage(10u)))))
                 val next = engine.frameAt(FRAME_NS)
                 assertTrue(next.drew && next.mapRequests.isEmpty())
                 engine.send(Command.SetLayer(SkyLayer.MILKY_WAY, false, animated = false))
                 assertTrue(engine.frameAt(2uL * FRAME_NS).drew)
+            }
+        }
+    }
+
+    @Test
+    fun theSkyDrawsOnAfterGivingMemoryBack() {
+        for (backend in listOf(GraphicsBackend.VULKAN, GraphicsBackend.GLES)) {
+            SkyEngine(corePack(), deepSkyPack(), OPEN_MS, SIRIUS_DUE_SOUTH_AT_30_DEG, "Etc/UTC", 1f).use { engine ->
+                engine.attach(window(), SIZE_PX, SIZE_PX, backend)
+                assertTrue(engine.frameAt(0uL).drew)
+                giveBackMemory()
+                assertTrue(engine.search("Sirius", List(9) { "" }).isNotEmpty())
+                engine.send(Command.Zoom(1.1f))
+                assertTrue(engine.frameAt(FRAME_NS).drew)
             }
         }
     }
@@ -575,7 +601,7 @@ class SkyEngineTest {
             engine.send(Command.SetLayer(SkyLayer.ATMOSPHERE, false, animated = false))
             assertEquals(listOf(8u), engine.closeUpOf(8u, 0uL))
             engine.mapImage(8u)
-            assertThrows(SkyException.InvalidArgument::class.java) { engine.addMap(8u, 2u, 2u, ByteArray(15)) }
+            assertThrows(SkyException.InvalidArgument::class.java) { engine.addMap(8u, 2u, 2u, 0uL) }
             engine.send(Command.Zoom(1.1f))
             val next = engine.frameAt(FRAME_NS)
             assertTrue(next.drew && next.mapRequests.isEmpty())
@@ -866,8 +892,7 @@ class SkyEngineTest {
             engine.attach(window(), SIZE_PX, SIZE_PX, GraphicsBackend.AUTO)
             engine.send(Command.SetLayer(SkyLayer.ATMOSPHERE, false, animated = false))
             assertEquals(listOf(8u), engine.closeUpOf(8u, 0uL))
-            val pixels = checkNotNull(decodeMap(checkNotNull(engine.mapImage(8u))))
-            engine.addMap(8u, pixels.widthPx.toUInt(), pixels.heightPx.toUInt(), pixels.rgba)
+            engine.addMap(8u, checkNotNull(decodeMap(checkNotNull(engine.mapImage(8u)))))
             engine.detach()
             withNewWindow { window ->
                 engine.attach(window, SIZE_PX, SIZE_PX, GraphicsBackend.AUTO)

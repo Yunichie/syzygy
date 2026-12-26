@@ -28,7 +28,7 @@ pub(crate) fn refresh(
     if area.limit_mag > NIGHT_LIMIT_MAG {
         let colours: [[f32; 3]; 256] = std::array::from_fn(|colour| {
             let b_v_mag = u8::try_from(colour).ok().and_then(FaintStar::b_v_mag);
-            core.star_colours.linear(b_v_mag).map(to_f32)
+            core.star_colours().linear(b_v_mag).map(to_f32)
         });
         for tile in area.tiles(pack.tiles()) {
             pack.stars_to(tile, area.limit_mag).for_each(|(_, star)| {
@@ -86,8 +86,6 @@ pub(crate) fn vectors(star: &FaintStar) -> StarVectors {
 pub(crate) mod tests {
     use std::sync::Arc;
 
-    use memmap2::MmapMut;
-
     use super::*;
     use crate::camera::azimuth_rad;
     use crate::sky::tests::{sky, wall_at};
@@ -97,14 +95,7 @@ pub(crate) mod tests {
     const BARNARD_ICRS_DEG: [f64; 2] = [269.45, 4.74];
 
     pub(crate) fn golden_faint() -> Arc<FaintPack> {
-        let Ok(mut map) = MmapMut::map_anon(GOLDEN.len()) else {
-            panic!("no memory to map");
-        };
-        map.copy_from_slice(GOLDEN);
-        let Ok(map) = map.make_read_only() else {
-            panic!("the map stayed writable");
-        };
-        let Ok(pack) = FaintPack::open(map) else {
+        let Ok(pack) = FaintPack::open(crate::tests::mapped(GOLDEN)) else {
             panic!("the golden faint pack did not read");
         };
         Arc::new(pack)
@@ -139,6 +130,22 @@ pub(crate) mod tests {
         sky.camera.azimuth_rad = azimuth_rad([x, y, z]);
         sky.camera.altitude_rad = z.asin();
         sky.camera.fov_rad = fov_deg.to_radians();
+    }
+
+    #[test]
+    fn sent_stars_are_forgotten_until_the_next_surface() {
+        let mut sky = settled();
+        let shown = |sky: &mut Sky, step: u64| {
+            look_at(sky, towards(BARNARD_ICRS_DEG), 5.0);
+            let draw = frame(sky, 2_000_000_000 + step);
+            (draw.faint_stars.len(), draw.faint_version)
+        };
+        let (count, version) = shown(&mut sky, 0);
+        assert!(count > 0);
+        sky.forget_sent_points();
+        assert_eq!(shown(&mut sky, 1), (0, version));
+        sky.clear_points();
+        assert_eq!(shown(&mut sky, 2), (count, version + 1));
     }
 
     #[test]

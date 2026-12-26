@@ -1,4 +1,5 @@
 use std::f64::consts::{FRAC_PI_2, PI};
+use std::ops::RangeInclusive;
 
 use astro::rotate;
 
@@ -99,6 +100,17 @@ impl Scene {
         let reach_rad = 2.0 * radius_px / camera.pixels_per_unit()? + MAX_CATALOGUE_OFFSET_RAD;
         let centre_icrs = rotate_back(&self.horizontal_from_icrs, centre);
         Some((centre_icrs, reach_rad.min(PI)))
+    }
+
+    pub(crate) fn declinations_rad(
+        &self,
+        camera: &Camera,
+        centre_px: [f64; 2],
+        radius_px: f64,
+    ) -> Option<RangeInclusive<f64>> {
+        let (centre, reach_rad) = self.cone(camera, centre_px, radius_px)?;
+        let dec_rad = centre[2].clamp(-1.0, 1.0).asin();
+        Some(dec_rad - reach_rad..=dec_rad + reach_rad)
     }
 
     pub(crate) fn visible(&self, icrs: [f64; 3], v_mag: f64) -> bool {

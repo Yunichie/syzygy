@@ -233,21 +233,15 @@ impl Labels {
         self.had_lines = has_lines;
         self.wanted.clear();
         let mut stars = core
-            .names
+            .named_stars
             .iter()
-            .map_while(|&(index, _)| {
-                let v_mag = core.star_v_mag(index).filter(|&v_mag| v_mag <= limit_mag)?;
-                Some((index, v_mag))
-            })
-            .filter(|&(index, _)| {
-                core.stars
-                    .get(index)
-                    .is_some_and(|star| near(star.position))
-            })
-            .filter_map(|(index, v_mag)| {
+            .take_while(|star| f64::from(star.v_mag) <= limit_mag)
+            .filter(|star| near(star.direction))
+            .filter_map(|star| {
+                let v_mag = f64::from(star.v_mag);
                 Some((
-                    u32::try_from(BODY_COUNT + index).ok()?,
-                    core.star_direction(index, &scene.epoch)?,
+                    u32::try_from(BODY_COUNT + star.index).ok()?,
+                    core.star_direction(star.index, &scene.epoch)?,
                     v_mag,
                     star_strength(v_mag),
                 ))

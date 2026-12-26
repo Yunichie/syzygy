@@ -32,7 +32,7 @@ android {
         }
     }
 
-    androidResources { noCompress += listOf("faint-stars.syzp", "asteroids.syzp", "galaxies.syzp") }
+    androidResources { noCompress += listOf("core.syzp", "deep-sky.syzp", "faint-stars.syzp", "asteroids.syzp", "galaxies.syzp") }
 
     packaging {
         jniLibs.useLegacyPackaging = true

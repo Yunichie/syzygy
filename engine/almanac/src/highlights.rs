@@ -307,6 +307,7 @@ mod tests {
     use crate::tests::case_series;
     use crate::tonight::tests::{Case, body_named, cases, is_visible};
     use astro::{AU_KM, ChebyshevSeries, horizontal_from_icrs};
+    use std::sync::Arc;
 
     const HOUR_MS: i64 = 3_600_000;
     const MINUTE_MS: i64 = 60_000;
@@ -390,7 +391,7 @@ mod tests {
             start_jd: 2_440_587.5 + unix_ms as f64 / 86_400_000.0 - 100.0,
             interval_days: 200.0,
             degree: 0,
-            coefficients: position_km.to_vec(),
+            coefficients: Arc::new(position_km.to_vec()),
         };
         let apparent = |body| case.ephemeris.apparent(body, utc, case.observer).unwrap();
         let [x, y, z] = apparent(Body::Jupiter).direction;

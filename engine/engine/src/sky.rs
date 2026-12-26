@@ -127,7 +127,7 @@ pub struct Sky {
     selection: Option<Target>,
     events: Option<(Target, i64, Events)>,
     pub(crate) outlook: Option<Outlook>,
-    index: Option<search::Index>,
+    pub(crate) index: Option<search::Index>,
     pub(crate) core: Core,
     draw: render::DrawList,
     glass: Vec<LensInstance>,
@@ -165,7 +165,7 @@ impl Sky {
             events: None,
             outlook: None,
             index: None,
-            maps: Maps::new(&core.maps),
+            maps: Maps::new(|id| core.map_image(id).is_some()),
             core,
             draw: render::DrawList {
                 camera: render::Camera {
@@ -290,18 +290,24 @@ impl Sky {
                         select::distance_px(px, [x_px, y_px], reach_px) <= radius_px
                     })
                 };
-                let stars = (0..).zip(&self.core.stars).filter_map(|(index, star)| {
-                    let v_mag = self
-                        .core
-                        .star_v_mag(index)
-                        .filter(|&v_mag| v_mag < star_limit_mag && near(star.position))?;
-                    Some((
-                        Target::Star(index),
-                        self.core.star_direction(index, &self.scene.epoch)?,
-                        v_mag,
-                        0.0,
-                    ))
-                });
+                let declinations_rad =
+                    self.scene
+                        .declinations_rad(&self.camera, [x_px, y_px], radius_px);
+                let stars = (0..)
+                    .map_while(|index| {
+                        let star = self.core.catalogue_star(index)?;
+                        let v_mag = f64::from(crate::shown_v_mag(&star));
+                        (v_mag < star_limit_mag).then_some((index, star, v_mag))
+                    })
+                    .filter(|(_, star, _)| {
+                        let nearby = declinations_rad.as_ref();
+                        nearby.is_some_and(|nearby| nearby.contains(&star.dec_rad))
+                    })
+                    .map(|(index, star, v_mag)| (index, crate::vectors(&star), v_mag))
+                    .filter(|(_, star, _)| near(star.position))
+                    .map(|(index, star, v_mag)| {
+                        (Target::Star(index), self.scene.moved(&star), v_mag, 0.0)
+                    });
                 let faint_stars = faint::near(
                     &self.core,
                     &self.scene,
@@ -486,8 +492,8 @@ impl Sky {
         let deep_sky_limit_mag = scene.deep_sky_limit_mag(self.camera.fov_rad);
         self.draw.deep_sky_alpha = to_f32(scene.deep_sky_alpha());
         self.draw.deep_sky_limit_mag = to_f32(deep_sky_limit_mag);
-        let drawn = self.core.deep_sky.drawn_to(scene, deep_sky_limit_mag);
-        self.draw.deep_sky_count = u32::try_from(drawn.len()).unwrap_or(0);
+        let drawn = self.core.deep_sky.drawn_count(scene, deep_sky_limit_mag);
+        self.draw.deep_sky_count = u32::try_from(drawn).unwrap_or(0);
         faint::refresh(
             &mut self.faint,
             &self.core,
@@ -641,9 +647,9 @@ impl Sky {
             .map(|body| (Target::Body(body), FAINTEST_LISTED_BODY_MAG));
         let stars = self
             .core
-            .names
+            .named_stars
             .iter()
-            .map(|&(index, _)| (Target::Star(index), FAINTEST_LISTED_STAR_MAG));
+            .map(|star| (Target::Star(star.index), FAINTEST_LISTED_STAR_MAG));
         let mut seen: Vec<(f64, Visible)> = bodies
             .chain(stars)
             .filter_map(|(target, faintest_mag)| {
@@ -755,7 +761,7 @@ impl Sky {
 
     pub fn map_image(&mut self, id: u32) -> Option<&[u8]> {
         let id = usize::try_from(id).ok()?;
-        let image = self.core.maps.get(id).filter(|image| !image.is_empty())?;
+        let image = self.core.map_image(id)?;
         self.maps.asked(id);
         Some(image)
     }
@@ -770,6 +776,19 @@ impl Sky {
         self.dirty = true;
     }
 
+    pub fn clear_points(&mut self) {
+        self.faint = TileView::default();
+        self.galaxies = TileView::default();
+        self.dirty = true;
+    }
+
+    pub fn forget_sent_points(&mut self) {
+        if !self.is_animating() {
+            self.draw.faint_stars = Vec::new();
+            self.draw.galaxies = Vec::new();
+        }
+    }
+
     pub fn core(&self) -> &Core {
         &self.core
     }
@@ -781,12 +800,12 @@ impl Sky {
             .map(|(title, credit)| (&**title, &**credit))
     }
 
-    pub fn geometry(&self) -> render::Geometry<'_> {
-        render::Geometry {
-            points: &self.core.star_points,
+    pub fn with_geometry<T>(&self, work: impl FnOnce(render::Geometry<'_>) -> T) -> T {
+        work(render::Geometry {
+            points: &self.core.star_points(),
             lines: &self.core.lines,
-            deep_sky: &self.core.deep_sky.instances,
-        }
+            deep_sky: &self.core.deep_sky.instances(),
+        })
     }
 
     #[must_use]
@@ -828,7 +847,7 @@ impl Sky {
                 Some((*directions.get(index)?, None))
             }
             Target::DeepSky(index) => {
-                let v_mag = match self.core.deep_sky.objects.get(index)?.magnitude {
+                let v_mag = match self.core.deep_sky.object(index)?.magnitude {
                     Some(Magnitude::Visual(v_mag)) => Some(v_mag),
                     Some(Magnitude::Blue(_)) | None => None,
                 };
@@ -870,7 +889,7 @@ impl Sky {
         match self.selection? {
             Target::Body(body) => Some(framing(self.body_place(body)?.radius_rad)),
             Target::DeepSky(index) => {
-                let major_rad = self.core.deep_sky.objects.get(index)?.major_rad;
+                let major_rad = self.core.deep_sky.object(index)?.major_rad;
                 let fov_rad = framing(major_rad.unwrap_or(0.0) / 2.0);
                 Some(fov_rad.clamp(CLOSEST_DEEP_SKY_FOV_RAD, FRAC_PI_2))
             }
@@ -962,7 +981,7 @@ impl Sky {
                 let orbit = asteroids.orbit(self.core.bodies.ephemeris(), index, tdb_jd)?;
                 return Some(Sight::Orbit(orbit));
             }
-            Target::Star(index) => self.core.stars.get(index).copied()?,
+            Target::Star(index) => self.core.star_vectors(index)?,
             Target::Constellation(index) => astro::StarVectors {
                 position: *self.core.constellations.label_directions.get(index)?,
                 motion_rad_per_year: [0.0; 3],
@@ -1032,10 +1051,8 @@ pub(crate) mod tests {
     }
 
     pub(crate) fn golden_core() -> Core {
-        let Ok((core, _)) = crate::open_core(
-            include_bytes!("../../skydata/tests/data/golden.syzp"),
-            "Etc/UTC",
-        ) else {
+        let pack = include_bytes!("../../skydata/tests/data/golden.syzp");
+        let Ok((core, _)) = crate::open_core(crate::tests::mapped(pack), "Etc/UTC") else {
             panic!("the golden pack did not read");
         };
         core
@@ -2056,8 +2073,7 @@ pub(crate) mod tests {
     }
 
     fn carry_a_milky_way(sky: &mut Sky) {
-        sky.core.maps[render::MILKY_WAY_MAP] = b"Milky Way".as_slice().into();
-        sky.maps = Maps::new(&sky.core.maps);
+        sky.maps = Maps::new(|id| id == render::MILKY_WAY_MAP || sky.core.map_image(id).is_some());
     }
 
     #[test]
@@ -2131,13 +2147,26 @@ pub(crate) mod tests {
     fn add_deep_sky(sky: &mut Sky) {
         sky.camera.fov_rad = FRAC_PI_2;
         let pack = crate::tests::GOLDEN_DEEP_SKY;
-        assert_eq!(sky.core.add_deep_sky(pack), Ok(()));
+        assert_eq!(sky.core.add_deep_sky(crate::tests::mapped(pack)), Ok(()));
+    }
+
+    fn move_sirius(sky: &mut Sky, [x, y, z]: [f64; 3], v_mag: f64) {
+        let star = skydata::Star {
+            ra_rad: y.atan2(x),
+            dec_rad: z.atan2(x.hypot(y)),
+            pm_ra_cosdec_mas_per_yr: 0.0,
+            pm_dec_mas_per_yr: 0.0,
+            v_mag,
+            b_v_mag: None,
+        };
+        sky.core.edited_stars.insert(0, star);
+        sky.core.named_stars[0] = crate::named_star(0, &star);
     }
 
     #[test]
     fn zooming_in_draws_more_deep_sky() {
         let mut sky = dark_deep_sky();
-        assert_eq!(sky.geometry().deep_sky.len(), 5);
+        assert_eq!(sky.with_geometry(|geometry| geometry.deep_sky.len()), 5);
         assert_eq!(sky.draw.deep_sky_count, 3);
         assert!((sky.draw.deep_sky_limit_mag - 6.0).abs() <= 1e-6);
         switch(&mut sky, Command::Zoom { scale: 45.0 });
@@ -2252,8 +2281,7 @@ pub(crate) mod tests {
             let Some(cluster) = sky.core.deep_sky.vectors(0) else {
                 panic!("no cluster");
             };
-            sky.core.stars[0] = cluster;
-            sky.core.v_mags[0] = star_mag;
+            move_sirius(&mut sky, cluster.position, star_mag);
             assert_eq!(tap_middle(&mut sky), Some(expected), "{star_mag}");
         }
     }
@@ -2321,10 +2349,12 @@ pub(crate) mod tests {
     fn a_crowd_of_labels_settles() {
         let mut sky = facing(CLUSTER, 90.0);
         let deep_sky = &mut sky.core.deep_sky;
+        let Some(cluster) = deep_sky.object(0) else {
+            panic!("no cluster");
+        };
         let crowd = 120;
-        deep_sky.instances = vec![deep_sky.instances[0]; crowd];
-        deep_sky.objects = vec![deep_sky.objects[0]; crowd];
-        deep_sky.names = (0..crowd).map(|index| (index, "Crowd".into())).collect();
+        deep_sky.directions = vec![deep_sky.directions[0]; crowd];
+        deep_sky.edited = vec![(cluster, "Crowd"); crowd];
         for _ in 0..40 {
             switch(
                 &mut sky,
@@ -2352,8 +2382,7 @@ pub(crate) mod tests {
             let Some(cluster) = sky.core.deep_sky.vectors(0) else {
                 panic!("no cluster");
             };
-            sky.core.stars[0] = cluster;
-            sky.core.v_mags[0] = star_mag;
+            move_sirius(&mut sky, cluster.position, star_mag);
             assert!(sky.add_label(9, 60, 20).is_some());
             assert!(sky.add_label(CLUSTER, 90, 20).is_some());
             switch(
@@ -2377,7 +2406,7 @@ pub(crate) mod tests {
             add_deep_sky(&mut sky);
             let (sin, cos) = altitude_deg.to_radians().sin_cos();
             let icrs = rotate_back(&sky.scene.horizontal_from_icrs, [cos, 0.0, sin]);
-            sky.core.deep_sky.instances[0].direction = icrs.map(to_f32);
+            sky.core.deep_sky.directions[0] = icrs.map(to_f32);
             sky.handle(Command::SelectObject { id: CLUSTER });
             switch(&mut sky, Command::Centre { animated: false });
             assert_eq!(sky.label_requests().contains(&CLUSTER), seen);
@@ -2402,7 +2431,7 @@ pub(crate) mod tests {
                     animated: false,
                 },
             );
-            let direction = sky.core.deep_sky.instances[1].direction;
+            let direction = sky.core.deep_sky.directions[1];
             let near = |label: &&render::LabelInstance| {
                 (0..3).all(|axis| (label.direction[axis] - direction[axis]).abs() <= 1e-3)
             };
@@ -2424,7 +2453,11 @@ pub(crate) mod tests {
     #[test]
     fn a_framed_giant_counts_as_close() {
         let mut sky = facing(GALAXY, 90.0);
-        sky.core.deep_sky.objects[1].major_rad = Some(11.0_f64.to_radians());
+        let deep_sky = &mut sky.core.deep_sky;
+        deep_sky.edited = (0..2)
+            .filter_map(|index| Some((deep_sky.object(index)?, "Giant")))
+            .collect();
+        deep_sky.edited[1].0.major_rad = Some(11.0_f64.to_radians());
         sky.handle(Command::SelectObject { id: GALAXY });
         for (command, close) in [
             (Command::LookCloser { animated: false }, true),
@@ -3784,9 +3817,13 @@ pub(crate) mod tests {
 
     #[test]
     fn a_full_label_list_requests_no_more() {
-        let mut sky = sky_at_the_tap();
-        sky.core.names.clear();
+        let mut sky = dark_deep_sky();
+        sky.core.named_stars.clear();
         sky.core.constellations.label_directions.clear();
+        let Some(cluster) = sky.core.deep_sky.object(0) else {
+            panic!("no cluster");
+        };
+        sky.core.deep_sky.directions.clear();
         for row in 0_u8..12 {
             for column in 0_u8..7 {
                 let pixel = [
@@ -3796,16 +3833,14 @@ pub(crate) mod tests {
                 let Some(horizontal) = sky.camera.unproject(pixel) else {
                     panic!("{pixel:?} did not unproject");
                 };
-                let index = sky.core.stars.len();
-                sky.core.stars.push(astro::StarVectors {
-                    position: rotate_back(&sky.scene.horizontal_from_icrs, horizontal),
-                    motion_rad_per_year: [0.0; 3],
-                });
-                sky.core.v_mags.push(0.01 * f32::from(row * 7 + column));
-                sky.core
-                    .designations
-                    .push(crate::Designation::GaiaDr3(index as u64));
-                sky.core.names.push((index, "Star".into()));
+                let icrs = rotate_back(&sky.scene.horizontal_from_icrs, horizontal);
+                let object = skydata::DeepSkyObject {
+                    major_rad: None,
+                    display_mag: 0.01 * f64::from(row * 7 + column),
+                    ..cluster
+                };
+                sky.core.deep_sky.directions.push(icrs.map(to_f32));
+                sky.core.deep_sky.edited.push((object, "Object"));
             }
         }
         let mut now_ns = TAP_NS;
@@ -3896,7 +3931,7 @@ pub(crate) mod tests {
             on: true,
             animated: false,
         });
-        sky.core.stars[0] = sirius_vectors();
+        sky.core.edited_stars.insert(0, sirius_in_the_catalogue());
         sky.dirty = true;
         assert!(draw_at(&mut sky, TAP_NS));
         let arcs = &sky.draw.arcs;
@@ -3925,15 +3960,15 @@ pub(crate) mod tests {
         assert_near(grid, star, 0.01 * px_per_deg);
     }
 
-    fn sirius_vectors() -> astro::StarVectors {
-        let mas = std::f64::consts::PI / 648_000_000.0;
-        astro::CatalogueStar {
+    fn sirius_in_the_catalogue() -> skydata::Star {
+        skydata::Star {
             ra_rad: 101.287_155_33_f64.to_radians(),
             dec_rad: (-16.716_115_86_f64).to_radians(),
-            pm_ra_cosdec_rad_per_year: -546.01 * mas,
-            pm_dec_rad_per_year: -1_223.07 * mas,
+            pm_ra_cosdec_mas_per_yr: -546.01,
+            pm_dec_mas_per_yr: -1_223.07,
+            v_mag: -1.46,
+            b_v_mag: None,
         }
-        .vectors()
     }
 
     #[test]
@@ -4711,7 +4746,7 @@ pub(crate) mod tests {
     fn a_blocked_name_never_moves_onto_the_ground() {
         let mut sky = sky_at_the_tap();
         sky.camera.altitude_rad = 0.0;
-        sky.core.names.clear();
+        sky.core.named_stars.clear();
         sky.core.constellations.rows[0].dec_arcmin = -5_400;
         let above_px = [1190.0, 1191.0].map(|y_px| icrs_at(&sky, [540.0, y_px]));
         sky.core.constellations.label_directions = above_px.to_vec();
@@ -4757,7 +4792,7 @@ pub(crate) mod tests {
     #[test]
     fn the_names_nearest_the_centre_are_drawn() {
         let mut sky = sky_at_the_tap();
-        sky.core.names.clear();
+        sky.core.named_stars.clear();
         let rows_px = (0_u8..40).map(|index| 2300.0 - 55.0 * f64::from(index));
         let directions: Vec<_> = rows_px.map(|y_px| icrs_at(&sky, [540.0, y_px])).collect();
         sky.handle(Command::SetLayer {
@@ -5130,10 +5165,14 @@ pub(crate) mod tests {
             let uranus = Target::Body(astro::Body::Uranus);
             assert_eq!(listed(&mut sky).contains(&uranus), wanted, "{v_mag}");
         }
-        let v_mag = std::mem::replace(&mut sky.core.v_mags[0], 2.0);
+        let Some(mut faint) = sky.core.catalogue_star(0) else {
+            panic!("no star 0");
+        };
+        faint.v_mag = 2.0;
+        sky.core.edited_stars.insert(0, faint);
         assert!(!listed(&mut sky).contains(&sirius), "too faint");
-        sky.core.v_mags[0] = v_mag;
-        sky.core.names.clear();
+        sky.core.edited_stars.clear();
+        sky.core.named_stars.clear();
         assert!(!listed(&mut sky).contains(&sirius), "unnamed");
     }
 
@@ -5167,7 +5206,7 @@ pub(crate) mod tests {
     #[test]
     fn whats_up_stops_at_twenty() {
         let mut sky = night();
-        sky.core.names = vec![(0, "Sirius".into()); 30];
+        sky.core.named_stars = vec![sky.core.named_stars[0]; 30];
         assert_eq!(sky.whats_up().len(), 20);
     }
 

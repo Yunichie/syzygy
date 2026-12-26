@@ -46,8 +46,9 @@ pub use skydata::{DeepSkyKind, DeepSkyObject, Designation, Magnitude, PackError}
 
 use std::sync::Arc;
 
+use memmap2::Mmap;
 use render::{LineInstance, PointInstance};
-use skydata::{DeepSkyPack, FaintStar, Names, Pack, Source, Star, StarColours, StarFacts};
+use skydata::{DeepSkyPack, FaintStar, Pack, Source, Star, StarColours, StarFacts};
 
 pub const DEFAULT_OBSERVER: astro::Observer = astro::Observer {
     latitude_rad: 51.4769_f64.to_radians(),
@@ -62,27 +63,27 @@ const RAD_PER_MAS: f64 = std::f64::consts::PI / 648_000_000.0;
 
 #[derive(Debug)]
 pub struct Core {
-    star_points: Vec<PointInstance>,
+    pack: Arc<Pack<Mmap>>,
     lines: Vec<LineInstance>,
-    star_colours: StarColours,
-    stars: Vec<astro::StarVectors>,
-    v_mags: Vec<f32>,
+    named_stars: Vec<NamedStar>,
     bodies: Bodies,
-    designations: Vec<Designation>,
-    names: Vec<(usize, Box<str>)>,
-    nicknames: Vec<(usize, Box<str>)>,
-    star_designations: Vec<(usize, Box<str>)>,
-    star_facts: Vec<StarFacts>,
-    spectral_types: Vec<Box<str>>,
     constellations: Constellations,
     shower_names: Vec<Box<str>>,
     showers: Vec<almanac::Shower>,
     sources: Vec<(Box<str>, Box<str>)>,
-    maps: [Box<[u8]>; maps::COUNT],
     deep_sky: DeepSky,
     faint: Option<Arc<FaintPack>>,
     asteroids: Option<Asteroids>,
     galaxies: Option<Arc<GalaxyPack>>,
+    #[cfg(test)]
+    edited_stars: std::collections::BTreeMap<usize, Star>,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct NamedStar {
+    pub index: usize,
+    pub v_mag: f32,
+    pub direction: [f64; 3],
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -98,21 +99,22 @@ pub struct StarIdentity<'a> {
 }
 
 impl Core {
-    pub fn add_deep_sky(&mut self, pack: &[u8]) -> Result<(), PackError> {
+    pub fn add_deep_sky(&mut self, pack: Mmap) -> Result<(), PackError> {
         let pack = DeepSkyPack::open(pack)?;
         self.sources.extend(credits(&pack.sources()));
-        self.deep_sky = DeepSky::from_pack(&pack);
+        self.deep_sky = DeepSky::new(pack);
         Ok(())
     }
 
+    pub fn pack_maps(&self) -> impl Iterator<Item = &Mmap> {
+        [self.pack.bytes()].into_iter().chain(self.deep_sky.bytes())
+    }
+
     pub fn star(&self, index: usize) -> Option<StarIdentity<'_>> {
-        let designation = *self.designations.get(index)?;
-        let name = self
-            .names
-            .binary_search_by_key(&index, |(star, _)| *star)
-            .ok()
-            .map(|found| &*self.names[found].1);
-        Some(StarIdentity { designation, name })
+        Some(StarIdentity {
+            designation: self.pack.designation(index)?,
+            name: self.pack.names().of(index).next(),
+        })
     }
 
     pub fn asteroid(&self, index: usize) -> Option<(u32, Option<&str>)> {
@@ -137,8 +139,8 @@ impl Core {
     }
 
     pub(crate) fn find_star(&self, wanted: Designation) -> Option<Target> {
-        let mut designations = self.designations.iter();
-        match designations.position(|&designation| designation == wanted) {
+        let is_wanted = |&index: &usize| self.pack.designation(index) == Some(wanted);
+        match (0..self.star_count()).find(is_wanted) {
             Some(index) => Some(Target::Star(index)),
             None => self.faint.as_ref()?.find(wanted).map(Target::FaintStar),
         }
@@ -166,7 +168,7 @@ impl Core {
         };
         match constellation.checked_sub(self.constellations.names.len()) {
             None => Some(Target::Constellation(constellation)),
-            Some(index) => (index < self.deep_sky.objects.len()).then_some(Target::DeepSky(index)),
+            Some(index) => (index < self.deep_sky.object_count()).then_some(Target::DeepSky(index)),
         }
     }
 
@@ -204,35 +206,65 @@ impl Core {
     }
 
     pub fn star_count(&self) -> usize {
-        self.stars.len()
+        self.pack.star_count()
+    }
+
+    pub(crate) fn catalogue_star(&self, index: usize) -> Option<Star> {
+        #[cfg(test)]
+        if let Some(&star) = self.edited_stars.get(&index) {
+            return Some(star);
+        }
+        self.pack.star(index)
+    }
+
+    pub(crate) fn star_vectors(&self, index: usize) -> Option<astro::StarVectors> {
+        Some(vectors(&self.catalogue_star(index)?))
     }
 
     pub(crate) fn star_direction(&self, index: usize, epoch: &StarEpoch) -> Option<[f64; 3]> {
-        let star = self.stars.get(index)?;
-        Some(astro::moved_direction(star, epoch.years, epoch.earth_beta))
+        let star = self.star_vectors(index)?;
+        Some(astro::moved_direction(&star, epoch.years, epoch.earth_beta))
     }
 
     pub(crate) fn star_v_mag(&self, index: usize) -> Option<f64> {
-        self.v_mags.get(index).copied().map(f64::from)
+        Some(shown_v_mag(&self.catalogue_star(index)?).into())
+    }
+
+    pub(crate) fn star_facts(&self, index: usize) -> Option<StarFacts> {
+        self.pack.star_facts(index)
+    }
+
+    pub(crate) fn star_colours(&self) -> &StarColours {
+        self.pack.star_colours()
+    }
+
+    pub(crate) fn star_points(&self) -> Vec<PointInstance> {
+        star_points(&self.pack)
+    }
+
+    pub(crate) fn map_image(&self, id: usize) -> Option<&[u8]> {
+        let mut images = self.pack.body_maps();
+        images
+            .find(|&(of, _)| usize::try_from(of) == Ok(id))
+            .map(|(_, image)| image)
     }
 }
 
+fn star_points(pack: &Pack<Mmap>) -> Vec<PointInstance> {
+    let colours = pack.star_colours();
+    (0..pack.star_count())
+        .filter_map(|index| pack.star(index))
+        .map(|star| star_point(&star, &vectors(&star), colours))
+        .collect()
+}
+
 pub fn open_core(
-    core_pack: &[u8],
+    core_pack: Mmap,
     time_zone: &str,
 ) -> Result<(Core, Option<astro::Observer>), PackError> {
-    let pack = Pack::open(core_pack)?;
+    let pack = Arc::new(Pack::open(core_pack)?);
     let bodies = bodies::from_pack(&pack)?;
-    let star_count = pack.star_count();
-    let mut star_points = Vec::with_capacity(star_count);
-    let mut stars = Vec::with_capacity(star_count);
-    let mut v_mags = Vec::with_capacity(star_count);
-    for star in (0..star_count).filter_map(|index| pack.star(index)) {
-        let vectors = vectors(&star);
-        star_points.push(star_point(&star, &vectors, pack.star_colours()));
-        stars.push(vectors);
-        v_mags.push(to_f32(star.v_mag));
-    }
+    let star_points = star_points(&pack);
     let lines = pack
         .lines()
         .iter()
@@ -248,6 +280,11 @@ pub fn open_core(
             })
         })
         .collect();
+    let named_stars = pack
+        .names()
+        .iter()
+        .filter_map(|(index, _)| Some(named_star(index, &pack.star(index)?)))
+        .collect();
     let (shower_names, showers) = pack
         .meteor_showers()
         .iter()
@@ -260,57 +297,41 @@ pub fn open_core(
             (shower.name.into(), values)
         })
         .unzip();
-    let mut maps: [Box<[u8]>; maps::COUNT] = Default::default();
-    for (id, image) in pack.body_maps() {
-        if let Some(map) = usize::try_from(id).ok().and_then(|id| maps.get_mut(id)) {
-            *map = image.into();
-        }
-    }
     let observer = pack.time_zone(time_zone).map(|centre| astro::Observer {
         latitude_rad: centre.latitude_rad,
         longitude_east_rad: centre.longitude_east_rad,
     });
     Ok((
         Core {
-            star_points,
-            star_colours: pack.star_colours().clone(),
             lines,
-            stars,
-            v_mags,
+            named_stars,
             bodies,
-            designations: (0..star_count)
-                .filter_map(|index| pack.designation(index))
-                .collect(),
-            names: owned(pack.names()),
-            nicknames: owned(pack.nicknames()),
-            star_designations: owned(pack.star_designations()),
-            star_facts: (0..star_count)
-                .filter_map(|index| pack.star_facts(index))
-                .collect(),
-            spectral_types: pack
-                .spectral_types()
-                .iter()
-                .map(|(_, name)| name.into())
-                .collect(),
             constellations: Constellations::from_pack(&pack),
             shower_names,
             showers,
             sources: credits(&pack.sources()).collect(),
-            maps,
             deep_sky: DeepSky::default(),
             faint: None,
             asteroids: None,
             galaxies: None,
+            #[cfg(test)]
+            edited_stars: std::collections::BTreeMap::new(),
+            pack,
         },
         observer,
     ))
 }
 
-pub(crate) fn owned(names: Names<'_>) -> Vec<(usize, Box<str>)> {
-    names
-        .iter()
-        .map(|(object, name)| (object, name.into()))
-        .collect()
+pub(crate) fn named_star(index: usize, star: &Star) -> NamedStar {
+    NamedStar {
+        index,
+        v_mag: shown_v_mag(star),
+        direction: vectors(star).position,
+    }
+}
+
+pub(crate) fn shown_v_mag(star: &Star) -> f32 {
+    to_f32(star.v_mag)
 }
 
 fn credits(sources: &[Source<'_>]) -> impl Iterator<Item = (Box<str>, Box<str>)> {
@@ -335,7 +356,7 @@ fn star_point(star: &Star, vectors: &astro::StarVectors, colours: &StarColours) 
         color_linear: colours.linear(star.b_v_mag).map(to_f32),
         motion_rad_per_year: vectors.motion_rad_per_year.map(to_f32),
         moves: true,
-        v_mag: to_f32(star.v_mag),
+        v_mag: shown_v_mag(star),
     }
 }
 
@@ -392,12 +413,30 @@ pub(crate) mod tests {
 
     const GOLDEN: &[u8] = include_bytes!("../../skydata/tests/data/golden.syzp");
 
+    pub(crate) fn mapped(bytes: &[u8]) -> Mmap {
+        let Ok(mut map) = memmap2::MmapMut::map_anon(bytes.len()) else {
+            panic!("no memory to map");
+        };
+        map.copy_from_slice(bytes);
+        let Ok(map) = map.make_read_only() else {
+            panic!("the map stayed writable");
+        };
+        map
+    }
+
+    fn open_core(
+        pack: &[u8],
+        time_zone: &str,
+    ) -> Result<(Core, Option<astro::Observer>), PackError> {
+        super::open_core(mapped(pack), time_zone)
+    }
+
     #[test]
     fn open_core_reads_stars_bodies_and_zone() {
         let Ok((core, Some(sydney))) = open_core(GOLDEN, "Australia/Sydney") else {
             panic!("Sydney did not read");
         };
-        assert_eq!(core.star_points.len(), 4);
+        assert_eq!(core.star_points().len(), 4);
         let radians_per_arcsec = std::f64::consts::PI / 648_000.0;
         assert!(
             (sydney.latitude_rad - -121_920.0 * radians_per_arcsec).abs() <= 1e-12
@@ -419,14 +458,14 @@ pub(crate) mod tests {
         let Ok((mut core, _)) = open_core(GOLDEN, "Etc/UTC") else {
             panic!("the golden pack did not read");
         };
-        assert_eq!(core.add_deep_sky(b"nope"), Err(PackError::NotAPack));
+        assert_eq!(core.add_deep_sky(mapped(b"nope")), Err(PackError::NotAPack));
         assert_eq!(core.sources.len(), 1);
-        assert_eq!(core.add_deep_sky(GOLDEN_DEEP_SKY), Ok(()));
+        assert_eq!(core.add_deep_sky(mapped(GOLDEN_DEEP_SKY)), Ok(()));
         assert_eq!(
             core.sources.last(),
             Some(&("Test objects, CC0 1.0".into(), "Syzygy".into()))
         );
-        assert_eq!(core.deep_sky.instances.len(), 5);
+        assert_eq!(core.deep_sky.instances().len(), 5);
     }
 
     #[test]
@@ -515,8 +554,9 @@ pub(crate) mod tests {
         let Ok((core, _)) = open_core(GOLDEN, "Etc/UTC") else {
             panic!("the golden pack did not read");
         };
+        let points = core.star_points();
         let ends = |from: usize, to: usize, constellation| {
-            let (from, to) = (core.star_points[from], core.star_points[to]);
+            let (from, to) = (points[from], points[to]);
             LineInstance {
                 from: from.direction,
                 from_motion_rad_per_year: from.motion_rad_per_year,
@@ -539,7 +579,7 @@ pub(crate) mod tests {
                 .is_some_and(|v_mag| (v_mag + 1.46).abs() <= 1e-3)
         );
         assert_eq!(core.star_v_mag(4), None);
-        let points = core.star_points;
+        let points = core.star_points();
         assert_eq!(points.len(), 4);
         assert!((points[0].v_mag + 1.46).abs() <= 1e-3, "{:?}", points[0]);
         for point in points {

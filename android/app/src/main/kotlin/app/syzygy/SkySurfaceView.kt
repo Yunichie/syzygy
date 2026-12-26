@@ -2,7 +2,9 @@ package app.syzygy
 
 import android.animation.ValueAnimator
 import android.content.Context
+import android.content.res.AssetFileDescriptor
 import android.content.res.Resources
+import android.graphics.Bitmap
 import android.util.Log
 import android.view.Choreographer
 import android.view.MotionEvent
@@ -22,6 +24,7 @@ import app.syzygy.engine.GraphicsBackend
 import app.syzygy.engine.GridMark
 import app.syzygy.engine.Hit
 import app.syzygy.engine.LabelText
+import app.syzygy.engine.PackFile
 import app.syzygy.engine.Place
 import app.syzygy.engine.Selected
 import app.syzygy.engine.SkyEngine
@@ -32,6 +35,7 @@ import app.syzygy.engine.TimeState
 import app.syzygy.engine.TonightReport
 import app.syzygy.engine.VisibleObject
 import app.syzygy.engine.engineVersion
+import app.syzygy.engine.giveBackMemory
 import java.text.NumberFormat
 import java.time.ZoneId
 import java.util.TimeZone
@@ -52,7 +56,15 @@ object NativeWindows {
 
     @JvmStatic
     external fun openRenderer(backend: Int)
+
+    @JvmStatic
+    external fun lockPixels(bitmap: Bitmap): Long
+
+    @JvmStatic
+    external fun unlockPixels(bitmap: Bitmap)
 }
+
+fun AssetFileDescriptor.packFile(): PackFile = PackFile(parcelFileDescriptor.fd, startOffset.toULong(), length.toULong())
 
 fun labelString(
     resources: Resources,
@@ -127,6 +139,7 @@ class SkySurfaceView(
     private val framePending = AtomicBoolean(false)
     private val commands = ConcurrentLinkedQueue<Command>()
     private val tick = Runnable { requestFrame() }
+    private val giveBack = Runnable { thread(priority = Thread.MIN_PRIORITY) { giveBackMemory() } }
     private val labels = LabelRasterizer(resources.displayMetrics)
 
     @Volatile private var place: Place? = initialPlace
@@ -136,8 +149,6 @@ class SkySurfaceView(
     var onTouched: () -> Unit = {}
     var onObjectTapped: () -> Unit = {}
 
-    private val corePack: ByteArray by lazy { readPack(CORE_PACK) }
-    private val deepSkyPack: ByteArray by lazy { readPack(DEEP_SKY_PACK) }
     private val gestures =
         ViewConfiguration.get(context).let { config ->
             SkyGestures(
@@ -326,6 +337,7 @@ class SkySurfaceView(
             stage = Stage.DRAWN
             if (BuildConfig.DEBUG) FirstFrames.record()
             post(onFirstFrame)
+            giveBackLater()
             if (!bigPacksAsked) loadBigPacks()
         }
         if (outcome.drew) {
@@ -366,7 +378,7 @@ class SkySurfaceView(
             }
             post {
                 onEngine {
-                    engine?.addMap(id, map.widthPx.toUInt(), map.heightPx.toUInt(), map.rgba)
+                    engine?.addMap(id, map)
                     post(::requestFrame)
                 }
             }
@@ -438,22 +450,34 @@ class SkySurfaceView(
                 stage = Stage.DETACHED
             }.get()
         removeCallbacks(tick)
+        giveBackLater()
+    }
+
+    private fun giveBackLater() {
+        removeCallbacks(giveBack)
+        postDelayed(giveBack, GIVE_BACK_DELAY_MS)
     }
 
     override fun onDetachedFromWindow() {
         super.onDetachedFromWindow()
         removeCallbacks(tick)
+        removeCallbacks(giveBack)
         onEngine { engine?.close() }
         engineThread.shutdown()
     }
 
-    private fun readPack(name: String): ByteArray = context.assets.open(name).use { it.readBytes() }
-
     private fun open(density: Float): SkyEngine =
-        SkyEngine(corePack, deepSkyPack, System.currentTimeMillis(), place, TimeZone.getDefault().id, density).also {
-            engine = it
-            updateDeclination(it)
-        }
+        context.assets
+            .openFd(CORE_PACK)
+            .use { core ->
+                context.assets.openFd(DEEP_SKY_PACK).use { deepSky ->
+                    val timeZone = TimeZone.getDefault().id
+                    SkyEngine(core.packFile(), deepSky.packFile(), System.currentTimeMillis(), place, timeZone, density)
+                }
+            }.also {
+                engine = it
+                updateDeclination(it)
+            }
 
     private fun attach(
         engine: SkyEngine,
@@ -496,5 +520,6 @@ class SkySurfaceView(
         const val ASTEROID_PACK = "asteroids.syzp"
         const val GALAXY_PACK = "galaxies.syzp"
         const val MINUTE_MS = 60_000L
+        const val GIVE_BACK_DELAY_MS = 5_000L
     }
 }

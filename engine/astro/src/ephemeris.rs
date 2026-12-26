@@ -1,4 +1,6 @@
 use std::f64::consts::TAU;
+use std::fmt::Debug;
+use std::sync::Arc;
 
 use crate::frames::{Frames, Observer, j2000_ecliptic_from_icrs};
 use crate::orbit::Orbit;
@@ -8,6 +10,7 @@ pub(crate) const SPEED_OF_LIGHT_KM_PER_S: f64 = 299_792.458;
 pub(crate) const SECONDS_PER_DAY: f64 = 86_400.0;
 pub const AU_KM: f64 = 149_597_870.7;
 const DAYS_PER_JULIAN_YEAR: f64 = 365.25;
+const MAX_SEGMENT_WIDTH: usize = 3 * 64;
 const SUN: u32 = 10;
 const EARTH_MOON_BARYCENTRE: u32 = 3;
 const MOON: u32 = 301;
@@ -54,22 +57,40 @@ impl Body {
     }
 }
 
-#[derive(Clone, Debug, PartialEq)]
+pub trait Coefficients: Debug + Send + Sync {
+    fn count(&self) -> usize;
+
+    fn read_segment(&self, segment: usize, out: &mut [f64]) -> Option<()>;
+}
+
+impl Coefficients for Vec<f64> {
+    fn count(&self) -> usize {
+        self.len()
+    }
+
+    fn read_segment(&self, segment: usize, out: &mut [f64]) -> Option<()> {
+        out.copy_from_slice(self.chunks_exact(out.len()).nth(segment)?);
+        Some(())
+    }
+}
+
+#[derive(Clone, Debug)]
 pub struct ChebyshevSeries {
     pub naif_id: u32,
     pub start_jd: f64,
     pub interval_days: f64,
     pub degree: usize,
-    pub coefficients: Vec<f64>,
+    pub coefficients: Arc<dyn Coefficients>,
 }
 
 impl ChebyshevSeries {
     fn segment_width(&self) -> Option<usize> {
-        self.degree.checked_add(1)?.checked_mul(3)
+        let width = self.degree.checked_add(1)?.checked_mul(3)?;
+        (width <= MAX_SEGMENT_WIDTH).then_some(width)
     }
 
     fn is_well_formed(&self) -> bool {
-        let count = self.coefficients.len();
+        let count = self.coefficients.count();
         self.start_jd.is_finite()
             && self.interval_days.is_finite()
             && self.interval_days > 0.0
@@ -78,9 +99,13 @@ impl ChebyshevSeries {
                 .is_some_and(|width| count > 0 && count.is_multiple_of(width))
     }
 
-    fn segment(&self, tdb_jd: f64) -> Option<([&[f64]; 3], f64)> {
+    fn segment<'a>(
+        &self,
+        tdb_jd: f64,
+        values: &'a mut [f64; MAX_SEGMENT_WIDTH],
+    ) -> Option<([&'a [f64]; 3], f64)> {
         let width = self.segment_width()?;
-        let count = self.coefficients.len() / width;
+        let count = self.coefficients.count() / width;
         let span = (tdb_jd - self.start_jd) / self.interval_days;
         if !(0.0..=count as f64).contains(&span) {
             return None;
@@ -90,14 +115,16 @@ impl ChebyshevSeries {
             reason = "span is checked to lie within the segment count"
         )]
         let index = (span as usize).min(count.saturating_sub(1));
-        let segment = self.coefficients.get(index * width..(index + 1) * width)?;
+        let segment = values.get_mut(..width)?;
+        self.coefficients.read_segment(index, segment)?;
         let (x, rest) = segment.split_at_checked(self.degree + 1)?;
         let (y, z) = rest.split_at_checked(self.degree + 1)?;
         Some(([x, y, z], 2.0 * (span - index as f64) - 1.0))
     }
 
     fn position(&self, tdb_jd: f64) -> Option<[f64; 3]> {
-        let (axes, x) = self.segment(tdb_jd)?;
+        let mut values = [0.0; MAX_SEGMENT_WIDTH];
+        let (axes, x) = self.segment(tdb_jd, &mut values)?;
         let mut b1 = [0.0; 3];
         let mut b2 = [0.0; 3];
         for coefficient in falling(axes) {
@@ -111,7 +138,8 @@ impl ChebyshevSeries {
     }
 
     pub(crate) fn position_velocity(&self, tdb_jd: f64) -> Option<([f64; 3], [f64; 3])> {
-        let (axes, x) = self.segment(tdb_jd)?;
+        let mut values = [0.0; MAX_SEGMENT_WIDTH];
+        let (axes, x) = self.segment(tdb_jd, &mut values)?;
         let [mut b1, mut b2, mut d1, mut d2] = [[0.0; 3]; 4];
         for coefficient in falling(axes) {
             (b1, b2, d1, d2) = (
@@ -220,7 +248,7 @@ impl Vantage {
     }
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug)]
 pub struct Ephemeris {
     earth_moon_mass_ratio: f64,
     series: Vec<ChebyshevSeries>,

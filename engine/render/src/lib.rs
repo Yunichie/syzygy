@@ -32,6 +32,8 @@ pub const ATLAS_SIZE_PX: u32 = 2048;
 pub const MAX_LABELS: usize = 128;
 pub const MAX_ARCS: usize = 256;
 pub const MAX_LENSES: usize = 8;
+const MEMORY_BLOCK_BYTES: std::ops::Range<u64> = 4 << 20..8 << 20;
+
 const ADDED: wgpu::BlendState = {
     let component = wgpu::BlendComponent {
         src_factor: wgpu::BlendFactor::One,
@@ -391,7 +393,7 @@ impl SurfaceRenderer {
     ) -> Result<(), RenderError> {
         self.pipelines
             .labels
-            .upload(&self.gpu.queue, rect, ink_and_halo)
+            .upload(&self.gpu.device, &self.gpu.queue, rect, ink_and_halo)
     }
 
     pub fn upload_map(
@@ -579,6 +581,9 @@ fn open_gpu(
             pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
                 required_limits:
                     wgpu::Limits::downlevel_webgl2_defaults().using_resolution(adapter.limits()),
+                memory_hints: wgpu::MemoryHints::Manual {
+                    suballocated_device_memory_block_size: MEMORY_BLOCK_BYTES,
+                },
                 ..wgpu::DeviceDescriptor::default()
             }))
         else {
@@ -1003,7 +1008,11 @@ mod tests {
         )?;
         for upload in uploads {
             match *upload {
-                Upload::Label(rect, alpha) => pipelines.labels.upload(&gpu.queue, rect, alpha)?,
+                Upload::Label(rect, alpha) => {
+                    pipelines
+                        .labels
+                        .upload(&gpu.device, &gpu.queue, rect, alpha)?;
+                }
                 Upload::Map(slot, [width_px, height_px], rgba) => {
                     pipelines.discs.upload(
                         &gpu.device,
@@ -2392,6 +2401,45 @@ mod tests {
                     .0
                     .iter()
                     .all(|rgba| rgba[..3] == [0, 0, 0]),
+                "{backend:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn labels_stay_when_the_atlas_grows() {
+        let draw = |atlas_px| {
+            labelled(LabelInstance {
+                atlas_px,
+                ..label([0.0, 0.0, -1.0], 1.0)
+            })
+        };
+        let texels: Vec<u8> = (0..64).map(|value| value * 4).collect();
+        let first = || Upload::Label(LABEL_RECT, &texels);
+        let low = AtlasRect {
+            y_px: ATLAS_SIZE_PX - LABEL_RECT.height_px,
+            ..LABEL_RECT
+        };
+        for backend in BOTH_BACKENDS {
+            let render = |uploads: &[Upload<'_>], atlas_px| {
+                render_offscreen_as(
+                    backend,
+                    wgpu::TextureFormat::Rgba8UnormSrgb,
+                    [64, 64],
+                    1.0,
+                    stars(&[]),
+                    uploads,
+                    &draw(atlas_px),
+                )
+                .unwrap()
+            };
+            let expected = render(&[first()], [0.0, 0.0]);
+            let grown = [first(), Upload::Label(low, &texels)];
+            assert!(expected.iter().any(|&value| value > 100 && value < 255));
+            assert_eq!(render(&grown, [0.0, 0.0]), expected, "{backend:?}");
+            assert_eq!(
+                render(&grown, [0.0, low.y_px as f32]),
+                expected,
                 "{backend:?}"
             );
         }

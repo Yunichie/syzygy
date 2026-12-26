@@ -292,6 +292,7 @@ fn bisect(signed: &impl Fn(i64) -> Option<f64>, mut lo: i64, mut hi: i64) -> Opt
 mod tests {
     use super::*;
     use astro::{CatalogueStar, ChebyshevSeries};
+    use std::sync::Arc;
 
     const DAY: i64 = 86_400_000;
 
@@ -440,10 +441,12 @@ mod tests {
                 start_jd: cells[3].parse().unwrap(),
                 interval_days: cells[4].parse().unwrap(),
                 degree: cells[5].parse().unwrap(),
-                coefficients: cells[6]
-                    .split(' ')
-                    .map(|value| value.parse().unwrap())
-                    .collect(),
+                coefficients: Arc::new(
+                    cells[6]
+                        .split(' ')
+                        .map(|value| value.parse().unwrap())
+                        .collect::<Vec<f64>>(),
+                ),
             });
         }
         (ratio, series)

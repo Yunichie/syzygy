@@ -54,40 +54,19 @@ const ACCENTED: [(&str, &str); 20] = [
     ("źżžẕƶ", "z"),
 ];
 
-#[derive(Debug)]
-pub(crate) struct Name {
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Name<'a> {
     pub(crate) id: u32,
-    letters: String,
-    pub(crate) word_starts: Vec<usize>,
+    letters: &'a str,
+    word_starts: &'a [u16],
     greek: bool,
     numbered: bool,
     comes_last: bool,
 }
 
-impl Name {
-    pub(crate) fn new(id: u32, text: &str) -> Self {
-        let mut letters = String::new();
-        let mut word_starts = Vec::new();
-        let folded = fold(text);
-        for word in folded.split(' ') {
-            word_starts.push(letters.len());
-            letters.push_str(word);
-        }
-        Self {
-            id,
-            letters,
-            word_starts,
-            greek: is_greek(&folded),
-            numbered: folded.contains(char::is_numeric),
-            comes_last: false,
-        }
-    }
-
-    fn last(id: u32, text: &str) -> Self {
-        Self {
-            comes_last: true,
-            ..Self::new(id, text)
-        }
+impl Name<'_> {
+    pub(crate) fn word_count(&self) -> usize {
+        self.word_starts.len()
     }
 
     fn order(&self, rank: usize) -> (bool, usize) {
@@ -114,7 +93,8 @@ impl Name {
         } else if self
             .word_starts
             .iter()
-            .any(|&start| self.letters[start..].starts_with(query))
+            .filter_map(|&start| self.letters.get(usize::from(start)..))
+            .any(|word| word.starts_with(query))
         {
             Some(2)
         } else {
@@ -123,9 +103,79 @@ impl Name {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default)]
+struct Entry {
+    id: u32,
+    letters_end: u32,
+    words_end: u32,
+    greek: bool,
+    numbered: bool,
+    comes_last: bool,
+}
+
+#[derive(Debug, Default)]
+pub(crate) struct Names {
+    letters: String,
+    word_starts: Vec<u16>,
+    entries: Vec<Entry>,
+}
+
+impl Names {
+    pub(crate) fn of<'a>(names: impl IntoIterator<Item = (u32, &'a str)>) -> Self {
+        let mut all = Self::default();
+        all.extend(names, false);
+        all
+    }
+
+    fn extend<'a>(&mut self, names: impl IntoIterator<Item = (u32, &'a str)>, comes_last: bool) {
+        for (id, text) in names {
+            self.add(id, text, comes_last);
+        }
+        self.letters.shrink_to_fit();
+        self.word_starts.shrink_to_fit();
+        self.entries.shrink_to_fit();
+    }
+
+    fn add(&mut self, id: u32, text: &str, comes_last: bool) {
+        let folded = fold(text);
+        let first = self.letters.len();
+        for word in folded.split(' ') {
+            self.word_starts
+                .extend(u16::try_from(self.letters.len() - first));
+            self.letters.push_str(word);
+        }
+        let end = |length: usize| u32::try_from(length).unwrap_or(u32::MAX);
+        self.entries.push(Entry {
+            id,
+            letters_end: end(self.letters.len()),
+            words_end: end(self.word_starts.len()),
+            greek: is_greek(&folded),
+            numbered: folded.contains(char::is_numeric),
+            comes_last,
+        });
+    }
+
+    pub(crate) fn iter(&self) -> impl Iterator<Item = Name<'_>> {
+        let starts = std::iter::once(Entry::default()).chain(self.entries.iter().copied());
+        starts.zip(&self.entries).map(|(before, entry)| {
+            let span = |from: u32, to: u32| from as usize..to as usize;
+            let letters = span(before.letters_end, entry.letters_end);
+            let words = span(before.words_end, entry.words_end);
+            Name {
+                id: entry.id,
+                letters: self.letters.get(letters).unwrap_or_default(),
+                word_starts: self.word_starts.get(words).unwrap_or_default(),
+                greek: entry.greek,
+                numbered: entry.numbered,
+                comes_last: entry.comes_last,
+            }
+        })
+    }
+}
+
 #[derive(Debug)]
 pub(crate) struct Index {
-    names: Vec<Name>,
+    names: Names,
 }
 
 impl Index {
@@ -137,45 +187,36 @@ impl Index {
             .iter()
             .enumerate()
             .filter_map(|(index, name)| Some((id(core.star_count() + index)?, &**name)));
-        let others = core
-            .names
-            .iter()
-            .chain(&core.nicknames)
-            .filter_map(|(index, name)| Some((id(*index)?, &**name)));
-        let deep_sky = core
-            .deep_sky
-            .names
-            .iter()
-            .chain(&core.deep_sky.designations);
+        let others = core.pack.names().iter().chain(core.pack.nicknames().iter());
+        let others = others.filter_map(|(index, name)| Some((id(index)?, name)));
         let first = core.star_count() + core.constellations.names.len();
-        let deep_sky = deep_sky.filter_map(|(index, name)| Some((id(first + index)?, &**name)));
-        let mut index = Self::of(constellations.chain(others).chain(deep_sky));
-        let stars = core.star_designations.iter();
-        index
-            .names
-            .extend(stars.filter_map(|(at, name)| Some(Name::last(id(*at)?, name))));
-        if let Some(asteroids) = &core.asteroids {
-            let names = asteroids.pack().names().iter();
-            index.names.extend(
-                names.filter_map(|(at, name)| {
-                    Some(Name::last(core.id(Target::Asteroid(at))?, name))
-                }),
-            );
-        }
-        index
+        let deep_sky = core.deep_sky.names();
+        let deep_sky = deep_sky.filter_map(|(index, name)| Some((id(first + index)?, name)));
+        let mut names = Names::of(constellations.chain(others).chain(deep_sky));
+        let stars = core.pack.star_designations().iter();
+        let stars = stars.filter_map(|(at, name)| Some((id(at)?, name)));
+        let asteroids = core.asteroids.iter();
+        let asteroids = asteroids
+            .flat_map(|asteroids| asteroids.pack().names().iter())
+            .filter_map(|(at, name)| Some((core.id(Target::Asteroid(at))?, name)));
+        names.extend(stars.chain(asteroids), true);
+        Self { names }
     }
 
+    #[cfg(test)]
     fn of<'a>(names: impl Iterator<Item = (u32, &'a str)>) -> Self {
         Self {
-            names: names.map(|(id, text)| Name::new(id, text)).collect(),
+            names: Names::of(names),
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn add(&mut self, id: u32, text: &str) {
+        self.names.add(id, text, false);
     }
 
     pub(crate) fn find(&self, core: &Core, text: &str, body_names: &[String]) -> Vec<u32> {
-        let bodies: Vec<Name> = (0..)
-            .zip(body_names)
-            .map(|(id, text)| Name::new(id, text))
-            .collect();
+        let bodies = Names::of((0..).zip(body_names.iter().map(String::as_str)));
         if text.trim().is_empty() {
             return bodies.iter().map(|body| body.id).collect();
         }
@@ -200,8 +241,8 @@ impl Index {
         let best = |rank: &dyn Fn(&Name) -> Option<usize>| {
             let mut hits: Vec<((bool, usize), u32)> = bodies
                 .iter()
-                .chain(&self.names)
-                .filter_map(|name| Some((name.order(rank(name)?), name.id)))
+                .chain(self.names.iter())
+                .filter_map(|name| Some((name.order(rank(&name)?), name.id)))
                 .collect();
             hits.sort_by_key(|&(rank, _)| rank);
             let mut found = Vec::new();
@@ -221,7 +262,7 @@ impl Index {
         if let Some(id) = galaxy.and_then(|index| core.id(Target::Galaxy(index)))
             && !bodies
                 .iter()
-                .chain(&self.names)
+                .chain(self.names.iter())
                 .any(|name| name.letters == query)
         {
             hits.insert(0, id);
@@ -253,7 +294,7 @@ impl Index {
             if name.greek || name.numbered {
                 return None;
             }
-            distance(&query, &name.letters, typos)
+            distance(&query, name.letters, typos)
                 .filter(|_| hits.is_empty() || !is_asteroid(name.id))
         });
         corrected.extend(hits);
@@ -298,8 +339,9 @@ fn numbered_asteroid(core: &Core, folded: &str) -> Option<(u32, bool)> {
 
 fn catalogue_star(core: &Core, folded: &str) -> Option<usize> {
     let of = |name| folded.strip_prefix(name)?.trim().parse::<u32>().ok();
-    let position =
-        |is_wanted: &dyn Fn(&StarFacts) -> bool| core.star_facts.iter().position(is_wanted);
+    let position = |is_wanted: &dyn Fn(&StarFacts) -> bool| {
+        (0..core.star_count()).find(|&index| core.star_facts(index).as_ref().is_some_and(is_wanted))
+    };
     if let Some(number) = of("hd").filter(|&number| number > 0) {
         return position(&|facts| facts.hd == number);
     }
@@ -412,7 +454,10 @@ mod tests {
 
     fn golden() -> Core {
         let mut core = crate::sky::tests::golden_core();
-        assert_eq!(core.add_deep_sky(crate::tests::GOLDEN_DEEP_SKY), Ok(()));
+        assert_eq!(
+            core.add_deep_sky(crate::tests::mapped(crate::tests::GOLDEN_DEEP_SKY)),
+            Ok(())
+        );
         core
     }
 
@@ -560,9 +605,7 @@ mod tests {
 
     #[test]
     fn constellations_come_before_their_nebulae() {
-        let mut core = golden();
-        core.deep_sky.names[0].1 = "Orion Nebula".into();
-        assert_eq!(Index::new(&core).find(&core, "ori", &[]), [14, 15]);
+        assert_eq!(find("b"), [13, 10, 18]);
     }
 
     #[test]
@@ -596,11 +639,12 @@ mod tests {
 
     #[test]
     fn a_bare_number_finds_catalogue_objects_before_flamsteed_stars() {
-        let mut index = Index::of([(30, "M 42"), (40, "NGC 42")].into_iter());
+        let mut names = Names::default();
         let stars = [(10, "42 Orionis"), (20, "χ Per"), (10, "42 Ori")];
-        let stars = stars.map(|(id, text)| Name::last(id, text));
-        index.names.splice(0..0, stars);
-        index.names.push(Name::new(50, "Chi Persei Cluster"));
+        names.extend(stars, true);
+        let clusters = [(30, "M 42"), (40, "NGC 42"), (50, "Chi Persei Cluster")];
+        names.extend(clusters, false);
+        let index = Index { names };
         let core = golden();
         assert_eq!(index.find(&core, "42", &[]), [30, 40, 10]);
         assert_eq!(index.find(&core, "42 ori", &[]), [10]);

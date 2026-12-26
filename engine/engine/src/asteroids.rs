@@ -25,7 +25,7 @@ const MAX_SHOWN: usize = render::MAX_BODIES - BODY_COUNT;
 #[derive(Debug)]
 pub(crate) struct Asteroids {
     pack: Arc<AsteroidPack>,
-    titles: Vec<Box<str>>,
+    unnamed: Vec<(usize, Box<str>)>,
     planets: PlanetPull,
 }
 
@@ -56,16 +56,14 @@ pub(crate) struct AsteroidView {
 
 impl Asteroids {
     pub(crate) fn new(pack: Arc<AsteroidPack>) -> Self {
-        let title = |index| {
-            Some(match pack.name(index) {
-                Some(name) => name.into(),
-                None => format!("({})", pack.asteroid(index)?.number).into(),
-            })
-        };
-        let titles = (0..pack.asteroid_count()).filter_map(title).collect();
+        let number = |index| Some(format!("({})", pack.asteroid(index)?.number).into());
+        let unnamed = (0..pack.asteroid_count())
+            .filter(|&index| pack.name(index).is_none())
+            .filter_map(|index| Some((index, number(index)?)))
+            .collect();
         Self {
             pack,
-            titles,
+            unnamed,
             planets: PlanetPull::new(ASTEROID_FIRST_MIDDLE_JD, ASTEROID_YEARS),
         }
     }
@@ -75,7 +73,10 @@ impl Asteroids {
     }
 
     pub(crate) fn title(&self, index: usize) -> Option<&str> {
-        self.titles.get(index).map(|title| &**title)
+        self.pack.name(index).or_else(|| {
+            let found = self.unnamed.binary_search_by_key(&index, |&(at, _)| at);
+            Some(&*self.unnamed.get(found.ok()?)?.1)
+        })
     }
 
     pub(crate) fn orbit(&self, ephemeris: &Ephemeris, index: usize, tdb_jd: f64) -> Option<Orbit> {
@@ -180,6 +181,7 @@ impl AsteroidView {
             self.rough.clear();
             if let (Some(around), Some(year)) = (&self.around, year) {
                 let indexes = 0..asteroids.pack.asteroid_count();
+                self.rough.reserve_exact(indexes.len());
                 self.rough
                     .extend(indexes.filter_map(|index| match self.orbits.get(&index) {
                         Some(orbit) => around.rough(asteroids, index, orbit, 0.0, 0.0),
@@ -259,7 +261,7 @@ impl AsteroidView {
             .sort_unstable_by(|(_, a), (_, b)| a.v_mag.total_cmp(&b.v_mag));
         self.shown.truncate(MAX_SHOWN);
         let faintest_mag = scene.star_limit_mag(camera.fov_rad) - VISIBLE_MARGIN_MAG;
-        let color_linear = core.star_colours.linear(Some(B_V_MAG)).map(to_f32);
+        let color_linear = core.star_colours().linear(Some(B_V_MAG)).map(to_f32);
         draw.bodies.extend(self.shown.iter().map(|(_, place)| {
             let dimmed_mag = scene.dimmed_mag(place.direction, place.v_mag);
             render::PointInstance {
@@ -344,8 +346,6 @@ fn length(vector: [f64; 3]) -> f64 {
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use memmap2::MmapMut;
-
     use super::*;
     use crate::faint::tests::look_at;
     use crate::sky::tests::{sky, wall_at};
@@ -357,14 +357,7 @@ pub(crate) mod tests {
     const YEAR_MS: i64 = 31_557_600_000;
 
     fn golden() -> Arc<AsteroidPack> {
-        let Ok(mut map) = MmapMut::map_anon(GOLDEN.len()) else {
-            panic!("no memory to map");
-        };
-        map.copy_from_slice(GOLDEN);
-        let Ok(map) = map.make_read_only() else {
-            panic!("the map stayed writable");
-        };
-        let Ok(pack) = AsteroidPack::open(map) else {
+        let Ok(pack) = AsteroidPack::open(crate::tests::mapped(GOLDEN)) else {
             panic!("the golden asteroid pack did not read");
         };
         Arc::new(pack)

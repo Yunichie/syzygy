@@ -15,13 +15,13 @@ pub(crate) struct Maps {
 }
 
 impl Maps {
-    pub(crate) fn new(images: &[Box<[u8]>; COUNT]) -> Self {
+    pub(crate) fn new(has_image: impl Fn(usize) -> bool) -> Self {
         Self {
             states: std::array::from_fn(|id| {
-                if images[id].is_empty() {
-                    State::Absent
-                } else {
+                if has_image(id) {
                     State::Missing
+                } else {
+                    State::Absent
                 }
             }),
             requests: Vec::with_capacity(COUNT),

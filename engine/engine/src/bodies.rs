@@ -1,4 +1,7 @@
-use astro::{Body, ChebyshevSeries, Ephemeris};
+use std::fmt::Debug;
+use std::sync::Arc;
+
+use astro::{Body, ChebyshevSeries, Coefficients, Ephemeris};
 use render::PointInstance;
 use skydata::{Pack, PackError};
 
@@ -22,29 +25,47 @@ pub struct Bodies {
     colours_linear: [[f64; 3]; BODY_COUNT],
 }
 
-pub(crate) fn from_pack<B: AsRef<[u8]>>(pack: &Pack<B>) -> Result<Bodies, PackError> {
+pub(crate) trait PackBytes: AsRef<[u8]> + Debug + Send + Sync + 'static {}
+
+impl<B: AsRef<[u8]> + Debug + Send + Sync + 'static> PackBytes for B {}
+
+#[derive(Debug)]
+struct PackedSeries<B> {
+    pack: Arc<Pack<B>>,
+    at: usize,
+    count: usize,
+}
+
+impl<B: PackBytes> Coefficients for PackedSeries<B> {
+    fn count(&self) -> usize {
+        self.count
+    }
+
+    fn read_segment(&self, segment: usize, out: &mut [f64]) -> Option<()> {
+        self.pack.series_segment(self.at, segment, out)
+    }
+}
+
+pub(crate) fn from_pack<B: PackBytes>(pack: &Arc<Pack<B>>) -> Result<Bodies, PackError> {
     Ok(Bodies {
         ephemeris: ephemeris_from(pack.earth_moon_mass_ratio(), series(pack))?,
         colours_linear: Body::ALL.map(|body| pack.star_colours().linear(Some(b_v_mag(body)))),
     })
 }
 
-fn series<B: AsRef<[u8]>>(pack: &Pack<B>) -> Vec<ChebyshevSeries> {
-    let read = |(at, series): (usize, &skydata::Series)| {
-        let width = 3 * (series.degree + 1);
-        let mut coefficients = vec![0.0; series.segment_count * width];
-        for (segment, out) in coefficients.chunks_exact_mut(width).enumerate() {
-            pack.series_segment(at, segment, out)?;
-        }
-        Some(ChebyshevSeries {
-            naif_id: series.naif_id,
-            start_jd: series.start_jd,
-            interval_days: series.interval_days,
-            degree: series.degree,
-            coefficients,
-        })
+fn series<B: PackBytes>(pack: &Arc<Pack<B>>) -> Vec<ChebyshevSeries> {
+    let read = |(at, series): (usize, &skydata::Series)| ChebyshevSeries {
+        naif_id: series.naif_id,
+        start_jd: series.start_jd,
+        interval_days: series.interval_days,
+        degree: series.degree,
+        coefficients: Arc::new(PackedSeries {
+            pack: Arc::clone(pack),
+            at,
+            count: series.segment_count * 3 * (series.degree + 1),
+        }),
     };
-    pack.series().iter().enumerate().filter_map(read).collect()
+    pack.series().iter().enumerate().map(read).collect()
 }
 
 fn ephemeris_from(
@@ -120,7 +141,7 @@ mod tests {
     const GOLDEN: &[u8] = include_bytes!("../../skydata/tests/data/golden.syzp");
 
     fn golden() -> Bodies {
-        let Ok(bodies) = Pack::open(GOLDEN).and_then(|pack| from_pack(&pack)) else {
+        let Ok(bodies) = Pack::open(GOLDEN).and_then(|pack| from_pack(&Arc::new(pack))) else {
             panic!("the golden pack did not read");
         };
         bodies
@@ -194,7 +215,7 @@ mod tests {
             pack[index] ^= 0xFF;
             let crc = skydata::crc32(&pack[offset..offset + length]);
             pack[entry + 4..entry + 8].copy_from_slice(&crc.to_le_bytes());
-            let Ok(bodies) = Pack::open(&pack).and_then(|pack| from_pack(&pack)) else {
+            let Ok(bodies) = Pack::open(pack).and_then(|pack| from_pack(&Arc::new(pack))) else {
                 continue;
             };
             for unix_ms in [-2_208_988_800_000, 4_133_980_799_999] {
@@ -208,6 +229,7 @@ mod tests {
         let Ok(pack) = Pack::open(GOLDEN) else {
             panic!("the golden pack did not open");
         };
+        let pack = Arc::new(pack);
         let golden_series = || series(&pack);
         let ratio = pack.earth_moon_mass_ratio();
         let without_moon = golden_series()
