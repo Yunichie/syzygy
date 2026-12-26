@@ -37,10 +37,13 @@ pub struct DeepSkyIdentity<'a> {
 }
 
 impl DeepSky {
-    pub(crate) fn from_pack(pack: &DeepSkyPack<'_>) -> Self {
+    pub(crate) fn from_pack<B: AsRef<[u8]>>(pack: &DeepSkyPack<B>) -> Self {
+        let objects: Vec<DeepSkyObject> = (0..pack.object_count())
+            .filter_map(|index| pack.object(index))
+            .collect();
         let mut deep_sky = Self {
-            instances: pack.objects().iter().map(instance).collect(),
-            objects: pack.objects().to_vec(),
+            instances: objects.iter().map(instance).collect(),
+            objects,
             names: crate::owned(pack.names()),
             designations: crate::owned(pack.designations()),
             ..Self::default()

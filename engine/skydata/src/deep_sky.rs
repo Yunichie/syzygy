@@ -1,11 +1,15 @@
+use std::f64::consts::{PI, TAU};
+use std::ops::Range;
+
 use crate::{
-    DEEP_SKY, DEEP_SKY_DESIGNATIONS, MANIFEST, NAMES, PackError, RAD_PER_UNIT, Source, bad_section,
-    read_names, read_sources, sections,
+    DEEP_SKY, DEEP_SKY_DESIGNATIONS, MANIFEST, NAMES, Names, PackError, Source, bad_section,
+    range_in, read_names, read_sources, sections, table::Table,
 };
 
-pub(crate) const RECORD_LEN: usize = 20;
-const RAD_PER_SIZE_UNIT: f64 = std::f64::consts::PI / 1_080_000.0;
-const UNKNOWN_MAG: i16 = i16::MIN;
+const PLACE_UNITS: i32 = 25_920_000;
+const RAD_PER_PLACE_UNIT: f64 = TAU / 25_920_000.0;
+pub(crate) const RAD_PER_SIZE_UNIT: f64 = PI / 1_080_000.0;
+const GALAXY_B_V_CMAG: i32 = 76;
 const UNKNOWN_ANGLE: u8 = 255;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -41,88 +45,134 @@ pub struct DeepSkyObject {
 }
 
 #[derive(Clone, Debug)]
-pub struct DeepSkyPack<'a> {
-    sources: Vec<Source<'a>>,
-    objects: Vec<DeepSkyObject>,
-    designations: Vec<(usize, &'a str)>,
-    names: Vec<(usize, &'a str)>,
+pub struct DeepSkyPack<B> {
+    bytes: B,
+    manifest: Range<usize>,
+    objects: Range<usize>,
+    designations: Range<usize>,
+    names: Range<usize>,
 }
 
-impl<'a> DeepSkyPack<'a> {
-    pub fn open(bytes: &'a [u8]) -> Result<Self, PackError> {
-        let section = sections(bytes, &[MANIFEST, DEEP_SKY, DEEP_SKY_DESIGNATIONS, NAMES])?;
-        let objects = read_objects(section(DEEP_SKY)?)?;
+impl<B: AsRef<[u8]>> DeepSkyPack<B> {
+    pub fn open(bytes: B) -> Result<Self, PackError> {
+        let pack = bytes.as_ref();
+        let section = sections(pack, &[MANIFEST, DEEP_SKY, DEEP_SKY_DESIGNATIONS, NAMES])?;
+        read_sources(section(MANIFEST)?)?;
+        let object_count = check_objects(section(DEEP_SKY)?)?;
         let designations = read_names(
             DEEP_SKY_DESIGNATIONS,
             section(DEEP_SKY_DESIGNATIONS)?,
-            objects.len(),
+            object_count,
         )?;
-        if designations.chunk_by(|a, b| a.0 == b.0).count() != objects.len() {
+        if designations.object_count() != object_count {
             return Err(bad_section(
                 DEEP_SKY_DESIGNATIONS,
                 "an object has no designation",
             ));
         }
+        read_names(NAMES, section(NAMES)?, object_count)?;
+        let range = |kind| range_in(pack, section(kind)?);
+        let [manifest, objects, designations, names] = [
+            range(MANIFEST)?,
+            range(DEEP_SKY)?,
+            range(DEEP_SKY_DESIGNATIONS)?,
+            range(NAMES)?,
+        ];
+        drop(section);
         Ok(Self {
-            sources: read_sources(section(MANIFEST)?)?,
-            names: read_names(NAMES, section(NAMES)?, objects.len())?,
+            manifest,
             objects,
             designations,
+            names,
+            bytes,
         })
     }
 
-    pub fn sources(&self) -> &[Source<'a>] {
-        &self.sources
+    pub fn bytes(&self) -> &B {
+        &self.bytes
     }
 
-    pub fn objects(&self) -> &[DeepSkyObject] {
-        &self.objects
+    pub fn sources(&self) -> Vec<Source<'_>> {
+        read_sources(self.section(&self.manifest)).unwrap_or_default()
     }
 
-    pub fn designations(&self) -> &[(usize, &'a str)] {
-        &self.designations
+    pub fn object_count(&self) -> usize {
+        self.table().map_or(0, |objects| objects.len())
     }
 
-    pub fn names(&self) -> &[(usize, &'a str)] {
-        &self.names
+    pub fn object(&self, index: usize) -> Option<DeepSkyObject> {
+        read_row(self.table()?.get(index)?)
+    }
+
+    fn table(&self) -> Option<Table<'_>> {
+        Table::whole(self.section(&self.objects))
+    }
+
+    pub fn designations(&self) -> Names<'_> {
+        Names::of_section(self.section(&self.designations))
+    }
+
+    pub fn names(&self) -> Names<'_> {
+        Names::of_section(self.section(&self.names))
+    }
+
+    fn section(&self, range: &Range<usize>) -> &[u8] {
+        let section = self.bytes.as_ref().get(range.clone());
+        section.unwrap_or_default()
     }
 }
 
-fn read_objects(section: &[u8]) -> Result<Vec<DeepSkyObject>, PackError> {
+fn check_objects(section: &[u8]) -> Result<usize, PackError> {
     let bad = |reason| bad_section(DEEP_SKY, reason);
-    let (records, remainder) = section.as_chunks::<RECORD_LEN>();
-    if !remainder.is_empty() {
-        return Err(bad("length is not a whole number of records"));
+    let objects = Table::whole(section).ok_or_else(|| bad("not a whole table"))?;
+    let mut brightest = i32::MIN;
+    for index in 0..objects.len() {
+        let row: [i32; 8] = objects
+            .get(index)
+            .filter(|&row| read_row(row).is_some())
+            .ok_or_else(|| bad("a value is out of range"))?;
+        if row[4] < brightest {
+            return Err(bad("objects are not sorted by brightness"));
+        }
+        brightest = row[4];
     }
-    let objects = records
-        .iter()
-        .map(read_object)
-        .collect::<Option<Vec<_>>>()
-        .ok_or_else(|| bad("a value is out of range"))?;
-    if !objects.is_sorted_by(|a, b| a.display_mag <= b.display_mag) {
-        return Err(bad("objects are not sorted by brightness"));
-    }
-    Ok(objects)
+    Ok(objects.len())
 }
 
-pub(crate) fn display_mmag(record: &[u8; RECORD_LEN]) -> i16 {
-    i16::from_le_bytes([record[14], record[15]])
+fn read_row(row: [i32; 8]) -> Option<DeepSkyObject> {
+    let [ra, dec, major, minor, display_cmag, kind, band, angle] = row;
+    if !(0..PLACE_UNITS).contains(&ra) || dec.abs_diff(0) > PLACE_UNITS.unsigned_abs() / 4 {
+        return None;
+    }
+    let (kind, band) = (u8::try_from(kind).ok()?, u8::try_from(band).ok()?);
+    let mag_cmag = match (kind, band) {
+        (_, 0) => None,
+        (1, 2) => Some(display_cmag.checked_add(GALAXY_B_V_CMAG)?),
+        _ => Some(display_cmag),
+    };
+    object(
+        [ra, dec].map(|units| f64::from(units) * RAD_PER_PLACE_UNIT),
+        [u16::try_from(major).ok()?, u16::try_from(minor).ok()?],
+        mag_cmag.map(|mag| f64::from(mag) / 100.0),
+        f64::from(display_cmag) / 100.0,
+        [kind, band, u8::try_from(angle).ok()?],
+    )
 }
 
-pub(crate) fn read_object(record: &[u8; RECORD_LEN]) -> Option<DeepSkyObject> {
-    let ra = u32::from_le_bytes([record[0], record[1], record[2], record[3]]);
-    let dec = i32::from_le_bytes([record[4], record[5], record[6], record[7]]);
-    let major = u16::from_le_bytes([record[8], record[9]]);
-    let minor = u16::from_le_bytes([record[10], record[11]]);
-    let mag = i16::from_le_bytes([record[12], record[13]]);
-    let (kind, band, angle) = (record[16], record[17], record[18]);
-    if dec.unsigned_abs() > 1 << 30 || minor > major || (angle >= 180 && angle != UNKNOWN_ANGLE) {
+fn object(
+    [ra_rad, dec_rad]: [f64; 2],
+    [major, minor]: [u16; 2],
+    mag: Option<f64>,
+    display_mag: f64,
+    [kind, band, angle]: [u8; 3],
+) -> Option<DeepSkyObject> {
+    if minor > major || (angle >= 180 && angle != UNKNOWN_ANGLE) {
         return None;
     }
     let size = |units: u16| (units != 0).then(|| f64::from(units) * RAD_PER_SIZE_UNIT);
     Some(DeepSkyObject {
-        ra_rad: f64::from(ra) * RAD_PER_UNIT,
-        dec_rad: f64::from(dec) * RAD_PER_UNIT,
+        ra_rad,
+        dec_rad,
         kind: match kind {
             1 => DeepSkyKind::Galaxy,
             2 => DeepSkyKind::GalaxyGroup,
@@ -140,27 +190,26 @@ pub(crate) fn read_object(record: &[u8; RECORD_LEN]) -> Option<DeepSkyObject> {
         minor_rad: size(minor),
         position_angle_rad: (angle != UNKNOWN_ANGLE).then(|| f64::from(angle).to_radians()),
         magnitude: match (band, mag) {
-            (0, UNKNOWN_MAG) => None,
-            (0, _) | (_, UNKNOWN_MAG) => return None,
-            (1, _) => Some(Magnitude::Visual(f64::from(mag) / 1000.0)),
-            (2, _) => Some(Magnitude::Blue(f64::from(mag) / 1000.0)),
+            (0, None) => None,
+            (1, Some(mag)) => Some(Magnitude::Visual(mag)),
+            (2, Some(mag)) => Some(Magnitude::Blue(mag)),
             _ => return None,
         },
-        display_mag: f64::from(display_mmag(record)) / 1000.0,
+        display_mag,
     })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tests::{assert_near, resealed};
+    use crate::tests::{all, assert_near, resealed, section_at, table_of, with_last_object};
     use crate::{Pack, Source};
 
     const GOLDEN: &[u8] = include_bytes!("../tests/data/golden-deep-sky.syzp");
     const CORE: &[u8] = include_bytes!("../tests/data/golden.syzp");
-    const RECORDS: usize = 216;
-    const DESIGNATIONS_SECTION: usize = 320;
-    const NAMES_SECTION: usize = 480;
+    const RECORDS: usize = section_at(GOLDEN, 1);
+    const DESIGNATIONS_SECTION: usize = section_at(GOLDEN, 2);
+    const NAMES_SECTION: usize = section_at(GOLDEN, 3);
 
     fn patched(offset: usize, bytes: &[u8]) -> Vec<u8> {
         let mut pack = GOLDEN.to_vec();
@@ -208,10 +257,11 @@ mod tests {
                 (Some(Magnitude::Blue(12.76)), 12.0),
             ),
         ];
-        assert_eq!(pack.objects().len(), expected.len());
-        for (object, ((ra, dec, kind), (major, minor, angle), (magnitude, display_mag))) in
-            pack.objects().iter().zip(expected)
+        assert_eq!(pack.object_count(), expected.len());
+        for (index, ((ra, dec, kind), (major, minor, angle), (magnitude, display_mag))) in
+            expected.into_iter().enumerate()
         {
+            let object = pack.object(index).unwrap();
             assert_near(object.ra_rad, f64::to_radians(ra), 1e-9);
             assert_near(object.dec_rad, f64::to_radians(dec), 1e-9);
             assert_eq!(object.kind, kind);
@@ -227,7 +277,7 @@ mod tests {
             assert_near(object.display_mag, display_mag, 1e-9);
         }
         assert_eq!(
-            pack.designations(),
+            all(pack.designations()),
             [
                 (0, "M 201"),
                 (0, "NGC 9001"),
@@ -240,7 +290,7 @@ mod tests {
             ]
         );
         assert_eq!(
-            pack.names(),
+            all(pack.names()),
             [
                 (0, "Test Cluster"),
                 (1, "Test Galaxy"),
@@ -270,41 +320,54 @@ mod tests {
 
     #[test]
     fn bad_deep_sky_records_are_refused() {
-        let second = RECORDS + 20;
-        let shorter = {
-            let mut pack = GOLDEN.to_vec();
-            pack[32 + 24 + 16] = 99;
-            resealed(pack, 1)
-        };
-        for (name, pack) in [
-            ("length", shorter),
-            (
-                "south of the pole",
-                patched(RECORDS + 4, &i32::MIN.to_le_bytes()),
-            ),
-            (
-                "wider than long",
-                patched(second + 10, &18_001_u16.to_le_bytes()),
-            ),
-            ("magnitude without a band", patched(second + 17, &[0])),
-            ("band without a magnitude", patched(RECORDS + 60 + 17, &[1])),
-            ("unknown band", patched(second + 17, &[3])),
-            ("kind 0", patched(RECORDS + 16, &[0])),
-            ("kind 11", patched(RECORDS + 16, &[11])),
-            ("angle", patched(second + 18, &[180])),
-            ("order", patched(RECORDS + 14, &4_000_i16.to_le_bytes())),
+        let good = [0, 6_480_000, 200, 100, 350, 1, 1, 179];
+        for (column, values) in [
+            (0, &[25_919_999][..]),
+            (1, &[-6_480_000]),
+            (2, &[65_535]),
+            (3, &[0, 200]),
+            (5, &[10]),
+            (6, &[0, 2]),
+            (7, &[0, 255]),
         ] {
-            assert!(
-                matches!(
-                    DeepSkyPack::open(&pack),
-                    Err(PackError::BadSection { kind: 14, .. })
-                ),
-                "{name}"
-            );
+            for &value in values {
+                let mut row = good;
+                row[column] = value;
+                assert_eq!(check_objects(&table_of(&[row])), Ok(1), "{column} {value}");
+            }
         }
-        let unnamed = patched(DESIGNATIONS_SECTION + 8 + 5 * 12, &1_u32.to_le_bytes());
+        for (column, values) in [
+            (0, &[-1, 25_920_000][..]),
+            (1, &[6_480_001, -6_480_001, i32::MIN]),
+            (2, &[-1, 65_536, 99]),
+            (3, &[-1, 201]),
+            (5, &[0, 11, 256]),
+            (6, &[-1, 3]),
+            (7, &[-1, 180, 256]),
+        ] {
+            for &value in values {
+                let mut row = good;
+                row[column] = value;
+                assert_eq!(
+                    check_objects(&table_of(&[row])).err(),
+                    Some(bad_section(DEEP_SKY, "a value is out of range")),
+                    "{column} {value}"
+                );
+            }
+        }
+        let mut brighter = good;
+        brighter[4] = 349;
+        assert_eq!(
+            check_objects(&table_of(&[good, brighter])).err(),
+            Some(bad_section(
+                DEEP_SKY,
+                "objects are not sorted by brightness"
+            ))
+        );
+        assert!(check_objects(&table_of(&[[0; 7]])).is_err());
+        assert!(check_objects(b"").is_err());
         assert!(matches!(
-            DeepSkyPack::open(&unnamed),
+            DeepSkyPack::open(&with_last_object(GOLDEN, 2, 3)),
             Err(PackError::BadSection { kind: 15, .. })
         ));
     }
@@ -319,13 +382,14 @@ mod tests {
             let Ok(pack) = DeepSkyPack::open(&pack) else {
                 continue;
             };
-            let count = pack.objects().len();
-            for object in pack.objects() {
+            let count = pack.object_count();
+            for index in 0..count {
+                let object = pack.object(index).unwrap();
                 assert!(object.ra_rad.is_finite() && object.dec_rad.abs() <= 1.571);
                 assert!(object.display_mag.is_finite());
             }
-            for (object, text) in pack.designations().iter().chain(pack.names()) {
-                assert!(*object < count && !text.is_empty());
+            for (object, text) in pack.designations().iter().chain(pack.names().iter()) {
+                assert!(object < count && !text.is_empty());
             }
         }
     }

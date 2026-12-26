@@ -47,7 +47,7 @@ pub use skydata::{DeepSkyKind, DeepSkyObject, Designation, Magnitude, PackError}
 use std::sync::Arc;
 
 use render::{LineInstance, PointInstance};
-use skydata::{DeepSkyPack, Pack, Source, Star, StarColours, StarFacts};
+use skydata::{DeepSkyPack, FaintStar, Names, Pack, Source, Star, StarColours, StarFacts};
 
 pub const DEFAULT_OBSERVER: astro::Observer = astro::Observer {
     latitude_rad: 51.4769_f64.to_radians(),
@@ -100,7 +100,7 @@ pub struct StarIdentity<'a> {
 impl Core {
     pub fn add_deep_sky(&mut self, pack: &[u8]) -> Result<(), PackError> {
         let pack = DeepSkyPack::open(pack)?;
-        self.sources.extend(credits(pack.sources()));
+        self.sources.extend(credits(&pack.sources()));
         self.deep_sky = DeepSky::from_pack(&pack);
         Ok(())
     }
@@ -117,7 +117,7 @@ impl Core {
 
     pub fn asteroid(&self, index: usize) -> Option<(u32, Option<&str>)> {
         let pack = self.asteroids.as_ref()?.pack();
-        Some((pack.asteroids().get(index)?.number, pack.name(index)))
+        Some((pack.asteroid(index)?.number, pack.name(index)))
     }
 
     pub fn faint_designation(&self, index: usize) -> Option<Designation> {
@@ -132,7 +132,7 @@ impl Core {
         self.galaxies.as_ref()?.name(index)
     }
 
-    pub(crate) fn faint_star(&self, index: usize) -> Option<Star> {
+    pub(crate) fn faint_star(&self, index: usize) -> Option<FaintStar> {
         self.faint.as_ref()?.star(index)
     }
 
@@ -151,7 +151,7 @@ impl Core {
             return (galaxy < count).then_some(Target::Galaxy(galaxy));
         }
         if let Some(asteroid) = index.checked_sub(FIRST_ASTEROID) {
-            let count = self.asteroids.as_ref()?.pack().asteroids().len();
+            let count = self.asteroids.as_ref()?.pack().asteroid_count();
             return (asteroid < count).then_some(Target::Asteroid(asteroid));
         }
         if let Some(star) = index.checked_sub(FIRST_FAINT_STAR) {
@@ -223,11 +223,11 @@ pub fn open_core(
 ) -> Result<(Core, Option<astro::Observer>), PackError> {
     let pack = Pack::open(core_pack)?;
     let bodies = bodies::from_pack(&pack)?;
-    let pack_stars = pack.stars();
-    let mut star_points = Vec::with_capacity(pack_stars.len());
-    let mut stars = Vec::with_capacity(pack_stars.len());
-    let mut v_mags = Vec::with_capacity(pack_stars.len());
-    for star in pack_stars {
+    let star_count = pack.star_count();
+    let mut star_points = Vec::with_capacity(star_count);
+    let mut stars = Vec::with_capacity(star_count);
+    let mut v_mags = Vec::with_capacity(star_count);
+    for star in (0..star_count).filter_map(|index| pack.star(index)) {
         let vectors = vectors(&star);
         star_points.push(star_point(&star, &vectors, pack.star_colours()));
         stars.push(vectors);
@@ -261,7 +261,7 @@ pub fn open_core(
         })
         .unzip();
     let mut maps: [Box<[u8]>; maps::COUNT] = Default::default();
-    for &(id, image) in pack.body_maps() {
+    for (id, image) in pack.body_maps() {
         if let Some(map) = usize::try_from(id).ok().and_then(|id| maps.get_mut(id)) {
             *map = image.into();
         }
@@ -278,20 +278,24 @@ pub fn open_core(
             stars,
             v_mags,
             bodies,
-            designations: pack.designations().collect(),
+            designations: (0..star_count)
+                .filter_map(|index| pack.designation(index))
+                .collect(),
             names: owned(pack.names()),
             nicknames: owned(pack.nicknames()),
             star_designations: owned(pack.star_designations()),
-            star_facts: pack.star_facts().to_vec(),
+            star_facts: (0..star_count)
+                .filter_map(|index| pack.star_facts(index))
+                .collect(),
             spectral_types: pack
                 .spectral_types()
                 .iter()
-                .map(|&name| name.into())
+                .map(|(_, name)| name.into())
                 .collect(),
             constellations: Constellations::from_pack(&pack),
             shower_names,
             showers,
-            sources: credits(pack.sources()).collect(),
+            sources: credits(&pack.sources()).collect(),
             maps,
             deep_sky: DeepSky::default(),
             faint: None,
@@ -302,10 +306,10 @@ pub fn open_core(
     ))
 }
 
-pub(crate) fn owned(names: &[(usize, &str)]) -> Vec<(usize, Box<str>)> {
+pub(crate) fn owned(names: Names<'_>) -> Vec<(usize, Box<str>)> {
     names
         .iter()
-        .map(|&(object, name)| (object, name.into()))
+        .map(|(object, name)| (object, name.into()))
         .collect()
 }
 

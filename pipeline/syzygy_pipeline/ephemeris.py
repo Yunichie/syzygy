@@ -1,10 +1,11 @@
 import math
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from pathlib import Path
 
 import numpy as np
 from jplephem.spk import SPK
 
+from syzygy_pipeline.asteroids import AU_KM, EARTH, GM_KM3_PER_S2, Bodies
 from syzygy_pipeline.pack import SeriesRecord
 
 START_JD, END_JD = 2_415_018.5, 2_488_436.5
@@ -17,6 +18,9 @@ EMB_BUDGET_KM = 20.0
 FINAL_BUDGET_ARCSEC = 1.0
 MOON_FINAL_BUDGET_ARCSEC = 2.0
 ARCSEC_RAD = math.pi / 648_000
+STEP_ARCSEC = 0.01
+NEAREST_AU = {10: 0.98, 1: 0.55, 2: 0.26, 3: 0.26, 4: 0.37}
+NEAREST_AU |= {5: 3.9, 6: 7.9, 7: 17.2, 8: 28.7, 301: 0.00235}
 EMB, MOON = 3, 301
 ORDER = (10, 1, 2, 3, 4, 5, 6, 7, 8, 301)
 
@@ -32,25 +36,34 @@ def fit_series(naif_id: int, position: Position, interval_days: float, degree: i
     coefficients = np.polynomial.chebyshev.chebfit(
         nodes, values.transpose(2, 1, 0).reshape(degree + 1, -1), degree
     )
-    return SeriesRecord(
-        naif_id,
-        START_JD,
-        interval_days,
-        coefficients.reshape(degree + 1, count, 3).transpose(1, 2, 0).astype(np.float32),
-    )
+    step_km = STEP_ARCSEC * ARCSEC_RAD * NEAREST_AU[naif_id] * AU_KM
+    steps = np.rint(coefficients.reshape(degree + 1, count, 3).transpose(1, 2, 0) / step_km)
+    if np.abs(steps).max() >= 2**31:
+        raise ValueError(f"a coefficient of {naif_id} does not fit in 32 bits")
+    return SeriesRecord(naif_id, START_JD, interval_days, step_km, steps.astype(np.int32))
 
 
 def evaluate(series: SeriesRecord, jd: np.ndarray) -> np.ndarray:
-    coefficients = series.coefficients
+    coefficients = series.coefficients * series.step_km
     offset = jd - series.start_jd
     index = np.clip((offset // series.interval_days).astype(int), 0, len(coefficients) - 1)
     x = (2 * (offset - index * series.interval_days) / series.interval_days - 1)[:, None]
     current = np.zeros((len(jd), 3))
     previous = np.zeros((len(jd), 3))
     for k in range(coefficients.shape[2] - 1, 0, -1):
-        term = coefficients[index, :, k].astype(np.float64)
+        term = coefficients[index, :, k]
         current, previous = 2 * x * current - previous + term, current
-    return (x * current - previous + coefficients[index, :, 0].astype(np.float64)).T
+    return (x * current - previous + coefficients[index, :, 0]).T
+
+
+def stored_planets(earth_moon_mass_ratio: float, series: Sequence[SeriesRecord]) -> Bodies:
+    def places(jd: np.ndarray) -> np.ndarray:
+        at = {record.naif_id: evaluate(record, jd) for record in series}
+        at[EARTH] = at[EMB] - at[MOON] / (1 + earth_moon_mass_ratio)
+        at[MOON] += at[EARTH]
+        return np.stack([at[naif_id] for naif_id in GM_KM3_PER_S2]).transpose(2, 0, 1) / AU_KM
+
+    return places
 
 
 def max_angle_arcsec(truth: np.ndarray, approx: np.ndarray) -> float:

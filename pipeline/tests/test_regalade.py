@@ -7,12 +7,8 @@ from unittest import mock
 
 import numpy as np
 
-from syzygy_pipeline import pack, regalade
-from syzygy_pipeline.__main__ import main
-from syzygy_pipeline.constellations import unit_vectors
+from syzygy_pipeline import regalade
 from syzygy_pipeline.deep_sky import GALAXY, KINDS, DeepSkyObject
-
-CHECKED_IN = Path(__file__).parents[2] / "engine/skydata/tests/data/golden-galaxies.syzp"
 
 
 def catalogue(rows: list[dict]) -> np.ndarray:
@@ -213,57 +209,6 @@ class NameTest(unittest.TestCase):
             "UGC02936": "UGC 2936",
         }.items():
             self.assertEqual(regalade.tidy_name(raw), tidy)
-
-    def test_every_name_survives_packing(self) -> None:
-        names = ["PGC 7", "PGC 12", "WISEA J000549.49+102237.7", "2MASX J17564336-0956237"]
-        names += ["V Zw 123", "PGC 34", "UX Psc", "[RGK2003]J052004.32+043256.9"]
-        styles, codes = pack.encode_galaxy_names(names)
-        self.assertEqual(
-            styles,
-            ["PGC #", "PGC ##", "WISEA J######.##+######.#", "2MASX J########-#######"]
-            + ["V Zw ###", "UX Psc", "[RGK2003]J052004.32+043256.9"],
-        )
-        for name, code in zip(names, codes, strict=True):
-            style, digits = styles[code >> pack.STYLE_SHIFT], code % 2**pack.STYLE_SHIFT
-            filled = iter(f"{digits:0{style.count('#')}}")
-            self.assertEqual("".join(next(filled) if c == "#" else c for c in style), name)
-
-    def test_too_many_styles_are_refused(self) -> None:
-        with self.assertRaises(ValueError):
-            pack.encode_galaxy_names("X" * length for length in range(1, pack.MAX_STYLES + 2))
-
-
-class TileTest(unittest.TestCase):
-    def test_tiles_hold_their_galaxies_brightest_first(self) -> None:
-        generator = np.random.default_rng(1)
-        galaxies = [
-            replace(known(ra_deg, dec_deg, None), display_mag=float(mag))
-            for ra_deg, dec_deg, mag in zip(
-                generator.uniform(0, 360, 20_000),
-                np.degrees(np.arcsin(generator.uniform(-1, 1, 20_000))),
-                generator.uniform(10, 18, 20_000).round(3),
-                strict=True,
-            )
-        ]
-        ordered, tiles = regalade.in_tiles(galaxies)
-        self.assertEqual(len(ordered), len(galaxies))
-        self.assertIn(len(tiles), range(2_900, 3_200))
-        lasts = [tile.first for tile in tiles[1:]] + [len(ordered)]
-        for tile, last in zip(tiles, lasts, strict=True):
-            members = ordered[tile.first : last]
-            self.assertEqual(members, sorted(members, key=lambda each: each.display_mag))
-            directions = unit_vectors(*np.array([(m.ra_deg, m.dec_deg) for m in members]).T)
-            angles = np.arccos(np.clip(directions @ np.array(tile.centre), -1, 1))
-            self.assertLessEqual(angles.max(), tile.radius_rad)
-            self.assertLess(tile.radius_rad, np.radians(4))
-
-
-class PackTest(unittest.TestCase):
-    def test_checked_in_golden_matches_generator(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            out = Path(directory, "golden.syzp")
-            main(["golden-galaxies", "--out", str(out)])
-            self.assertEqual(out.read_bytes(), CHECKED_IN.read_bytes())
 
 
 if __name__ == "__main__":

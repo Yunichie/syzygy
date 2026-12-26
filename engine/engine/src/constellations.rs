@@ -12,7 +12,7 @@ pub(crate) struct Constellations {
 }
 
 impl Constellations {
-    pub(crate) fn from_pack(pack: &Pack<'_>) -> Self {
+    pub(crate) fn from_pack<B: AsRef<[u8]>>(pack: &Pack<B>) -> Self {
         Self {
             names: pack
                 .constellations()

@@ -1,18 +1,18 @@
 import math
-import re
 import struct
 import unicodedata
 import zlib
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
+from decimal import ROUND_HALF_UP, Context, Decimal
 from pathlib import Path
 
 import numpy as np
 
-from syzygy_pipeline.asteroids import Asteroid
+from syzygy_pipeline.asteroids import BASE_YEAR, YEARS, Asteroid, StoredOrbits
 from syzygy_pipeline.cities import City
 from syzygy_pipeline.constellations import BoundaryRow
-from syzygy_pipeline.deep_sky import DeepSkyObject
+from syzygy_pipeline.deep_sky import B_BAND, GALAXY, GALAXY_B_V, NO_BAND, DeepSkyObject
 from syzygy_pipeline.showers import MeteorShower
 
 MANIFEST, STARS, STAR_COLOURS, EPHEMERIS, TIME_ZONES = 1, 2, 3, 4, 5
@@ -22,40 +22,35 @@ METEOR_SHOWERS, BODY_MAPS = 12, 13
 DEEP_SKY, DEEP_SKY_DESIGNATIONS = 14, 15
 STAR_FACTS, SPECTRAL_TYPES, STAR_DESIGNATIONS = 16, 17, 18
 CITIES, CITY_NAMES, CITY_REGIONS, CITY_ZONES = 19, 20, 21, 22
-TILES, STAR_NUMBERS = 23, 24
+TILES, STAR_NUMBERS, FAINT_STARS = 23, 24, 25
 ASTEROIDS, ASTEROID_ORBITS, ASTEROID_NAMES = 26, 27, 28
-GALAXY_TILES, GALAXIES, GALAXY_NAMES, GALAXY_NAME_STYLES = 29, 30, 31, 32
+GALAXY_TILES, GALAXIES, GALAXY_NUMBERS = 29, 30, 31
+GALAXY_NAME_STYLES, STAR_NUMBER_EXCEPTIONS, GALAXY_CODES = 32, 33, 34
+ASTEROID_CORRECTIONS, ASTEROID_GAPS = 35, 36
 HIPPARCOS, TYCHO2, GAIA_DR3 = 1, 2, 3
 UNKNOWN_B_V = UNKNOWN_MAG = -32768
 UNKNOWN_ANGLE = 255
 
 HEADER = struct.Struct("<4sHH16sII")
 TOC_ENTRY = struct.Struct("<IIQQ")
-STAR = struct.Struct("<Iiiihh")
+TABLE_HEADER = struct.Struct("<IIII")
+ROWS_PER_BLOCK = (32, 64, 128, 256, 512, 4096)
 COLOURS_HEADER = struct.Struct("<ffII")
 COLOUR_ROW = struct.Struct("<fff")
 EPHEMERIS_HEADER = struct.Struct("<dI4x")
-SERIES_HEADER = struct.Struct("<IIIIdd")
+SERIES_HEADER = struct.Struct("<I4xddd")
 ZONE = struct.Struct("<32sii")
-DESIGNATION = struct.Struct("<B3xQ")
-NAMES_HEADER = struct.Struct("<I4x")
-NAME_ENTRY = struct.Struct("<III")
+LONG_DESIGNATION = struct.Struct("<Q")
 LINE = struct.Struct("<IIB3x")
 CONSTELLATION = struct.Struct("<4s24sIi")
 BOUNDARY = struct.Struct("<IIhBx")
 METEOR_SHOWER = struct.Struct("<24sIiIH2x")
-STAR_FACT = struct.Struct("<IIfHH")
 MAPS_HEADER = struct.Struct("<I4x")
 MAP_ENTRY = struct.Struct("<II")
-DEEP_SKY_RECORD = struct.Struct("<IiHHhhBBBx")
-CITY = struct.Struct("<iiIHH")
-TILE = struct.Struct("<ffffI")
-STAR_NUMBER = struct.Struct("<Q")
-GALAXY_NAME = struct.Struct("<Q")
-STYLE_SHIFT = 50
-MAX_STYLES = 2**14
-MAX_NAME_DIGITS = 15
 ASTEROID = struct.Struct("<Ihh")
+ASTEROID_ORBIT = struct.Struct("<6f2h2HI")
+ASTEROID_GAP = struct.Struct("<HH")
+LOW_BITS_WIDTH = 4
 CITY_UNITS_PER_DEGREE = 100_000
 MAX_MAPS, MAX_MAP_BYTES = 16, 2**20
 MAX_NAME_BYTES = 64
@@ -65,7 +60,9 @@ LATITUDE_ARCSEC, LONGITUDE_ARCSEC = (-324_000, 324_000), (-648_000, 648_000)
 HOURLY_RATES = (1, 2**16 - 1)
 DEEP_SKY_SIZES, DEEP_SKY_KINDS, POSITION_ANGLES = (1, 2**16 - 1), (1, 10), (0, 179)
 HD_NUMBERS, SAO_NUMBERS, HR_NUMBERS = (0, 359_083), (0, 258_997), (0, 9_110)
-EXACT_DISTANCE = 2**15
+ROUGH_DISTANCES = 5 * 90
+PLACE_UNITS = 25_920_000
+GALAXY_B_V_CMAG = round(GALAXY_B_V * 100)
 HIP_NUMBERS, GAIA_DR3_IDS = (1, 120_416), (1, 2**63 - 1)
 
 
@@ -80,13 +77,6 @@ class StarRecord:
     b_v_mag: float | None
     hip: int | None = None
     tyc: str | None = None
-
-
-@dataclass(frozen=True)
-class Tile:
-    centre: tuple[float, float, float]
-    radius_rad: float
-    first: int
 
 
 @dataclass(frozen=True)
@@ -105,6 +95,7 @@ class SeriesRecord:
     naif_id: int
     start_jd: float
     interval_days: float
+    step_km: float
     coefficients: np.ndarray
 
 
@@ -136,47 +127,108 @@ def _direction(ra_deg: float, dec_deg: float) -> tuple[int, int]:
     )
 
 
-def _encode_star(star: StarRecord) -> bytes:
-    b_v = (
-        UNKNOWN_B_V
-        if star.b_v_mag is None
-        else _integer(star.b_v_mag * 1000, (UNKNOWN_B_V + 1, I16[1]))
-    )
-    return STAR.pack(
-        *_direction(star.ra_deg, star.dec_deg),
-        _thousandths(star.pm_ra_cosdec_mas_per_yr),
-        _thousandths(star.pm_dec_mas_per_yr),
+def _b_v(star: StarRecord) -> int:
+    if star.b_v_mag is None:
+        return UNKNOWN_B_V
+    return _integer(star.b_v_mag * 1000, (UNKNOWN_B_V + 1, I16[1]))
+
+
+def encode_table(rows: Sequence[Sequence[int]] | np.ndarray) -> bytes:
+    table = np.asarray(rows, np.int64)
+    if table.size == 0:
+        return TABLE_HEADER.pack(0, 1, 0, 0)
+    if table.ndim != 2 or table.min() < I32[0] or table.max() > I32[1]:
+        raise ValueError("a table needs rows of equally many 32-bit integers")
+    return min((_encode_blocks(table, size) for size in ROWS_PER_BLOCK), key=len)
+
+
+def _encode_blocks(table: np.ndarray, rows_per_block: int) -> bytes:
+    firsts = np.arange(0, len(table), rows_per_block)
+    lows = np.minimum.reduceat(table, firsts)
+    spans = np.maximum.reduceat(table, firsts) - lows
+    widths = sum((spans >> place > 0).astype(np.uint8) for place in range(32))
+    block_of = np.arange(len(table)) // rows_per_block
+    counts = np.diff(np.append(firsts, len(table)))
+    ends = np.cumsum(counts * widths.sum(axis=1))
+    layout = [("start", "<u4"), ("lows", "<i4", lows.shape[1:]), ("widths", "u1", lows.shape[1:])]
+    blocks = np.zeros(len(firsts), layout)
+    blocks["start"][1:], blocks["lows"], blocks["widths"] = ends[:-1], lows, widths
+    data = _pack_bits((table - lows[block_of]).ravel(), widths[block_of].ravel())
+    header = TABLE_HEADER.pack(len(table), rows_per_block, table.shape[1], len(data))
+    return header + blocks.tobytes() + data
+
+
+def _star_row(star: StarRecord) -> tuple[int, ...]:
+    ra, dec = _direction(star.ra_deg, star.dec_deg)
+    return (
+        ra if ra <= I32[1] else ra - FULL_TURN,
+        dec,
+        _integer((star.pm_ra_cosdec_mas_per_yr or 0) * 100, I32),
+        _integer((star.pm_dec_mas_per_yr or 0) * 100, I32),
         _integer(star.v_mag * 1000, I16),
-        b_v,
+        _b_v(star),
     )
 
 
 def encode_stars(stars: Iterable[StarRecord]) -> bytes:
-    return b"".join(map(_encode_star, core_order(stars)))
+    return encode_table([_star_row(star) for star in core_order(stars)])
 
 
-def encode_faint_stars(
-    stars: Sequence[StarRecord], tiles: Sequence[Tile]
+def encode_asteroids(
+    asteroids: Sequence[Asteroid], stored: StoredOrbits
 ) -> list[tuple[int, bytes]]:
-    return [
-        (TILES, _encode_tiles(tiles)),
-        (STARS, b"".join(map(_encode_star, stars))),
-        (STAR_NUMBERS, b"".join(STAR_NUMBER.pack(star.hip or star.source_id) for star in stars)),
-    ]
-
-
-def encode_asteroids(asteroids: Sequence[Asteroid], orbits: np.ndarray) -> list[tuple[int, bytes]]:
     records = b"".join(
         ASTEROID.pack(each.number, _thousandths(each.h_mag), _thousandths(each.g))
         for each in asteroids
     )
-    if orbits.shape[1:] != (len(asteroids), 6) or not np.isfinite(orbits).all():
+    if stored.orbits.shape != (YEARS, len(asteroids), 6) or not np.isfinite(stored.orbits).all():
         raise ValueError("every asteroid needs six finite elements for each year")
+    corrections, starts = _encode_corrections(stored.corrections)
+    orbits = b"".join(
+        ASTEROID_ORBIT.pack(
+            *stored.base[index],
+            *(round(turn * 100) for turn in stored.drift_deg[index]),
+            math.ceil(stored.margin_deg[index] * 100),
+            math.ceil(stored.margin_mag[index] * 1000),
+            start,
+        )
+        for index, start in enumerate(starts)
+    )
+    gaps = b"".join(ASTEROID_GAP.pack(*gap) for gap in np.argwhere(stored.hidden.T).tolist())
     return [
         (ASTEROIDS, records),
-        (ASTEROID_ORBITS, orbits.astype("<f4").tobytes()),
+        (ASTEROID_ORBITS, orbits),
+        (ASTEROID_CORRECTIONS, corrections),
+        (ASTEROID_GAPS, gaps),
         (ASTEROID_NAMES, encode_labels((each.name,) if each.name else () for each in asteroids)),
     ]
+
+
+def _encode_corrections(corrections: np.ndarray) -> tuple[bytes, list[int]]:
+    walked = np.r_[BASE_YEAR + 1 : YEARS, BASE_YEAR - 1 : -1 : -1]
+    values = corrections[walked].transpose(1, 0, 2)
+    folded = np.where(values < 0, -2 * values - 1, 2 * values)
+    costs = [((folded >> low) + low).sum(axis=1) for low in range(2**LOW_BITS_WIDTH)]
+    low = np.argmin(costs, axis=0)
+    low_of = np.broadcast_to(low[:, None], folded.shape)
+    ones = np.ones_like(folded)
+    fields = np.stack([0 * folded, ones, folded & (1 << low_of) - 1], axis=-1)
+    widths = np.stack([folded >> low_of, ones, low_of], axis=-1)
+    count = len(folded)
+    fields = np.concatenate([low, fields.reshape(count, -1)], axis=1)
+    widths = np.concatenate([np.full_like(low, LOW_BITS_WIDTH), widths.reshape(count, -1)], axis=1)
+    starts = np.cumsum(widths.sum(axis=1)) - widths.sum(axis=1)
+    return _pack_bits(fields.ravel(), widths.ravel()), starts.tolist()
+
+
+def _pack_bits(values: np.ndarray, widths: np.ndarray) -> bytes:
+    ends = np.cumsum(widths)
+    begins = ends - widths
+    bits = np.zeros(ends[-1], np.uint8)
+    for place in range(int(values.max()).bit_length()):
+        here = widths > place
+        bits[begins[here] + place] = values[here] >> place & 1
+    return np.packbits(bits, bitorder="little").tobytes()
 
 
 def tycho_number(tyc: str) -> int:
@@ -186,16 +238,18 @@ def tycho_number(tyc: str) -> int:
     return region * 1_000_000 + number * 10 + component
 
 
-def _designation(star: StarRecord) -> bytes:
-    if star.hip is not None:
-        return DESIGNATION.pack(HIPPARCOS, _integer(star.hip, HIP_NUMBERS))
-    if star.tyc is not None:
-        return DESIGNATION.pack(TYCHO2, tycho_number(star.tyc))
-    return DESIGNATION.pack(GAIA_DR3, _integer(star.source_id, GAIA_DR3_IDS))
-
-
 def encode_designations(stars: Iterable[StarRecord]) -> bytes:
-    return b"".join(map(_designation, core_order(stars)))
+    rows, long = [], bytearray()
+    for star in core_order(stars):
+        if star.hip is not None:
+            rows.append((HIPPARCOS, _integer(star.hip, HIP_NUMBERS)))
+            continue
+        is_tycho = star.tyc is not None
+        rows.append((TYCHO2 if is_tycho else GAIA_DR3, len(long) // LONG_DESIGNATION.size))
+        long += LONG_DESIGNATION.pack(
+            tycho_number(star.tyc) if is_tycho else _integer(star.source_id, GAIA_DR3_IDS)
+        )
+    return encode_table(rows) + long
 
 
 def is_printable(name: str) -> bool:
@@ -212,9 +266,9 @@ def _encode_name_entries(rows: Iterable[tuple[int, str]]) -> bytes:
             raise ValueError(
                 f"name {name!r} must be 1-{MAX_NAME_BYTES} bytes without control characters"
             )
-        entries.append(NAME_ENTRY.pack(index, len(blob), len(data)))
+        entries.append((index, len(blob), len(data)))
         blob += data
-    return NAMES_HEADER.pack(len(entries)) + b"".join(entries) + blob
+    return encode_table(entries) + blob
 
 
 def encode_names(stars: Iterable[StarRecord], names: Mapping[int, str]) -> bytes:
@@ -305,82 +359,75 @@ def encode_maps(maps: Sequence[tuple[int, bytes]]) -> bytes:
     return MAPS_HEADER.pack(len(maps)) + b"".join(entries + [data for _, data in maps])
 
 
-def _encode_deep_sky(each: DeepSkyObject) -> bytes:
+def _deep_sky_sizes(each: DeepSkyObject) -> tuple[int, int]:
     major, minor = (
         0 if size is None else _integer(size * 100, DEEP_SKY_SIZES)
         for size in (each.major_arcmin, each.minor_arcmin)
     )
     if minor > major:
         raise ValueError(f"{each.designations[0]} is wider than it is long")
-    return DEEP_SKY_RECORD.pack(
-        *_direction(each.ra_deg, each.dec_deg),
-        major,
-        minor,
-        UNKNOWN_MAG if each.mag is None else _integer(each.mag * 1000, (UNKNOWN_MAG + 1, I16[1])),
-        _integer(each.display_mag * 1000, I16),
+    return major, minor
+
+
+def _position_angle(each: DeepSkyObject) -> int:
+    angle = each.position_angle_deg
+    return UNKNOWN_ANGLE if angle is None else _integer(angle, POSITION_ANGLES)
+
+
+def _deep_sky_row(each: DeepSkyObject) -> tuple[int, ...]:
+    display_cmag = _integer(each.display_mag * 100, I16)
+    fainter_cmag = GALAXY_B_V_CMAG if (each.kind, each.band) == (GALAXY, B_BAND) else 0
+    if each.mag is not None and _integer(each.mag * 100, I16) != display_cmag + fainter_cmag:
+        raise ValueError(f"{each.designations[0]} is drawn at an unexpected magnitude")
+    if (each.mag is None) != (each.band == NO_BAND):
+        raise ValueError(f"{each.designations[0]} has a magnitude or a band, not both")
+    return (
+        _integer(each.ra_deg / 360 * PLACE_UNITS, (0, PLACE_UNITS)) % PLACE_UNITS,
+        _integer(each.dec_deg / 360 * PLACE_UNITS, (-PLACE_UNITS // 4, PLACE_UNITS // 4)),
+        *_deep_sky_sizes(each),
+        display_cmag,
         _integer(each.kind, DEEP_SKY_KINDS),
         each.band,
-        UNKNOWN_ANGLE
-        if each.position_angle_deg is None
-        else _integer(each.position_angle_deg, POSITION_ANGLES),
+        _position_angle(each),
     )
 
 
 def encode_deep_sky(objects: Iterable[DeepSkyObject]) -> bytes:
-    return b"".join(map(_encode_deep_sky, objects))
-
-
-def _encode_tiles(tiles: Iterable[Tile]) -> bytes:
-    return b"".join(TILE.pack(*tile.centre, tile.radius_rad, tile.first) for tile in tiles)
-
-
-def encode_galaxy_names(names: Iterable[str]) -> tuple[list[str], list[int]]:
-    numbers: dict[str, int] = {}
-    codes = []
-    for name in names:
-        prefix, rest = re.fullmatch(r"(\d+(?=[A-Za-z]))?(.*)", name).groups()
-        digits = "".join(filter(str.isdigit, rest))
-        style = (prefix or "") + re.sub(r"\d", "#", rest)
-        if len(digits) > MAX_NAME_DIGITS:
-            style, digits = name, ""
-        number = numbers.setdefault(style, len(numbers))
-        codes.append(number << STYLE_SHIFT | int(digits or 0))
-    if len(numbers) > MAX_STYLES:
-        raise ValueError(f"{len(numbers)} name styles, at most {MAX_STYLES}")
-    return list(numbers), codes
-
-
-def encode_galaxies(
-    galaxies: Sequence[DeepSkyObject], tiles: Iterable[Tile]
-) -> list[tuple[int, bytes]]:
-    styles, codes = encode_galaxy_names(each.designations[0] for each in galaxies)
-    return [
-        (GALAXY_TILES, _encode_tiles(tiles)),
-        (GALAXIES, encode_deep_sky(galaxies)),
-        (GALAXY_NAMES, b"".join(map(GALAXY_NAME.pack, codes))),
-        (GALAXY_NAME_STYLES, encode_labels((style,) for style in styles)),
-    ]
+    return encode_table([_deep_sky_row(each) for each in objects])
 
 
 def encode_labels(rows: Iterable[Sequence[str]]) -> bytes:
     return _encode_name_entries((index, name) for index, row in enumerate(rows) for name in row)
 
 
+def _distance(light_years: float, is_exact: bool) -> int:
+    if light_years == 0:
+        return 0
+    shown = Decimal(light_years)
+    if is_exact:
+        return 1 + ROUGH_DISTANCES + round(shown * 10)
+    shown = Context(prec=2, rounding=ROUND_HALF_UP).plus(shown)
+    power = shown.adjusted() - 1
+    if not -1 <= power <= 3:
+        raise ValueError(f"{light_years} light years is out of range")
+    return 1 + (power + 1) * 90 + int(shown.scaleb(-power)) - 10
+
+
 def encode_star_facts(facts: Sequence[StarFacts]) -> list[tuple[int, bytes]]:
     types = sorted({each.spectral_type for each in facts} - {""})
     index_of = {"": 0} | {name: index for index, name in enumerate(types, 1)}
-    records = b"".join(
-        STAR_FACT.pack(
+    rows = [
+        (
             _integer(each.hd, HD_NUMBERS),
             _integer(each.sao, SAO_NUMBERS),
-            each.distance_ly,
-            _integer(each.hr, HR_NUMBERS) | (EXACT_DISTANCE if each.exact else 0),
+            _distance(each.distance_ly, each.exact),
+            _integer(each.hr, HR_NUMBERS),
             index_of[each.spectral_type],
         )
         for each in facts
-    )
+    ]
     return [
-        (STAR_FACTS, records),
+        (STAR_FACTS, encode_table(rows)),
         (SPECTRAL_TYPES, encode_labels((name,) for name in types)),
         (STAR_DESIGNATIONS, encode_labels(each.names for each in facts)),
     ]
@@ -393,20 +440,22 @@ def encode_cities(
     zones = sorted({city.zone for city in cities})
     region_of = {region: index for index, region in enumerate(regions)}
     zone_of = {zone: index for index, zone in enumerate(zones)}
-    records = bytearray()
+    rows = []
     for city in cities:
         latitude_deg, longitude_deg = float(city.latitude), float(city.longitude)
         if abs(latitude_deg) > 90 or abs(longitude_deg) > 180 or len(city.country) != 2:
             raise ValueError(f"{city} is out of range")
-        records += CITY.pack(
-            round(latitude_deg * CITY_UNITS_PER_DEGREE),
-            round(longitude_deg * CITY_UNITS_PER_DEGREE),
-            city.population,
-            region_of[f"{city.country} {city.region}".rstrip()],
-            zone_of[city.zone],
+        rows.append(
+            (
+                round(latitude_deg * CITY_UNITS_PER_DEGREE),
+                round(longitude_deg * CITY_UNITS_PER_DEGREE),
+                city.population,
+                region_of[f"{city.country} {city.region}".rstrip()],
+                zone_of[city.zone],
+            )
         )
     return [
-        (CITIES, bytes(records)),
+        (CITIES, encode_table(rows)),
         (CITY_NAMES, encode_labels((city.name, *city.other_names) for city in cities)),
         (CITY_REGIONS, encode_labels((region,) for region in regions)),
         (CITY_ZONES, encode_labels((zone,) for zone in zones)),
@@ -430,27 +479,21 @@ def encode_ephemeris(earth_moon_mass_ratio: float, series: Sequence[SeriesRecord
     for record in series:
         coefficients = record.coefficients
         if (
-            coefficients.dtype != np.float32
+            coefficients.dtype != np.int32
             or coefficients.ndim != 3
             or coefficients.shape[1] != 3
             or 0 in coefficients.shape
-            or not np.isfinite(coefficients).all()
             or not math.isfinite(record.start_jd)
-            or not math.isfinite(record.interval_days)
-            or record.interval_days <= 0
+            or not 0 < record.interval_days < math.inf
+            or not 0 < record.step_km < math.inf
         ):
-            raise ValueError(f"series {record.naif_id} is not finite float32 of shape (n, 3, d)")
+            raise ValueError(f"series {record.naif_id} is not int32 of shape (n, 3, d)")
         parts.append(
             SERIES_HEADER.pack(
-                record.naif_id,
-                coefficients.shape[2] - 1,
-                len(coefficients),
-                0,
-                record.start_jd,
-                record.interval_days,
+                record.naif_id, record.start_jd, record.interval_days, record.step_km
             )
         )
-        parts.append(coefficients.astype("<f4").tobytes())
+        parts.append(encode_table(coefficients.reshape(len(coefficients), -1)))
     return b"".join(parts)
 
 

@@ -158,7 +158,7 @@ impl Index {
             let names = asteroids.pack().names().iter();
             index.names.extend(
                 names.filter_map(|(at, name)| {
-                    Some(Name::last(core.id(Target::Asteroid(*at))?, name))
+                    Some(Name::last(core.id(Target::Asteroid(at))?, name))
                 }),
             );
         }
@@ -284,8 +284,11 @@ fn numbered_asteroid(core: &Core, folded: &str) -> Option<(u32, bool)> {
     let (number, name) = folded.split_once(' ').unwrap_or((folded, ""));
     let number: u32 = number.parse().ok()?;
     let pack = core.asteroids.as_ref()?.pack();
-    let mut asteroids = pack.asteroids().iter();
-    let index = asteroids.position(|asteroid| asteroid.number == number)?;
+    let is_wanted = |&index: &usize| {
+        let asteroid = pack.asteroid(index);
+        asteroid.is_some_and(|asteroid| asteroid.number == number)
+    };
+    let index = (0..pack.asteroid_count()).find(is_wanted)?;
     let known = pack.name(index).map(fold).unwrap_or_default();
     let id = core.id(Target::Asteroid(index))?;
     known

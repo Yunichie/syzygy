@@ -1,9 +1,11 @@
+use std::ops::Range;
+
 use crate::{
-    CITIES, CITY_NAMES, CITY_REGIONS, CITY_ZONES, MANIFEST, PackError, RAD_PER_ARCSEC, TIME_ZONES,
-    ZONE_LEN, bad_section, read_names, read_zones, sections, zone_arcsec, zone_name,
+    CITIES, CITY_NAMES, CITY_REGIONS, CITY_ZONES, MANIFEST, Names, PackError, RAD_PER_ARCSEC,
+    TIME_ZONES, bad_section, range_in, read_names, read_zones, sections, table::Table, zone_arcsec,
+    zone_name,
 };
 
-const RECORD_LEN: usize = 16;
 const MAX_LATITUDE: u32 = 9_000_000;
 const MAX_LONGITUDE: u32 = 18_000_000;
 const UNITS_PER_DEGREE: f64 = 100_000.0;
@@ -19,14 +21,17 @@ pub struct City<'a> {
 }
 
 #[derive(Clone, Debug)]
-pub struct CitiesPack<'a> {
-    cities: Vec<City<'a>>,
-    names: Vec<(usize, &'a str)>,
-    zones: &'a [[u8; ZONE_LEN]],
+pub struct CitiesPack<B> {
+    bytes: B,
+    cities: Range<usize>,
+    names: Range<usize>,
+    regions: Range<usize>,
+    city_zones: Range<usize>,
+    zones: Range<usize>,
 }
 
-impl<'a> CitiesPack<'a> {
-    pub fn open(bytes: &'a [u8]) -> Result<Self, PackError> {
+impl<B: AsRef<[u8]>> CitiesPack<B> {
+    pub fn open(bytes: B) -> Result<Self, PackError> {
         let known = [
             MANIFEST,
             CITIES,
@@ -35,31 +40,55 @@ impl<'a> CitiesPack<'a> {
             CITY_ZONES,
             TIME_ZONES,
         ];
-        let section = sections(bytes, &known)?;
+        let pack = bytes.as_ref();
+        let section = sections(pack, &known)?;
         let texts = |kind| read_names(kind, section(kind)?, usize::from(u16::MAX));
-        let cities = read_cities(section(CITIES)?, &texts(CITY_REGIONS)?, &texts(CITY_ZONES)?)?;
-        let names = read_names(CITY_NAMES, section(CITY_NAMES)?, cities.len())?;
-        if names.chunk_by(|a, b| a.0 == b.0).count() != cities.len() {
+        let city_count = check_cities(section(CITIES)?, texts(CITY_REGIONS)?, texts(CITY_ZONES)?)?;
+        let names = read_names(CITY_NAMES, section(CITY_NAMES)?, city_count)?;
+        if names.object_count() != city_count {
             return Err(bad_section(CITY_NAMES, "a city has no name"));
         }
-        let zones = read_zones(section(TIME_ZONES)?)?;
+        read_zones(section(TIME_ZONES)?)?;
+        let range = |kind| range_in(pack, section(kind)?);
+        let [cities, names, regions, city_zones, zones] = [
+            range(CITIES)?,
+            range(CITY_NAMES)?,
+            range(CITY_REGIONS)?,
+            range(CITY_ZONES)?,
+            range(TIME_ZONES)?,
+        ];
+        drop(section);
         Ok(Self {
             cities,
             names,
+            regions,
+            city_zones,
             zones,
+            bytes,
         })
     }
 
-    pub fn cities(&self) -> &[City<'a>] {
-        &self.cities
+    pub fn city_count(&self) -> usize {
+        self.table().map_or(0, |cities| cities.len())
     }
 
-    pub fn names(&self) -> &[(usize, &'a str)] {
-        &self.names
+    pub fn city(&self, index: usize) -> Option<City<'_>> {
+        let row = self.table()?.get(index)?;
+        let texts = |range| Names::of_section(self.section(range));
+        read_city(row, texts(&self.regions), texts(&self.city_zones))
     }
 
-    pub fn zones(&self) -> impl Iterator<Item = (&'a str, f64, f64)> {
-        self.zones.iter().filter_map(|zone| {
+    fn table(&self) -> Option<Table<'_>> {
+        Table::whole(self.section(&self.cities))
+    }
+
+    pub fn names(&self) -> Names<'_> {
+        Names::of_section(self.section(&self.names))
+    }
+
+    pub fn zones(&self) -> impl Iterator<Item = (&str, f64, f64)> {
+        let zones = self.section(&self.zones).as_chunks().0;
+        zones.iter().filter_map(|zone| {
             let (latitude_arcsec, longitude_east_arcsec) = zone_arcsec(zone);
             Some((
                 str::from_utf8(zone_name(zone)).ok()?,
@@ -68,49 +97,47 @@ impl<'a> CitiesPack<'a> {
             ))
         })
     }
+
+    fn section(&self, range: &Range<usize>) -> &[u8] {
+        let section = self.bytes.as_ref().get(range.clone());
+        section.unwrap_or_default()
+    }
 }
 
-fn read_cities<'a>(
-    section: &[u8],
-    regions: &[(usize, &'a str)],
-    zones: &[(usize, &'a str)],
-) -> Result<Vec<City<'a>>, PackError> {
+fn check_cities(section: &[u8], regions: Names<'_>, zones: Names<'_>) -> Result<usize, PackError> {
     let bad = |reason| bad_section(CITIES, reason);
-    let (records, remainder) = section.as_chunks::<RECORD_LEN>();
-    if records.is_empty() || !remainder.is_empty() {
-        return Err(bad("length is not a whole number of records"));
+    let cities = Table::whole(section)
+        .filter(|cities| cities.len() > 0)
+        .ok_or_else(|| bad("not a table of cities"))?;
+    let mut last = u32::MAX;
+    for index in 0..cities.len() {
+        let city = cities
+            .get(index)
+            .and_then(|row| read_city(row, regions, zones))
+            .ok_or_else(|| bad("a value is out of range"))?;
+        if city.population > last {
+            return Err(bad("cities are not sorted by population"));
+        }
+        last = city.population;
     }
-    let cities = records
-        .iter()
-        .map(|record| read_city(record, regions, zones))
-        .collect::<Option<Vec<_>>>()
-        .ok_or_else(|| bad("a value is out of range"))?;
-    if !cities.is_sorted_by(|a, b| a.population >= b.population) {
-        return Err(bad("cities are not sorted by population"));
-    }
-    Ok(cities)
+    Ok(cities.len())
 }
 
 fn read_city<'a>(
-    record: &[u8; RECORD_LEN],
-    regions: &[(usize, &'a str)],
-    zones: &[(usize, &'a str)],
+    [latitude, longitude, population, region, zone]: [i32; 5],
+    regions: Names<'a>,
+    zones: Names<'a>,
 ) -> Option<City<'a>> {
-    let latitude = i32::from_le_bytes([record[0], record[1], record[2], record[3]]);
-    let longitude = i32::from_le_bytes([record[4], record[5], record[6], record[7]]);
-    let population = u32::from_le_bytes([record[8], record[9], record[10], record[11]]);
-    let region = u16::from_le_bytes([record[12], record[13]]);
-    let zone = u16::from_le_bytes([record[14], record[15]]);
     if latitude.unsigned_abs() > MAX_LATITUDE || longitude.unsigned_abs() > MAX_LONGITUDE {
         return None;
     }
-    let (_, region) = regions.get(usize::from(region))?;
+    let (_, region) = regions.get(usize::try_from(region).ok()?)?;
     let (country_code, region) = region.split_at_checked(2)?;
-    let (_, time_zone) = zones.get(usize::from(zone))?;
+    let (_, time_zone) = zones.get(usize::try_from(zone).ok()?)?;
     Some(City {
         latitude_deg: f64::from(latitude) / UNITS_PER_DEGREE,
         longitude_east_deg: f64::from(longitude) / UNITS_PER_DEGREE,
-        population,
+        population: u32::try_from(population).ok()?,
         country_code,
         region: region.strip_prefix(' '),
         time_zone,
@@ -120,41 +147,30 @@ fn read_city<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tests::resealed;
+    use crate::tests::{resealed, section_at, table_of, with_last_object};
 
     const GOLDEN: &[u8] = include_bytes!("../tests/data/golden-cities.syzp");
-
-    fn section_start(entry: usize) -> usize {
-        let at = 32 + 24 * entry + 8;
-        usize::try_from(u64::from_le_bytes(GOLDEN[at..at + 8].try_into().unwrap())).unwrap()
-    }
-
-    fn patched(section: usize, offset: usize, bytes: &[u8]) -> Vec<u8> {
-        let mut pack = GOLDEN.to_vec();
-        let start = section_start(section) + offset;
-        pack[start..start + bytes.len()].copy_from_slice(bytes);
-        resealed(pack, section)
-    }
 
     #[test]
     fn reads_the_golden_cities() {
         let pack = CitiesPack::open(GOLDEN).unwrap();
-        assert_eq!(pack.cities().len(), 8);
+        assert_eq!(pack.city_count(), 8);
         assert_eq!(
-            pack.cities()[2],
-            City {
+            pack.city(2),
+            Some(City {
                 latitude_deg: 50.93,
                 longitude_east_deg: 6.95,
                 population: 1_000_000,
                 country_code: "DE",
                 region: Some("Rhine"),
                 time_zone: "Europe/Berlin",
-            }
+            })
         );
-        assert_eq!(pack.cities()[4].region, None);
-        assert_eq!(pack.cities()[4].country_code, "CR");
+        let city = pack.city(4).unwrap();
+        assert_eq!((city.country_code, city.region), ("CR", None));
+        assert_eq!(pack.city(8), None);
         assert_eq!(
-            pack.names()[5..8],
+            pack.names().iter().collect::<Vec<_>>()[5..8],
             [(2, "Köln"), (2, "Cologne"), (2, "Colonia")]
         );
         let zones: Vec<_> = pack.zones().collect();
@@ -166,31 +182,41 @@ mod tests {
 
     #[test]
     fn rejects_bad_cities() {
-        let (region, zone) = (12, 14);
-        for (name, pack) in [
-            ("latitude", patched(1, 0, &9_000_001_i32.to_le_bytes())),
-            ("longitude", patched(1, 4, &(-18_000_001_i32).to_le_bytes())),
-            ("order", patched(1, 8, &1_u32.to_le_bytes())),
-            ("region", patched(1, region, &8_u16.to_le_bytes())),
-            ("zone", patched(1, zone, &8_u16.to_le_bytes())),
+        let texts = [table_of(&[[0, 0, 2]]), b"FR".to_vec()].concat();
+        let texts = read_names(CITY_REGIONS, &texts, 1).unwrap();
+        let check = |rows: &[[i32; 5]]| check_cities(&table_of(rows), texts, texts);
+        let good = [9_000_000, -18_000_000, 7, 0, 0];
+        assert_eq!(check(&[good, good]), Ok(2));
+        for (column, value) in [
+            (0, 9_000_001),
+            (0, i32::MIN),
+            (1, -18_000_001),
+            (2, -1),
+            (3, 1),
+            (3, -1),
+            (4, 1),
         ] {
-            assert!(
-                matches!(
-                    CitiesPack::open(&pack),
-                    Err(PackError::BadSection { kind: CITIES, .. })
-                ),
-                "{name}"
+            let mut row = good;
+            row[column] = value;
+            assert_eq!(
+                check(&[row]).err(),
+                Some(bad_section(CITIES, "a value is out of range")),
+                "{column} {value}"
             );
         }
-        let last = CitiesPack::open(GOLDEN).unwrap().names().len() - 1;
-        let unnamed = patched(2, 8 + 12 * last, &6_u32.to_le_bytes());
-        assert!(matches!(
-            CitiesPack::open(&unnamed),
-            Err(PackError::BadSection {
-                kind: CITY_NAMES,
-                ..
-            })
-        ));
+        let mut larger = good;
+        larger[2] = 8;
+        assert_eq!(
+            check(&[good, larger]).err(),
+            Some(bad_section(CITIES, "cities are not sorted by population"))
+        );
+        for section in [&b""[..], &[0; 16], &table_of(&[[0; 4]])] {
+            assert!(check_cities(section, texts, texts).is_err());
+        }
+        assert_eq!(
+            CitiesPack::open(&with_last_object(GOLDEN, 2, 6)).err(),
+            Some(bad_section(CITY_NAMES, "a city has no name"))
+        );
     }
 
     #[test]
@@ -202,18 +228,18 @@ mod tests {
             let mut pack = GOLDEN.to_vec();
             pack[index] = byte ^ 0xFF;
             for section in 0..6 {
-                if index >= section_start(section) {
+                if index >= section_at(GOLDEN, section) {
                     pack = resealed(pack, section);
                 }
             }
             let Ok(pack) = CitiesPack::open(&pack) else {
                 continue;
             };
-            for city in pack.cities() {
+            for city in (0..pack.city_count()).filter_map(|index| pack.city(index)) {
                 assert!(city.latitude_deg.abs() <= 90.0 && city.longitude_east_deg.abs() <= 180.0);
                 assert_eq!(city.country_code.len(), 2);
             }
-            assert!(pack.names().iter().all(|&(at, _)| at < pack.cities().len()));
+            assert!(pack.names().iter().all(|(at, _)| at < pack.city_count()));
         }
     }
 }

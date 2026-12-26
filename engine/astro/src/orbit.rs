@@ -2,8 +2,8 @@ use std::f64::consts::{PI, TAU};
 
 use crate::ephemeris::{AU_KM, SECONDS_PER_DAY};
 
-const SUN_GM_KM3_PER_S2: f64 = 132_712_440_041.279_42;
-const SUN_GM_AU3_PER_DAY2: f64 =
+pub(crate) const SUN_GM_KM3_PER_S2: f64 = 132_712_440_041.279_42;
+pub(crate) const SUN_GM_AU3_PER_DAY2: f64 =
     SUN_GM_KM3_PER_S2 * SECONDS_PER_DAY * SECONDS_PER_DAY / (AU_KM * AU_KM * AU_KM);
 const MAX_ROUNDS: usize = 50;
 const SETTLED_RAD: f64 = 1e-13;
@@ -52,7 +52,7 @@ impl Orbit {
     }
 }
 
-fn eccentric_anomaly_rad(e: f64, mean_rad: f64) -> f64 {
+pub(crate) fn eccentric_anomaly_rad(e: f64, mean_rad: f64) -> f64 {
     let mean_rad = (mean_rad + PI).rem_euclid(TAU) - PI;
     let from_perihelion_rad = mean_rad.abs();
     let mut anomaly_rad = PI

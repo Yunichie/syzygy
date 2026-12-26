@@ -12,6 +12,8 @@ from syzygy_pipeline.__main__ import main
 CHECKED_IN = Path(__file__).parents[2] / "engine/skydata/tests/data/golden-asteroids.syzp"
 KERNEL = Path(__file__).parents[1] / "build/cache/de440s.bsp"
 ARCSEC = np.radians(1 / 3600)
+ORDER = list(asteroids.GM_KM3_PER_S2)
+EARTH, MOON, JUPITER = (ORDER.index(naif_id) for naif_id in (399, 301, 5))
 FIFTY_YEARS = np.array([50 * asteroids.YEAR_DAYS])
 ORBITS = np.array(
     [
@@ -31,9 +33,22 @@ def lone_sun(jd: np.ndarray) -> np.ndarray:
 def sun_and_jupiter(jd: np.ndarray) -> np.ndarray:
     places = lone_sun(jd)
     turned = 2 * np.pi * jd / 4332.6 + 2
-    jupiter = list(asteroids.GM_KM3_PER_S2).index(5)
-    places[:, jupiter] = 5.2 * np.stack([np.cos(turned), np.sin(turned), 0 * jd], axis=1)
+    places[:, JUPITER] = 5.2 * np.stack([np.cos(turned), np.sin(turned), 0 * jd], axis=1)
     return places
+
+
+def earth_and_jupiter(jd: np.ndarray) -> np.ndarray:
+    places = sun_and_jupiter(jd)
+    turned = 2 * np.pi * jd / asteroids.YEAR_DAYS
+    places[:, EARTH] = np.stack([np.cos(turned), np.sin(turned), 0 * jd], axis=1)
+    places[:, MOON] = places[:, EARTH] + [0.0026, 0, 0]
+    moving = [EARTH, MOON, JUPITER]
+    sun = -np.einsum("b,tbx->tx", asteroids.GM[moving], places[:, moving]) / asteroids.GM.sum()
+    return places + sun[:, None]
+
+
+def angle(a: np.ndarray, b: np.ndarray) -> np.ndarray:
+    return np.arctan2(np.linalg.norm(np.cross(a, b), axis=-1), np.sum(a * b, axis=-1))
 
 
 def turn(a: np.ndarray, b: np.ndarray) -> float:
@@ -99,6 +114,42 @@ class PathTest(unittest.TestCase):
         self.assertGreater(errors[26, 1], asteroids.MAX_ERROR_ARCMIN)
         np.testing.assert_allclose(orbits[:, 0, :5], ORBITS[[0] * asteroids.YEARS, :5], atol=1e-6)
         self.assertLess(errors[:, 0].max(), 0.01)
+
+    def test_stored_orbits_need_only_small_corrections(self) -> None:
+        times = asteroids.sample_times()
+        known = [asteroids.Asteroid(1, "", times[0], 0, 0, tuple(each)) for each in ORBITS]
+        paths, speeds = asteroids.heliocentric_paths(known, times, earth_and_jupiter)
+        places = earth_and_jupiter(times)
+        orbits, _ = asteroids.fit_years(times, paths, speeds, places[:, EARTH] - places[:, 0])
+        orbits[30, 1] = 0
+        stored = asteroids.store_orbits(orbits, earth_and_jupiter)
+        self.assertEqual(np.argwhere(stored.hidden).tolist(), [[30, 1]])
+        self.assertFalse(stored.orbits[30, 1].any())
+        self.assertLess(np.abs(stored.corrections[:, [0, 2]]).max(), 20)
+        for year in range(asteroids.YEARS):
+            shown = ~stored.hidden[year]
+            jd = times[0] + (year + np.linspace(0, 1, 40)) * asteroids.YEAR_DAYS
+            places = earth_and_jupiter(jd)
+            earth = places[:, EARTH] - places[:, 0]
+            days = jd - times[0] - (year + 0.5) * asteroids.YEAR_DAYS
+            fitted, kept = (
+                asteroids.states(each[year, shown], days)[0] - earth
+                for each in (orbits, stored.orbits)
+            )
+            self.assertLess(angle(kept, fitted).max(), ARCSEC)
+            guided = self.guided(stored, jd - times[0])[shown] - earth
+            margin = np.radians(stored.margin_deg[shown])
+            self.assertTrue((angle(guided, kept).max(axis=1) < margin).all())
+
+    def guided(self, stored: asteroids.StoredOrbits, days: np.ndarray) -> np.ndarray:
+        since = days - (asteroids.BASE_YEAR + 0.5) * asteroids.YEAR_DAYS
+        paths = []
+        for since_days in since:
+            share = since_days / asteroids.YEAR_DAYS / asteroids.GUIDE_YEARS
+            orbits = stored.base.copy()
+            orbits[:, 5] += np.radians(stored.drift_deg @ [share, share**2])
+            paths.append(asteroids.states(orbits, np.array([since_days]))[0][:, 0])
+        return np.stack(paths, axis=1)
 
     @unittest.skipUnless(KERNEL.exists(), "needs JPL's DE440s in build/cache")
     def test_paths_match_horizons(self) -> None:

@@ -1,11 +1,13 @@
+use astro::StarVectors;
 use memmap2::Mmap;
-use render::DrawList;
+use render::{DrawList, PointInstance};
+use skydata::FaintStar;
 
 use crate::atmosphere::NIGHT_LIMIT_MAG;
 use crate::camera::Camera;
 use crate::scene::Scene;
 use crate::tiles::{Area, TileView};
-use crate::{Core, Target, star_point, vectors};
+use crate::{Core, Target, to_f32};
 
 pub type FaintPack = skydata::FaintStars<Mmap>;
 
@@ -24,10 +26,21 @@ pub(crate) fn refresh(
     };
     draw.faint_stars.clear();
     if area.limit_mag > NIGHT_LIMIT_MAG {
-        let stars = in_area(pack, area)
-            .filter_map(|index| pack.star(index))
-            .map(|star| star_point(&star, &vectors(&star), &core.star_colours));
-        draw.faint_stars.extend(stars);
+        let colours: [[f32; 3]; 256] = std::array::from_fn(|colour| {
+            let b_v_mag = u8::try_from(colour).ok().and_then(FaintStar::b_v_mag);
+            core.star_colours.linear(b_v_mag).map(to_f32)
+        });
+        for tile in area.tiles(pack.tiles()) {
+            pack.stars_to(tile, area.limit_mag).for_each(|(_, star)| {
+                draw.faint_stars.push(PointInstance {
+                    direction: star.direction.map(to_f32),
+                    color_linear: colours[usize::from(star.colour)],
+                    motion_rad_per_year: star.motion_rad_per_year.map(to_f32),
+                    moves: true,
+                    v_mag: to_f32(star.v_mag),
+                });
+            });
+        }
     }
     draw.faint_version = draw.faint_version.wrapping_add(1);
 }
@@ -46,16 +59,14 @@ pub(crate) fn near(
         .zip(Area::around(scene, camera, at_px, radius_px, limit_mag))
         .into_iter()
         .flat_map(move |(pack, area)| {
-            let spans = area.spans();
             let holds = area.holds();
-            in_area(pack, area).filter_map(move |index| {
-                let star = pack.star(index).filter(|star| spans(star.dec_rad))?;
-                let vectors = vectors(&star);
-                holds(vectors.position).then(|| {
-                    let icrs = scene.moved(&vectors);
+            area.tiles(pack.tiles())
+                .flat_map(move |tile| pack.stars_to(tile, limit_mag))
+                .filter(move |(_, star)| holds(star.direction))
+                .map(|(index, star)| {
+                    let icrs = scene.moved(&vectors(&star));
                     (Target::FaintStar(index), icrs, star.v_mag, 0.0)
                 })
-            })
         })
 }
 
@@ -64,10 +75,11 @@ pub(crate) fn place(core: &Core, scene: &Scene, index: usize) -> Option<([f64; 3
     Some((scene.moved(&vectors(&star)), star.v_mag))
 }
 
-fn in_area(pack: &FaintPack, area: Area) -> impl Iterator<Item = usize> {
-    area.indices(pack.tiles(), |tile, limit_mag| {
-        pack.tile_to(tile, limit_mag)
-    })
+pub(crate) fn vectors(star: &FaintStar) -> StarVectors {
+    StarVectors {
+        position: star.direction,
+        motion_rad_per_year: star.motion_rad_per_year,
+    }
 }
 
 #[cfg(test)]
@@ -272,8 +284,8 @@ pub(crate) mod tests {
         let names = ["Sun"; 9].map(str::to_owned);
         for (text, star) in [
             ("HIP 4", Some(4)),
-            ("gaia dr3 11258999068426242", Some(1)),
-            ("Gaia DR3 11258999068426249", None),
+            ("gaia dr3 11259037738934272", Some(1)),
+            ("Gaia DR3 11259037738934400", None),
             ("HIP 5", None),
         ] {
             let hits: Vec<_> = sky

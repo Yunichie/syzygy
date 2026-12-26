@@ -1,27 +1,34 @@
 #![forbid(unsafe_code)]
 
 mod asteroids;
+mod bits;
 mod cities;
 mod crc32;
 mod deep_sky;
 mod faint;
 mod galaxies;
+mod prefix_codes;
+mod table;
 mod tiles;
 
-pub use asteroids::{Asteroid, Asteroids, YearlyOrbit};
+pub use asteroids::{
+    ASTEROID_BASE_YEAR, ASTEROID_FIRST_MIDDLE_JD, ASTEROID_YEARS, Asteroid, Asteroids, BaseOrbit,
+    Corrections, asteroid_year,
+};
 pub use cities::{CitiesPack, City};
 pub use crc32::crc32;
 pub use deep_sky::{DeepSkyKind, DeepSkyObject, DeepSkyPack, Magnitude};
-pub use faint::FaintStars;
-pub use galaxies::Galaxies;
+pub use faint::{FaintStar, FaintStars};
+pub use galaxies::{Galaxies, GalaxyPlace};
 use std::collections::BTreeMap;
 use std::f64::consts::{PI, TAU};
+use std::ops::Range;
+use table::Table;
 pub use tiles::Tile;
 
 const MAGIC: &[u8] = b"SYZP";
 const HEADER_LEN: usize = 32;
 const TOC_ENTRY_LEN: usize = 24;
-const STAR_LEN: usize = 20;
 const COLOURS_HEADER_LEN: usize = 16;
 const COLOUR_ROW_LEN: usize = 12;
 const EPHEMERIS_HEADER_LEN: usize = 16;
@@ -32,9 +39,6 @@ const ZONE_LEN: usize = 40;
 const ZONE_NAME_LEN: usize = 32;
 const MAX_LATITUDE_ARCSEC: u32 = 324_000;
 const MAX_LONGITUDE_ARCSEC: u32 = 648_000;
-const DESIGNATION_LEN: usize = 12;
-const NAMES_HEADER_LEN: usize = 8;
-const NAME_ENTRY_LEN: usize = 12;
 const MAX_NAME_LEN: usize = 64;
 const LINE_LEN: usize = 12;
 const MAX_LINES: usize = 4_096;
@@ -54,11 +58,10 @@ const POLE_ARCMIN: i16 = 5_400;
 const MAX_HIPPARCOS: u32 = 120_416;
 const MAX_TYCHO_REGION: u16 = 9_537;
 const MAX_GAIA_DR3: u64 = (1 << 63) - 1;
-const STAR_FACTS_LEN: usize = 16;
 const MAX_HD: u32 = 359_083;
 const MAX_SAO: u32 = 258_997;
 const MAX_HR: u16 = 9_110;
-const EXACT_DISTANCE: u16 = 1 << 15;
+const ROUGH_DISTANCES: u16 = 5 * 90;
 const MANIFEST: u32 = 1;
 const STARS: u32 = 2;
 const STAR_COLOURS: u32 = 3;
@@ -83,6 +86,11 @@ const CITY_REGIONS: u32 = 21;
 const CITY_ZONES: u32 = 22;
 const TILES: u32 = 23;
 const STAR_NUMBERS: u32 = 24;
+const FAINT_STARS: u32 = 25;
+const GALAXIES: u32 = 30;
+const GALAXY_NUMBERS: u32 = 31;
+const STAR_NUMBER_EXCEPTIONS: u32 = 33;
+const CHECKED_IN_PARTS: [u32; 4] = [FAINT_STARS, STAR_NUMBERS, GALAXIES, GALAXY_NUMBERS];
 const UNKNOWN_B_V: i16 = i16::MIN;
 const SUN_B_V_MAG: f64 = 0.65;
 const RAD_PER_UNIT: f64 = TAU / 4_294_967_296.0;
@@ -135,24 +143,13 @@ pub enum Designation {
     GaiaDr3(u64),
 }
 
-#[derive(Clone, Debug)]
-pub struct Series<'a> {
+#[derive(Clone, Copy, Debug)]
+pub struct Series {
     pub naif_id: u32,
     pub start_jd: f64,
     pub interval_days: f64,
     pub degree: usize,
     pub segment_count: usize,
-    coefficients: &'a [u8],
-}
-
-impl Series<'_> {
-    pub fn coefficients(&self) -> impl ExactSizeIterator<Item = f64> + '_ {
-        self.coefficients
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .map(|value| f64::from(f32::from_le_bytes(*value)))
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -229,144 +226,236 @@ impl StarColours {
     }
 }
 
-#[derive(Clone, Debug)]
-pub struct Pack<'a> {
-    sources: Vec<Source<'a>>,
-    stars: &'a [[u8; STAR_LEN]],
-    star_colours: StarColours,
-    earth_moon_mass_ratio: f64,
-    series: Vec<Series<'a>>,
-    zones: &'a [[u8; ZONE_LEN]],
-    designations: &'a [[u8; DESIGNATION_LEN]],
-    names: Vec<(usize, &'a str)>,
-    lines: Vec<Line>,
-    constellations: Vec<Constellation<'a>>,
-    boundaries: Vec<BoundaryRow>,
-    nicknames: Vec<(usize, &'a str)>,
-    meteor_showers: Vec<MeteorShower<'a>>,
-    body_maps: Vec<(u32, &'a [u8])>,
-    star_facts: Vec<StarFacts>,
-    spectral_types: Vec<&'a str>,
-    star_designations: Vec<(usize, &'a str)>,
+#[derive(Clone, Copy, Debug)]
+pub struct Names<'a> {
+    entries: Table<'a>,
+    texts: &'a [u8],
 }
 
-impl<'a> Pack<'a> {
-    pub fn open(bytes: &'a [u8]) -> Result<Self, PackError> {
-        let section = sections(
-            bytes,
-            &[
-                MANIFEST,
-                STARS,
-                STAR_COLOURS,
-                EPHEMERIS,
-                TIME_ZONES,
-                DESIGNATIONS,
-                NAMES,
-                CONSTELLATION_LINES,
-                CONSTELLATIONS,
-                CONSTELLATION_BOUNDARIES,
-                NICKNAMES,
-                METEOR_SHOWERS,
-                BODY_MAPS,
-                STAR_FACTS,
-                SPECTRAL_TYPES,
-                STAR_DESIGNATIONS,
-            ],
-        )?;
-        let stars = star_records(section(STARS)?)?;
+impl<'a> Names<'a> {
+    fn of_section(section: &'a [u8]) -> Self {
+        let (entries, texts) = Table::split(section).unwrap_or_default();
+        Self { entries, texts }
+    }
+
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    pub fn get(&self, at: usize) -> Option<(usize, &'a str)> {
+        let (object, text) = self.entry(at)?;
+        Some((object, std::str::from_utf8(self.texts.get(text)?).ok()?))
+    }
+
+    pub fn iter(self) -> impl Iterator<Item = (usize, &'a str)> + use<'a> {
+        (0..self.len()).filter_map(move |at| self.get(at))
+    }
+
+    pub fn of(self, object: usize) -> impl Iterator<Item = &'a str> + use<'a> {
+        let (mut first, mut end) = (0, self.len());
+        while first < end {
+            let middle = usize::midpoint(first, end);
+            if self.entry(middle).is_some_and(|(of, _)| of < object) {
+                first = middle + 1;
+            } else {
+                end = middle;
+            }
+        }
+        (first..self.len())
+            .map_while(move |at| self.get(at))
+            .take_while(move |&(of, _)| of == object)
+            .map(|(_, text)| text)
+    }
+
+    fn object_count(&self) -> usize {
+        let mut last = None;
+        let objects = (0..self.len()).filter_map(|at| Some(self.entry(at)?.0));
+        objects
+            .filter(|&object| last.replace(object) != Some(object))
+            .count()
+    }
+
+    fn entry(&self, at: usize) -> Option<(usize, Range<usize>)> {
+        let [object, start, len] = self.entries.get(at)?;
+        let (start, len) = (usize::try_from(start).ok()?, usize::try_from(len).ok()?);
+        Some((
+            usize::try_from(object).ok()?,
+            start..start.checked_add(len)?,
+        ))
+    }
+}
+
+const CORE_SECTIONS: [u32; 16] = [
+    MANIFEST,
+    STARS,
+    STAR_COLOURS,
+    EPHEMERIS,
+    TIME_ZONES,
+    DESIGNATIONS,
+    NAMES,
+    CONSTELLATION_LINES,
+    CONSTELLATIONS,
+    CONSTELLATION_BOUNDARIES,
+    NICKNAMES,
+    METEOR_SHOWERS,
+    BODY_MAPS,
+    STAR_FACTS,
+    SPECTRAL_TYPES,
+    STAR_DESIGNATIONS,
+];
+
+#[derive(Clone, Debug)]
+pub struct Pack<B> {
+    bytes: B,
+    sections: BTreeMap<u32, Range<usize>>,
+    stars: Range<usize>,
+    designations: Range<usize>,
+    star_facts: Range<usize>,
+    star_colours: StarColours,
+    earth_moon_mass_ratio: f64,
+    series: Vec<Series>,
+    coefficients: Vec<(f64, Range<usize>)>,
+    lines: Vec<Line>,
+    boundaries: Vec<BoundaryRow>,
+    body_maps: Vec<(u32, Range<usize>)>,
+}
+
+impl<B: AsRef<[u8]>> Pack<B> {
+    pub fn open(bytes: B) -> Result<Self, PackError> {
+        let pack = bytes.as_ref();
+        let section = sections(pack, &CORE_SECTIONS)?;
+        let range = |kind| range_in(pack, section(kind)?);
+        let star_count = check_stars(section(STARS)?)?;
         let (earth_moon_mass_ratio, series) = read_ephemeris(section(EPHEMERIS)?)?;
-        let zones = read_zones(section(TIME_ZONES)?)?;
-        let designations = read_designations(section(DESIGNATIONS)?, stars.len())?;
-        let names = read_names(NAMES, section(NAMES)?, stars.len())?;
-        if names.windows(2).any(|pair| pair[0].0 == pair[1].0) {
+        let (series, coefficients): (_, Vec<_>) = series.into_iter().unzip();
+        let coefficients = coefficients
+            .into_iter()
+            .map(|(step_km, part)| Ok((step_km, range_in(pack, part)?)))
+            .collect::<Result<_, PackError>>()?;
+        read_zones(section(TIME_ZONES)?)?;
+        check_designations(section(DESIGNATIONS)?, star_count)?;
+        let names = read_names(NAMES, section(NAMES)?, star_count)?;
+        if !names.iter().is_sorted_by(|a, b| a.0 < b.0) {
             return Err(bad_section(NAMES, "a star has two names"));
         }
-        let constellations = read_constellations(section(CONSTELLATIONS)?)?;
+        let constellation_count = read_constellations(section(CONSTELLATIONS)?)?.len();
         let lines = read_lines(
             section(CONSTELLATION_LINES)?,
-            stars.len(),
-            constellations.len(),
+            star_count,
+            constellation_count,
         )?;
-        let boundaries = read_boundaries(section(CONSTELLATION_BOUNDARIES)?, constellations.len())?;
-        let nicknames = read_names(
+        let boundaries = read_boundaries(section(CONSTELLATION_BOUNDARIES)?, constellation_count)?;
+        read_names(
             NICKNAMES,
             section(NICKNAMES)?,
-            stars.len() + constellations.len(),
+            star_count + constellation_count,
         )?;
         let spectral_types = read_spectral_types(section(SPECTRAL_TYPES)?)?;
+        read_sources(section(MANIFEST)?)?;
+        let star_colours = read_colours(section(STAR_COLOURS)?)?;
+        read_meteor_showers(section(METEOR_SHOWERS)?)?;
+        let body_maps = read_body_maps(section(BODY_MAPS)?)?
+            .into_iter()
+            .map(|(id, map)| Ok((id, range_in(pack, map)?)))
+            .collect::<Result<_, PackError>>()?;
+        check_star_facts(section(STAR_FACTS)?, star_count, spectral_types.len())?;
+        read_names(STAR_DESIGNATIONS, section(STAR_DESIGNATIONS)?, star_count)?;
+        let sections = CORE_SECTIONS
+            .into_iter()
+            .map(|kind| Ok((kind, range(kind)?)))
+            .collect::<Result<_, PackError>>()?;
+        let [stars, designations, star_facts] =
+            [range(STARS)?, range(DESIGNATIONS)?, range(STAR_FACTS)?];
+        drop(section);
         Ok(Self {
-            sources: read_sources(section(MANIFEST)?)?,
+            sections,
             stars,
-            star_colours: read_colours(section(STAR_COLOURS)?)?,
+            designations,
+            star_facts,
+            star_colours,
             earth_moon_mass_ratio,
             series,
-            zones,
-            designations,
-            names,
+            coefficients,
             lines,
-            constellations,
             boundaries,
-            nicknames,
-            meteor_showers: read_meteor_showers(section(METEOR_SHOWERS)?)?,
-            body_maps: read_body_maps(section(BODY_MAPS)?)?,
-            star_facts: read_star_facts(section(STAR_FACTS)?, stars.len(), spectral_types.len())?,
-            spectral_types,
-            star_designations: read_names(
-                STAR_DESIGNATIONS,
-                section(STAR_DESIGNATIONS)?,
-                stars.len(),
-            )?,
+            body_maps,
+            bytes,
         })
     }
 
-    pub fn sources(&self) -> &[Source<'a>] {
-        &self.sources
+    pub fn bytes(&self) -> &B {
+        &self.bytes
     }
 
-    pub fn stars(&self) -> impl ExactSizeIterator<Item = Star> + use<'a> {
-        self.stars.iter().map(read_star)
+    fn section(&self, kind: u32) -> &[u8] {
+        let section = self.sections.get(&kind);
+        section
+            .and_then(|range| self.bytes.as_ref().get(range.clone()))
+            .unwrap_or_default()
     }
 
-    pub fn designations(&self) -> impl ExactSizeIterator<Item = Designation> + use<'a> {
-        self.designations
+    pub fn sources(&self) -> Vec<Source<'_>> {
+        read_sources(self.section(MANIFEST)).unwrap_or_default()
+    }
+
+    pub fn star_count(&self) -> usize {
+        self.table(&self.stars).map_or(0, |stars| stars.len())
+    }
+
+    pub fn star(&self, index: usize) -> Option<Star> {
+        read_core_star(self.table(&self.stars)?.get(index)?)
+    }
+
+    pub fn designation(&self, index: usize) -> Option<Designation> {
+        let section = self.bytes.as_ref().get(self.designations.clone())?;
+        let (designations, long) = Table::split(section)?;
+        read_designation(designations.get(index)?, long)
+    }
+
+    pub fn star_facts(&self, index: usize) -> Option<StarFacts> {
+        read_facts(self.table(&self.star_facts)?.get(index)?)
+    }
+
+    fn table(&self, range: &Range<usize>) -> Option<Table<'_>> {
+        Table::whole(self.bytes.as_ref().get(range.clone())?)
+    }
+
+    pub fn names(&self) -> Names<'_> {
+        Names::of_section(self.section(NAMES))
+    }
+
+    pub fn spectral_types(&self) -> Names<'_> {
+        Names::of_section(self.section(SPECTRAL_TYPES))
+    }
+
+    pub fn star_designations(&self) -> Names<'_> {
+        Names::of_section(self.section(STAR_DESIGNATIONS))
+    }
+
+    pub fn nicknames(&self) -> Names<'_> {
+        Names::of_section(self.section(NICKNAMES))
+    }
+
+    pub fn meteor_showers(&self) -> Vec<MeteorShower<'_>> {
+        read_meteor_showers(self.section(METEOR_SHOWERS)).unwrap_or_default()
+    }
+
+    pub fn body_maps(&self) -> impl Iterator<Item = (u32, &[u8])> {
+        self.body_maps
             .iter()
-            .map(|record| read_designation(record).unwrap_or(Designation::GaiaDr3(0)))
-    }
-
-    pub fn names(&self) -> &[(usize, &'a str)] {
-        &self.names
-    }
-
-    pub fn star_facts(&self) -> &[StarFacts] {
-        &self.star_facts
-    }
-
-    pub fn spectral_types(&self) -> &[&'a str] {
-        &self.spectral_types
-    }
-
-    pub fn star_designations(&self) -> &[(usize, &'a str)] {
-        &self.star_designations
-    }
-
-    pub fn nicknames(&self) -> &[(usize, &'a str)] {
-        &self.nicknames
-    }
-
-    pub fn meteor_showers(&self) -> &[MeteorShower<'a>] {
-        &self.meteor_showers
-    }
-
-    pub fn body_maps(&self) -> &[(u32, &'a [u8])] {
-        &self.body_maps
+            .filter_map(|(id, map)| Some((*id, self.bytes.as_ref().get(map.clone())?)))
     }
 
     pub fn lines(&self) -> &[Line] {
         &self.lines
     }
 
-    pub fn constellations(&self) -> &[Constellation<'a>] {
-        &self.constellations
+    pub fn constellations(&self) -> Vec<Constellation<'_>> {
+        read_constellations(self.section(CONSTELLATIONS)).unwrap_or_default()
     }
 
     pub fn boundaries(&self) -> &[BoundaryRow] {
@@ -377,16 +466,28 @@ impl<'a> Pack<'a> {
         self.earth_moon_mass_ratio
     }
 
-    pub fn series(&self) -> &[Series<'a>] {
+    pub fn series(&self) -> &[Series] {
         &self.series
     }
 
+    pub fn series_segment(&self, series: usize, segment: usize, out: &mut [f64]) -> Option<()> {
+        let (step_km, coefficients) = self.coefficients.get(series)?;
+        let coefficients = self.table(coefficients)?;
+        if out.len() != coefficients.columns() {
+            return None;
+        }
+        for (out, steps) in out.iter_mut().zip(coefficients.read(segment)?) {
+            *out = f64::from(steps?) * step_km;
+        }
+        Some(())
+    }
+
     pub fn time_zone(&self, name: &str) -> Option<ZoneCentre> {
-        let index = self
-            .zones
+        let zones = self.section(TIME_ZONES).as_chunks().0;
+        let index = zones
             .binary_search_by(|zone| zone_name(zone).cmp(name.as_bytes()))
             .ok()?;
-        let (latitude_arcsec, longitude_east_arcsec) = zone_arcsec(self.zones.get(index)?);
+        let (latitude_arcsec, longitude_east_arcsec) = zone_arcsec(zones.get(index)?);
         Some(ZoneCentre {
             latitude_rad: f64::from(latitude_arcsec) * RAD_PER_ARCSEC,
             longitude_east_rad: f64::from(longitude_east_arcsec) * RAD_PER_ARCSEC,
@@ -396,6 +497,11 @@ impl<'a> Pack<'a> {
     pub fn star_colours(&self) -> &StarColours {
         &self.star_colours
     }
+}
+
+fn range_in(pack: &[u8], part: &[u8]) -> Result<Range<usize>, PackError> {
+    let range = pack.subslice_range(part).ok_or(PackError::Truncated)?;
+    Ok(range.into())
 }
 
 fn sections<'a>(
@@ -442,7 +548,9 @@ fn sections<'a>(
         if !known.contains(&kind) {
             continue;
         }
-        if crc32(section) != u32::from_le_bytes(field(entry, 4)?) {
+        if !CHECKED_IN_PARTS.contains(&kind)
+            && crc32(section) != u32::from_le_bytes(field(entry, 4)?)
+        {
             return Err(PackError::BadChecksum { kind });
         }
         if sections.insert(kind, section).is_some() {
@@ -478,37 +586,24 @@ fn bad_section(kind: u32, reason: &str) -> PackError {
     }
 }
 
-fn star_records(section: &[u8]) -> Result<&[[u8; STAR_LEN]], PackError> {
-    let (stars, remainder) = section.as_chunks::<STAR_LEN>();
-    if !remainder.is_empty() {
-        return Err(bad_section(
-            STARS,
-            "length is not a whole number of records",
-        ));
+fn check_stars(section: &[u8]) -> Result<usize, PackError> {
+    let bad = |reason| bad_section(STARS, reason);
+    let stars = Table::whole(section).ok_or_else(|| bad("not a whole table"))?;
+    if !(0..stars.len()).all(|star| stars.get(star).and_then(read_core_star).is_some()) {
+        return Err(bad("a value is out of range"));
     }
-    if stars.iter().any(|record| {
-        i32::from_le_bytes([record[4], record[5], record[6], record[7]]).unsigned_abs() > 1 << 30
-    }) {
-        return Err(bad_section(STARS, "a declination is past a pole"));
-    }
-    Ok(stars)
+    Ok(stars.len())
 }
 
-fn read_star(record: &[u8; STAR_LEN]) -> Star {
-    let ra = u32::from_le_bytes([record[0], record[1], record[2], record[3]]);
-    let dec = i32::from_le_bytes([record[4], record[5], record[6], record[7]]);
-    let pm_ra = i32::from_le_bytes([record[8], record[9], record[10], record[11]]);
-    let pm_dec = i32::from_le_bytes([record[12], record[13], record[14], record[15]]);
-    let v = i16::from_le_bytes([record[16], record[17]]);
-    let b_v = i16::from_le_bytes([record[18], record[19]]);
-    Star {
-        ra_rad: f64::from(ra) * RAD_PER_UNIT,
+fn read_core_star([ra, dec, pm_ra, pm_dec, v, b_v]: [i32; 6]) -> Option<Star> {
+    (dec.unsigned_abs() <= 1 << 30).then(|| Star {
+        ra_rad: f64::from(ra.cast_unsigned()) * RAD_PER_UNIT,
         dec_rad: f64::from(dec) * RAD_PER_UNIT,
-        pm_ra_cosdec_mas_per_yr: f64::from(pm_ra) / 1000.0,
-        pm_dec_mas_per_yr: f64::from(pm_dec) / 1000.0,
+        pm_ra_cosdec_mas_per_yr: f64::from(pm_ra) / 100.0,
+        pm_dec_mas_per_yr: f64::from(pm_dec) / 100.0,
         v_mag: f64::from(v) / 1000.0,
-        b_v_mag: (b_v != UNKNOWN_B_V).then(|| f64::from(b_v) / 1000.0),
-    }
+        b_v_mag: (b_v != i32::from(UNKNOWN_B_V)).then(|| f64::from(b_v) / 1000.0),
+    })
 }
 
 fn read_colours(section: &[u8]) -> Result<StarColours, PackError> {
@@ -550,7 +645,9 @@ fn read_colours(section: &[u8]) -> Result<StarColours, PackError> {
     })
 }
 
-fn read_ephemeris(section: &[u8]) -> Result<(f64, Vec<Series<'_>>), PackError> {
+type Ephemeris<'a> = (f64, Vec<(Series, (f64, &'a [u8]))>);
+
+fn read_ephemeris(section: &[u8]) -> Result<Ephemeris<'_>, PackError> {
     let bad = |reason| bad_section(EPHEMERIS, reason);
     let (header, mut rest) = section
         .split_at_checked(EPHEMERIS_HEADER_LEN)
@@ -570,39 +667,42 @@ fn read_ephemeris(section: &[u8]) -> Result<(f64, Vec<Series<'_>>), PackError> {
             .split_at_checked(SERIES_HEADER_LEN)
             .ok_or_else(|| bad("series is truncated"))?;
         let naif_id = u32::from_le_bytes(field(header, 0)?);
-        let degree = usize::try_from(u32::from_le_bytes(field(header, 4)?))
-            .map_err(|_| bad("degree does not fit in memory"))?;
-        let segment_count = usize::try_from(u32::from_le_bytes(field(header, 8)?))
-            .map_err(|_| bad("segment count does not fit in memory"))?;
-        let start_jd = f64::from_le_bytes(field(header, 16)?);
-        let interval_days = f64::from_le_bytes(field(header, 24)?);
-        if degree > MAX_DEGREE || segment_count == 0 {
-            return Err(bad("degree or segment count is not usable"));
+        let [start_jd, interval_days, step_km] =
+            [field(header, 8)?, field(header, 16)?, field(header, 24)?].map(f64::from_le_bytes);
+        if !start_jd.is_finite()
+            || !interval_days.is_finite()
+            || interval_days <= 0.0
+            || !step_km.is_finite()
+            || step_km <= 0.0
+        {
+            return Err(bad("start, interval or step is not usable"));
         }
-        if !start_jd.is_finite() || !interval_days.is_finite() || interval_days <= 0.0 {
-            return Err(bad("start or interval is not usable"));
-        }
-        if series.iter().any(|other: &Series| other.naif_id == naif_id) {
+        if series
+            .iter()
+            .any(|(other, _): &(Series, _)| other.naif_id == naif_id)
+        {
             return Err(bad("duplicate body id"));
         }
-        let byte_len = segment_count
-            .checked_mul(3 * (degree + 1) * 4)
-            .ok_or_else(|| bad("series is too long"))?;
-        let (coefficients, tail) = body
-            .split_at_checked(byte_len)
-            .ok_or_else(|| bad("series is truncated"))?;
+        let (coefficients, tail) = Table::split(body).ok_or_else(|| bad("series is truncated"))?;
+        let segment_count = coefficients.len();
+        let terms = coefficients.columns() / 3;
+        if !(1..=MAX_DEGREE + 1).contains(&terms)
+            || coefficients.columns() % 3 != 0
+            || !(0..segment_count).all(|segment| is_whole(coefficients, segment))
+            || segment_count == 0
+        {
+            return Err(bad("coefficients are not usable"));
+        }
         let series_item = Series {
             naif_id,
             start_jd,
             interval_days,
-            degree,
+            degree: terms - 1,
             segment_count,
-            coefficients,
         };
-        if !series_item.coefficients().all(f64::is_finite) {
-            return Err(bad("a coefficient is not finite"));
-        }
-        series.push(series_item);
+        let bytes = body.len() - tail.len();
+        let table = body.get(..bytes).ok_or(PackError::Truncated)?;
+        series.push((series_item, (step_km, table)));
         rest = tail;
     }
     if !rest.is_empty() {
@@ -659,36 +759,34 @@ fn read_zones(section: &[u8]) -> Result<&[[u8; ZONE_LEN]], PackError> {
     Ok(zones)
 }
 
-fn read_designations(
-    section: &[u8],
-    star_count: usize,
-) -> Result<&[[u8; DESIGNATION_LEN]], PackError> {
-    let (records, remainder) = section.as_chunks::<DESIGNATION_LEN>();
-    if records.len() != star_count || !remainder.is_empty() {
-        return Err(bad_section(
-            DESIGNATIONS,
-            "length does not match the star count",
-        ));
-    }
-    if !records
-        .iter()
-        .all(|record| read_designation(record).is_some())
-    {
-        return Err(bad_section(DESIGNATIONS, "a designation is out of range"));
-    }
-    Ok(records)
+fn is_whole(table: Table<'_>, row: usize) -> bool {
+    table
+        .read(row)
+        .is_some_and(|mut values| values.all(|value| value.is_some()))
 }
 
-fn read_designation(record: &[u8; DESIGNATION_LEN]) -> Option<Designation> {
-    let [catalogue, 0, 0, 0, number @ ..] = *record else {
-        return None;
-    };
-    let number = u64::from_le_bytes(number);
-    match catalogue {
-        1 => u32::try_from(number)
+fn check_designations(section: &[u8], star_count: usize) -> Result<(), PackError> {
+    let bad = |reason| bad_section(DESIGNATIONS, reason);
+    let (designations, long) = Table::split(section)
+        .filter(|(table, _)| table.len() == star_count)
+        .ok_or_else(|| bad("not a designation for every star"))?;
+    let read = |star| read_designation(designations.get(star)?, long);
+    if !(0..star_count).all(|star| read(star).is_some()) {
+        return Err(bad("a designation is out of range"));
+    }
+    Ok(())
+}
+
+fn read_designation([catalogue, number]: [i32; 2], long: &[u8]) -> Option<Designation> {
+    if catalogue == 1 {
+        return u32::try_from(number)
             .ok()
             .filter(|number| (1..=MAX_HIPPARCOS).contains(number))
-            .map(Designation::Hipparcos),
+            .map(Designation::Hipparcos);
+    }
+    let number = long.as_chunks().0.get(usize::try_from(number).ok()?)?;
+    let number = u64::from_le_bytes(*number);
+    match catalogue {
         2 => Some(Designation::Tycho2 {
             region: u16::try_from(number / 1_000_000)
                 .ok()
@@ -707,60 +805,59 @@ fn read_designation(record: &[u8; DESIGNATION_LEN]) -> Option<Designation> {
     }
 }
 
-fn read_spectral_types(section: &[u8]) -> Result<Vec<&str>, PackError> {
+fn read_spectral_types(section: &[u8]) -> Result<Names<'_>, PackError> {
     let types = read_names(SPECTRAL_TYPES, section, usize::from(u16::MAX))?;
-    if types
-        .iter()
-        .enumerate()
-        .any(|(at, &(index, _))| at != index)
-    {
+    if types.iter().enumerate().any(|(at, (index, _))| at != index) {
         return Err(bad_section(
             SPECTRAL_TYPES,
             "types are not numbered in order",
         ));
     }
-    Ok(types.into_iter().map(|(_, name)| name).collect())
+    Ok(types)
 }
 
-fn read_star_facts(
-    section: &[u8],
-    star_count: usize,
-    type_count: usize,
-) -> Result<Vec<StarFacts>, PackError> {
-    let (records, remainder) = section.as_chunks::<STAR_FACTS_LEN>();
-    if records.len() != star_count || !remainder.is_empty() {
-        return Err(bad_section(
-            STAR_FACTS,
-            "length does not match the star count",
-        ));
-    }
-    records
-        .iter()
-        .map(|record| {
-            let hr = u16::from_le_bytes(field(record, 12)?);
-            let distance_ly = f32::from_le_bytes(field(record, 8)?);
-            let facts = StarFacts {
-                hd: u32::from_le_bytes(field(record, 0)?),
-                sao: u32::from_le_bytes(field(record, 4)?),
-                hr: hr & !EXACT_DISTANCE,
-                distance_ly: (distance_ly > 0.0).then_some(distance_ly),
-                exact: hr & EXACT_DISTANCE != 0,
-                spectral_type: u16::from_le_bytes(field(record, 14)?).checked_sub(1),
-            };
-            let in_range = facts.hd <= MAX_HD
+fn check_star_facts(section: &[u8], star_count: usize, type_count: usize) -> Result<(), PackError> {
+    let bad = |reason| bad_section(STAR_FACTS, reason);
+    let facts = Table::whole(section)
+        .filter(|table| table.len() == star_count)
+        .ok_or_else(|| bad("not a row for every star"))?;
+    let in_range = |star| {
+        facts.get(star).and_then(read_facts).is_some_and(|facts| {
+            facts.hd <= MAX_HD
                 && facts.sao <= MAX_SAO
                 && facts.hr <= MAX_HR
-                && distance_ly.is_finite()
-                && distance_ly >= 0.0
-                && (facts.distance_ly.is_some() || !facts.exact)
                 && facts
                     .spectral_type
-                    .is_none_or(|index| usize::from(index) < type_count);
-            in_range
-                .then_some(facts)
-                .ok_or_else(|| bad_section(STAR_FACTS, "a value is out of range"))
+                    .is_none_or(|index| usize::from(index) < type_count)
         })
-        .collect()
+    };
+    if !(0..star_count).all(in_range) {
+        return Err(bad("a value is out of range"));
+    }
+    Ok(())
+}
+
+fn read_facts([hd, sao, distance, hr, spectral_type]: [i32; 5]) -> Option<StarFacts> {
+    let distance = u16::try_from(distance).ok()?;
+    let (distance_ly, exact) = match distance.checked_sub(1) {
+        None => (None, false),
+        Some(rough) if rough < ROUGH_DISTANCES => {
+            let digits = f32::from(rough % 90 + 10);
+            (
+                Some(digits * [0.1, 1.0, 10.0, 100.0, 1000.0][usize::from(rough / 90)]),
+                false,
+            )
+        }
+        Some(tenths) => (Some(f32::from(tenths - ROUGH_DISTANCES) / 10.0), true),
+    };
+    Some(StarFacts {
+        hd: u32::try_from(hd).ok()?,
+        sao: u32::try_from(sao).ok()?,
+        hr: u16::try_from(hr).ok()?,
+        distance_ly,
+        exact,
+        spectral_type: u16::try_from(spectral_type).ok()?.checked_sub(1),
+    })
 }
 
 fn read_constellations(section: &[u8]) -> Result<Vec<Constellation<'_>>, PackError> {
@@ -945,48 +1042,32 @@ fn read_sources(section: &[u8]) -> Result<Vec<Source<'_>>, PackError> {
     Ok(sources)
 }
 
-fn read_names(
-    kind: u32,
-    section: &[u8],
-    object_count: usize,
-) -> Result<Vec<(usize, &str)>, PackError> {
+fn read_names(kind: u32, section: &[u8], object_count: usize) -> Result<Names<'_>, PackError> {
     let bad = |reason| bad_section(kind, reason);
-    let (header, rest) = section
-        .split_at_checked(NAMES_HEADER_LEN)
-        .ok_or_else(|| bad("shorter than its header"))?;
-    let count = usize::try_from(u32::from_le_bytes(field(header, 0)?))
-        .map_err(|_| bad("name count does not fit in memory"))?;
-    let (entries, blob) = count
-        .checked_mul(NAME_ENTRY_LEN)
-        .and_then(|length| rest.split_at_checked(length))
-        .ok_or_else(|| bad("entries are truncated"))?;
-    let mut names: Vec<(usize, &str)> = Vec::with_capacity(count);
-    let mut blob_end = 0;
-    for entry in entries.as_chunks::<NAME_ENTRY_LEN>().0 {
-        let read = |at| -> Result<usize, PackError> {
-            usize::try_from(u32::from_le_bytes(field(entry, at)?))
-                .map_err(|_| bad("an entry does not fit in memory"))
-        };
-        let (index, offset, length) = (read(0)?, read(4)?, read(8)?);
-        if index >= object_count || names.last().is_some_and(|&(previous, _)| index < previous) {
+    let (entries, texts) = Table::split(section).ok_or_else(|| bad("entries are truncated"))?;
+    let names = Names { entries, texts };
+    let (mut previous, mut blob_end) = (0, 0);
+    for at in 0..names.len() {
+        let (index, text) = names
+            .entry(at)
+            .ok_or_else(|| bad("an entry is out of range"))?;
+        if index >= object_count || index < previous {
             return Err(bad("objects are not ascending below the object count"));
         }
-        if offset != blob_end || !(1..=MAX_NAME_LEN).contains(&length) {
+        if text.start != blob_end || !(1..=MAX_NAME_LEN).contains(&text.len()) {
             return Err(bad("names do not tile the blob"));
         }
-        blob_end = offset
-            .checked_add(length)
+        (previous, blob_end) = (index, text.end);
+        let name = names
+            .texts
+            .get(text)
             .ok_or_else(|| bad("a name is past the blob"))?;
-        let name = blob
-            .get(offset..blob_end)
-            .ok_or_else(|| bad("a name is past the blob"))?;
-        let name = std::str::from_utf8(name)
+        std::str::from_utf8(name)
             .ok()
             .filter(|name| !name.chars().any(char::is_control))
             .ok_or_else(|| bad("a name is not printable UTF-8"))?;
-        names.push((index, name));
     }
-    if blob_end != blob.len() {
+    if blob_end != names.texts.len() {
         return Err(bad("names do not tile the blob"));
     }
     Ok(names)
@@ -1042,44 +1123,71 @@ mod tests {
     const MANIFEST_ENTRY_KIND: usize = 32;
     const STARS_ENTRY_KIND: usize = 32 + 24;
     const COLOURS_ENTRY_KIND: usize = 32 + 2 * 24;
-    const STARS_ENTRY_LENGTH: usize = STARS_ENTRY_KIND + 16;
     const COLOURS_ENTRY_OFFSET: usize = COLOURS_ENTRY_KIND + 8;
-    const STAR_RECORDS: usize = 0x208;
-    const COLOURS: usize = 0x258;
-    const UNKNOWN_SECTION: usize = 0x290;
-    const EPHEMERIS_SECTION: usize = 672;
+    const COLOURS: usize = section_at(GOLDEN, 2);
+    const UNKNOWN_SECTION: usize = section_at(GOLDEN, 3);
+    const EPHEMERIS_SECTION: usize = section_at(GOLDEN, 4);
     const EPHEMERIS_ENTRY_KIND: usize = 32 + 4 * 24;
-    const TIME_ZONES_SECTION: usize = 1128;
+    const TIME_ZONES_SECTION: usize = section_at(GOLDEN, 5);
     const TIME_ZONES_ENTRY_KIND: usize = 32 + 5 * 24;
-    const DESIGNATIONS_SECTION: usize = 1288;
     const DESIGNATIONS_ENTRY_KIND: usize = 32 + 6 * 24;
-    const NAMES_SECTION: usize = 1336;
     const NAMES_ENTRY_KIND: usize = 32 + 7 * 24;
-    const LINES_SECTION: usize = 1392;
+    const LINES_SECTION: usize = section_at(GOLDEN, 8);
     const LINES_ENTRY_KIND: usize = 32 + 8 * 24;
-    const CONSTELLATIONS_SECTION: usize = 1416;
+    const CONSTELLATIONS_SECTION: usize = section_at(GOLDEN, 9);
     const CONSTELLATIONS_ENTRY_KIND: usize = 32 + 9 * 24;
-    const BOUNDARIES_SECTION: usize = 1488;
+    const BOUNDARIES_SECTION: usize = section_at(GOLDEN, 10);
     const BOUNDARIES_ENTRY_KIND: usize = 32 + 10 * 24;
-    const NICKNAMES_SECTION: usize = 1512;
+    const NICKNAMES_SECTION: usize = section_at(GOLDEN, 11);
     const NICKNAMES_ENTRY_KIND: usize = 32 + 11 * 24;
-    const METEOR_SHOWERS_SECTION: usize = 1560;
+    const METEOR_SHOWERS_SECTION: usize = section_at(GOLDEN, 12);
     const METEOR_SHOWERS_ENTRY_KIND: usize = 32 + 12 * 24;
-    const BODY_MAPS_SECTION: usize = 1640;
+    const BODY_MAPS_SECTION: usize = section_at(GOLDEN, 13);
     const BODY_MAPS_ENTRY_KIND: usize = 32 + 13 * 24;
-    const STAR_FACTS_SECTION: usize = 1680;
     const STAR_FACTS_ENTRY_KIND: usize = 32 + 14 * 24;
-    const SPECTRAL_TYPES_SECTION: usize = 1744;
     const SPECTRAL_TYPES_ENTRY_KIND: usize = 32 + 15 * 24;
-    const STAR_DESIGNATIONS_SECTION: usize = 1784;
     const STAR_DESIGNATIONS_ENTRY_KIND: usize = 32 + 16 * 24;
-    const SERIES_LEN: usize = 44;
+    const SERIES_LEN: usize = 32 + 16 + 4 + 3 * 5;
+
+    pub const fn section_at(pack: &[u8], entry: usize) -> usize {
+        let at = 32 + 24 * entry + 8;
+        pack[at] as usize | (pack[at + 1] as usize) << 8
+    }
+
+    pub fn with_last_object(pack: &[u8], entry: usize, object: u8) -> Vec<u8> {
+        let start = section_at(pack, entry);
+        let table = &pack[start..];
+        let row_width: usize = table[32..35].iter().map(|&width| usize::from(width)).sum();
+        let first_bit = (usize::from(table[0]) - 1) * row_width;
+        let mut pack = pack.to_vec();
+        for place in 0..usize::from(table[32]) {
+            let (bit, is_set) = (first_bit + place, object >> place & 1);
+            let byte = &mut pack[start + 35 + bit / 8];
+            *byte = *byte & !(1 << (bit % 8)) | is_set << (bit % 8);
+        }
+        resealed(pack, entry)
+    }
+
+    pub fn table_of<const N: usize>(rows: &[[i32; N]]) -> Vec<u8> {
+        let count = |count: usize| u32::try_from(count).unwrap().to_le_bytes();
+        let mut table = [count(rows.len()), count(1), count(N), count(0)].concat();
+        for row in rows {
+            table.extend([0; 4]);
+            table.extend(row.iter().flat_map(|value| value.to_le_bytes()));
+            table.extend([0; N]);
+        }
+        table
+    }
 
     pub fn assert_near(actual: f64, expected: f64, tolerance: f64) {
         assert!(
             (actual - expected).abs() <= tolerance,
             "{actual} is not within {tolerance} of {expected}"
         );
+    }
+
+    pub fn all(names: Names<'_>) -> Vec<(usize, &str)> {
+        names.iter().collect()
     }
 
     fn assert_colour_near(actual: [f64; 3], expected: [f64; 3]) {
@@ -1115,8 +1223,8 @@ mod tests {
     #[test]
     fn reads_golden_pack() {
         let pack = Pack::open(GOLDEN).unwrap();
-        let stars: Vec<Star> = pack.stars().collect();
-        assert_eq!(pack.stars().len(), 4);
+        let stars: Vec<Star> = (0..).map_while(|index| pack.star(index)).collect();
+        assert_eq!((stars.len(), pack.star_count()), (4, 4));
         for (star, v_mag) in stars.iter().zip([-1.46, -1.0, 3.5, 8.0]) {
             assert_near(star.v_mag, v_mag, 1e-3);
         }
@@ -1140,7 +1248,7 @@ mod tests {
         let pack = Pack::open(GOLDEN).unwrap();
         let nothing = StarFacts::default();
         assert_eq!(
-            pack.star_facts(),
+            [0, 1, 2, 3].map(|index| pack.star_facts(index).unwrap()),
             [
                 StarFacts {
                     hd: 48_915,
@@ -1163,38 +1271,45 @@ mod tests {
                 nothing,
             ]
         );
-        assert_eq!(pack.spectral_types(), ["A0m", "M4"]);
-        assert_eq!(pack.star_designations(), [(0, "α CMa"), (0, "9 CMa")]);
+        assert_eq!(pack.star_facts(4), None);
+        assert_eq!(all(pack.spectral_types()), [(0, "A0m"), (1, "M4")]);
+        assert_eq!(all(pack.star_designations()), [(0, "α CMa"), (0, "9 CMa")]);
+        assert_eq!(pack.star_designations().of(0).count(), 2);
+        assert_eq!(pack.star_designations().of(1).count(), 0);
+        assert_eq!(pack.star_designations().get(1), Some((0, "9 CMa")));
     }
 
     #[test]
     fn rejects_bad_star_facts() {
         let bad = |reason: &str| Some(bad_section(STAR_FACTS, reason));
-        let record = STAR_FACTS_SECTION;
-        for bytes in [
-            (record, 359_084_u32.to_le_bytes()),
-            (record + 4, 258_998_u32.to_le_bytes()),
-            (record + 8, f32::NAN.to_le_bytes()),
-            (record + 8, (-1.0_f32).to_le_bytes()),
-            (record + 8, 0.0_f32.to_le_bytes()),
-            (record + 12, [0x97, 0x23, 0, 0]),
-            (record + 12, [0, 0, 3, 0]),
+        let good = [48_915, 151_881, 536, 2_491, 1];
+        let check = |row: [i32; 5]| check_star_facts(&table_of(&[row; 4]), 4, 2);
+        assert_eq!(check(good), Ok(()));
+        for (column, value) in [
+            (0, 359_084),
+            (0, -1),
+            (1, 258_998),
+            (2, -1),
+            (2, 65_536),
+            (3, 9_111),
+            (4, 3),
+            (4, -1),
         ] {
-            let pack = resealed(patched(bytes.0, &bytes.1), 14);
+            let mut row = good;
+            row[column] = value;
             assert_eq!(
-                Pack::open(&pack).err(),
+                check(row).err(),
                 bad("a value is out of range"),
-                "{bytes:?}"
+                "{column} {value}"
             );
         }
-        let short = patched(STAR_FACTS_ENTRY_KIND + 16, &48_u64.to_le_bytes());
         assert_eq!(
-            Pack::open(&resealed(short, 14)).err(),
-            bad("length does not match the star count")
+            check_star_facts(&table_of(&[good; 3]), 4, 2).err(),
+            bad("not a row for every star")
         );
-        let gap = patched(SPECTRAL_TYPES_SECTION + 8, &1_u32.to_le_bytes());
+        let gap = [table_of(&[[0, 0, 1], [2, 1, 1]]), b"AB".to_vec()].concat();
         assert_eq!(
-            Pack::open(&resealed(gap, 15)).err(),
+            read_spectral_types(&gap).err(),
             Some(bad_section(
                 SPECTRAL_TYPES,
                 "types are not numbered in order"
@@ -1236,34 +1351,10 @@ mod tests {
     fn flipped_bytes_never_panic() {
         for (index, byte) in GOLDEN.iter().enumerate() {
             let pack = patched(index, &[byte ^ 0xFF]);
-            let pack = if index >= STAR_DESIGNATIONS_SECTION {
-                resealed(pack, 16)
-            } else if index >= SPECTRAL_TYPES_SECTION {
-                resealed(pack, 15)
-            } else if index >= STAR_FACTS_SECTION {
-                resealed(pack, 14)
-            } else if index >= BODY_MAPS_SECTION {
-                resealed(pack, 13)
-            } else if index >= METEOR_SHOWERS_SECTION {
-                resealed(pack, 12)
-            } else if index >= NICKNAMES_SECTION {
-                resealed(pack, 11)
-            } else if index >= BOUNDARIES_SECTION {
-                resealed(pack, 10)
-            } else if index >= CONSTELLATIONS_SECTION {
-                resealed(pack, 9)
-            } else if index >= LINES_SECTION {
-                resealed(pack, 8)
-            } else if index >= NAMES_SECTION {
-                resealed(pack, 7)
-            } else if index >= DESIGNATIONS_SECTION {
-                resealed(pack, 6)
-            } else if index >= TIME_ZONES_SECTION {
-                resealed(pack, 5)
-            } else if index >= EPHEMERIS_SECTION {
-                resealed(pack, 4)
-            } else {
-                pack
+            let section = (4..17).rfind(|&entry| index >= section_at(GOLDEN, entry));
+            let pack = match section {
+                Some(entry) => resealed(pack, entry),
+                None => pack,
             };
             let Ok(pack) = Pack::open(&pack) else {
                 continue;
@@ -1274,16 +1365,17 @@ mod tests {
             for constellation in pack.constellations() {
                 assert!(!constellation.name.is_empty() && constellation.dec_rad.abs() <= 1.571);
             }
-            for star in pack.stars() {
+            for star in (0..pack.star_count()).filter_map(|index| pack.star(index)) {
                 assert!(star.ra_rad.is_finite() && star.dec_rad.is_finite());
                 assert!(star.v_mag.is_finite());
                 assert!(star.b_v_mag.is_none_or(f64::is_finite));
                 let colour = pack.star_colours().linear(star.b_v_mag);
                 assert!(colour.iter().all(|channel| (0.0..=1.0).contains(channel)));
             }
-            assert_eq!(pack.designations().len(), pack.stars().len());
-            assert_eq!(pack.star_facts().len(), pack.stars().len());
-            for facts in pack.star_facts() {
+            let count = pack.star_count();
+            assert!((0..count).all(|index| pack.designation(index).is_some()));
+            for index in 0..count {
+                let facts = pack.star_facts(index).unwrap();
                 assert!(
                     facts
                         .distance_ly
@@ -1296,14 +1388,14 @@ mod tests {
                         .is_none_or(|index| usize::from(index) < types.len())
                 );
             }
-            for &(star, name) in pack.star_designations() {
-                assert!(star < pack.stars().len() && !name.is_empty());
+            for (star, name) in pack.star_designations().iter() {
+                assert!(star < count && !name.is_empty());
             }
-            for &(star, name) in pack.names() {
-                assert!(star < pack.stars().len() && !name.is_empty());
+            for (star, name) in pack.names().iter() {
+                assert!(star < count && !name.is_empty());
             }
-            for &(object, name) in pack.nicknames() {
-                assert!(object < pack.stars().len() + 2 && !name.is_empty());
+            for (object, name) in pack.nicknames().iter() {
+                assert!(object < count + 2 && !name.is_empty());
             }
             for shower in pack.meteor_showers() {
                 assert!(!shower.name.is_empty() && shower.zenithal_hourly_rate > 0);
@@ -1311,11 +1403,11 @@ mod tests {
                 assert!((0.0..TAU).contains(&shower.radiant_ra_rad));
                 assert!((0.0..TAU).contains(&shower.peak_solar_longitude_rad));
             }
-            for &(_, map) in pack.body_maps() {
+            for (_, map) in pack.body_maps() {
                 assert!(!map.is_empty());
             }
             for line in pack.lines() {
-                assert!(line.stars[0] < line.stars[1] && line.stars[1] < pack.stars().len());
+                assert!(line.stars[0] < line.stars[1] && line.stars[1] < count);
                 assert!(line.constellation < pack.constellations().len());
             }
             for b_v_mag in [None, Some(-1e9), Some(0.0), Some(1e9)] {
@@ -1332,20 +1424,6 @@ mod tests {
     fn rejects_invalid_section_contents() {
         let bad_colours = |reason: &str| Some(bad_section(STAR_COLOURS, reason));
         let cases = [
-            (
-                resealed(patched(STARS_ENTRY_LENGTH, &23_u64.to_le_bytes()), 1),
-                Some(bad_section(
-                    STARS,
-                    "length is not a whole number of records",
-                )),
-            ),
-            (
-                resealed(
-                    patched(STAR_RECORDS + 4, &(2_i32.pow(30) + 1).to_le_bytes()),
-                    1,
-                ),
-                Some(bad_section(STARS, "a declination is past a pole")),
-            ),
             (
                 resealed(patched(COLOURS + 4, &0.0_f32.to_le_bytes()), 2),
                 bad_colours("start or step is not usable"),
@@ -1367,17 +1445,27 @@ mod tests {
                 bad_colours("a value is outside [0, 1]"),
             ),
             (
-                patched(COLOURS_ENTRY_OFFSET, &0x244_u64.to_le_bytes()),
+                patched(COLOURS_ENTRY_OFFSET, &(COLOURS as u64 + 4).to_le_bytes()),
                 Some(bad_layout("section 3 is not 8-byte aligned")),
             ),
             (
-                patched(COLOURS_ENTRY_OFFSET, &0x238_u64.to_le_bytes()),
+                patched(COLOURS_ENTRY_OFFSET, &(COLOURS as u64 - 16).to_le_bytes()),
                 Some(bad_layout("section 3 overlaps its predecessor")),
             ),
         ];
         for (pack, expected) in cases {
             assert_eq!(Pack::open(&pack).err(), expected);
         }
+        let star = |dec| [0, dec, 0, 0, 0, 0];
+        assert_eq!(check_stars(&table_of(&[star(-(1 << 30))])), Ok(1));
+        assert_eq!(
+            check_stars(&table_of(&[star((1 << 30) + 1)])).err(),
+            Some(bad_section(STARS, "a value is out of range"))
+        );
+        assert_eq!(
+            check_stars(&[table_of(&[star(0)]), vec![0]].concat()).err(),
+            Some(bad_section(STARS, "not a whole table"))
+        );
     }
 
     #[test]
@@ -1392,8 +1480,13 @@ mod tests {
         let emb = &pack.series()[3];
         assert_near(emb.start_jd, 2_415_018.5, 1e-9);
         assert_near(emb.interval_days, 73_418.0, 1e-9);
-        let coefficients: Vec<f64> = emb.coefficients().collect();
-        assert_eq!(coefficients.len(), 3);
+        let mut coefficients = [0.0; 3];
+        assert_eq!(pack.series_segment(3, 0, &mut coefficients), Some(()));
+        assert_eq!(pack.series_segment(3, 0, &mut [0.0; 2]), None);
+        for (series, segment) in [(3, 1), (3, usize::MAX), (10, 0)] {
+            let out = &mut [0.0; 3];
+            assert_eq!(pack.series_segment(series, segment, out), None);
+        }
         for (actual, expected) in coefficients.into_iter().zip([149_597_870.7, 0.0, 0.0]) {
             assert_near(actual, expected, 8.0);
         }
@@ -1402,19 +1495,15 @@ mod tests {
     #[test]
     fn rejects_invalid_ephemeris() {
         let series = EPHEMERIS_SECTION + 16;
-        let last_series = series + 9 * SERIES_LEN;
+        let table = series + 9 * SERIES_LEN + 32;
         let cases = [
             (
-                patched(series + 4, &64_u32.to_le_bytes()),
-                "degree or segment count is not usable",
+                patched(table + 8, &2_u32.to_le_bytes()),
+                "coefficients are not usable",
             ),
             (
-                patched(series + 8, &0_u32.to_le_bytes()),
-                "degree or segment count is not usable",
-            ),
-            (
-                patched(series + 32, &f32::NAN.to_le_bytes()),
-                "a coefficient is not finite",
+                patched(table, &0_u32.to_le_bytes()),
+                "coefficients are not usable",
             ),
             (
                 patched(EPHEMERIS_SECTION + 8, &65_u32.to_le_bytes()),
@@ -1429,15 +1518,19 @@ mod tests {
                 "trailing bytes after the last series",
             ),
             (
-                patched(series + 24, &0.0_f64.to_le_bytes()),
-                "start or interval is not usable",
+                patched(series + 16, &0.0_f64.to_le_bytes()),
+                "start, interval or step is not usable",
+            ),
+            (
+                patched(series + 24, &f64::NAN.to_le_bytes()),
+                "start, interval or step is not usable",
             ),
             (
                 patched(EPHEMERIS_SECTION + 8, &11_u32.to_le_bytes()),
                 "series is truncated",
             ),
             (
-                patched(last_series + 4, &1_u32.to_le_bytes()),
+                patched(table + 12, &1_u32.to_le_bytes()),
                 "series is truncated",
             ),
             (
@@ -1453,6 +1546,19 @@ mod tests {
             assert_eq!(
                 Pack::open(&resealed(pack, 4)).err(),
                 Some(bad_section(EPHEMERIS, reason))
+            );
+        }
+        let one_series = |coefficients: Vec<u8>| {
+            let headers = &GOLDEN[EPHEMERIS_SECTION..series + 32];
+            let mut section = [headers, &coefficients].concat();
+            section[8] = 1;
+            read_ephemeris(&section).map(|(_, series)| series[0].0.degree)
+        };
+        assert_eq!(one_series(table_of(&[[0; 3 * 64]])), Ok(MAX_DEGREE));
+        for bad in [table_of(&[[0; 3 * 65]]), table_of(&[[0; 4]])] {
+            assert_eq!(
+                one_series(bad),
+                Err(bad_section(EPHEMERIS, "coefficients are not usable"))
             );
         }
     }
@@ -1516,7 +1622,7 @@ mod tests {
     fn reads_golden_designations_and_names() {
         let pack = Pack::open(GOLDEN).unwrap();
         assert_eq!(
-            pack.designations().collect::<Vec<_>>(),
+            [0, 1, 2, 3].map(|index| pack.designation(index).unwrap()),
             [
                 Designation::Hipparcos(32349),
                 Designation::Hipparcos(87937),
@@ -1528,56 +1634,82 @@ mod tests {
                 Designation::GaiaDr3(3),
             ]
         );
-        assert_eq!(pack.names(), [(0, "Sirius"), (1, "Barnard\u{2019}s Star")]);
+        assert_eq!(
+            all(pack.names()),
+            [(0, "Sirius"), (1, "Barnard\u{2019}s Star")]
+        );
     }
 
     #[test]
     fn rejects_invalid_designations() {
-        let first = DESIGNATIONS_SECTION;
-        let tycho = first + 2 * 12;
-        let gaia = first + 3 * 12;
-        let cases = [
-            patched(first, &[0]),
-            patched(first, &[4]),
-            patched(first + 4, &0_u64.to_le_bytes()),
-            patched(first + 4, &120_417_u64.to_le_bytes()),
-            patched(first + 1, &[1]),
-            patched(tycho + 4, &4_628_002_370_u64.to_le_bytes()),
-            patched(gaia + 4, &(1_u64 << 63).to_le_bytes()),
-            patched(DESIGNATIONS_ENTRY_KIND + 16, &36_u64.to_le_bytes()),
+        let check = |row: [i32; 2], number: u64| {
+            check_designations(&[&table_of(&[row])[..], &number.to_le_bytes()].concat(), 1)
+        };
+        let good_long = [
+            ([2, 0], 4_628_002_371),
+            ([3, 0], 3),
+            ([3, 0], (1 << 63) - 1),
         ];
-        for (index, pack) in cases.into_iter().enumerate() {
-            let error = Pack::open(&resealed(pack, 6)).err();
-            assert!(
-                matches!(error, Some(PackError::BadSection { kind: 6, .. })),
-                "case {index}: {error:?}"
+        for (row, number) in [([1, 1], 0), ([1, 120_416], 0)]
+            .into_iter()
+            .chain(good_long)
+        {
+            assert_eq!(check(row, number), Ok(()), "{row:?} {number}");
+        }
+        for (row, number) in [
+            ([0, 1], 1),
+            ([4, 0], 1),
+            ([1, 0], 1),
+            ([1, 120_417], 1),
+            ([2, 1], 4_628_002_371),
+            ([2, -1], 4_628_002_371),
+            ([2, 0], 4_628_002_370),
+            ([2, 0], 4_628_000_001),
+            ([2, 0], 9_538_002_371),
+            ([3, 0], 0),
+            ([3, 0], 1 << 63),
+        ] {
+            assert_eq!(
+                check(row, number).err(),
+                Some(bad_section(DESIGNATIONS, "a designation is out of range")),
+                "{row:?} {number}"
             );
         }
+        assert_eq!(
+            check_designations(&table_of(&[[1, 1]; 3]), 4).err(),
+            Some(bad_section(
+                DESIGNATIONS,
+                "not a designation for every star"
+            ))
+        );
     }
 
     #[test]
     fn rejects_invalid_names() {
-        let first = NAMES_SECTION + 8;
-        let second = first + 12;
-        let blob = second + 12;
-        let cases = [
-            patched(NAMES_SECTION, &3_u32.to_le_bytes()),
-            patched(second, &4_u32.to_le_bytes()),
-            patched(second, &0_u32.to_le_bytes()),
-            patched(first, &3_u32.to_le_bytes()),
-            patched(first + 4, &1_u32.to_le_bytes()),
-            patched(first + 8, &0_u32.to_le_bytes()),
-            patched(first + 8, &65_u32.to_le_bytes()),
-            patched(blob, &[0xFF]),
-            patched(blob, b"\n"),
-            patched(second + 8, &17_u32.to_le_bytes()),
-            patched(second + 8, &15_u32.to_le_bytes()),
+        let read = |rows: &[[i32; 3]], texts: &[u8]| {
+            let section = [&table_of(rows), texts].concat();
+            read_names(NAMES, &section, 5).map(|names| names.len())
+        };
+        assert_eq!(read(&[[0, 0, 3], [0, 3, 2], [4, 5, 1]], b"abcdef"), Ok(3));
+        let long = [b'a'; MAX_NAME_LEN + 1];
+        assert_eq!(read(&[[0, 0, 64]], &long[1..]), Ok(1));
+        let cases: [(&[[i32; 3]], &[u8]); 10] = [
+            (&[[5, 0, 1]], b"a"),
+            (&[[-1, 0, 1]], b"a"),
+            (&[[1, 0, 1], [0, 1, 1]], b"ab"),
+            (&[[0, 1, 1]], b"ab"),
+            (&[[0, 0, 0]], b""),
+            (&[[0, 0, 65]], &long),
+            (&[[0, 0, 1]], b"\xFF"),
+            (&[[0, 0, 1]], b"\n"),
+            (&[[0, 0, 2]], b"a"),
+            (&[[0, 0, 1]], b"ab"),
         ];
-        for (index, pack) in cases.into_iter().enumerate() {
-            let error = Pack::open(&resealed(pack, 7)).err();
+        for (rows, texts) in cases {
+            let error = read(rows, texts);
             assert!(
-                matches!(error, Some(PackError::BadSection { kind: 7, .. })),
-                "case {index}: {error:?}"
+                matches!(error, Err(PackError::BadSection { kind: 7, .. })),
+                "{rows:?}: {error:?}"
             );
         }
     }
@@ -1596,31 +1728,23 @@ mod tests {
     #[test]
     fn reads_golden_nicknames() {
         let pack = Pack::open(GOLDEN).unwrap();
-        assert_eq!(pack.nicknames(), [(0, "Dog Star"), (5, "Hunter")]);
-        let second = NICKNAMES_SECTION + 8 + 12;
-        let pack = resealed(patched(second, &0_u32.to_le_bytes()), 11);
-        let pack = Pack::open(&pack).unwrap();
-        assert_eq!(pack.nicknames(), [(0, "Dog Star"), (0, "Hunter")]);
+        assert_eq!(all(pack.nicknames()), [(0, "Dog Star"), (5, "Hunter")]);
+        let twice = [&table_of(&[[0, 0, 8], [0, 8, 6]]), &b"Dog StarHunter"[..]].concat();
+        let names = read_names(NICKNAMES, &twice, 6).unwrap();
+        assert_eq!(all(names), [(0, "Dog Star"), (0, "Hunter")]);
     }
 
     #[test]
     fn rejects_invalid_nicknames() {
-        let first = NICKNAMES_SECTION + 8;
-        let second = first + 12;
-        let cases = [
-            patched(NICKNAMES_SECTION, &3_u32.to_le_bytes()),
-            patched(second, &6_u32.to_le_bytes()),
-            patched(first, &6_u32.to_le_bytes()),
-            patched(first + 8, &7_u32.to_le_bytes()),
-            patched(second + 12, &[0xFF]),
-        ];
-        for (index, pack) in cases.into_iter().enumerate() {
-            let error = Pack::open(&resealed(pack, 11)).err();
-            assert!(
-                matches!(error, Some(PackError::BadSection { kind: 11, .. })),
-                "case {index}: {error:?}"
-            );
-        }
+        let first_low = NICKNAMES_SECTION + 16 + 4;
+        let pack = patched(first_low, &1_i32.to_le_bytes());
+        assert_eq!(
+            Pack::open(&resealed(pack, 11)).err(),
+            Some(bad_section(
+                NICKNAMES,
+                "objects are not ascending below the object count"
+            ))
+        );
         let pack = patched(NICKNAMES_ENTRY_KIND, &98_u32.to_le_bytes());
         assert_eq!(
             Pack::open(&pack).err(),
@@ -1631,7 +1755,7 @@ mod tests {
     #[test]
     fn reads_golden_meteor_showers() {
         let pack = Pack::open(GOLDEN).unwrap();
-        let [lyrids, aquariids] = pack.meteor_showers() else {
+        let [lyrids, aquariids] = pack.meteor_showers()[..] else {
             panic!("{:?}", pack.meteor_showers());
         };
         assert_eq!((lyrids.name, lyrids.zenithal_hourly_rate), ("Lyrids", 21));
@@ -1689,7 +1813,7 @@ mod tests {
     fn reads_golden_maps() {
         let pack = Pack::open(GOLDEN).unwrap();
         assert_eq!(
-            pack.body_maps(),
+            pack.body_maps().collect::<Vec<_>>(),
             [(4, b"Jupiter".as_slice()), (9, b"ring".as_slice())]
         );
     }
@@ -1792,7 +1916,7 @@ mod tests {
     #[test]
     fn reads_golden_constellations() {
         let pack = Pack::open(GOLDEN).unwrap();
-        let [bootes, orion] = pack.constellations() else {
+        let [bootes, orion] = pack.constellations()[..] else {
             panic!("{:?}", pack.constellations());
         };
         assert_eq!((bootes.abbreviation, bootes.name), ("Boo", "Boötes"));

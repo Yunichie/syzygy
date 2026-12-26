@@ -22,24 +22,29 @@ pub struct Bodies {
     colours_linear: [[f64; 3]; BODY_COUNT],
 }
 
-pub(crate) fn from_pack(pack: &Pack) -> Result<Bodies, PackError> {
+pub(crate) fn from_pack<B: AsRef<[u8]>>(pack: &Pack<B>) -> Result<Bodies, PackError> {
     Ok(Bodies {
-        ephemeris: ephemeris_from(
-            pack.earth_moon_mass_ratio(),
-            pack.series().iter().map(chebyshev).collect(),
-        )?,
+        ephemeris: ephemeris_from(pack.earth_moon_mass_ratio(), series(pack))?,
         colours_linear: Body::ALL.map(|body| pack.star_colours().linear(Some(b_v_mag(body)))),
     })
 }
 
-fn chebyshev(series: &skydata::Series) -> ChebyshevSeries {
-    ChebyshevSeries {
-        naif_id: series.naif_id,
-        start_jd: series.start_jd,
-        interval_days: series.interval_days,
-        degree: series.degree,
-        coefficients: series.coefficients().collect(),
-    }
+fn series<B: AsRef<[u8]>>(pack: &Pack<B>) -> Vec<ChebyshevSeries> {
+    let read = |(at, series): (usize, &skydata::Series)| {
+        let width = 3 * (series.degree + 1);
+        let mut coefficients = vec![0.0; series.segment_count * width];
+        for (segment, out) in coefficients.chunks_exact_mut(width).enumerate() {
+            pack.series_segment(at, segment, out)?;
+        }
+        Some(ChebyshevSeries {
+            naif_id: series.naif_id,
+            start_jd: series.start_jd,
+            interval_days: series.interval_days,
+            degree: series.degree,
+            coefficients,
+        })
+    };
+    pack.series().iter().enumerate().filter_map(read).collect()
 }
 
 fn ephemeris_from(
@@ -203,7 +208,7 @@ mod tests {
         let Ok(pack) = Pack::open(GOLDEN) else {
             panic!("the golden pack did not open");
         };
-        let golden_series = || pack.series().iter().map(chebyshev).collect::<Vec<_>>();
+        let golden_series = || series(&pack);
         let ratio = pack.earth_moon_mass_ratio();
         let without_moon = golden_series()
             .into_iter()

@@ -1,5 +1,4 @@
 use std::f64::consts::PI;
-use std::ops::Range;
 
 use astro::{dot, separation_rad};
 use skydata::Tile;
@@ -35,11 +34,6 @@ impl Area {
         })
     }
 
-    pub(crate) fn spans(self) -> impl Fn(f64) -> bool {
-        let centre_dec_rad = self.centre[2].clamp(-1.0, 1.0).asin();
-        move |dec_rad| (dec_rad - centre_dec_rad).abs() <= self.reach_rad
-    }
-
     pub(crate) fn holds(&self) -> impl Fn([f64; 3]) -> bool + use<> {
         let (centre, cos_reach) = (self.centre, self.reach_rad.min(PI).cos());
         move |direction| dot(direction, centre) >= cos_reach
@@ -55,15 +49,6 @@ impl Area {
                 && separation_rad(tile.centre, self.centre) <= tile.radius_rad + self.reach_rad
         });
         near.map(|(index, _)| index)
-    }
-
-    pub(crate) fn indices(
-        self,
-        tiles: &[Tile],
-        tile_to: impl Fn(usize, f64) -> Range<usize>,
-    ) -> impl Iterator<Item = usize> {
-        self.tiles(tiles)
-            .flat_map(move |tile| tile_to(tile, self.limit_mag))
     }
 }
 
@@ -109,21 +94,7 @@ fn view(scene: &Scene, camera: &Camera) -> Option<([f64; 3], f64)> {
 
 #[cfg(test)]
 mod tests {
-    use std::f64::consts::FRAC_PI_2;
-
     use super::*;
-
-    #[test]
-    fn an_area_at_a_pole_spans_the_declinations_around_it() {
-        let spans = Area {
-            centre: [0.0, 0.0, 1.0 + f64::EPSILON],
-            reach_rad: 0.1,
-            limit_mag: 9.0,
-        }
-        .spans();
-        assert!(spans(FRAC_PI_2) && spans(FRAC_PI_2 - 0.09));
-        assert!(!spans(FRAC_PI_2 - 0.11));
-    }
 
     #[test]
     fn an_area_finds_every_tile_it_touches() {

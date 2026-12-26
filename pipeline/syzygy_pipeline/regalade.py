@@ -8,9 +8,7 @@ import numpy as np
 
 from syzygy_pipeline.constellations import unit_vectors
 from syzygy_pipeline.deep_sky import GALAXY, KINDS, V_BAND, DeepSkyObject
-from syzygy_pipeline.faint import ABERRATION_MARGIN_RAD
 from syzygy_pipeline.fetch import get_range, save
-from syzygy_pipeline.pack import Tile
 
 ROW = np.dtype(
     {
@@ -32,7 +30,6 @@ HIDES_GALAXIES = {KINDS[code] for code in ("G", "PN", "GCl")}
 STRETCH = 1.3
 THINNEST_ARCMIN = 0.01
 LARGE_ARCMIN = 1.0
-BANDS = 49
 
 
 def visual_mag(g_mag: np.ndarray, r_mag: np.ndarray) -> np.ndarray:
@@ -163,26 +160,3 @@ def choose(rows: np.ndarray, openngc: Sequence[DeepSkyObject], count: int) -> li
         _galaxy(rows[index], names[index], float(v_mag[index]))
         for index in np.flatnonzero(kept)[:count]
     ]
-
-
-def in_tiles(galaxies: Sequence[DeepSkyObject]) -> tuple[list[DeepSkyObject], list[Tile]]:
-    ra_deg, dec_deg = np.array([(each.ra_deg, each.dec_deg) for each in galaxies]).T
-    bands = np.minimum(((dec_deg + 90) / 180 * BANDS).astype(int), BANDS - 1)
-    middles = np.radians((np.arange(BANDS) + 0.5) * 180 / BANDS - 90)
-    cells = np.ceil(2 * BANDS * np.cos(middles)).astype(int)
-    cell = (ra_deg % 360 / 360 * cells[bands]).astype(int)
-    _, tile_of = np.unique((np.cumsum(cells) - cells)[bands] + cell, return_inverse=True)
-    directions = unit_vectors(ra_deg, dec_deg)
-    centres = np.zeros((tile_of.max() + 1, 3))
-    np.add.at(centres, tile_of, directions)
-    centres /= np.linalg.norm(centres, axis=1)[:, None]
-    radii_rad = np.zeros(len(centres))
-    cosines = np.clip(np.sum(directions * centres[tile_of], axis=1), -1, 1)
-    np.maximum.at(radii_rad, tile_of, np.arccos(cosines))
-    order = np.lexsort(([each.display_mag for each in galaxies], tile_of))
-    firsts = np.searchsorted(tile_of[order], range(len(centres)))
-    tiles = [
-        Tile(tuple(centre), radius_rad + ABERRATION_MARGIN_RAD, int(first))
-        for centre, radius_rad, first in zip(centres, radii_rad, firsts, strict=True)
-    ]
-    return [galaxies[index] for index in order], tiles

@@ -7,7 +7,7 @@ use astro::rotate;
 use render::{AtlasRect, LensInstance, LensKind, MAX_LABELS, MAX_LENSES};
 use skydata::Magnitude;
 
-use crate::asteroids::{self, AsteroidPack, AsteroidView, Asteroids};
+use crate::asteroids::{AsteroidPack, AsteroidView, Asteroids};
 use crate::bodies::BodyPlace;
 use crate::camera::{Camera, azimuth_rad};
 use crate::clock::{Clock, TimeState};
@@ -849,7 +849,7 @@ impl Sky {
     }
 
     pub(crate) fn asteroid_place(&self, index: usize) -> Option<BodyPlace> {
-        asteroids::place(&self.core, &self.scene.vantage, index)
+        self.asteroids.place(&self.core, &self.scene.vantage, index)
     }
 
     fn showing_fov_rad(&self, target: Target) -> Option<f64> {
@@ -958,7 +958,8 @@ impl Sky {
             Target::Body(body) => return Some(Sight::Body(body)),
             Target::Asteroid(index) => {
                 let asteroids = self.core.asteroids.as_ref()?;
-                let orbit = asteroids.orbit(index, astro::tdb_jd(self.scene.vantage.utc))?;
+                let tdb_jd = astro::tdb_jd(self.scene.vantage.utc);
+                let orbit = asteroids.orbit(self.core.bodies.ephemeris(), index, tdb_jd)?;
                 return Some(Sight::Orbit(orbit));
             }
             Target::Star(index) => self.core.stars.get(index).copied()?,
@@ -967,7 +968,7 @@ impl Sky {
                 motion_rad_per_year: [0.0; 3],
             },
             Target::DeepSky(index) => self.core.deep_sky.vectors(index)?,
-            Target::FaintStar(index) => crate::vectors(&self.core.faint_star(index)?),
+            Target::FaintStar(index) => faint::vectors(&self.core.faint_star(index)?),
             Target::Galaxy(index) => deep_sky::vectors(&self.core.galaxy(index)?),
         };
         Some(Sight::Star {

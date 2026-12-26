@@ -2360,7 +2360,7 @@ mod tests {
     #[test]
     fn faint_stars_cross_the_binding() -> Result<(), SkyError> {
         let engine = golden_engine();
-        let pack = faint_pack(0, 400)?;
+        let pack = faint_pack(0, 516)?;
         assert!(!engine.sky()?.is_animating());
         engine.add_faint_stars(&pack)?;
         drop(pack);
@@ -2375,11 +2375,11 @@ mod tests {
             }]
         );
         assert!(matches!(
-            faint_pack(4, 396),
+            faint_pack(4, 512),
             Err(SkyError::CorruptPack { .. })
         ));
         assert!(matches!(
-            FaintPack::open(-1, 0, 400),
+            FaintPack::open(-1, 0, 516),
             Err(SkyError::InvalidArgument { .. })
         ));
         Ok(())

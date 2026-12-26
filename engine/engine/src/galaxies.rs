@@ -1,7 +1,10 @@
+use astro::StarVectors;
 use memmap2::Mmap;
 use render::DrawList;
+use skydata::GalaxyPlace;
 
 use crate::camera::Camera;
+use crate::constellations::direction;
 use crate::scene::Scene;
 use crate::tiles::{Area, TileView};
 use crate::{Core, Target, deep_sky};
@@ -9,6 +12,7 @@ use crate::{Core, Target, deep_sky};
 pub type GalaxyPack = skydata::Galaxies<Mmap>;
 
 const BRIGHTEST_GALAXY_MAG: f64 = 10.0;
+const LARGEST_RADIUS_RAD: f64 = std::f64::consts::PI / 1_800.0;
 
 pub(crate) fn refresh(
     view: &mut TileView,
@@ -25,7 +29,8 @@ pub(crate) fn refresh(
     };
     draw.galaxies.clear();
     if area.limit_mag > BRIGHTEST_GALAXY_MAG {
-        let galaxies = in_area(pack, area).filter_map(|index| pack.galaxy(index));
+        let reach_rad = area.reach_rad + LARGEST_RADIUS_RAD;
+        let galaxies = pack.galaxies_around(area.centre, reach_rad, area.limit_mag);
         draw.galaxies
             .extend(galaxies.map(|galaxy| deep_sky::instance(&galaxy)));
     }
@@ -46,28 +51,34 @@ pub(crate) fn near(
         .zip(Area::around(scene, camera, at_px, radius_px, limit_mag))
         .into_iter()
         .flat_map(move |(pack, area)| {
-            let spans = area.spans();
             let holds = area.holds();
-            in_area(pack, area).filter_map(move |index| {
-                let galaxy = pack.galaxy(index).filter(|galaxy| spans(galaxy.dec_rad))?;
-                let vectors = deep_sky::vectors(&galaxy);
-                if !holds(vectors.position) {
-                    return None;
-                }
-                let icrs = scene.moved(&vectors);
-                (scene.dimmed_mag(icrs, galaxy.display_mag) <= limit_mag).then_some((
-                    Target::Galaxy(index),
-                    icrs,
-                    galaxy.display_mag,
-                    0.0,
-                ))
-            })
+            pack.places_around(area.centre, area.reach_rad, area.limit_mag)
+                .filter_map(move |place| {
+                    let vectors = vectors(&place);
+                    if !holds(vectors.position) {
+                        return None;
+                    }
+                    let icrs = scene.moved(&vectors);
+                    (scene.dimmed_mag(icrs, place.v_mag) <= limit_mag).then_some((
+                        Target::Galaxy(place.index),
+                        icrs,
+                        place.v_mag,
+                        0.0,
+                    ))
+                })
         })
 }
 
 pub(crate) fn place(core: &Core, scene: &Scene, index: usize) -> Option<([f64; 3], f64)> {
-    let galaxy = core.galaxy(index)?;
-    Some((scene.moved(&deep_sky::vectors(&galaxy)), galaxy.display_mag))
+    let place = core.galaxies.as_ref()?.place(index)?;
+    Some((scene.moved(&vectors(&place)), place.v_mag))
+}
+
+fn vectors(place: &GalaxyPlace) -> StarVectors {
+    StarVectors {
+        position: direction(place.ra_rad, place.dec_rad),
+        motion_rad_per_year: [0.0; 3],
+    }
 }
 
 fn limit_mag(scene: &Scene, camera: &Camera) -> f64 {
@@ -76,12 +87,6 @@ fn limit_mag(scene: &Scene, camera: &Camera) -> f64 {
     } else {
         0.0
     }
-}
-
-fn in_area(pack: &GalaxyPack, area: Area) -> impl Iterator<Item = usize> {
-    area.indices(pack.tiles(), |tile, limit_mag| {
-        pack.tile_to(tile, limit_mag)
-    })
 }
 
 #[cfg(test)]
@@ -234,7 +239,7 @@ mod tests {
             let hits: Vec<_> = sky.search(text, &[]).iter().map(|hit| hit.target).collect();
             assert_eq!(hits, Vec::from_iter(expected.map(Target::Galaxy)), "{text}");
         }
-        let missing = (1 << 26) + 4;
+        let missing = (1 << 26) + 6;
         sky.handle(Command::SelectObject { id: missing });
         assert_eq!(sky.selection(), None);
     }

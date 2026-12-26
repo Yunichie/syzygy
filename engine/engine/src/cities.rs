@@ -29,12 +29,15 @@ pub struct Cities {
 impl Cities {
     pub fn open(bytes: &[u8]) -> Result<Self, PackError> {
         let pack = CitiesPack::open(bytes)?;
-        let mut cities = Vec::with_capacity(pack.cities().len());
-        let mut titles = Vec::with_capacity(pack.cities().len());
+        let mut cities = Vec::with_capacity(pack.city_count());
+        let mut titles = Vec::with_capacity(pack.city_count());
         let mut other_names = Vec::new();
-        let names = pack.names().chunk_by(|a, b| a.0 == b.0);
-        for ((id, city), names) in (0..).zip(pack.cities()).zip(names) {
-            let [(_, title), others @ ..] = names else {
+        let names: Vec<(usize, &str)> = pack.names().iter().collect();
+        for names in names.chunk_by(|a, b| a.0 == b.0) {
+            let [(index, title), others @ ..] = names else {
+                continue;
+            };
+            let Some((id, city)) = u32::try_from(*index).ok().zip(pack.city(*index)) else {
                 continue;
             };
             titles.push(Name::new(id, title));

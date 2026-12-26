@@ -1,3 +1,4 @@
+import math
 import struct
 import tempfile
 import unittest
@@ -18,7 +19,6 @@ CHECKED_IN_GOLDEN = (
     Path(__file__).parent / ".." / ".." / "engine" / "skydata" / "tests" / "data" / "golden.syzp"
 )
 CHECKED_IN_DEEP_SKY = CHECKED_IN_GOLDEN.with_name("golden-deep-sky.syzp")
-RECORD = struct.Struct("<Iiiihh")
 
 
 def build_golden(directory: Path, name: str = "golden.syzp") -> bytes:
@@ -32,9 +32,50 @@ def sections(data: bytes) -> list[tuple[int, int, int, int]]:
     return [struct.unpack_from("<IIQQ", data, 32 + 24 * index) for index in range(count)]
 
 
+def split_table(data: bytes) -> tuple[list[tuple[int, ...]], bytes]:
+    row_count, rows_per_block, columns, data_len = struct.unpack_from("<IIII", data)
+    block = struct.Struct(f"<I{columns}i{columns}B")
+    end = 16 + math.ceil(row_count / rows_per_block) * block.size
+    bits = int.from_bytes(data[end : end + data_len], "little")
+    rows = []
+    for row in range(row_count):
+        start, *rest = block.unpack_from(data, 16 + row // rows_per_block * block.size)
+        lows, widths = rest[:columns], rest[columns:]
+        at, values = start + row % rows_per_block * sum(widths), []
+        for low, width in zip(lows, widths, strict=True):
+            values.append(low + (bits >> at) % 2**width)
+            at += width
+        rows.append(tuple(values))
+    return rows, data[end + data_len :]
+
+
+def table_rows(data: bytes) -> list[tuple[int, ...]]:
+    rows, rest = split_table(data)
+    if rest:
+        raise ValueError(f"{len(rest)} bytes after the table")
+    return rows
+
+
 def star_records(data: bytes) -> list[tuple[int, ...]]:
     _, _, offset, length = sections(data)[1]
-    return [RECORD.unpack_from(data, offset + start) for start in range(0, length, RECORD.size)]
+    return table_rows(data[offset : offset + length])
+
+
+class TableTest(unittest.TestCase):
+    def test_rows_come_back(self) -> None:
+        random = np.random.default_rng(1)
+        wide = random.integers(-(2**31), 2**31, (300, 3))
+        steady = np.stack([np.arange(300), random.integers(0, 9, 300), np.full(300, -7)], axis=1)
+        for rows in (wide, steady, wide[:1], wide[:32], wide[:33]):
+            with self.subTest(len(rows)):
+                self.assertEqual(table_rows(pack.encode_table(rows)), list(map(tuple, rows)))
+        self.assertLess(len(pack.encode_table(steady)), 300 * 2)
+        self.assertEqual(split_table(pack.encode_table([]) + b"rest"), ([], b"rest"))
+
+    def test_rows_out_of_range_are_refused(self) -> None:
+        for rows in ([(2**31,)], [(-(2**31) - 1,)], [1, 2]):
+            with self.subTest(rows), self.assertRaises(ValueError):
+                pack.encode_table(rows)
 
 
 class GoldenPackTest(unittest.TestCase):
@@ -121,10 +162,9 @@ class DesignationsSectionTest(unittest.TestCase):
 
     def test_encode_designations_layout(self) -> None:
         data = pack.encode_designations(read_stars(GOLDEN_STARS))
-        self.assertEqual(len(data), 48)
         self.assertEqual(
-            [pack.DESIGNATION.unpack_from(data, offset) for offset in range(0, 48, 12)],
-            [(1, 32349), (1, 87937), (2, 4_628_002_371), (3, 3)],
+            split_table(data),
+            ([(1, 32349), (1, 87937), (2, 0), (3, 1)], struct.pack("<QQ", 4_628_002_371, 3)),
         )
 
     def test_designations_reject_synthetic_keys(self) -> None:
@@ -145,12 +185,11 @@ class DesignationsSectionTest(unittest.TestCase):
         ]
         designations = pack.encode_designations(stars)
         self.assertEqual(
-            [pack.DESIGNATION.unpack_from(designations, offset) for offset in range(0, 36, 12)],
-            [(3, 3), (3, 6), (3, 9)],
+            split_table(designations), ([(3, 0), (3, 1), (3, 2)], struct.pack("<QQQ", 3, 6, 9))
         )
         records = pack.encode_stars(stars)
         self.assertEqual(
-            [RECORD.unpack_from(records, offset)[0] for offset in range(0, 60, 20)],
+            [record[0] for record in table_rows(records)],
             [35_791_394, 71_582_788, 107_374_182],
         )
         self.assertEqual([star.source_id for star in pack.core_order(stars)], [3, 6, 9])
@@ -161,12 +200,9 @@ class NamesSectionTest(unittest.TestCase):
         data = pack.encode_names(
             read_stars(GOLDEN_STARS), {87937: "Barnard’s Star", 32349: "Sirius"}
         )
-        self.assertEqual(data[:8], struct.pack("<I4x", 2))
         self.assertEqual(
-            [struct.unpack_from("<III", data, offset) for offset in (8, 20)],
-            [(0, 0, 6), (1, 6, 16)],
+            split_table(data), ([(0, 0, 6), (1, 6, 16)], "SiriusBarnard’s Star".encode())
         )
-        self.assertEqual(data[32:], "SiriusBarnard’s Star".encode())
 
     def test_encode_names_rejects_bad_names(self) -> None:
         stars = read_stars(GOLDEN_STARS)
@@ -182,12 +218,9 @@ class NicknamesSectionTest(unittest.TestCase):
             ["Boo", "Ori"],
             [("Ori", "Hunter"), ("HIP 32349", "Dog Star"), ("Ori", "Giant")],
         )
-        self.assertEqual(data[:8], struct.pack("<I4x", 3))
         self.assertEqual(
-            [struct.unpack_from("<III", data, offset) for offset in (8, 20, 32)],
-            [(0, 0, 8), (5, 8, 6), (5, 14, 5)],
+            split_table(data), ([(0, 0, 8), (5, 8, 6), (5, 14, 5)], b"Dog StarHunterGiant")
         )
-        self.assertEqual(data[44:], b"Dog StarHunterGiant")
 
     def test_bad_nicknames_are_rejected(self) -> None:
         stars = read_stars(GOLDEN_STARS)
@@ -258,19 +291,37 @@ class StarFactsSectionTest(unittest.TestCase):
 
     def test_encode_star_facts_layout(self) -> None:
         near = replace(self.FACTS, distance_ly=8.5, exact=True, spectral_type="A0m", names=())
+        facts, types, names = pack.encode_star_facts([self.FACTS, pack.StarFacts(), near])
+        self.assertEqual((facts[0], types[0], names[0]), (16, 17, 18))
         self.assertEqual(
-            pack.encode_star_facts([self.FACTS, pack.StarFacts(), near]),
+            table_rows(facts[1]),
             [
-                (
-                    16,
-                    struct.pack("<IIfHH", 39801, 113271, 497.5, 2061, 2)
-                    + bytes(16)
-                    + struct.pack("<IIfHH", 39801, 113271, 8.5, 2061 + 32768, 1),
-                ),
-                (17, struct.pack("<I4x6I", 2, 0, 0, 3, 1, 3, 4) + b"A0mM2Ib"),
-                (18, struct.pack("<I4x6I", 2, 0, 0, 6, 0, 6, 6) + "α Ori58 Ori".encode()),
+                (39801, 113271, 1 + 2 * 90 + 50 - 10, 2061, 2),
+                (0, 0, 0, 0, 0),
+                (39801, 113271, 1 + 450 + 85, 2061, 1),
             ],
         )
+        self.assertEqual(split_table(types[1]), ([(0, 0, 3), (1, 3, 4)], b"A0mM2Ib"))
+        self.assertEqual(split_table(names[1]), ([(0, 0, 6), (0, 6, 6)], "α Ori58 Ori".encode()))
+
+    def test_distances_keep_the_digits_that_the_card_shows(self) -> None:
+        for light_years, digits, power in (
+            (1.04, 10, -1),
+            (4.25, 43, -1),
+            (9.96, 10, 0),
+            (12.5, 13, 0),
+            (99.4, 99, 0),
+            (497.5, 50, 1),
+            (1249.9, 12, 2),
+            (99_400.0, 99, 3),
+        ):
+            with self.subTest(light_years):
+                facts = replace(self.FACTS, distance_ly=light_years)
+                row = table_rows(pack.encode_star_facts([facts])[0][1])[0]
+                self.assertEqual(row[2], 1 + (power + 1) * 90 + digits - 10)
+        for light_years in (0.94, 99_500.0):
+            with self.subTest(light_years), self.assertRaises(ValueError):
+                pack.encode_star_facts([replace(self.FACTS, distance_ly=light_years)])
 
     def test_encode_star_facts_rejects(self) -> None:
         for change in ({"hd": 359_084}, {"sao": -1}, {"hr": 9_111}, {"spectral_type": "x" * 65}):
@@ -298,10 +349,14 @@ class DeepSkySectionTest(unittest.TestCase):
             band=0,
             display_mag=8.0,
         )
+        blue = replace(self.GALAXY, mag=4.51, band=2)
         self.assertEqual(
-            pack.encode_deep_sky([self.GALAXY, unknown]),
-            struct.pack("<IiHHhhBBBx", 2**30, -(2**29), 12050, 4025, 3750, 3750, 1, 1, 35)
-            + struct.pack("<IiHHhhBBBx", 2**30, -(2**29), 0, 0, -32768, 8000, 9, 0, 255),
+            table_rows(pack.encode_deep_sky([self.GALAXY, blue, unknown])),
+            [
+                (6_480_000, -3_240_000, 12050, 4025, 375, 1, 1, 35),
+                (6_480_000, -3_240_000, 12050, 4025, 375, 1, 2, 35),
+                (6_480_000, -3_240_000, 0, 0, 800, 9, 0, 255),
+            ],
         )
 
     def test_encode_deep_sky_rejects(self) -> None:
@@ -313,14 +368,18 @@ class DeepSkySectionTest(unittest.TestCase):
             {"kind": 0},
             {"kind": 11},
             {"display_mag": float("nan")},
+            {"display_mag": 3.76},
+            {"band": 2},
+            {"band": 0},
+            {"mag": None},
         ):
             with self.subTest(change), self.assertRaises(ValueError):
                 pack.encode_deep_sky([replace(self.GALAXY, **change)])
 
     def test_labels_keep_their_object(self) -> None:
         self.assertEqual(
-            pack.encode_labels([("M 31", "NGC 224"), (), ("B 33",)]),
-            struct.pack("<I4x9I", 3, 0, 0, 4, 0, 4, 7, 2, 11, 4) + b"M 31NGC 224B 33",
+            split_table(pack.encode_labels([("M 31", "NGC 224"), (), ("B 33",)])),
+            ([(0, 0, 4), (0, 4, 7), (2, 11, 4)], b"M 31NGC 224B 33"),
         )
 
 
@@ -360,40 +419,38 @@ class LinesSectionTest(unittest.TestCase):
 
 class EphemerisSectionTest(unittest.TestCase):
     def test_ephemeris_section_layout(self) -> None:
-        first = np.arange(12, dtype=np.float32).reshape(2, 3, 2)
-        second = np.array([[[7.0], [8.0], [9.0]]], dtype=np.float32)
+        first = np.arange(12, dtype=np.int32).reshape(2, 3, 2)
+        second = np.array([[[7], [-8], [9]]], dtype=np.int32)
         data = pack.encode_ephemeris(
             81.3,
             [
-                pack.SeriesRecord(301, 2_415_018.5, 32.0, first),
-                pack.SeriesRecord(10, 2_415_018.5, 73_053.0, second),
+                pack.SeriesRecord(301, 2_415_018.5, 32.0, 0.5, first),
+                pack.SeriesRecord(10, 2_415_018.5, 73_053.0, 2.0, second),
             ],
         )
-        self.assertEqual(len(data), 16 + 2 * 32 + (2 * 3 * 2 + 1 * 3 * 1) * 4)
         self.assertEqual(struct.unpack_from("<dI4x", data, 0), (81.3, 2))
-        self.assertEqual(struct.unpack_from("<IIIIdd", data, 16), (301, 1, 2, 0, 2_415_018.5, 32.0))
-        self.assertEqual(struct.unpack_from("<12f", data, 48), tuple(range(12)))
-        self.assertEqual(
-            struct.unpack_from("<IIIIdd", data, 96), (10, 0, 1, 0, 2_415_018.5, 73_053.0)
-        )
-        self.assertEqual(struct.unpack_from("<3f", data, 128), (7.0, 8.0, 9.0))
+        self.assertEqual(struct.unpack_from("<I4xddd", data, 16), (301, 2_415_018.5, 32.0, 0.5))
+        rows, rest = split_table(data[48:])
+        self.assertEqual(rows, [(0, 1, 2, 3, 4, 5), (6, 7, 8, 9, 10, 11)])
+        self.assertEqual(struct.unpack_from("<I4xddd", rest), (10, 2_415_018.5, 73_053.0, 2.0))
+        self.assertEqual(table_rows(rest[32:]), [(7, -8, 9)])
 
     def test_ephemeris_rejects_bad_input(self) -> None:
-        good = np.zeros((1, 3, 1), dtype=np.float32)
-        for ratio, interval_days, coefficients in [
-            (81.3, 1.0, np.full((1, 3, 1), np.nan, dtype=np.float32)),
-            (81.3, 1.0, np.zeros((1, 3, 1))),
-            (81.3, 1.0, np.zeros((1, 2, 1), dtype=np.float32)),
-            (81.3, 1.0, np.zeros((0, 3, 1), dtype=np.float32)),
-            (81.3, 1.0, np.zeros((1, 3, 0), dtype=np.float32)),
-            (81.3, 0.0, good),
-            (81.3, -1.0, good),
-            (float("inf"), 1.0, good),
+        good = np.zeros((1, 3, 1), dtype=np.int32)
+        for ratio, interval_days, step_km, coefficients in [
+            (81.3, 1.0, 1.0, np.zeros((1, 3, 1))),
+            (81.3, 1.0, 1.0, np.zeros((1, 2, 1), dtype=np.int32)),
+            (81.3, 1.0, 1.0, np.zeros((0, 3, 1), dtype=np.int32)),
+            (81.3, 1.0, 1.0, np.zeros((1, 3, 0), dtype=np.int32)),
+            (81.3, 0.0, 1.0, good),
+            (81.3, -1.0, 1.0, good),
+            (81.3, 1.0, 0.0, good),
+            (81.3, 1.0, float("nan"), good),
+            (float("inf"), 1.0, 1.0, good),
         ]:
             with self.assertRaises(ValueError):
-                pack.encode_ephemeris(
-                    ratio, [pack.SeriesRecord(10, 2_415_018.5, interval_days, coefficients)]
-                )
+                series = pack.SeriesRecord(10, 2_415_018.5, interval_days, step_km, coefficients)
+                pack.encode_ephemeris(ratio, [series])
 
 
 class ZonesSectionTest(unittest.TestCase):

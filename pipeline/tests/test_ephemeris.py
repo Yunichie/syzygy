@@ -8,11 +8,12 @@ from syzygy_pipeline.ephemeris import END_JD, START_JD
 from syzygy_pipeline.pack import SeriesRecord
 
 COARSE_GRID = np.linspace(START_JD, END_JD, 2_000)
+PLANET_SCALE = 1e5
 
 
 def cubic(jd: np.ndarray) -> np.ndarray:
-    t = (jd - START_JD) / 1000
-    return np.array([t**3, 2 * t, np.full_like(t, 5.0)])
+    t = (jd - (START_JD + END_JD) / 2) / 1000
+    return PLANET_SCALE * np.array([t**3, 2 * t, np.full_like(t, 5.0)])
 
 
 def circle(jd: np.ndarray) -> np.ndarray:
@@ -24,11 +25,16 @@ class EphemerisTest(unittest.TestCase):
     def test_fit_reproduces_a_cubic(self) -> None:
         series = ephemeris.fit_series(1, cubic, 512.0, 7)
         jd = np.random.default_rng(1).uniform(START_JD, END_JD, 1_000)
-        np.testing.assert_allclose(ephemeris.evaluate(series, jd), cubic(jd), rtol=1e-6, atol=1e-4)
+        fitted = ephemeris.evaluate(series, jd)
+        np.testing.assert_allclose(fitted, cubic(jd), rtol=1e-6, atol=1e-4 * PLANET_SCALE)
+
+    def test_coefficients_that_do_not_fit_are_refused(self) -> None:
+        with self.assertRaises(ValueError):
+            ephemeris.fit_series(301, lambda jd: 1e6 * circle(jd), 512.0, 7)
 
     def test_segment_boundaries_use_the_right_segment(self) -> None:
-        constants = np.array([[[1.0]] * 3, [[2.0]] * 3, [[3.0]] * 3], dtype=np.float32)
-        series = SeriesRecord(1, START_JD, 10.0, constants)
+        constants = np.array([[[1]] * 3, [[2]] * 3, [[3]] * 3], dtype=np.int32)
+        series = SeriesRecord(1, START_JD, 10.0, 1.0, constants)
         jd = np.array([START_JD, START_JD + 10, START_JD + 20, START_JD + 30])
         np.testing.assert_array_equal(ephemeris.evaluate(series, jd)[0], [1.0, 2.0, 3.0, 3.0])
 

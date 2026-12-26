@@ -15,6 +15,7 @@ from syzygy_pipeline import (
     deep_sky,
     ephemeris,
     faint,
+    galaxy_pack,
     merge,
     names,
     pack,
@@ -46,6 +47,7 @@ CORE_STAR_COUNT = range(40_000, 60_001)
 FAINT_V_LIMIT_MAG = 12.3
 FAINT_STAR_COUNT = range(2_900_000, 3_100_001)
 GALAXY_COUNT = 2_300_000
+GALAXY_BANDS = 49
 SOURCES = {
     "gaia_dr3_bright": "Gaia DR3 (ESA/Gaia/DPAC), stars and Milky Way",
     "hipparcos": "Hipparcos (ESA)",
@@ -84,16 +86,18 @@ def read_lines(path: Path) -> list[tuple[str, int, int]]:
 
 
 def _golden_series() -> list[pack.SeriesRecord]:
-    positions_km = {10: (0.0, 0.0, 0.0), 3: (149_597_870.7, 0.0, 0.0), 301: (384_400.0, 0.0, 0.0)}
+    places_km = {10: (0.0, 0.0, 0.0), 3: (149_597_870.7, 0.0, 0.0), 301: (384_400.0, 0.0, 0.0)}
+
+    def at_km(naif_id: int) -> tuple[float, float, float]:
+        return places_km.get(naif_id, (0.0, 1e8 * naif_id, 0.0))
+
     return [
         pack.SeriesRecord(
             naif_id,
             ephemeris.START_JD,
             ephemeris.END_JD - ephemeris.START_JD,
-            np.array(
-                [[[axis] for axis in positions_km.get(naif_id, (0.0, 1e8 * naif_id, 0.0))]],
-                dtype=np.float32,
-            ),
+            1.0,
+            np.array([[[round(axis)] for axis in at_km(naif_id)]], np.int32),
         )
         for naif_id in ephemeris.ORDER
     ]
@@ -248,7 +252,7 @@ def _write_faint_stars(
 ) -> None:
     sections = [
         (pack.MANIFEST, pack.encode_manifest(manifest)),
-        *pack.encode_faint_stars(*faint.in_tiles(known)),
+        *faint.encode(known),
     ]
     pack.write_pack(out, pack_id, 1, sections)
 
@@ -264,9 +268,9 @@ def golden_faint_stars(out: Path) -> None:
             ("credit", "Syzygy"),
         ],
         [
-            pack.StarRecord(5 << 51, 60, 20, None, None, 12.0, 0.65),
-            pack.StarRecord((5 << 51) + 1, 61, 21, -20, 30, 8.5, None),
-            pack.StarRecord((5 << 51) + 2, 67, 20, 0, 0, 10.25, 1.5),
+            pack.StarRecord(5 << 51 | 31249 << 35, 60, 20, None, None, 12.0, 0.65),
+            pack.StarRecord(5 << 51 | 1 << 32 | 7 << 7, 61, 21, -20, 30, 8.5, None),
+            pack.StarRecord(5 << 51 | 9 << 32 | 123_456 << 7, 67, 20, 0, 0, 10.25, 1.5),
             pack.StarRecord(9 << 51, 269.45, 4.74, -801.551, 10362.394, 9.54, 1.57, hip=87937),
             pack.StarRecord(10**19 + 4, 270, 5, None, None, 11.0, 0.0, hip=4),
         ],
@@ -497,11 +501,11 @@ def _write_asteroids(
     pack_id: str,
     manifest: Sequence[tuple[str, str]],
     known: Sequence[asteroids.Asteroid],
-    orbits: np.ndarray,
+    stored: asteroids.StoredOrbits,
 ) -> None:
     sections = [
         (pack.MANIFEST, pack.encode_manifest(manifest)),
-        *pack.encode_asteroids(known, orbits),
+        *pack.encode_asteroids(known, stored),
     ]
     pack.write_pack(out, pack_id, 1, sections)
 
@@ -512,11 +516,11 @@ def golden_asteroids(out: Path) -> None:
         asteroids.Asteroid(433, "Test Éros", 0, 10.4, 0.46, (1.46, -0.2, 0.1, 0.1, -0.05, 2.0)),
         asteroids.Asteroid(5000, "", 0, 8.5, -0.12, (3.1, 0.0, 0.0, 0.0, 0.0, 3.0)),
     ]
-    elements = np.array([each.elements for each in known])
-    years = np.arange(asteroids.YEARS)[:, None]
-    turned = asteroids.YEAR_DAYS * np.sqrt(asteroids.GM[0] / elements[:, 0] ** 3)
-    orbits = np.repeat(elements[None], asteroids.YEARS, axis=0)
-    orbits[:, :, 5] = np.remainder(orbits[:, :, 5] + years * turned, 2 * np.pi)
+    orbits = np.repeat([[each.elements for each in known]], asteroids.YEARS, axis=0)
+    orbits[:, 2, 0] *= 1 + 1e-5 * np.arange(asteroids.YEARS)
+    turned = asteroids.YEAR_DAYS * np.sqrt(asteroids.GM[0] / orbits[:, :, 0] ** 3)
+    orbits[1:, :, 5] += np.cumsum((turned[1:] + turned[:-1]) / 2, axis=0)
+    orbits[:, :, 5] = np.remainder(orbits[:, :, 5], 2 * np.pi)
     orbits[26, 1] = 0
     _write_asteroids(
         out,
@@ -528,7 +532,7 @@ def golden_asteroids(out: Path) -> None:
             ("credit", "Syzygy"),
         ],
         known,
-        orbits,
+        asteroids.store_orbits(orbits, ephemeris.stored_planets(81.3, _golden_series())),
     )
 
 
@@ -547,7 +551,9 @@ def build_asteroids(cache: Path, out: Path) -> None:
     print(f"stored orbits miss by {median:.3f}' (median), {most:.3f}' (99%), {worst:.3f}' (worst)")
     for year, index in np.argwhere(errors > asteroids.MAX_ERROR_ARCMIN):
         print(f"hidden: {known[index].number} {known[index].name} in {2000 + year}")
-    print(f"at most {asteroids.validate(known, orbits, kernel):.3f}' from JPL Horizons")
+    ratio, series, _ = ephemeris.fit_ephemeris(kernel)
+    stored = asteroids.store_orbits(orbits, ephemeris.stored_planets(ratio, series))
+    print(f"at most {asteroids.validate(known, stored.orbits, kernel):.3f}' from JPL Horizons")
     out.parent.mkdir(parents=True, exist_ok=True)
     manifest = [
         ("pack", "asteroids"),
@@ -555,7 +561,7 @@ def build_asteroids(cache: Path, out: Path) -> None:
         ("source", "Asteroids: JPL Small-Body Database (NASA/JPL-Caltech), paths by Syzygy"),
         ("credit", sources["jpl_asteroids"]["credit"]),
     ]
-    _write_asteroids(out, "asteroids", manifest, known, orbits)
+    _write_asteroids(out, "asteroids", manifest, known, stored)
     print(f"{len(known)} asteroids, {out.stat().st_size} bytes, {out}")
 
 
@@ -564,11 +570,11 @@ def _write_galaxies(
     pack_id: str,
     manifest: Sequence[tuple[str, str]],
     galaxies: Sequence[deep_sky.DeepSkyObject],
+    bands: int,
 ) -> None:
-    ordered, tiles = regalade.in_tiles(galaxies)
     sections = [
         (pack.MANIFEST, pack.encode_manifest(manifest)),
-        *pack.encode_galaxies(ordered, tiles),
+        *galaxy_pack.encode_galaxies(galaxies, bands),
     ]
     pack.write_pack(out, pack_id, 1, sections)
 
@@ -579,6 +585,8 @@ def golden_galaxies(out: Path) -> None:
         ("WISEA J100004.80+100100.0", 150.02, 10.0167, None, None, None, 17.5),
         ("The Exemplar", 150.5, -30, 2.0, 2.0, 0, 11.0),
         ("2MASX J10022400-3012000", 150.6, -30.2, 0.4, 0.2, 90, 16.0),
+        ("UGC 12", 300, 40, 0.8, 0.4, 120, 15.0),
+        ("LCRS B195803.4+395200", 300.1, 40, 1.2, 1.2, 10, 15.0),
     ]
     galaxies = [
         deep_sky.DeepSkyObject(
@@ -597,6 +605,7 @@ def golden_galaxies(out: Path) -> None:
             ("credit", "Syzygy"),
         ],
         galaxies,
+        bands=2,
     )
 
 
@@ -616,7 +625,7 @@ def build_galaxies(cache: Path, out: Path) -> None:
         ("source", "Galaxies: REGALADE"),
         ("credit", sources["regalade"]["credit"]),
     ]
-    _write_galaxies(out, "galaxies", manifest, galaxies)
+    _write_galaxies(out, "galaxies", manifest, galaxies, GALAXY_BANDS)
     print(
         f"{len(galaxies)} galaxies, V {galaxies[0].mag:.3f} to {galaxies[-1].mag:.3f},"
         f" {out.stat().st_size} bytes, {out}"

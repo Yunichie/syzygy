@@ -283,6 +283,15 @@ impl Ephemeris {
         }
     }
 
+    pub(crate) fn heliocentric_au(
+        &self,
+        naif_id: u32,
+        tdb_jd: f64,
+    ) -> Result<[f64; 3], EphemerisError> {
+        let position_km = self.position_km(naif_id, tdb_jd)?;
+        Ok(subtract(position_km, self.position_km(SUN, tdb_jd)?).map(|value| value / AU_KM))
+    }
+
     pub fn apparent(
         &self,
         body: Body,

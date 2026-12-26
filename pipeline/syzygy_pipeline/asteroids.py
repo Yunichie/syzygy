@@ -41,11 +41,17 @@ SETTLED_AU = 1e-15
 FIT_ROUNDS = 4
 MAX_ERROR_ARCMIN = 5.0
 MAX_HORIZONS_ARCMIN = 1.0
+BASE_YEAR = 27
+CORRECTION_RAD = math.radians(0.1 / 3600)
+PULLING = (2, EARTH, 4, 5, 6)
+GUIDE_YEARS = 25
+MARGIN_SHARE, MARGIN_DEG, MARGIN_MAG = 1.2, 0.1, 0.05
 HORIZONS = Path(__file__).parent.parent / "reference" / "horizons-asteroids.csv"
 
 ORDER = 8
 POWERS = np.arange(ORDER)
 NODES = (np.polynomial.legendre.leggauss(ORDER)[0] + 1) / 2
+NODE_SHARES = np.polynomial.legendre.leggauss(ORDER)[1] / 2
 TO_POWERS = np.linalg.inv(np.vander(NODES, increasing=True))
 
 COLUMNS = (
@@ -66,6 +72,25 @@ class Asteroid:
     elements: tuple[float, ...]
 
 
+@dataclass(frozen=True)
+class StoredOrbits:
+    orbits: np.ndarray
+    base: np.ndarray
+    corrections: np.ndarray
+    hidden: np.ndarray
+    drift_deg: np.ndarray
+    margin_deg: np.ndarray
+    margin_mag: np.ndarray
+
+
+@dataclass(frozen=True)
+class YearPull:
+    fit: np.ndarray
+    first_half: np.ndarray
+    second_half: np.ndarray
+    factor: np.ndarray
+
+
 def _velocity_weights(theta: np.ndarray) -> np.ndarray:
     return theta[:, None] ** (POWERS + 1) / (POWERS + 1) @ TO_POWERS
 
@@ -75,6 +100,12 @@ def _position_weights(theta: np.ndarray) -> np.ndarray:
 
 
 NODE_WEIGHTS = _position_weights(NODES)
+
+
+PULL_DAYS = (NODES - 0.5) * YEAR_DAYS
+FIRST_HALF = YEAR_DAYS * _velocity_weights(np.array([0.5]))
+SINCE_MIDDLE = YEAR_DAYS * _velocity_weights(NODES) - FIRST_HALF
+SECOND_HALF = YEAR_DAYS * _velocity_weights(np.ones(1)) - FIRST_HALF
 
 
 def brightest_reachable_mag(
@@ -385,3 +416,177 @@ def yearly_orbits(
         for chunk, (chunk_orbits, chunk_errors) in zip(chunks, work, strict=True):
             orbits[:, chunk], errors[:, chunk] = chunk_orbits, chunk_errors
     return orbits, errors
+
+
+def _partials(elements: np.ndarray, days: np.ndarray) -> tuple[np.ndarray, ...]:
+    a, h, k, p, q, _ = np.moveaxis(elements, -1, 0)[..., None]
+    f, g, w = _axes(elements)
+    position, velocity = states(elements, days)
+    (x, y), (u, v) = (
+        (np.einsum("ntx,nx->nt", value, f), np.einsum("ntx,nx->nt", value, g))
+        for value in (position, velocity)
+    )
+    motion, minor = np.sqrt(GM[0] / a**3), np.sqrt(1 - h**2 - k**2)
+    turn, tilt = 1 / (motion * (1 + minor)), 2 / (1 + p**2 + q**2)
+    along, level = 1 / (motion * a * minor), 0 * x
+    by_element = [
+        [x / a - 1.5 * days / a * u, y / a - 1.5 * days / a * v, level],
+        [y * v * along - k * u * turn, -x * v * along - k * v * turn - a, level],
+        [y * u * along + h * u * turn - a, -x * u * along + h * v * turn, level],
+        [q * y * tilt, -q * x * tilt, -x * tilt],
+        [-p * y * tilt, p * x * tilt, y * tilt],
+        [u / motion, v / motion, level],
+    ]
+    slopes = np.moveaxis(np.array(by_element), (0, 1), (-1, -2))
+    return position, slopes, np.stack([f, g, w], axis=1)
+
+
+def _axes(elements: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    p, q = elements[:, 3], elements[:, 4]
+    scale = (1 + p**2 + q**2)[:, None]
+    f = np.stack([1 - p**2 + q**2, 2 * p * q, -2 * p], axis=-1) / scale
+    g = np.stack([2 * p * q, 1 + p**2 - q**2, 2 * q], axis=-1) / scale
+    return f, g, np.stack([2 * p, -2 * q, 1 - p**2 - q**2], axis=-1) / scale
+
+
+def _brackets(elements: np.ndarray) -> np.ndarray:
+    a, h, k, p, q, _ = elements.T
+    minor, scale = np.sqrt(1 - h**2 - k**2), 1 + p**2 + q**2
+    area = np.sqrt(GM[0] * a)
+    turn, tilt = minor / (area * (1 + minor)), scale / (2 * area * minor)
+    brackets = np.zeros((len(elements), 6, 6))
+    for row, column, value in (
+        (0, 5, 2 * a / area),
+        (1, 2, minor / area),
+        (1, 3, k * p * tilt),
+        (1, 4, k * q * tilt),
+        (1, 5, -h * turn),
+        (2, 3, -h * p * tilt),
+        (2, 4, -h * q * tilt),
+        (2, 5, -k * turn),
+        (3, 4, scale * tilt / 2),
+        (3, 5, -p * tilt),
+        (4, 5, -q * tilt),
+    ):
+        brackets[:, row, column], brackets[:, column, row] = value, -value
+    return brackets
+
+
+def _pulling(bodies: Bodies, year: int) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    at = bodies(START_JD + (year + 0.5) * YEAR_DAYS + PULL_DAYS)
+    order = list(GM_KM3_PER_S2)
+    earth, moon = order.index(EARTH), order.index(MOON)
+    masses, places = GM.copy(), at - at[:, :1]
+    earth_au = places[:, earth].copy()
+    masses[earth] += GM[moon]
+    places[:, earth] += (places[:, moon] - earth_au) * GM[moon] / masses[earth]
+    chosen = [order.index(naif_id) for naif_id in PULLING]
+    masses, places = masses[chosen], places[:, chosen]
+    sun = np.einsum("tbx,tb,b->tx", places, np.sum(places**2, axis=-1) ** -1.5, masses)
+    return masses, places, sun, earth_au
+
+
+def _year_pull(elements: np.ndarray, bodies: Bodies, year: int) -> YearPull:
+    masses, places, sun, earth = _pulling(bodies, year)
+    position, slopes, axes = _partials(elements, PULL_DAYS)
+    apart = places - position[:, :, None]
+    pull = np.einsum("ntbx,ntb,b->ntx", apart, np.sum(apart**2, axis=-1) ** -1.5, masses) - sun
+    work = np.einsum("ntxe,nxy,nty->nte", slopes, axes, pull)
+    changes = np.einsum("nef,ntf->nte", _brackets(elements), work)
+    weight = NODE_SHARES / np.sum((position - earth) ** 2, axis=-1)
+    since = np.einsum("st,nte->nse", SINCE_MIDDLE, changes)
+    moved = np.einsum("nsxe,nse->nsx", slopes, since)
+    normal = np.einsum("nsxe,nsxf,ns->nef", slopes, slopes, weight)
+    across = np.einsum("nsxe,nsx,ns->ne", slopes, moved, weight)
+    return YearPull(
+        np.linalg.solve(normal, across[..., None])[..., 0],
+        (FIRST_HALF @ changes)[:, 0],
+        (SECOND_HALF @ changes)[:, 0],
+        np.linalg.cholesky(normal),
+    )
+
+
+def _advanced(elements: np.ndarray, years: np.ndarray | int) -> np.ndarray:
+    turned = years * YEAR_DAYS * np.sqrt(GM[0] / elements[:, 0] ** 3)
+    return np.concatenate([elements[:, :5], (elements[:, 5] + turned)[:, None]], axis=1)
+
+
+def _base_orbits(orbits: np.ndarray, hidden: np.ndarray) -> np.ndarray:
+    away = np.where(hidden, YEARS, np.abs(np.arange(YEARS)[:, None] - BASE_YEAR))
+    nearest = away.argmin(axis=0)
+    if away.min(axis=0).max() == YEARS:
+        raise ValueError("an asteroid is hidden in every year")
+    base = orbits[nearest, np.arange(orbits.shape[1])].astype(float)
+    return _advanced(base, BASE_YEAR - nearest).astype(np.float32).astype(float)
+
+
+def store_orbits(orbits: np.ndarray, bodies: Bodies) -> StoredOrbits:
+    hidden = orbits[:, :, 0] == 0
+    base = _base_orbits(orbits, hidden)
+    corrections, stored = np.zeros(orbits.shape, np.int64), np.empty(orbits.shape)
+    stored[BASE_YEAR] = base
+    for side in (1, -1):
+        elements, pull = base, _year_pull(base, bodies, BASE_YEAR)
+        for year in range(BASE_YEAR + side, YEARS if side > 0 else -1, side):
+            leaving = pull.second_half if side > 0 else -pull.first_half
+            edge = _advanced(elements - pull.fit + leaving, side)
+            pull = _year_pull(edge, bodies, year)
+            entering = pull.first_half if side > 0 else -pull.second_half
+            guess = edge + entering + pull.fit
+            miss = orbits[year] - guess
+            miss[:, 5] = np.remainder(miss[:, 5] + np.pi, 2 * np.pi) - np.pi
+            miss[hidden[year]] = 0
+            units = np.einsum("nfe,nf->ne", pull.factor, miss) / CORRECTION_RAD
+            corrections[year] = np.rint(units)
+            change = np.linalg.solve(pull.factor.transpose(0, 2, 1), corrections[year][..., None])
+            elements = stored[year] = guess + CORRECTION_RAD * change[..., 0]
+    drift_deg = _drift_deg(stored)
+    margins = _margins(stored, hidden, drift_deg, bodies)
+    stored[hidden] = 0
+    return StoredOrbits(stored, base, corrections, hidden, drift_deg, *margins)
+
+
+def _drift_deg(stored: np.ndarray) -> np.ndarray:
+    years = np.arange(YEARS) - BASE_YEAR
+    steady = np.stack([_advanced(stored[BASE_YEAR], year)[:, 5] for year in years])
+    ahead = np.unwrap(stored[:, :, 5] - steady, axis=0)
+    ahead -= np.rint(ahead[BASE_YEAR] / (2 * np.pi)) * 2 * np.pi
+    powers = (years / GUIDE_YEARS)[:, None] ** (1, 2)
+    fitted = np.linalg.lstsq(powers, np.degrees(ahead), rcond=None)[0].T
+    return np.rint(fitted * 100).clip(-32_767, 32_767) / 100
+
+
+def _margins(
+    stored: np.ndarray, hidden: np.ndarray, drift_deg: np.ndarray, bodies: Bodies
+) -> tuple[np.ndarray, np.ndarray]:
+    times = sample_times()
+    places = bodies(times)
+    earth = places[:, list(GM_KM3_PER_S2).index(EARTH)] - places[:, 0]
+    base = stored[BASE_YEAR]
+    motion = np.sqrt(GM[0] / base[:, :1] ** 3)
+    margin_deg, margin_mag = np.zeros((2, len(base)))
+    for year in range(YEARS):
+        inside = slice(year * SAMPLES_PER_YEAR, (year + 1) * SAMPLES_PER_YEAR + 1)
+        days = times[inside] - START_JD - (year + 0.5) * YEAR_DAYS
+        since = days + (year - BASE_YEAR) * YEAR_DAYS
+        share = since / YEAR_DAYS / GUIDE_YEARS
+        guide = np.repeat(base[:, None], len(days), axis=1)
+        guide[:, :, 5] += motion * since + np.radians(drift_deg @ [share, share**2])
+        guided = states(guide.reshape(-1, 6), np.zeros(1))[0].reshape(*guide.shape[:2], 3)
+        true = states(stored[year], days)[0]
+        angle, fainter = _apart(guided, true, earth[inside])
+        shown = ~hidden[year]
+        margin_deg[shown] = np.maximum(margin_deg, angle.max(axis=1))[shown]
+        margin_mag[shown] = np.maximum(margin_mag, fainter.max(axis=1))[shown]
+    margin_deg = np.minimum(margin_deg * MARGIN_SHARE + MARGIN_DEG, 180)
+    return margin_deg, margin_mag * MARGIN_SHARE + MARGIN_MAG
+
+
+def _apart(guided: np.ndarray, true: np.ndarray, earth: np.ndarray) -> tuple[np.ndarray, ...]:
+    a, b = guided - earth, true - earth
+    angle = np.arctan2(np.linalg.norm(np.cross(a, b), axis=-1), np.sum(a * b, axis=-1))
+    product = [
+        np.linalg.norm(from_sun, axis=-1) * np.linalg.norm(from_earth, axis=-1)
+        for from_sun, from_earth in ((guided, a), (true, b))
+    ]
+    return np.degrees(angle), 5 * np.log10(product[0] / product[1])

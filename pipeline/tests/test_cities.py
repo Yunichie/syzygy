@@ -158,8 +158,9 @@ class PackTest(unittest.TestCase):
         )
         self.assertEqual(
             sections[pack.CITIES],
-            pack.CITY.pack(5_093_333, 695_000, 1_024_621, 0, 1)
-            + pack.CITY.pack(128_967, 10_385_007, 5, 1, 0),
+            pack.encode_table(
+                [(5_093_333, 695_000, 1_024_621, 0, 1), (128_967, 10_385_007, 5, 1, 0)]
+            ),
         )
         self.assertEqual(
             sections[pack.CITY_NAMES],
