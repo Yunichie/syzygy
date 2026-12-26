@@ -1,6 +1,6 @@
 use std::f64::consts::TAU;
 
-use crate::frames::{Observer, j2000_ecliptic_from_icrs, observer_icrs_km};
+use crate::frames::{Frames, Observer, j2000_ecliptic_from_icrs};
 use crate::orbit::Orbit;
 use crate::time::{Utc, tdb_jd, tt_from_utc};
 
@@ -78,7 +78,7 @@ impl ChebyshevSeries {
                 .is_some_and(|width| count > 0 && count.is_multiple_of(width))
     }
 
-    pub(crate) fn position_velocity(&self, tdb_jd: f64) -> Option<([f64; 3], [f64; 3])> {
+    fn segment(&self, tdb_jd: f64) -> Option<([&[f64]; 3], f64)> {
         let width = self.segment_width()?;
         let count = self.coefficients.len() / width;
         let span = (tdb_jd - self.start_jd) / self.interval_days;
@@ -89,32 +89,49 @@ impl ChebyshevSeries {
             clippy::cast_possible_truncation,
             reason = "span is checked to lie within the segment count"
         )]
-        let index = (span.floor() as usize).min(count.saturating_sub(1));
-        let x = 2.0 * (span - index as f64) - 1.0;
+        let index = (span as usize).min(count.saturating_sub(1));
         let segment = self.coefficients.get(index * width..(index + 1) * width)?;
-        let mut position_km = [0.0; 3];
-        let mut velocity_km_per_day = [0.0; 3];
-        for (axis, coefficients) in segment.chunks_exact(self.degree + 1).enumerate() {
-            let (value, derivative) = clenshaw(coefficients, x);
-            position_km[axis] = value;
-            velocity_km_per_day[axis] = derivative * 2.0 / self.interval_days;
+        let (x, rest) = segment.split_at_checked(self.degree + 1)?;
+        let (y, z) = rest.split_at_checked(self.degree + 1)?;
+        Some(([x, y, z], 2.0 * (span - index as f64) - 1.0))
+    }
+
+    fn position(&self, tdb_jd: f64) -> Option<[f64; 3]> {
+        let (axes, x) = self.segment(tdb_jd)?;
+        let mut b1 = [0.0; 3];
+        let mut b2 = [0.0; 3];
+        for coefficient in falling(axes) {
+            (b1, b2) = (
+                [0, 1, 2].map(|axis| coefficient[axis] - b2[axis] + 2.0 * x * b1[axis]),
+                b1,
+            );
         }
-        Some((position_km, velocity_km_per_day))
+        let first = axes.map(|axis| axis.first().copied().unwrap_or(0.0));
+        Some([0, 1, 2].map(|axis| first[axis] + x * b1[axis] - b2[axis]))
+    }
+
+    pub(crate) fn position_velocity(&self, tdb_jd: f64) -> Option<([f64; 3], [f64; 3])> {
+        let (axes, x) = self.segment(tdb_jd)?;
+        let [mut b1, mut b2, mut d1, mut d2] = [[0.0; 3]; 4];
+        for coefficient in falling(axes) {
+            (b1, b2, d1, d2) = (
+                [0, 1, 2].map(|axis| coefficient[axis] - b2[axis] + 2.0 * x * b1[axis]),
+                b1,
+                [0, 1, 2].map(|axis| 2.0 * b1[axis] - d2[axis] + 2.0 * x * d1[axis]),
+                d1,
+            );
+        }
+        let first = axes.map(|axis| axis.first().copied().unwrap_or(0.0));
+        Some((
+            [0, 1, 2].map(|axis| first[axis] + x * b1[axis] - b2[axis]),
+            [0, 1, 2].map(|axis| (b1[axis] + x * d1[axis] - d2[axis]) * 2.0 / self.interval_days),
+        ))
     }
 }
 
-fn clenshaw(coefficients: &[f64], x: f64) -> (f64, f64) {
-    let (mut b1, mut b2, mut d1, mut d2) = (0.0, 0.0, 0.0, 0.0);
-    for &coefficient in coefficients.iter().skip(1).rev() {
-        (b1, b2, d1, d2) = (
-            coefficient + 2.0 * x * b1 - b2,
-            b1,
-            2.0 * b1 + 2.0 * x * d1 - d2,
-            d1,
-        );
-    }
-    let first = coefficients.first().copied().unwrap_or(0.0);
-    (first + x * b1 - b2, b1 + x * d1 - d2)
+fn falling([x, y, z]: [&[f64]; 3]) -> impl Iterator<Item = [f64; 3]> {
+    let axes = x.iter().zip(y).zip(z).skip(1).rev();
+    axes.map(|((&x, &y), &z)| [x, y, z])
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -182,6 +199,27 @@ pub fn moved_direction(star: &StarVectors, years: f64, earth_beta: [f64; 3]) -> 
     aberrate(moved.map(|value| value / moved_length), earth_beta)
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Vantage {
+    pub utc: Utc,
+    pub equator_from_icrs: [[f64; 3]; 3],
+    pub horizontal_from_icrs: [[f64; 3]; 3],
+    observer_icrs_km: [f64; 3],
+    earth: Result<Earth, EphemerisError>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Earth {
+    position_km: [f64; 3],
+    beta: [f64; 3],
+}
+
+impl Vantage {
+    pub fn earth_beta(&self) -> Result<[f64; 3], EphemerisError> {
+        Ok(self.earth?.beta)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Ephemeris {
     earth_moon_mass_ratio: f64,
@@ -222,13 +260,27 @@ impl Ephemeris {
     }
 
     pub fn earth_beta(&self, utc: Utc) -> Result<[f64; 3], EphemerisError> {
-        Ok(self.earth(tdb_jd(utc))?.1)
+        Ok(self.earth(tdb_jd(utc))?.beta)
     }
 
     pub fn earth_from_sun_au(&self, tdb_jd: f64) -> Result<[f64; 3], EphemerisError> {
-        let (earth_km, _) = self.earth(tdb_jd)?;
-        let (sun_km, _) = self.state(SUN, tdb_jd)?;
-        Ok(subtract(earth_km, sun_km).map(|value| value / AU_KM))
+        let earth_km = self.earth(tdb_jd)?.position_km;
+        Ok(subtract(earth_km, self.position_km(SUN, tdb_jd)?).map(|value| value / AU_KM))
+    }
+
+    pub fn vantage(&self, utc: Utc, observer: Observer) -> Vantage {
+        let Frames {
+            equator_from_icrs,
+            horizontal_from_icrs,
+            observer_icrs_km,
+        } = Frames::new(utc, observer);
+        Vantage {
+            utc,
+            equator_from_icrs,
+            horizontal_from_icrs,
+            observer_icrs_km,
+            earth: self.earth(tdb_jd(utc)),
+        }
     }
 
     pub fn apparent(
@@ -237,11 +289,7 @@ impl Ephemeris {
         utc: Utc,
         observer: Observer,
     ) -> Result<Apparent, EphemerisError> {
-        self.apparent_from(
-            |tdb_jd| self.barycentric_km(body, tdb_jd),
-            utc,
-            observer_icrs_km(utc, observer),
-        )
+        self.apparent_at(body, &self.vantage(utc, observer))
     }
 
     pub fn apparent_orbit(
@@ -250,40 +298,58 @@ impl Ephemeris {
         utc: Utc,
         observer: Observer,
     ) -> Result<Apparent, EphemerisError> {
+        self.apparent_orbit_at(orbit, &self.vantage(utc, observer))
+    }
+
+    pub fn apparent_at(&self, body: Body, vantage: &Vantage) -> Result<Apparent, EphemerisError> {
+        self.apparent_from(
+            |tdb_jd| self.barycentric_km(body, tdb_jd),
+            tdb_jd(vantage.utc),
+            vantage.earth?,
+            vantage.observer_icrs_km,
+        )
+    }
+
+    pub fn apparent_orbit_at(
+        &self,
+        orbit: &Orbit,
+        vantage: &Vantage,
+    ) -> Result<Apparent, EphemerisError> {
         self.apparent_from(
             |tdb_jd| {
                 let from_sun_au = orbit.position_au(tdb_jd).ok_or(EphemerisError::BadOrbit)?;
-                Ok(combine(self.state(SUN, tdb_jd)?.0, from_sun_au, AU_KM))
+                Ok(combine(self.position_km(SUN, tdb_jd)?, from_sun_au, AU_KM))
             },
-            utc,
-            observer_icrs_km(utc, observer),
+            tdb_jd(vantage.utc),
+            vantage.earth?,
+            vantage.observer_icrs_km,
         )
     }
 
     pub fn geocentric_longitude_rad(&self, body: Body, utc: Utc) -> Result<f64, EphemerisError> {
         let position_km = |tdb_jd| self.barycentric_km(body, tdb_jd);
-        let [x, y, _] =
-            j2000_ecliptic_from_icrs(self.apparent_from(position_km, utc, [0.0; 3])?.direction);
+        let tdb_jd = tdb_jd(utc);
+        let apparent = self.apparent_from(position_km, tdb_jd, self.earth(tdb_jd)?, [0.0; 3])?;
+        let [x, y, _] = j2000_ecliptic_from_icrs(apparent.direction);
         Ok(y.atan2(x).rem_euclid(TAU))
     }
 
     fn apparent_from(
         &self,
         position_km: impl Fn(f64) -> Result<[f64; 3], EphemerisError>,
-        utc: Utc,
+        tdb_jd: f64,
+        earth: Earth,
         earth_to_origin_km: [f64; 3],
     ) -> Result<Apparent, EphemerisError> {
-        let tdb_jd = tdb_jd(utc);
-        let (earth_km, earth_beta) = self.earth(tdb_jd)?;
-        let origin_km = add(earth_km, earth_to_origin_km);
+        let origin_km = add(earth.position_km, earth_to_origin_km);
         let mut light_time_days = 0.0;
         let mut target_km = position_km(tdb_jd)?;
-        for _ in 0..3 {
+        for _ in 0..2 {
             light_time_days =
                 length(subtract(target_km, origin_km)) / SPEED_OF_LIGHT_KM_PER_S / SECONDS_PER_DAY;
             target_km = position_km(tdb_jd - light_time_days)?;
         }
-        let (sun_km, _) = self.state(SUN, tdb_jd - light_time_days)?;
+        let sun_km = self.position_km(SUN, tdb_jd - light_time_days)?;
         let from_sun_km = subtract(target_km, sun_km);
         let sun_distance_km = length(from_sun_km);
         let from_sun = if sun_distance_km > 0.0 {
@@ -294,49 +360,55 @@ impl Ephemeris {
         let geometric_km = subtract(target_km, origin_km);
         let distance_km = length(geometric_km);
         Ok(Apparent {
-            direction: aberrate(geometric_km.map(|value| value / distance_km), earth_beta),
+            direction: aberrate(geometric_km.map(|value| value / distance_km), earth.beta),
             distance_au: distance_km / AU_KM,
             sun_distance_au: sun_distance_km / AU_KM,
             from_sun,
         })
     }
 
-    fn earth(&self, tdb_jd: f64) -> Result<([f64; 3], [f64; 3]), EphemerisError> {
-        let (barycentre_km, barycentre_velocity_km_per_day) =
-            self.state(EARTH_MOON_BARYCENTRE, tdb_jd)?;
-        let (moon_km, moon_velocity_km_per_day) = self.state(MOON, tdb_jd)?;
+    fn earth(&self, tdb_jd: f64) -> Result<Earth, EphemerisError> {
+        let state = |naif_id| {
+            self.series(naif_id)?
+                .position_velocity(tdb_jd)
+                .ok_or(EphemerisError::OutOfRange { naif_id })
+        };
+        let (barycentre_km, barycentre_velocity_km_per_day) = state(EARTH_MOON_BARYCENTRE)?;
+        let (moon_km, moon_velocity_km_per_day) = state(MOON)?;
         let earth_share = 1.0 / (1.0 + self.earth_moon_mass_ratio);
-        Ok((
-            combine(barycentre_km, moon_km, -earth_share),
-            combine(
+        Ok(Earth {
+            position_km: combine(barycentre_km, moon_km, -earth_share),
+            beta: combine(
                 barycentre_velocity_km_per_day,
                 moon_velocity_km_per_day,
                 -earth_share,
             )
             .map(|value| value / SECONDS_PER_DAY / SPEED_OF_LIGHT_KM_PER_S),
-        ))
+        })
     }
 
     fn barycentric_km(&self, body: Body, tdb_jd: f64) -> Result<[f64; 3], EphemerisError> {
         if body != Body::Moon {
-            return Ok(self.state(body.naif_id(), tdb_jd)?.0);
+            return self.position_km(body.naif_id(), tdb_jd);
         }
-        let (barycentre_km, _) = self.state(EARTH_MOON_BARYCENTRE, tdb_jd)?;
-        let (moon_km, _) = self.state(MOON, tdb_jd)?;
         Ok(combine(
-            barycentre_km,
-            moon_km,
+            self.position_km(EARTH_MOON_BARYCENTRE, tdb_jd)?,
+            self.position_km(MOON, tdb_jd)?,
             self.earth_moon_mass_ratio / (1.0 + self.earth_moon_mass_ratio),
         ))
     }
 
-    fn state(&self, naif_id: u32, tdb_jd: f64) -> Result<([f64; 3], [f64; 3]), EphemerisError> {
+    fn position_km(&self, naif_id: u32, tdb_jd: f64) -> Result<[f64; 3], EphemerisError> {
+        self.series(naif_id)?
+            .position(tdb_jd)
+            .ok_or(EphemerisError::OutOfRange { naif_id })
+    }
+
+    fn series(&self, naif_id: u32) -> Result<&ChebyshevSeries, EphemerisError> {
         self.series
             .iter()
             .find(|entry| entry.naif_id == naif_id)
-            .ok_or(EphemerisError::MissingSeries { naif_id })?
-            .position_velocity(tdb_jd)
-            .ok_or(EphemerisError::OutOfRange { naif_id })
+            .ok_or(EphemerisError::MissingSeries { naif_id })
     }
 }
 

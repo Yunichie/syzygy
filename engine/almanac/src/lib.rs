@@ -4,7 +4,7 @@ mod highlights;
 mod tonight;
 
 use astro::{
-    Body, Ephemeris, Observer, Orbit, StarVectors, Utc, horizontal_from_icrs, julian_years_since,
+    Body, Ephemeris, Observer, Orbit, StarVectors, Utc, Vantage, julian_years_since,
     moved_direction, rotate,
 };
 
@@ -20,10 +20,11 @@ pub const SUN_MOON_RISE_RAD: f64 = (-50.0_f64 / 60.0).to_radians();
 const RISE_RAD: f64 = (-34.0_f64 / 60.0).to_radians();
 pub const ASTRONOMICAL_RAD: f64 = (-18.0_f64).to_radians();
 
-const SAMPLES: usize = 160;
-const _: () = assert!(SAMPLES as i64 == (WINDOW_MS - 1) / STEP_MS + 2);
 const ALTITUDE: usize = 0;
 const WEST: usize = 1;
+const EARTH_TURN_RAD_PER_MS: f64 = 7.292_115_9e-8;
+const BODY_SPEED_SHARE: f64 = 0.07;
+const ORBIT_SPEED_SHARE: f64 = 1.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Crossing {
@@ -55,27 +56,12 @@ pub struct Events {
 }
 
 pub fn events(ephemeris: &Ephemeris, sight: Sight, observer: Observer, from_ms: i64) -> Events {
-    let sample = |unix_ms| altitude_and_west(ephemeris, sight, observer, unix_ms);
-    let times: [i64; SAMPLES] = std::array::from_fn(|index| {
-        from_ms.saturating_add((index as i64 * STEP_MS).min(WINDOW_MS))
-    });
-    let samples = times.map(sample);
-    let first = |axis: usize, level: f64, crossing: Crossing| {
-        let sign = crossing.sign();
-        times
-            .windows(2)
-            .zip(samples.windows(2))
-            .find_map(|(times, samples)| {
-                let (&[from_ms, until_ms], &[Some(a), Some(b)]) = (times, samples) else {
-                    return None;
-                };
-                if sign * (a[axis] - level) < 0.0 && sign * (b[axis] - level) >= 0.0 {
-                    let value = |unix_ms| Some(sample(unix_ms)?[axis]);
-                    next_crossing(value, level, crossing, from_ms, until_ms)
-                } else {
-                    None
-                }
-            })
+    let window = Span {
+        from_ms,
+        until_ms: from_ms.saturating_add(WINDOW_MS),
+    };
+    let first = |axis, level, crossing| {
+        sight_crossing(ephemeris, sight, observer, axis, level, crossing, window)
     };
     let rise_rad = rise_level_rad(sight);
     Events {
@@ -178,11 +164,42 @@ pub fn sun_crossing(
     crossing: Crossing,
     from_ms: i64,
 ) -> Option<i64> {
-    let altitude_rad = |unix_ms| {
-        Some(altitude_and_west(ephemeris, Sight::Body(Body::Sun), observer, unix_ms)?[ALTITUDE])
+    let window = Span {
+        from_ms,
+        until_ms: from_ms.saturating_add(WINDOW_MS),
     };
-    let until_ms = from_ms.saturating_add(WINDOW_MS);
-    next_crossing(altitude_rad, level_rad, crossing, from_ms, until_ms)
+    let sun = Sight::Body(Body::Sun);
+    sight_crossing(
+        ephemeris, sun, observer, ALTITUDE, level_rad, crossing, window,
+    )
+}
+
+fn sight_crossing(
+    ephemeris: &Ephemeris,
+    sight: Sight,
+    observer: Observer,
+    axis: usize,
+    level: f64,
+    crossing: Crossing,
+    Span { from_ms, until_ms }: Span,
+) -> Option<i64> {
+    let turn_share = if axis == ALTITUDE {
+        observer.latitude_rad.cos()
+    } else {
+        1.0
+    };
+    let own_share = match sight {
+        Sight::Body(_) | Sight::Star { .. } => BODY_SPEED_SHARE,
+        Sight::Orbit(_) => ORBIT_SPEED_SHARE,
+    };
+    next_crossing(
+        |unix_ms| Some(altitude_and_west(ephemeris, sight, observer, unix_ms)?[axis]),
+        EARTH_TURN_RAD_PER_MS * (turn_share + own_share),
+        level,
+        crossing,
+        from_ms,
+        until_ms,
+    )
 }
 
 pub fn rise_level_rad(sight: Sight) -> f64 {
@@ -198,25 +215,21 @@ fn altitude_and_west(
     observer: Observer,
     unix_ms: i64,
 ) -> Option<[f64; 2]> {
-    let utc = Utc::from_unix_ms(unix_ms)?;
-    let direction = match sight {
-        Sight::Body(body) => ephemeris.apparent(body, utc, observer).ok()?.direction,
-        Sight::Orbit(orbit) => {
-            ephemeris
-                .apparent_orbit(&orbit, utc, observer)
-                .ok()?
-                .direction
-        }
+    let vantage = ephemeris.vantage(Utc::from_unix_ms(unix_ms)?, observer);
+    let direction = direction(ephemeris, sight, &vantage)?;
+    Some(altitude_west(vantage.horizontal_from_icrs, direction))
+}
+
+fn direction(ephemeris: &Ephemeris, sight: Sight, vantage: &Vantage) -> Option<[f64; 3]> {
+    Some(match sight {
+        Sight::Body(body) => ephemeris.apparent_at(body, vantage).ok()?.direction,
+        Sight::Orbit(orbit) => ephemeris.apparent_orbit_at(&orbit, vantage).ok()?.direction,
         Sight::Star { star, epoch_jd } => moved_direction(
             &star,
-            julian_years_since(epoch_jd, utc),
-            ephemeris.earth_beta(utc).ok()?,
+            julian_years_since(epoch_jd, vantage.utc),
+            vantage.earth_beta().ok()?,
         ),
-    };
-    Some(altitude_west(
-        horizontal_from_icrs(utc, observer),
-        direction,
-    ))
+    })
 }
 
 fn altitude_west(horizontal_from_icrs: [[f64; 3]; 3], direction: [f64; 3]) -> [f64; 2] {
@@ -226,6 +239,7 @@ fn altitude_west(horizontal_from_icrs: [[f64; 3]; 3], direction: [f64; 3]) -> [f
 
 fn next_crossing(
     value: impl Fn(i64) -> Option<f64>,
+    fastest_per_ms: f64,
     level: f64,
     crossing: Crossing,
     from_ms: i64,
@@ -236,7 +250,10 @@ fn next_crossing(
     let mut t0 = from_ms;
     let mut d0 = signed(t0);
     while t0 < until_ms {
-        let t1 = t0.saturating_add(STEP_MS).min(until_ms);
+        let clear_steps = d0.map_or(0, |d0| clear_steps(d0, fastest_per_ms));
+        let t1 = t0
+            .saturating_add(STEP_MS.saturating_mul(clear_steps.max(1)))
+            .min(until_ms);
         let d1 = signed(t1);
         if let (Some(a), Some(b)) = (d0, d1)
             && a < 0.0
@@ -249,6 +266,14 @@ fn next_crossing(
         d0 = d1;
     }
     None
+}
+
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "too many steps saturate and stop at the end of the search"
+)]
+fn clear_steps(distance: f64, fastest_per_ms: f64) -> i64 {
+    (distance.abs() / fastest_per_ms / STEP_MS as f64) as i64
 }
 
 fn bisect(signed: &impl Fn(i64) -> Option<f64>, mut lo: i64, mut hi: i64) -> Option<[i64; 2]> {
@@ -270,6 +295,16 @@ mod tests {
 
     const DAY: i64 = 86_400_000;
 
+    fn next_crossing(
+        value: impl Fn(i64) -> Option<f64>,
+        level: f64,
+        crossing: Crossing,
+        from_ms: i64,
+        until_ms: i64,
+    ) -> Option<i64> {
+        super::next_crossing(value, f64::INFINITY, level, crossing, from_ms, until_ms)
+    }
+
     fn wave(t: i64) -> Option<f64> {
         Some((std::f64::consts::TAU * t as f64 / DAY as f64).sin())
     }
@@ -285,6 +320,23 @@ mod tests {
         let setting = next_crossing(wave, 0.0, Crossing::Setting, from, from + WINDOW_MS);
         assert!(near(rising, DAY, 1_000), "{rising:?}");
         assert!(near(setting, DAY / 2, 1_000), "{setting:?}");
+    }
+
+    #[test]
+    fn stepping_over_clear_hours_finds_the_same_crossings() {
+        let fastest_per_ms = std::f64::consts::TAU / DAY as f64;
+        for step in 0..500_i64 {
+            let from = step * 7_654_321;
+            let level = (step as f64).sin();
+            for crossing in [Crossing::Rising, Crossing::Setting] {
+                let until = from + WINDOW_MS;
+                assert_eq!(
+                    super::next_crossing(wave, fastest_per_ms, level, crossing, from, until),
+                    next_crossing(wave, level, crossing, from, until),
+                    "{level} {from}"
+                );
+            }
+        }
     }
 
     #[test]

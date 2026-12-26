@@ -2,13 +2,13 @@ use std::f64::consts::{FRAC_PI_2, PI, TAU};
 use std::iter::successors;
 
 use astro::{
-    Body, Ephemeris, Observer, Utc, extinction_mag, horizontal_from_icrs, magnitude,
-    naked_eye_limit, refraction_rad, sky_brightness,
+    Body, Ephemeris, Observer, Utc, Vantage, extinction_mag, magnitude, naked_eye_limit,
+    refraction_rad, sky_brightness,
 };
 
 use crate::{
     ALTITUDE, ASTRONOMICAL_RAD, Crossing, STEP_MS, SUN_MOON_RISE_RAD, Sight, WEST, WINDOW_MS,
-    altitude_and_west, altitude_west, bisect, events, next_crossing, sun_crossing,
+    altitude_and_west, altitude_west, bisect, events, sight_crossing, sun_crossing,
 };
 
 pub(crate) const DAY_MS: i64 = 86_400_000;
@@ -121,8 +121,16 @@ fn solar_noon(
     from_ms: i64,
     until_ms: i64,
 ) -> Option<i64> {
-    let west = |unix_ms| Some(altitude_and_west(ephemeris, SUN, observer, unix_ms)?[WEST]);
-    next_crossing(west, 0.0, Crossing::Rising, from_ms, until_ms)
+    let search = Span { from_ms, until_ms };
+    sight_crossing(
+        ephemeris,
+        SUN,
+        observer,
+        WEST,
+        0.0,
+        Crossing::Rising,
+        search,
+    )
 }
 
 pub(crate) fn solar_noon_near(
@@ -167,18 +175,19 @@ fn moon_night(
         .ok()?;
     let found = events(ephemeris, MOON, observer, window.from_ms);
     let inside = |unix_ms: &i64| *unix_ms <= window.until_ms;
-    let altitude_rad =
-        |unix_ms| Some(altitude_and_west(ephemeris, MOON, observer, unix_ms)?[ALTITUDE]);
-    let up_ms = sun_down.and_then(|Span { from_ms, until_ms }| {
-        if altitude_rad(from_ms)? >= SUN_MOON_RISE_RAD {
-            return Some(from_ms);
+    let up_ms = sun_down.and_then(|sun_down| {
+        let at_sunset = altitude_and_west(ephemeris, MOON, observer, sun_down.from_ms)?;
+        if at_sunset[ALTITUDE] >= SUN_MOON_RISE_RAD {
+            return Some(sun_down.from_ms);
         }
-        next_crossing(
-            altitude_rad,
+        sight_crossing(
+            ephemeris,
+            MOON,
+            observer,
+            ALTITUDE,
             SUN_MOON_RISE_RAD,
             Crossing::Rising,
-            from_ms,
-            until_ms,
+            sun_down,
         )
     });
     Some(MoonNight {
@@ -225,21 +234,18 @@ fn moon_phase(ephemeris: &Ephemeris, window: Span) -> Option<MoonPhase> {
 
 pub(crate) struct NightSky {
     pub(crate) unix_ms: i64,
-    utc: Utc,
-    pub(crate) horizontal_from_icrs: [[f64; 3]; 3],
+    pub(crate) vantage: Vantage,
     limit_mag: f64,
 }
 
 impl NightSky {
     fn at(ephemeris: &Ephemeris, observer: Observer, unix_ms: i64) -> Option<Self> {
-        let utc = Utc::from_unix_ms(unix_ms)?;
-        let horizontal_from_icrs = horizontal_from_icrs(utc, observer);
-        let sun = ephemeris.apparent(Body::Sun, utc, observer).ok()?;
-        let [sun_altitude_rad, _] = altitude_west(horizontal_from_icrs, sun.direction);
+        let vantage = ephemeris.vantage(Utc::from_unix_ms(unix_ms)?, observer);
+        let sun = ephemeris.apparent_at(Body::Sun, &vantage).ok()?;
+        let [sun_altitude_rad, _] = altitude_west(vantage.horizontal_from_icrs, sun.direction);
         Some(NightSky {
             unix_ms,
-            utc,
-            horizontal_from_icrs,
+            vantage,
             limit_mag: naked_eye_limit(sky_brightness(sun_altitude_rad)),
         })
     }
@@ -282,7 +288,7 @@ pub(crate) fn sightings_and_spells(
 ) -> Option<(Vec<Sighting>, Vec<Span>)> {
     let sightings = skies
         .iter()
-        .map(|sky| sighting(ephemeris, observer, body, sky))
+        .map(|sky| sighting(ephemeris, body, sky))
         .collect::<Option<Vec<_>>>()?;
     let spells = spells(&sightings, |unix_ms| {
         sighting_at(ephemeris, observer, body, unix_ms)
@@ -332,17 +338,12 @@ pub(crate) fn sighting_at(
     unix_ms: i64,
 ) -> Option<Sighting> {
     let sky = NightSky::at(ephemeris, observer, unix_ms)?;
-    sighting(ephemeris, observer, body, &sky)
+    sighting(ephemeris, body, &sky)
 }
 
-fn sighting(
-    ephemeris: &Ephemeris,
-    observer: Observer,
-    body: Body,
-    sky: &NightSky,
-) -> Option<Sighting> {
-    let planet = ephemeris.apparent(body, sky.utc, observer).ok()?;
-    let [true_altitude_rad, _] = altitude_west(sky.horizontal_from_icrs, planet.direction);
+fn sighting(ephemeris: &Ephemeris, body: Body, sky: &NightSky) -> Option<Sighting> {
+    let planet = ephemeris.apparent_at(body, &sky.vantage).ok()?;
+    let [true_altitude_rad, _] = altitude_west(sky.vantage.horizontal_from_icrs, planet.direction);
     let altitude_rad = true_altitude_rad + refraction_rad(true_altitude_rad);
     let aid_mag = match body {
         Body::Uranus | Body::Neptune => OPTICAL_AID_MAG,

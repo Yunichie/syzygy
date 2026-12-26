@@ -1,6 +1,6 @@
 use std::ops::Range;
 
-use astro::separation_rad;
+use astro::{dot, separation_rad};
 use skydata::Tile;
 
 use crate::camera::{Camera, rotate_back};
@@ -33,8 +33,13 @@ impl Area {
         })
     }
 
+    pub(crate) fn spans(self) -> impl Fn(f64) -> bool {
+        let centre_dec_rad = self.centre[2].clamp(-1.0, 1.0).asin();
+        move |dec_rad| (dec_rad - centre_dec_rad).abs() <= self.reach_rad
+    }
+
     pub(crate) fn holds(&self, direction: [f64; 3]) -> bool {
-        separation_rad(direction, self.centre) <= self.reach_rad
+        dot(direction, self.centre) >= self.reach_rad.cos()
     }
 
     pub(crate) fn indices(
@@ -90,4 +95,23 @@ fn view(scene: &Scene, camera: &Camera) -> Option<([f64; 3], f64)> {
         rotate_back(&scene.horizontal_from_icrs, centre),
         separation_rad(centre, corner),
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::f64::consts::FRAC_PI_2;
+
+    use super::*;
+
+    #[test]
+    fn an_area_at_a_pole_spans_the_declinations_around_it() {
+        let spans = Area {
+            centre: [0.0, 0.0, 1.0 + f64::EPSILON],
+            reach_rad: 0.1,
+            limit_mag: 9.0,
+        }
+        .spans();
+        assert!(spans(FRAC_PI_2) && spans(FRAC_PI_2 - 0.09));
+        assert!(!spans(FRAC_PI_2 - 0.11));
+    }
 }

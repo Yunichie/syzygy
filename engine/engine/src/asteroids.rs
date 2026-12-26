@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use astro::{Observer, Orbit, Utc};
+use astro::{Orbit, Vantage};
 use memmap2::Mmap;
 use render::DrawList;
 
@@ -84,7 +84,6 @@ impl AsteroidView {
         &mut self,
         core: &Core,
         scene: &Scene,
-        observer: Observer,
         camera: &Camera,
         selection: Option<Target>,
         draw: &mut DrawList,
@@ -93,7 +92,7 @@ impl AsteroidView {
         let Some(asteroids) = &core.asteroids else {
             return;
         };
-        let tdb_jd = astro::tdb_jd(scene.utc);
+        let tdb_jd = astro::tdb_jd(scene.vantage.utc);
         let year = |jd: f64| Some(asteroids.pack.orbit(0, jd)?.epoch_jd.to_bits());
         if self.held.as_ref().is_none_or(|&(held_jd, _)| {
             (held_jd - tdb_jd).abs() > HELD_DAYS || year(held_jd) != year(tdb_jd)
@@ -110,13 +109,19 @@ impl AsteroidView {
         };
         let centre_px = [camera.width_px, camera.height_px].map(|side_px| f64::from(side_px) / 2.0);
         let near = scene.near(camera, centre_px, centre_px[0].hypot(centre_px[1]));
+        let bright = rough.partition_point(|asteroid| asteroid.brightest_mag < limit_mag);
+        let (bright, faint) = rough.split_at(bright);
+        let wanted = match selection {
+            Some(Target::Asteroid(index)) => faint.iter().find(|asteroid| asteroid.index == index),
+            _ => None,
+        };
         self.shown.extend(
-            rough
+            bright
                 .iter()
-                .filter(|asteroid| asteroid.brightest_mag < limit_mag || is_wanted(asteroid.index))
+                .chain(wanted.filter(|asteroid| is_wanted(asteroid.index)))
                 .filter(|asteroid| near(asteroid.direction(tdb_jd - held_jd)))
                 .filter_map(|asteroid| {
-                    let place = place(core, scene.utc, observer, asteroid.index)?;
+                    let place = place(core, &scene.vantage, asteroid.index)?;
                     Some((asteroid.index, place))
                 })
                 .filter(|&(index, ref place)| {
@@ -151,11 +156,11 @@ impl Rough {
     }
 }
 
-pub(crate) fn place(core: &Core, utc: Utc, observer: Observer, index: usize) -> Option<BodyPlace> {
+pub(crate) fn place(core: &Core, vantage: &Vantage, index: usize) -> Option<BodyPlace> {
     let asteroids = core.asteroids.as_ref()?;
-    let orbit = asteroids.orbit(index, astro::tdb_jd(utc))?;
+    let orbit = asteroids.orbit(index, astro::tdb_jd(vantage.utc))?;
     let ephemeris = core.bodies.ephemeris();
-    let apparent = ephemeris.apparent_orbit(&orbit, utc, observer).ok()?;
+    let apparent = ephemeris.apparent_orbit_at(&orbit, vantage).ok()?;
     let asteroid = asteroids.pack.asteroids().get(index)?;
     Some(BodyPlace {
         direction: apparent.direction,
@@ -190,7 +195,9 @@ fn rough(core: &Core, asteroids: &Asteroids, tdb_jd: f64) -> Option<Vec<Rough>> 
         })
     };
     let all = asteroids.pack.asteroids().iter().enumerate();
-    Some(all.filter_map(rough).collect())
+    let mut found: Vec<Rough> = all.filter_map(rough).collect();
+    found.sort_unstable_by(|a, b| a.brightest_mag.total_cmp(&b.brightest_mag));
+    Some(found)
 }
 
 fn subtract(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
@@ -311,9 +318,11 @@ pub(crate) mod tests {
             let (held_jd, rough) = rough_at(&sky, held_ms);
             for later_ms in [-DAY_MS, DAY_MS] {
                 let utc = crate::sky::tests::utc(held_ms + later_ms);
+                let ephemeris = sky.core().bodies.ephemeris();
+                let vantage = ephemeris.vantage(utc, sky.observer());
                 for asteroid in &rough {
                     let index = asteroid.index;
-                    let Some(place) = place(sky.core(), utc, sky.observer(), index) else {
+                    let Some(place) = place(sky.core(), &vantage, index) else {
                         continue;
                     };
                     let direction = asteroid.direction(astro::tdb_jd(utc) - held_jd);

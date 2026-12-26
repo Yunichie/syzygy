@@ -134,7 +134,8 @@ fn well_placed(
                 .iter()
                 .filter(|(_, moonlit)| !(candidate.glows && *moonlit))
                 .map(|(sky, _)| {
-                    let place = altitude_west(sky.horizontal_from_icrs, candidate.direction);
+                    let place =
+                        altitude_west(sky.vantage.horizontal_from_icrs, candidate.direction);
                     (place[ALTITUDE], sky.unix_ms)
                 })
                 .max_by(|(a_rad, _), (b_rad, _)| a_rad.total_cmp(b_rad))
@@ -294,7 +295,7 @@ fn best_moment(
     skies(ephemeris, observer, dark)?
         .iter()
         .map(|sky| {
-            let place = altitude_west(sky.horizontal_from_icrs, direction);
+            let place = altitude_west(sky.vantage.horizontal_from_icrs, direction);
             (sky.unix_ms, place[ALTITUDE])
         })
         .max_by(|(_, a_rad), (_, b_rad)| a_rad.total_cmp(b_rad))

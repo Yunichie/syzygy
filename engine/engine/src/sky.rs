@@ -284,21 +284,24 @@ impl Sky {
                         Some((Target::Body(body), place.direction, place.v_mag, reach_px))
                     });
                 let star_limit_mag = self.scene.star_limit_mag(self.camera.fov_rad);
-                let stars = (0..)
-                    .zip(&self.core.stars)
-                    .filter(|(_, star)| near(star.position))
-                    .filter_map(|(index, _)| {
-                        let v_mag = self
-                            .core
-                            .star_v_mag(index)
-                            .filter(|&v_mag| v_mag < star_limit_mag)?;
-                        Some((
-                            Target::Star(index),
-                            self.core.star_direction(index, &self.scene.epoch)?,
-                            v_mag,
-                            0.0,
-                        ))
-                    });
+                let is_close = |icrs, reach_px| {
+                    let px = self.scene.screen_px(&self.camera, icrs);
+                    px.is_some_and(|px| {
+                        select::distance_px(px, [x_px, y_px], reach_px) <= radius_px
+                    })
+                };
+                let stars = (0..).zip(&self.core.stars).filter_map(|(index, star)| {
+                    let v_mag = self
+                        .core
+                        .star_v_mag(index)
+                        .filter(|&v_mag| v_mag < star_limit_mag && near(star.position))?;
+                    Some((
+                        Target::Star(index),
+                        self.core.star_direction(index, &self.scene.epoch)?,
+                        v_mag,
+                        0.0,
+                    ))
+                });
                 let faint_stars = faint::near(
                     &self.core,
                     &self.scene,
@@ -325,8 +328,9 @@ impl Sky {
                 let candidates = bodies
                     .chain(stars)
                     .chain(faint_stars)
-                    .filter(|&(_, icrs, v_mag, _)| {
-                        self.scene.dimmed_mag(icrs, v_mag) < star_limit_mag
+                    .filter(|&(_, icrs, v_mag, reach_px)| {
+                        is_close(icrs, reach_px)
+                            && self.scene.dimmed_mag(icrs, v_mag) < star_limit_mag
                     })
                     .chain(objects)
                     .chain(galaxies)
@@ -468,7 +472,6 @@ impl Sky {
         self.asteroids.refresh(
             &self.core,
             scene,
-            self.observer,
             &self.camera,
             self.selection,
             &mut self.draw,
@@ -846,7 +849,7 @@ impl Sky {
     }
 
     pub(crate) fn asteroid_place(&self, index: usize) -> Option<BodyPlace> {
-        asteroids::place(&self.core, self.scene.utc, self.observer, index)
+        asteroids::place(&self.core, &self.scene.vantage, index)
     }
 
     fn showing_fov_rad(&self, target: Target) -> Option<f64> {
@@ -955,7 +958,7 @@ impl Sky {
             Target::Body(body) => return Some(Sight::Body(body)),
             Target::Asteroid(index) => {
                 let asteroids = self.core.asteroids.as_ref()?;
-                let orbit = asteroids.orbit(index, astro::tdb_jd(self.scene.utc))?;
+                let orbit = asteroids.orbit(index, astro::tdb_jd(self.scene.vantage.utc))?;
                 return Some(Sight::Orbit(orbit));
             }
             Target::Star(index) => self.core.stars.get(index).copied()?,

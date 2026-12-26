@@ -66,17 +66,9 @@ impl Bodies {
         &self.ephemeris
     }
 
-    pub(crate) fn earth_beta(&self, utc: astro::Utc) -> [f64; 3] {
-        self.ephemeris.earth_beta(utc).unwrap_or([0.0; 3])
-    }
-
-    pub(crate) fn places(
-        &self,
-        utc: astro::Utc,
-        observer: astro::Observer,
-    ) -> [Option<BodyPlace>; BODY_COUNT] {
+    pub(crate) fn places(&self, vantage: &astro::Vantage) -> [Option<BodyPlace>; BODY_COUNT] {
         Body::ALL.map(|body| {
-            let apparent = self.ephemeris.apparent(body, utc, observer).ok()?;
+            let apparent = self.ephemeris.apparent_at(body, vantage).ok()?;
             Some(BodyPlace {
                 direction: apparent.direction,
                 v_mag: astro::magnitude(body, &apparent),
@@ -129,9 +121,13 @@ mod tests {
         bodies
     }
 
+    fn places(bodies: &Bodies, unix_ms: i64) -> [Option<BodyPlace>; BODY_COUNT] {
+        let ephemeris = bodies.ephemeris();
+        bodies.places(&ephemeris.vantage(utc(unix_ms), crate::DEFAULT_OBSERVER))
+    }
+
     fn points(bodies: &Bodies, unix_ms: i64) -> Vec<PointInstance> {
-        bodies
-            .places(utc(unix_ms), crate::DEFAULT_OBSERVER)
+        places(bodies, unix_ms)
             .iter()
             .flatten()
             .enumerate()
@@ -197,7 +193,7 @@ mod tests {
                 continue;
             };
             for unix_ms in [-2_208_988_800_000, 4_133_980_799_999] {
-                bodies.places(utc(unix_ms), crate::DEFAULT_OBSERVER);
+                places(&bodies, unix_ms);
             }
         }
     }

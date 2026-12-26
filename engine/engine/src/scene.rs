@@ -26,7 +26,7 @@ const REFRACTION_ROUNDS: usize = 8;
 #[derive(Debug)]
 pub(crate) struct Scene {
     pub horizontal_from_icrs: [[f64; 3]; 3],
-    pub utc: astro::Utc,
+    pub vantage: astro::Vantage,
     pub epoch: StarEpoch,
     pub places: [Option<BodyPlace>; BODY_COUNT],
     pub sun_altitude_rad: f64,
@@ -44,8 +44,9 @@ impl Scene {
         layers: Fades,
     ) -> Self {
         let atmosphere = layers.amount(Layer::Atmosphere);
-        let horizontal_from_icrs = astro::horizontal_from_icrs(utc, observer);
-        let places = bodies.places(utc, observer);
+        let vantage = bodies.ephemeris().vantage(utc, observer);
+        let horizontal_from_icrs = vantage.horizontal_from_icrs;
+        let places = bodies.places(&vantage);
         let sun = places[0]
             .filter(|_| atmosphere > 0.0)
             .map(|sun| rotate(horizontal_from_icrs, sun.direction));
@@ -60,10 +61,10 @@ impl Scene {
         let is_day = atmosphere::daylight(sun_altitude_rad) > 0.0;
         Self {
             horizontal_from_icrs,
-            utc,
+            vantage,
             epoch: StarEpoch {
                 years: astro::julian_years_since(STAR_EPOCH_JD, utc),
-                earth_beta: bodies.earth_beta(utc),
+                earth_beta: vantage.earth_beta().unwrap_or([0.0; 3]),
             },
             places,
             sun_altitude_rad,

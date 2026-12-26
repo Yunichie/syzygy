@@ -139,7 +139,7 @@ impl Grid {
                 let icrs_from_horizontal: [[f64; 3]; 3] = std::array::from_fn(|row| {
                     std::array::from_fn(|column| scene.horizontal_from_icrs[column][row])
                 });
-                multiply(astro::equator_from_icrs(scene.utc), icrs_from_horizontal)
+                multiply(scene.vantage.equator_from_icrs, icrs_from_horizontal)
             }
         };
         let centre_px = [camera.width_px, camera.height_px].map(|side_px| f64::from(side_px) / 2.0);
@@ -366,8 +366,10 @@ impl Grid {
             Some(angle_rad.to_degrees() * 60.0 / step)
         };
         let turn = f64::from(TURN_ARCMIN) / step;
+        let mut next = steps_at(0);
         for sample in 0..EDGE_SAMPLES {
-            let Some((start, end)) = steps_at(sample).zip(steps_at(sample + 1)) else {
+            let last = std::mem::replace(&mut next, steps_at(sample + 1));
+            let Some((start, end)) = last.zip(next) else {
                 continue;
             };
             let run = (end - start + turn / 2.0).rem_euclid(turn) - turn / 2.0;

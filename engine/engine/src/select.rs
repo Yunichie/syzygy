@@ -45,13 +45,14 @@ pub(crate) fn pick(
 ) -> Option<Target> {
     let rank = |v_mag: f64| v_mag.min(NIGHT_LIMIT_MAG);
     candidates
-        .map(|(target, px, v_mag, reach_px)| {
-            let from_centre_px = (px[0] - at_px[0]).hypot(px[1] - at_px[1]);
-            (target, (from_centre_px - reach_px).max(0.0), v_mag)
-        })
+        .map(|(target, px, v_mag, reach_px)| (target, distance_px(px, at_px, reach_px), v_mag))
         .filter(|&(_, distance_px, v_mag)| distance_px <= radius_px && !v_mag.is_nan())
         .min_by(|a, b| rank(a.2).total_cmp(&rank(b.2)).then(a.1.total_cmp(&b.1)))
         .map(|(target, ..)| target)
+}
+
+pub(crate) fn distance_px(px: [f64; 2], at_px: [f64; 2], reach_px: f64) -> f64 {
+    ((px[0] - at_px[0]).hypot(px[1] - at_px[1]) - reach_px).max(0.0)
 }
 
 #[cfg(test)]

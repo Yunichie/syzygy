@@ -46,13 +46,20 @@ pub(crate) fn near(
         .zip(Area::around(scene, camera, at_px, radius_px, limit_mag))
         .into_iter()
         .flat_map(move |(pack, area)| {
+            let spans = area.spans();
             in_area(pack, area).filter_map(move |index| {
-                let galaxy = pack.galaxy(index)?;
+                let galaxy = pack.galaxy(index).filter(|galaxy| spans(galaxy.dec_rad))?;
                 let vectors = deep_sky::vectors(&galaxy);
+                if !area.holds(vectors.position) {
+                    return None;
+                }
                 let icrs = scene.moved(&vectors);
-                (area.holds(vectors.position)
-                    && scene.dimmed_mag(icrs, galaxy.display_mag) <= limit_mag)
-                    .then_some((Target::Galaxy(index), icrs, galaxy.display_mag, 0.0))
+                (scene.dimmed_mag(icrs, galaxy.display_mag) <= limit_mag).then_some((
+                    Target::Galaxy(index),
+                    icrs,
+                    galaxy.display_mag,
+                    0.0,
+                ))
             })
         })
 }

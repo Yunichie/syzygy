@@ -1,3 +1,4 @@
+use std::cell::Cell;
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
 use astro::{multiply, rotate};
@@ -49,6 +50,23 @@ enum Motion {
     },
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Pose {
+    width_px: u32,
+    height_px: u32,
+    azimuth_rad: f64,
+    altitude_rad: f64,
+    roll_rad: f64,
+    fov_rad: f64,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Projection {
+    of: Pose,
+    view_from_horizontal: [[f64; 3]; 3],
+    pixels_per_unit: Option<f64>,
+}
+
 #[derive(Debug)]
 pub(crate) struct Camera {
     pub width_px: u32,
@@ -60,6 +78,7 @@ pub(crate) struct Camera {
     pub fov_rad: f64,
     motion: Motion,
     held_px: Option<[f64; 2]>,
+    projection: Cell<Option<Projection>>,
 }
 
 impl Camera {
@@ -74,6 +93,7 @@ impl Camera {
             fov_rad: FRAC_PI_2,
             motion: Motion::Still,
             held_px: None,
+            projection: Cell::new(None),
         }
     }
 
@@ -386,8 +406,35 @@ impl Camera {
         true
     }
 
+    fn projection(&self) -> Projection {
+        let of = Pose {
+            width_px: self.width_px,
+            height_px: self.height_px,
+            azimuth_rad: self.azimuth_rad,
+            altitude_rad: self.altitude_rad,
+            roll_rad: self.roll_rad,
+            fov_rad: self.fov_rad,
+        };
+        if let Some(known) = self.projection.get().filter(|known| known.of == of) {
+            return known;
+        }
+        let shorter_px = self.width_px.min(self.height_px);
+        let new = Projection {
+            of,
+            view_from_horizontal: view_from_horizontal(
+                self.azimuth_rad,
+                self.altitude_rad,
+                self.roll_rad,
+            ),
+            pixels_per_unit: (shorter_px > 0)
+                .then(|| f64::from(shorter_px) / 2.0 / (self.fov_rad / 4.0).tan()),
+        };
+        self.projection.set(Some(new));
+        new
+    }
+
     pub(crate) fn view_from_horizontal(&self) -> [[f64; 3]; 3] {
-        view_from_horizontal(self.azimuth_rad, self.altitude_rad, self.roll_rad)
+        self.projection().view_from_horizontal
     }
 
     pub(crate) fn to_render(&self, horizontal_from_icrs: [[f64; 3]; 3]) -> render::Camera {
@@ -416,13 +463,13 @@ impl Camera {
     }
 
     pub(crate) fn pixels_per_unit(&self) -> Option<f64> {
-        let shorter_px = self.width_px.min(self.height_px);
-        (shorter_px > 0).then(|| f64::from(shorter_px) / 2.0 / (self.fov_rad / 4.0).tan())
+        self.projection().pixels_per_unit
     }
 
     pub(crate) fn project(&self, horizontal: [f64; 3]) -> Option<[f64; 2]> {
-        let pixels_per_unit = self.pixels_per_unit()?;
-        let [x, y, z] = rotate(self.view_from_horizontal(), horizontal);
+        let projection = self.projection();
+        let pixels_per_unit = projection.pixels_per_unit?;
+        let [x, y, z] = rotate(projection.view_from_horizontal, horizontal);
         if z > 0.99 {
             return None;
         }

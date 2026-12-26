@@ -95,8 +95,15 @@ impl Name {
     }
 
     fn rank(&self, query: &str) -> Option<usize> {
-        self.start_rank(query)
-            .or_else(|| self.letters.contains(query).then_some(3))
+        let (&first, rest) = query.as_bytes().split_first()?;
+        let letters = self.letters.as_bytes();
+        let is_inside = letters.iter().enumerate().any(|(at, &letter)| {
+            letter == first
+                && letters
+                    .get(at + 1..)
+                    .is_some_and(|after| after.starts_with(rest))
+        });
+        is_inside.then(|| self.start_rank(query).unwrap_or(3))
     }
 
     pub(crate) fn start_rank(&self, query: &str) -> Option<usize> {
@@ -243,8 +250,10 @@ impl Index {
             return hits;
         }
         let mut corrected = best(&|name| {
+            if name.greek || name.numbered {
+                return None;
+            }
             distance(&query, &name.letters, typos)
-                .filter(|_| !name.greek && !name.numbered)
                 .filter(|_| hits.is_empty() || !is_asteroid(name.id))
         });
         corrected.extend(hits);
@@ -364,12 +373,15 @@ pub(crate) fn distance(a: &str, b: &str, limit: usize) -> Option<usize> {
     if a_length.abs_diff(b_length) > limit || b_length > MAX_CHARS {
         return None;
     }
-    let mut before_last = [0; MAX_CHARS + 1];
-    let mut last: [usize; MAX_CHARS + 1] = std::array::from_fn(|column| column);
+    let mut rows = [std::array::from_fn(|column| column); 3];
+    let [mut before_last, mut last, mut current]: [&mut [usize; MAX_CHARS + 1]; 3] =
+        rows.each_mut();
     let mut a_before = None;
+    let mut was_near = true;
     for (row, a_letter) in a.chars().enumerate() {
-        let mut current = [row + 1; MAX_CHARS + 1];
+        current[0] = row + 1;
         let mut b_before = None;
+        let mut is_near = row < limit;
         for (column, b_letter) in b.chars().enumerate() {
             let changed = last[column] + usize::from(a_letter != b_letter);
             let mut cost = changed.min(last[column + 1] + 1).min(current[column] + 1);
@@ -377,10 +389,15 @@ pub(crate) fn distance(a: &str, b: &str, limit: usize) -> Option<usize> {
                 cost = cost.min(before_last[column - 1] + 1);
             }
             current[column + 1] = cost;
+            is_near |= cost <= limit;
             b_before = Some(b_letter);
         }
-        before_last = last;
-        last = current;
+        if !is_near && !was_near {
+            return None;
+        }
+        was_near = is_near;
+        std::mem::swap(&mut before_last, &mut last);
+        std::mem::swap(&mut last, &mut current);
         a_before = Some(a_letter);
     }
     Some(last[b_length]).filter(|&cost| cost <= limit)

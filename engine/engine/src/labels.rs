@@ -1,13 +1,13 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::f64::consts::{FRAC_PI_2, PI};
 
-use render::{AtlasRect, LabelInstance, LensInstance, MAX_LABELS};
+use render::{AtlasRect, LabelInstance, LensInstance, LineInstance, MAX_LABELS};
 
 use crate::bodies::BodyPlace;
 use crate::camera::{Camera, rotate_back};
 use crate::discs::{self, Drawn};
 use crate::fades::Layer;
-use crate::grids::{self, GridMark};
+use crate::grids::{self, GridMark, PlacedMark};
 use crate::scene::{Scene, true_horizontal};
 use crate::select::Target;
 use crate::{BODY_COUNT, Core, atmosphere, to_f32};
@@ -142,11 +142,13 @@ pub(crate) struct Labels {
     requests: Vec<u32>,
     placed_px: Vec<[f64; 4]>,
     lines_px: Vec<[[f64; 2]; 2]>,
+    knows_lines: bool,
     had_lines: bool,
     wanted: Vec<u32>,
     spots: Vec<(u32, usize)>,
     last_spots: Vec<(u32, usize)>,
     names: Vec<(f64, usize, Candidate)>,
+    marks: Vec<PlacedMark>,
 }
 
 impl Labels {
@@ -157,11 +159,13 @@ impl Labels {
             requests: Vec::with_capacity(MAX_LABEL_REQUESTS),
             placed_px: Vec::with_capacity(MAX_LABELS),
             lines_px: Vec::new(),
+            knows_lines: false,
             had_lines: false,
             wanted: Vec::with_capacity(MAX_LABELS),
             spots: Vec::with_capacity(MAX_LABELS),
             last_spots: Vec::with_capacity(MAX_LABELS),
             names: Vec::with_capacity(usize::from(u8::MAX)),
+            marks: Vec::with_capacity(MAX_LABELS),
         }
     }
 
@@ -221,21 +225,11 @@ impl Labels {
         let limit_mag = label_limit_mag(camera.fov_rad).min(scene.limit_mag);
         let centre_px = [camera.width_px, camera.height_px].map(|side_px| f64::from(side_px) / 2.0);
         let near = scene.near(camera, centre_px, centre_px[0].hypot(centre_px[1]));
-        self.lines_px.clear();
         let has_lines = scene.line_alpha() > 0.0;
-        if has_lines {
-            let screen_px = [0.0, 0.0, centre_px[0] * 2.0, centre_px[1] * 2.0];
-            let lines = core.lines.iter().filter_map(|line| {
-                let [from, to] = [line.from, line.to]
-                    .map(|end| camera.project(scene.drawn_horizontal(end.map(f64::from))));
-                Some([from?, to?])
-            });
-            self.lines_px
-                .extend(lines.filter(|&line_px| crosses(line_px, screen_px)));
-            if !self.had_lines {
-                self.last_spots.clear();
-            }
+        if has_lines && !self.had_lines {
+            self.last_spots.clear();
         }
+        self.knows_lines = false;
         self.had_lines = has_lines;
         self.wanted.clear();
         let mut stars = core
@@ -312,6 +306,7 @@ impl Labels {
             camera,
             lenses: around.lenses,
             sky: Some(scene),
+            lines: if has_lines { &core.lines } else { &[] },
         };
         for (id, icrs, anchor_px, v_mag, strength) in shown.take(MAX_OBJECT_LABELS) {
             let gap_px = if ringed == Some(id) {
@@ -394,37 +389,39 @@ impl Labels {
         lenses: &[LensInstance],
         placed: &mut Vec<LabelInstance>,
     ) {
-        for (grid, rank) in
-            grids::shown(scene, camera).flat_map(|grid| [0, 1, 2].map(|rank| (grid, rank)))
-        {
-            grid.place_marks(scene, camera, lenses, |mark| {
-                if grids::rank(mark.id) != rank {
-                    return;
+        let mut marks = std::mem::take(&mut self.marks);
+        for grid in grids::shown(scene, camera) {
+            marks.clear();
+            grid.place_marks(scene, camera, lenses, |mark| marks.push(mark));
+            for rank in 0..=2 {
+                for mark in marks.iter().filter(|mark| grids::rank(mark.id) == rank) {
+                    let Some(horizontal) = camera.unproject(mark.px).map(true_horizontal) else {
+                        continue;
+                    };
+                    let candidate = Candidate {
+                        id: mark.id,
+                        icrs: rotate_back(&scene.horizontal_from_icrs, horizontal),
+                        anchor_px: mark.px,
+                        gap_px: 0.0,
+                        strength: if is_direction(mark.id) {
+                            DIRECTION_NAME
+                        } else {
+                            GRID_NUMBER
+                        },
+                        ink_linear: WHITE_LINEAR,
+                        shown: grid.amount,
+                    };
+                    let context = Context {
+                        camera,
+                        lenses,
+                        sky: (!mark.on_ground).then_some(scene),
+                        lines: &[],
+                    };
+                    self.add(candidate, &[mark.spot], |_| true, &context, placed);
                 }
-                let Some(horizontal) = camera.unproject(mark.px).map(true_horizontal) else {
-                    return;
-                };
-                let candidate = Candidate {
-                    id: mark.id,
-                    icrs: rotate_back(&scene.horizontal_from_icrs, horizontal),
-                    anchor_px: mark.px,
-                    gap_px: 0.0,
-                    strength: if is_direction(mark.id) {
-                        DIRECTION_NAME
-                    } else {
-                        GRID_NUMBER
-                    },
-                    ink_linear: WHITE_LINEAR,
-                    shown: grid.amount,
-                };
-                let context = Context {
-                    camera,
-                    lenses,
-                    sky: (!mark.on_ground).then_some(scene),
-                };
-                self.add(candidate, &[mark.spot], |_| true, &context, placed);
-            });
+            }
         }
+        self.marks = marks;
     }
 
     fn add(
@@ -476,21 +473,26 @@ impl Labels {
                 && (spot == 0 || may_move_to(centre_px))
                 && context.visibility(label_px) > 0.0
         };
-        let is_clear = |&spot: &usize| {
-            let label_px = label_px(spot);
-            let mut lines_px = self.lines_px.iter();
-            context.visibility(label_px) >= 1.0
-                && !lines_px.any(|&line_px| crosses(line_px, label_px))
-        };
         let last = self.last_spots.iter().find(|&&(of, _)| of == id);
-        let Some(spot) = last
-            .map(|&(_, spot)| spot)
-            .filter(is_free)
-            .or_else(|| (0..spots.len()).find(|spot| is_free(spot) && is_clear(spot)))
-            .or_else(|| (0..spots.len()).find(is_free))
-        else {
+        let last = last.map(|&(_, spot)| spot).filter(is_free);
+        let Some(mut spot) = last.or_else(|| (0..spots.len()).find(is_free)) else {
             return;
         };
+        if last.is_none() && spots.len() > 1 {
+            if !self.knows_lines {
+                self.lines_px.clear();
+                self.lines_px.extend(context.lines_on_screen());
+                self.knows_lines = true;
+            }
+            let is_clear = |&spot: &usize| {
+                let label_px = label_px(spot);
+                let mut lines_px = self.lines_px.iter();
+                context.visibility(label_px) >= 1.0
+                    && !lines_px.any(|&line_px| crosses(line_px, label_px))
+            };
+            let clear = (spot..spots.len()).find(|spot| is_free(spot) && is_clear(spot));
+            spot = clear.unwrap_or(spot);
+        }
         let (offset_px, label_px) = (offset_px(spot), label_px(spot));
         let sky_luminance = context.sky.map_or(0.0, |scene| scene.sky_luminance(icrs));
         let (ink, alpha) = atmosphere::label_ink(strength, sky_luminance);
@@ -512,9 +514,22 @@ struct Context<'a> {
     camera: &'a Camera,
     lenses: &'a [LensInstance],
     sky: Option<&'a Scene>,
+    lines: &'a [LineInstance],
 }
 
 impl Context<'_> {
+    fn lines_on_screen(&self) -> impl Iterator<Item = [[f64; 2]; 2]> {
+        let [width_px, height_px] = [self.camera.width_px, self.camera.height_px].map(f64::from);
+        let end_px = |end: [f32; 3]| {
+            let horizontal = self.sky?.drawn_horizontal(end.map(f64::from));
+            self.camera.project(horizontal)
+        };
+        self.lines
+            .iter()
+            .filter_map(move |line| Some([end_px(line.from)?, end_px(line.to)?]))
+            .filter(move |&line_px| crosses(line_px, [0.0, 0.0, width_px, height_px]))
+    }
+
     fn screen_margin_px(&self, [left, top, right, bottom]: [f64; 4]) -> f64 {
         let [width, height] = [self.camera.width_px, self.camera.height_px].map(f64::from);
         left.min(top).min(width - right).min(height - bottom)

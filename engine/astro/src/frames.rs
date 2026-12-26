@@ -34,47 +34,63 @@ const B1875_FROM_ICRS: [[f64; 3]; 3] = [
     ],
 ];
 
-pub fn horizontal_from_icrs(utc: Utc, observer: Observer) -> [[f64; 3]; 3] {
-    multiply(
-        horizon(observer.latitude_rad),
-        terrestrial_from_icrs(utc, observer.longitude_east_rad),
-    )
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Frames {
+    pub(crate) equator_from_icrs: [[f64; 3]; 3],
+    pub(crate) horizontal_from_icrs: [[f64; 3]; 3],
+    pub(crate) observer_icrs_km: [f64; 3],
 }
 
-pub(crate) fn observer_icrs_km(utc: Utc, observer: Observer) -> [f64; 3] {
-    let flattening = 1.0 / WGS84_INVERSE_FLATTENING;
-    let eccentricity_squared = flattening * (2.0 - flattening);
-    let (sin_latitude, cos_latitude) = observer.latitude_rad.sin_cos();
-    let normal_radius_km = WGS84_EQUATORIAL_RADIUS_KM
-        / (1.0 - eccentricity_squared * sin_latitude * sin_latitude).sqrt();
-    let terrestrial_km = [
-        normal_radius_km * cos_latitude,
-        0.0,
-        normal_radius_km * (1.0 - eccentricity_squared) * sin_latitude,
-    ];
-    let rotation = terrestrial_from_icrs(utc, observer.longitude_east_rad);
-    std::array::from_fn(|column| {
-        (0..3)
-            .map(|row| rotation[row][column] * terrestrial_km[row])
-            .sum()
-    })
+impl Frames {
+    pub(crate) fn new(utc: Utc, observer: Observer) -> Self {
+        let tt = tt_from_utc(utc);
+        let nutation = nutation_rad(tt);
+        let sidereal_rad = apparent_sidereal_rad(ut1_from_utc(utc), tt, nutation);
+        let equator_from_icrs = nutated_from_icrs(tt, nutation);
+        let terrestrial_from_icrs = multiply(
+            rotation_z(sidereal_rad + observer.longitude_east_rad),
+            equator_from_icrs,
+        );
+        let (sin_latitude, cos_latitude) = observer.latitude_rad.sin_cos();
+        let flattening = 1.0 / WGS84_INVERSE_FLATTENING;
+        let eccentricity_squared = flattening * (2.0 - flattening);
+        let normal_radius_km = WGS84_EQUATORIAL_RADIUS_KM
+            / (1.0 - eccentricity_squared * sin_latitude * sin_latitude).sqrt();
+        let from_axis_km = normal_radius_km * cos_latitude;
+        let above_equator_km = normal_radius_km * (1.0 - eccentricity_squared) * sin_latitude;
+        let [outward, east, north] = terrestrial_from_icrs;
+        Self {
+            equator_from_icrs,
+            horizontal_from_icrs: [
+                std::array::from_fn(|axis| {
+                    cos_latitude * north[axis] - sin_latitude * outward[axis]
+                }),
+                east.map(|part| -part),
+                std::array::from_fn(|axis| {
+                    cos_latitude * outward[axis] + sin_latitude * north[axis]
+                }),
+            ],
+            observer_icrs_km: std::array::from_fn(|axis| {
+                outward[axis] * from_axis_km + north[axis] * above_equator_km
+            }),
+        }
+    }
+}
+
+pub fn horizontal_from_icrs(utc: Utc, observer: Observer) -> [[f64; 3]; 3] {
+    Frames::new(utc, observer).horizontal_from_icrs
 }
 
 pub fn equator_from_icrs(utc: Utc) -> [[f64; 3]; 3] {
     true_of_date_from_icrs(tt_from_utc(utc))
 }
 
-pub(crate) fn terrestrial_from_icrs(utc: Utc, longitude_east_rad: f64) -> [[f64; 3]; 3] {
-    let tt = tt_from_utc(utc);
-    multiply(
-        rotation_z(gast_rad(ut1_from_utc(utc), tt) + longitude_east_rad),
-        true_of_date_from_icrs(tt),
-    )
+pub(crate) fn true_of_date_from_icrs(tt: Tt) -> [[f64; 3]; 3] {
+    nutated_from_icrs(tt, nutation_rad(tt))
 }
 
-pub(crate) fn true_of_date_from_icrs(tt: Tt) -> [[f64; 3]; 3] {
+fn nutated_from_icrs(tt: Tt, (dpsi_rad, deps_rad): (f64, f64)) -> [[f64; 3]; 3] {
     let obliquity_rad = mean_obliquity_rad(tt);
-    let (dpsi_rad, deps_rad) = nutation_rad(tt);
     multiply(
         multiply(
             multiply(rotation_x(-obliquity_rad - deps_rad), rotation_z(-dpsi_rad)),
@@ -84,9 +100,13 @@ pub(crate) fn true_of_date_from_icrs(tt: Tt) -> [[f64; 3]; 3] {
     )
 }
 
-pub(crate) fn gast_rad(ut1: Ut1, tt: Tt) -> f64 {
-    let (dpsi_rad, _) = nutation_rad(tt);
+fn apparent_sidereal_rad(ut1: Ut1, tt: Tt, (dpsi_rad, _): (f64, f64)) -> f64 {
     (gmst_rad(ut1, tt) + dpsi_rad * mean_obliquity_rad(tt).cos()).rem_euclid(TAU)
+}
+
+#[cfg(test)]
+pub(crate) fn gast_rad(ut1: Ut1, tt: Tt) -> f64 {
+    apparent_sidereal_rad(ut1, tt, nutation_rad(tt))
 }
 
 pub(crate) fn mean_obliquity_rad(tt: Tt) -> f64 {
@@ -137,11 +157,6 @@ fn precession(tt: Tt) -> [[f64; 3]; 3] {
         ),
         rotation_z(-zeta_arcsec * ARCSEC_RAD),
     )
-}
-
-fn horizon(latitude_rad: f64) -> [[f64; 3]; 3] {
-    let (s, c) = latitude_rad.sin_cos();
-    [[-s, 0.0, c], [0.0, -1.0, 0.0], [c, 0.0, s]]
 }
 
 pub(crate) fn rotation_z(angle_rad: f64) -> [[f64; 3]; 3] {

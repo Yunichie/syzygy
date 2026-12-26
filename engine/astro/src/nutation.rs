@@ -2,6 +2,9 @@ use crate::frames::{ARCSEC_RAD, julian_centuries_since_j2000};
 use crate::time::Tt;
 
 const ARCSEC_PER_TURN: f64 = 1_296_000.0;
+const MOST_MULTIPLE: usize = 4;
+
+type Turn = [f64; 2];
 
 pub(crate) fn nutation_rad(tt: Tt) -> (f64, f64) {
     let t = julian_centuries_since_j2000(tt);
@@ -30,17 +33,15 @@ pub(crate) fn nutation_rad(tt: Tt) -> (f64, f64) {
         125.044_555_01,
         [-6_962_890.543_1, 7.472_2, 0.007_702, -0.000_059_39],
     );
+    let [l, l_sun, f, d, om] = [l, l_sun, f, d, om].map(multiples);
     let sum_uas = |terms: &[Term]| -> f64 {
         terms
             .iter()
             .map(|term| {
-                let argument_rad = f64::from(term.l) * l
-                    + f64::from(term.l_sun) * l_sun
-                    + f64::from(term.f) * f
-                    + f64::from(term.d) * d
-                    + f64::from(term.om) * om;
-                let (s, c) = argument_rad.sin_cos();
-                (term.sin_uas * s + term.cos_uas * c) * t.powi(i32::from(term.power))
+                let moon = turned(l.by(term.l), f.by(term.f));
+                let sun = turned(l_sun.by(term.l_sun), d.by(term.d));
+                let [c, s] = turned(turned(moon, sun), om.by(term.om));
+                (term.sin_uas * s + term.cos_uas * c) * if term.power == 0 { 1.0 } else { t }
             })
             .sum()
     };
@@ -48,6 +49,29 @@ pub(crate) fn nutation_rad(tt: Tt) -> (f64, f64) {
         sum_uas(&PSI) * 1e-6 * ARCSEC_RAD,
         sum_uas(&EPS) * 1e-6 * ARCSEC_RAD,
     )
+}
+
+struct Multiples([Turn; 2 * MOST_MULTIPLE + 1]);
+
+impl Multiples {
+    fn by(&self, count: i8) -> Turn {
+        self.0[MOST_MULTIPLE.wrapping_add_signed(count.into())]
+    }
+}
+
+fn multiples(angle_rad: f64) -> Multiples {
+    let (sin, cos) = angle_rad.sin_cos();
+    let mut turns = [[1.0, 0.0]; 2 * MOST_MULTIPLE + 1];
+    for count in 1..=MOST_MULTIPLE {
+        let [c, s] = turned(turns[MOST_MULTIPLE + count - 1], [cos, sin]);
+        turns[MOST_MULTIPLE + count] = [c, s];
+        turns[MOST_MULTIPLE - count] = [c, -s];
+    }
+    Multiples(turns)
+}
+
+fn turned([a_cos, a_sin]: Turn, [b_cos, b_sin]: Turn) -> Turn {
+    [a_cos * b_cos - a_sin * b_sin, a_sin * b_cos + a_cos * b_sin]
 }
 
 fn delaunay_rad(t: f64, constant_deg: f64, rates_arcsec: [f64; 4]) -> f64 {

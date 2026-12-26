@@ -46,8 +46,9 @@ pub(crate) fn near(
         .zip(Area::around(scene, camera, at_px, radius_px, limit_mag))
         .into_iter()
         .flat_map(move |(pack, area)| {
+            let spans = area.spans();
             in_area(pack, area).filter_map(move |index| {
-                let star = pack.star(index)?;
+                let star = pack.star(index).filter(|star| spans(star.dec_rad))?;
                 let vectors = vectors(&star);
                 area.holds(vectors.position).then(|| {
                     let icrs = scene.moved(&vectors);

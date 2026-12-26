@@ -210,7 +210,7 @@ fn disc(
         ..*place
     };
     let name = Body::ALL[body];
-    let body_from_icrs = astro::body_from_icrs(name, scene.utc, place.distance_au);
+    let body_from_icrs = astro::body_from_icrs(name, scene.vantage.utc, place.distance_au);
     let dimmed_mag = scene.dimmed_mag(place.direction, place.v_mag);
     let full_brightness_mag = scene.full_brightness_mag(camera.fov_rad);
     let dimming = 10.0_f64.powf(-0.4 * (dimmed_mag - full_brightness_mag).max(0.0));

@@ -141,7 +141,7 @@ impl<B: AsRef<[u8]>> Galaxies<B> {
     }
 
     pub fn find(&self, name: &str) -> Option<usize> {
-        let name = folded(name);
+        let name: String = folded(name).collect();
         let rest = name.trim_start_matches(|each: char| each.is_ascii_digit());
         let number_at = if rest.starts_with(|each: char| each.is_ascii_alphabetic()) {
             name.len() - rest.len()
@@ -155,10 +155,9 @@ impl<B: AsRef<[u8]>> Galaxies<B> {
         let codes: Vec<u64> = (0..)
             .zip(&self.styles)
             .filter_map(|(index, each): (u64, _)| {
-                let each = folded(each);
-                let digits = if each == style {
+                let digits = if folded(each).eq(style.chars()) {
                     digits
-                } else if each == name {
+                } else if folded(each).eq(name.chars()) {
                     0
                 } else {
                     return None;
@@ -195,10 +194,10 @@ fn digit_count(style: &str) -> u32 {
     style.chars().filter(|each| *each == DIGIT).map(|_| 1).sum()
 }
 
-fn folded(name: &str) -> String {
-    name.split_whitespace()
-        .collect::<String>()
-        .to_ascii_uppercase()
+fn folded(name: &str) -> impl Iterator<Item = char> {
+    name.chars()
+        .filter(|each| !each.is_whitespace())
+        .map(|each| each.to_ascii_uppercase())
 }
 
 #[cfg(test)]
