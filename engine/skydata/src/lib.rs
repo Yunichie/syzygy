@@ -32,6 +32,9 @@ const TOC_ENTRY_LEN: usize = 24;
 const COLOURS_HEADER_LEN: usize = 16;
 const COLOUR_ROW_LEN: usize = 12;
 const AROUND_MARGIN_RAD: f64 = 1e-9;
+const HIPPARCOS: i32 = 1;
+const TYCHO2: i32 = 2;
+const GAIA_DR3: i32 = 3;
 const RA_ZONE: u32 = 1 << 27;
 const DEC_ZONE: u32 = 1 << 28;
 const DEC_ZONES: u32 = 8;
@@ -66,7 +69,6 @@ const MAX_GAIA_DR3: u64 = (1 << 63) - 1;
 const MAX_HD: u32 = 359_083;
 const MAX_SAO: u32 = 258_997;
 const MAX_HR: u16 = 9_110;
-const ROUGH_DISTANCES: u16 = 5 * 90;
 const MANIFEST: u32 = 1;
 const STARS: u32 = 2;
 const STAR_COLOURS: u32 = 3;
@@ -459,6 +461,28 @@ impl<B: AsRef<[u8]>> Pack<B> {
         read_designation(designations.get(index)?, long)
     }
 
+    pub fn find_star(&self, wanted: Designation) -> Option<usize> {
+        let section = self.bytes.as_ref().get(self.designations.clone())?;
+        let (designations, long) = Table::split(section)?;
+        let (catalogue, number) = match wanted {
+            Designation::Hipparcos(number) => (HIPPARCOS, usize::try_from(number).ok()?),
+            Designation::Tycho2 {
+                region,
+                number,
+                component,
+            } => {
+                if component > 9 {
+                    return None;
+                }
+                let number =
+                    u64::from(region) * 1_000_000 + u64::from(number) * 10 + u64::from(component);
+                (TYCHO2, position_of(number, long)?)
+            }
+            Designation::GaiaDr3(number) => (GAIA_DR3, position_of(number, long)?),
+        };
+        designations.find([catalogue, i32::try_from(number).ok()?])
+    }
+
     pub fn star_facts(&self, index: usize) -> Option<StarFacts> {
         read_facts(self.table(&self.star_facts)?.get(index)?)
     }
@@ -842,8 +866,13 @@ fn check_designations(section: &[u8], star_count: usize) -> Result<(), PackError
     Ok(())
 }
 
+fn position_of(number: u64, long: &[u8]) -> Option<usize> {
+    let mut numbers = long.as_chunks().0.iter();
+    numbers.position(|bytes| u64::from_le_bytes(*bytes) == number)
+}
+
 fn read_designation([catalogue, number]: [i32; 2], long: &[u8]) -> Option<Designation> {
-    if catalogue == 1 {
+    if catalogue == HIPPARCOS {
         return u32::try_from(number)
             .ok()
             .filter(|number| (1..=MAX_HIPPARCOS).contains(number))
@@ -852,7 +881,7 @@ fn read_designation([catalogue, number]: [i32; 2], long: &[u8]) -> Option<Design
     let number = long.as_chunks().0.get(usize::try_from(number).ok()?)?;
     let number = u64::from_le_bytes(*number);
     match catalogue {
-        2 => Some(Designation::Tycho2 {
+        TYCHO2 => Some(Designation::Tycho2 {
             region: u16::try_from(number / 1_000_000)
                 .ok()
                 .filter(|region| (1..=MAX_TYCHO_REGION).contains(region))?,
@@ -863,7 +892,7 @@ fn read_designation([catalogue, number]: [i32; 2], long: &[u8]) -> Option<Design
                 .ok()
                 .filter(|&component| component != 0)?,
         }),
-        3 => (1..=MAX_GAIA_DR3)
+        GAIA_DR3 => (1..=MAX_GAIA_DR3)
             .contains(&number)
             .then_some(Designation::GaiaDr3(number)),
         _ => None,
@@ -902,24 +931,17 @@ fn check_star_facts(section: &[u8], star_count: usize, type_count: usize) -> Res
     Ok(())
 }
 
-fn read_facts([hd, sao, distance, hr, spectral_type]: [i32; 5]) -> Option<StarFacts> {
-    let distance = u16::try_from(distance).ok()?;
-    let (distance_ly, exact) = match distance.checked_sub(1) {
-        None => (None, false),
-        Some(rough) if rough < ROUGH_DISTANCES => {
-            let digits = f32::from(rough % 90 + 10);
-            (
-                Some(digits * [0.1, 1.0, 10.0, 100.0, 1000.0][usize::from(rough / 90)]),
-                false,
-            )
-        }
-        Some(tenths) => (Some(f32::from(tenths - ROUGH_DISTANCES) / 10.0), true),
-    };
+fn read_facts([hd, sao, distance, exact, hr, spectral_type]: [i32; 6]) -> Option<StarFacts> {
+    let distance_ly = f32::from_bits(u32::try_from(distance).ok()?);
+    let exact = exact != 0;
+    if !distance_ly.is_finite() || (exact && distance_ly == 0.0) {
+        return None;
+    }
     Some(StarFacts {
         hd: u32::try_from(hd).ok()?,
         sao: u32::try_from(sao).ok()?,
         hr: u16::try_from(hr).ok()?,
-        distance_ly,
+        distance_ly: (distance_ly > 0.0).then_some(distance_ly),
         exact,
         spectral_type: u16::try_from(spectral_type).ok()?.checked_sub(1),
     })
@@ -1384,18 +1406,27 @@ mod tests {
     #[test]
     fn rejects_bad_star_facts() {
         let bad = |reason: &str| Some(bad_section(STAR_FACTS, reason));
-        let good = [48_915, 151_881, 536, 2_491, 1];
-        let check = |row: [i32; 5]| check_star_facts(&table_of(&[row; 4]), 4, 2);
+        let good = [
+            48_915,
+            151_881,
+            8.5_f32.to_bits().cast_signed(),
+            1,
+            2_491,
+            1,
+        ];
+        let check = |row: [i32; 6]| check_star_facts(&table_of(&[row; 4]), 4, 2);
         assert_eq!(check(good), Ok(()));
         for (column, value) in [
             (0, 359_084),
             (0, -1),
             (1, 258_998),
             (2, -1),
-            (2, 65_536),
-            (3, 9_111),
-            (4, 3),
-            (4, -1),
+            (2, 0),
+            (2, f32::INFINITY.to_bits().cast_signed()),
+            (2, f32::NAN.to_bits().cast_signed()),
+            (4, 9_111),
+            (5, 3),
+            (5, -1),
         ] {
             let mut row = good;
             row[column] = value;
@@ -1736,6 +1767,24 @@ mod tests {
                 Designation::GaiaDr3(3),
             ]
         );
+        for index in 0..4 {
+            assert_eq!(
+                pack.find_star(pack.designation(index).unwrap()),
+                Some(index)
+            );
+        }
+        for unknown in [
+            Designation::Hipparcos(1),
+            Designation::GaiaDr3(4),
+            Designation::GaiaDr3(4_628_002_371),
+            Designation::Tycho2 {
+                region: 4628,
+                number: 236,
+                component: 11,
+            },
+        ] {
+            assert_eq!(pack.find_star(unknown), None, "{unknown:?}");
+        }
         assert_eq!(
             all(pack.names()),
             [(0, "Sirius"), (1, "Barnard\u{2019}s Star")]

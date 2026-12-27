@@ -139,8 +139,7 @@ impl Core {
     }
 
     pub(crate) fn find_star(&self, wanted: Designation) -> Option<Target> {
-        let is_wanted = |&index: &usize| self.pack.designation(index) == Some(wanted);
-        match (0..self.star_count()).find(is_wanted) {
+        match self.pack.find_star(wanted) {
             Some(index) => Some(Target::Star(index)),
             None => self.faint.as_ref()?.find(wanted).map(Target::FaintStar),
         }

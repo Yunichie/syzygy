@@ -296,35 +296,24 @@ class StarFactsSectionTest(unittest.TestCase):
         self.assertEqual(
             table_rows(facts[1]),
             [
-                (39801, 113271, 1 + 2 * 90 + 50 - 10, 2061, 2),
-                (0, 0, 0, 0, 0),
-                (39801, 113271, 1 + 450 + 85, 2061, 1),
+                (39801, 113271, *struct.unpack("<i", struct.pack("<f", 497.5)), 0, 2061, 2),
+                (0, 0, 0, 0, 0, 0),
+                (39801, 113271, *struct.unpack("<i", struct.pack("<f", 8.5)), 1, 2061, 1),
             ],
         )
         self.assertEqual(split_table(types[1]), ([(0, 0, 3), (1, 3, 4)], b"A0mM2Ib"))
         self.assertEqual(split_table(names[1]), ([(0, 0, 6), (0, 6, 6)], "α Ori58 Ori".encode()))
 
-    def test_distances_keep_the_digits_that_the_card_shows(self) -> None:
-        for light_years, digits, power in (
-            (1.04, 10, -1),
-            (4.25, 43, -1),
-            (9.96, 10, 0),
-            (12.5, 13, 0),
-            (99.4, 99, 0),
-            (497.5, 50, 1),
-            (1249.9, 12, 2),
-            (99_400.0, 99, 3),
-        ):
-            with self.subTest(light_years):
-                facts = replace(self.FACTS, distance_ly=light_years)
-                row = table_rows(pack.encode_star_facts([facts])[0][1])[0]
-                self.assertEqual(row[2], 1 + (power + 1) * 90 + digits - 10)
-        for light_years in (0.94, 99_500.0):
-            with self.subTest(light_years), self.assertRaises(ValueError):
-                pack.encode_star_facts([replace(self.FACTS, distance_ly=light_years)])
-
     def test_encode_star_facts_rejects(self) -> None:
-        for change in ({"hd": 359_084}, {"sao": -1}, {"hr": 9_111}, {"spectral_type": "x" * 65}):
+        for change in (
+            {"hd": 359_084},
+            {"sao": -1},
+            {"hr": 9_111},
+            {"spectral_type": "x" * 65},
+            {"distance_ly": -1.0},
+            {"distance_ly": float("nan")},
+            {"distance_ly": float("inf")},
+        ):
             with self.subTest(change), self.assertRaises(ValueError):
                 pack.encode_star_facts([replace(self.FACTS, **change)])
 

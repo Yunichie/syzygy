@@ -1,6 +1,7 @@
 use crate::{DrawList, LensKind, uniform_layout, write_f32s};
 
 const UNIFORM_BYTES: usize = 208;
+const PANEL_TOP: usize = 37;
 
 pub(crate) struct ViewUniforms {
     buffer: wgpu::Buffer,
@@ -31,12 +32,12 @@ impl ViewUniforms {
         height_px: u32,
         pixels_per_dp: f32,
         draw: &DrawList,
+        lift_px: u32,
     ) {
         let mut bytes = [0u8; UNIFORM_BYTES];
-        write_f32s(
-            &mut bytes,
-            uniform_values(width_px, height_px, pixels_per_dp, draw),
-        );
+        let mut values = uniform_values(width_px, height_px, pixels_per_dp, draw);
+        values[PANEL_TOP] -= lift_px as f32;
+        write_f32s(&mut bytes, values);
         queue.write_buffer(&self.buffer, 0, &bytes);
     }
 

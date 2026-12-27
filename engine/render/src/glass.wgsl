@@ -1,5 +1,6 @@
 struct Glass {
     size_px: vec2<f32>,
+    sky_px: vec2<f32>,
     pixels_per_dp: f32,
     shade: f32,
     solid: f32,
@@ -15,6 +16,9 @@ struct Lens {
     @location(2) edge_dp: f32,
     @location(3) alpha: f32,
     @location(4) kind: f32,
+    @location(5) level: f32,
+    @location(6) reach_px: f32,
+    @location(7) lift_px: f32,
 }
 
 @group(0) @binding(0) var<uniform> glass: Glass;

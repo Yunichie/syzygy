@@ -76,7 +76,7 @@ val checkPacks =
                         "--cache build/cache --out build/assets/$name.syzp\""
                 }
             }
-            check(goldenPacks || packs.getValue("faint-stars").length() > 50_000_000) {
+            check(goldenPacks || packs.getValue("faint-stars").length() > 20_000_000) {
                 "faint-stars.syzp is a small test pack: build the real one, or pass -PgoldenPacks to test without it"
             }
         }

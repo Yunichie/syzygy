@@ -1,10 +1,9 @@
 
 const BEND: f32 = 1.1;
-const BAR_BLUR: f32 = 0.85;
-const PANEL_BLUR: f32 = 1.9;
-const TAPS: u32 = 8u;
 const MARGIN_DP: f32 = 1.0;
-const PANEL: f32 = 1.0;
+const DIAGONAL: f32 = 0.70710678;
+const REFRACTION: vec3<f32> = vec3<f32>(1.0 / 1.47, 1.0 / 1.505, 1.0 / 1.54);
+const UNSEEN_SPREAD_PX: f32 = 0.03;
 
 struct Varyings {
     @builtin(position) position: vec4<f32>,
@@ -13,7 +12,9 @@ struct Varyings {
     @location(2) @interpolate(flat) radius: f32,
     @location(3) @interpolate(flat) edge: f32,
     @location(4) @interpolate(flat) alpha: f32,
-    @location(5) @interpolate(flat) kind: f32,
+    @location(5) @interpolate(flat) is_ring: f32,
+    @location(6) @interpolate(flat) level: f32,
+    @location(7) @interpolate(flat) lift_px: f32,
 }
 
 @vertex
@@ -29,66 +30,85 @@ fn vertex_main(@builtin(vertex_index) vertex_index: u32, lens: Lens) -> Varyings
     out.radius = min(lens.radius_px / glass.pixels_per_dp, min(out.half_size.x, out.half_size.y));
     out.edge = min(lens.edge_dp, out.radius);
     out.alpha = lens.alpha;
-    out.kind = lens.kind;
+    out.is_ring = select(0.0, 1.0, lens.kind == RING);
+    out.level = lens.level;
+    out.lift_px = lens.lift_px;
     return out;
 }
 
-fn encoded_sky(at_px: vec2<f32>, blur: f32) -> vec3<f32> {
-    let at = at_px / glass.size_px;
-    if blur <= 0.0 {
-        return linear_to_srgb(textureSampleLevel(sky, sky_sampler, at, 0.0).rgb);
-    }
-    let level = max(blur + log2(glass.pixels_per_dp / 2.4), 1.0);
-    let reach = 0.8 * exp2(level) / glass.size_px;
-    var sum = 2.0 * textureSampleLevel(sky, sky_sampler, at, level).rgb;
-    for (var tap = 0u; tap < TAPS; tap++) {
-        let turn = radians(360.0) * f32(tap) / f32(TAPS);
-        sum += textureSampleLevel(sky, sky_sampler, at + reach * vec2<f32>(cos(turn), sin(turn)), level).rgb;
-    }
-    return sum / f32(TAPS + 2u);
+fn blurred(at: vec2<f32>, level: f32) -> vec3<f32> {
+    let along = 0.8 * exp2(level) / glass.sky_px;
+    let across = DIAGONAL * along;
+    let sum = 2.0 * textureSampleLevel(sky, sky_sampler, at, level).rgb
+        + textureSampleLevel(sky, sky_sampler, at + vec2<f32>(along.x, 0.0), level).rgb
+        + textureSampleLevel(sky, sky_sampler, at - vec2<f32>(along.x, 0.0), level).rgb
+        + textureSampleLevel(sky, sky_sampler, at + vec2<f32>(0.0, along.y), level).rgb
+        + textureSampleLevel(sky, sky_sampler, at - vec2<f32>(0.0, along.y), level).rgb
+        + textureSampleLevel(sky, sky_sampler, at + across, level).rgb
+        + textureSampleLevel(sky, sky_sampler, at - across, level).rgb
+        + textureSampleLevel(sky, sky_sampler, at + vec2<f32>(across.x, -across.y), level).rgb
+        + textureSampleLevel(sky, sky_sampler, at - vec2<f32>(across.x, -across.y), level).rgb;
+    return sum / 10.0;
 }
 
 fn srgb_to_linear(encoded: vec3<f32>) -> vec3<f32> {
     let low = encoded / 12.92;
-    let high = pow((encoded + 0.055) / 1.055, vec3<f32>(2.4));
+    let high = (((-0.116803786 * encoded + 0.526531049) * encoded + 0.560362796) * encoded + 0.0284055687) * encoded
+        + 0.00104624199;
     return select(high, low, encoded <= vec3<f32>(0.04045));
 }
 
 @fragment
 fn fragment_main(in: Varyings) -> @location(0) vec4<f32> {
     let corner = abs(in.from_centre) - in.half_size + in.radius;
-    let outside = length(max(corner, vec2<f32>(0.0))) + min(max(corner.x, corner.y), 0.0) - in.radius;
-    let is_body = in.kind < RING;
+    let beyond = max(corner, vec2<f32>(0.0));
+    let from_corner = length(beyond);
+    let outside = from_corner + min(max(corner.x, corner.y), 0.0) - in.radius;
     let coverage = clamp(0.5 - outside * glass.pixels_per_dp, 0.0, 1.0) * in.alpha;
     if coverage <= 0.0 {
         return vec4<f32>(0.0);
     }
 
     var outward = select(vec2<f32>(0.0, 1.0), vec2<f32>(1.0, 0.0), corner.x > corner.y);
-    if min(corner.x, corner.y) > 0.0 {
-        outward = normalize(corner);
+    if from_corner > 0.0 {
+        outward = beyond / from_corner;
     }
     outward *= select(vec2<f32>(-1.0), vec2<f32>(1.0), in.from_centre >= vec2<f32>(0.0));
 
+    let is_ring = in.is_ring > 0.5;
     var color = vec3<f32>(0.085, 0.082, 0.08);
-    if !is_body || glass.solid < 0.5 {
-        let rim = 1.0 - clamp(-outside / in.edge, 0.0, 1.0);
-        let fall = max(1.0 - pow(rim, 4.0), 1e-4);
-        let height = in.edge * (pow(fall, 0.25) + 0.9);
-        let slope = pow(rim, 3.0) * pow(fall, -0.75);
-        let normal = normalize(vec3<f32>(outward * slope, 1.0));
-        let blur = select(select(BAR_BLUR, PANEL_BLUR, in.kind == PANEL), 0.0, !is_body) * in.alpha;
-        for (var channel = 0u; channel < 3u; channel++) {
-            let ray = refract(vec3<f32>(0.0, 0.0, -1.0), normal, 1.0 / (1.47 + 0.035 * f32(channel)));
-            let bend = -ray.xy / ray.z * height * BEND * in.alpha * glass.pixels_per_dp;
-            color[channel] = encoded_sky(in.position.xy + bend, blur)[channel];
-        }
-        if is_body {
+    if is_ring || glass.solid < 0.5 {
+        let rim = clamp(1.0 + outside / in.edge, 0.0, 1.0);
+        let rim_squared = rim * rim;
+        let fall_root = sqrt(max(1.0 - rim_squared * rim_squared, 1e-4));
+        let fall_quarter = sqrt(fall_root);
+        let height_px = in.edge * (fall_quarter + 0.9) * BEND * in.alpha * glass.pixels_per_dp;
+        let slope = rim_squared * rim / (fall_root * fall_quarter);
+        let cosine = inverseSqrt(1.0 + slope * slope);
+        let sine = slope * cosine;
+        let along_normal = REFRACTION * cosine - sqrt(1.0 - REFRACTION * REFRACTION * sine * sine);
+        let bend_px = height_px * sine * along_normal / (REFRACTION - along_normal * cosine);
+        let sky_at_px = in.position.xy - vec2<f32>(0.0, in.lift_px);
+        let red_at = (sky_at_px + bend_px.r * outward) / glass.sky_px;
+        let green_at = (sky_at_px + bend_px.g * outward) / glass.sky_px;
+        let blue_at = (sky_at_px + bend_px.b * outward) / glass.sky_px;
+        if is_ring {
+            color = linear_to_srgb(vec3<f32>(
+                textureSampleLevel(sky, sky_sampler, red_at, 0.0).r,
+                textureSampleLevel(sky, sky_sampler, green_at, 0.0).g,
+                textureSampleLevel(sky, sky_sampler, blue_at, 0.0).b,
+            ));
+        } else {
+            color = blurred(green_at, in.level);
+            if bend_px.r - bend_px.b > UNSEEN_SPREAD_PX {
+                color.r = blurred(red_at, in.level).r;
+                color.b = blurred(blue_at, in.level).b;
+            }
             color = mix(color, vec3<f32>(0.055, 0.053, 0.05), glass.shade) + 0.028;
         }
     }
     let facing = dot(outward, normalize(vec2<f32>(-0.5, -0.86)));
-    let glint = 0.62 * pow(abs(facing), 2.5) + select(0.3, 0.1, is_body);
+    let glint = 0.62 * facing * facing * sqrt(abs(facing)) + select(0.1, 0.3, is_ring);
     color += glint * exp(outside / 1.1) + 0.07 * (0.5 * facing + 0.5) * exp(outside / 7.0);
     let lit = shown(srgb_to_linear(clamp(color, vec3<f32>(0.0), vec3<f32>(1.0))));
     return vec4<f32>(lit * coverage, coverage);

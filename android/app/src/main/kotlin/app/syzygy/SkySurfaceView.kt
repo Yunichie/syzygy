@@ -193,10 +193,11 @@ class SkySurfaceView(
             val engine = engine ?: open(density)
             if (stage == Stage.DETACHED) {
                 attach(engine, holder.surface, width, height)
+                drawFrame(System.nanoTime())
             } else {
                 engine.resize(width.toUInt(), height.toUInt())
+                post(::requestFrame)
             }
-            post(::requestFrame)
         }
     }
 

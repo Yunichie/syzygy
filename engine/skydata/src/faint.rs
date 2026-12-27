@@ -183,7 +183,7 @@ impl<B: AsRef<[u8]>> FaintStars<B> {
             .count();
         let high_tail = own(TAIL_EXCEPTION..u32::MAX).unwrap_or(0);
         let tail = u64::from(high_tail) << block.tail_bits
-            | self.tail(block, position - hipparcos_before)?;
+            | self.tail(block, position.checked_sub(hipparcos_before)?)?;
         Some(Designation::GaiaDr3(
             u64::from(block.number) << 51
                 | u64::from(pixel) << 35
@@ -710,5 +710,19 @@ mod tests {
                 "{offset}"
             );
         }
+    }
+
+    #[test]
+    fn more_exceptions_than_stars_are_refused() {
+        let end = section_range(EXCEPTIONS_ENTRY).len();
+        let pack = section_patched(
+            GOLDEN,
+            EXCEPTIONS_ENTRY,
+            end - EXCEPTION_LEN,
+            &4_u32.to_le_bytes(),
+        );
+        let faint = FaintStars::open(pack).unwrap();
+        assert_eq!(faint.designation(4), None);
+        assert_eq!(faint.find(Designation::Hipparcos(4)), Some(3));
     }
 }

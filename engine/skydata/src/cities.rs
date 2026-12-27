@@ -68,14 +68,18 @@ impl<B: AsRef<[u8]>> CitiesPack<B> {
         })
     }
 
-    pub fn city_count(&self) -> usize {
-        self.table().map_or(0, |cities| cities.len())
-    }
-
     pub fn city(&self, index: usize) -> Option<City<'_>> {
         let row = self.table()?.get(index)?;
         let texts = |range| Names::of_section(self.section(range));
         read_city(row, texts(&self.regions), texts(&self.city_zones))
+    }
+
+    pub fn places(&self) -> impl Iterator<Item = [f64; 2]> {
+        let cities = self.table().unwrap_or_default();
+        (0..cities.len()).filter_map(move |index| {
+            let [latitude, longitude, ..] = cities.get::<5>(index)?;
+            Some([latitude, longitude].map(degrees))
+        })
     }
 
     fn table(&self) -> Option<Table<'_>> {
@@ -123,6 +127,10 @@ fn check_cities(section: &[u8], regions: Names<'_>, zones: Names<'_>) -> Result<
     Ok(cities.len())
 }
 
+fn degrees(units: i32) -> f64 {
+    f64::from(units) / UNITS_PER_DEGREE
+}
+
 fn read_city<'a>(
     [latitude, longitude, population, region, zone]: [i32; 5],
     regions: Names<'a>,
@@ -135,8 +143,8 @@ fn read_city<'a>(
     let (country_code, region) = region.split_at_checked(2)?;
     let (_, time_zone) = zones.get(usize::try_from(zone).ok()?)?;
     Some(City {
-        latitude_deg: f64::from(latitude) / UNITS_PER_DEGREE,
-        longitude_east_deg: f64::from(longitude) / UNITS_PER_DEGREE,
+        latitude_deg: degrees(latitude),
+        longitude_east_deg: degrees(longitude),
         population: u32::try_from(population).ok()?,
         country_code,
         region: region.strip_prefix(' '),
@@ -154,7 +162,8 @@ mod tests {
     #[test]
     fn reads_the_golden_cities() {
         let pack = CitiesPack::open(GOLDEN).unwrap();
-        assert_eq!(pack.city_count(), 8);
+        let places: Vec<_> = pack.places().collect();
+        assert_eq!((places.len(), places[2]), (8, [50.93, 6.95]));
         assert_eq!(
             pack.city(2),
             Some(City {
@@ -235,11 +244,15 @@ mod tests {
             let Ok(pack) = CitiesPack::open(&pack) else {
                 continue;
             };
-            for city in (0..pack.city_count()).filter_map(|index| pack.city(index)) {
+            for city in (0..pack.places().count()).filter_map(|index| pack.city(index)) {
                 assert!(city.latitude_deg.abs() <= 90.0 && city.longitude_east_deg.abs() <= 180.0);
                 assert_eq!(city.country_code.len(), 2);
             }
-            assert!(pack.names().iter().all(|(at, _)| at < pack.city_count()));
+            assert!(
+                pack.names()
+                    .iter()
+                    .all(|(at, _)| at < pack.places().count())
+            );
         }
     }
 }

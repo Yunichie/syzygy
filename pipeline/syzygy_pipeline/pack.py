@@ -4,7 +4,6 @@ import unicodedata
 import zlib
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from decimal import ROUND_HALF_UP, Context, Decimal
 from pathlib import Path
 
 import numpy as np
@@ -60,7 +59,6 @@ LATITUDE_ARCSEC, LONGITUDE_ARCSEC = (-324_000, 324_000), (-648_000, 648_000)
 HOURLY_RATES = (1, 2**16 - 1)
 DEEP_SKY_SIZES, DEEP_SKY_KINDS, POSITION_ANGLES = (1, 2**16 - 1), (1, 10), (0, 179)
 HD_NUMBERS, SAO_NUMBERS, HR_NUMBERS = (0, 359_083), (0, 258_997), (0, 9_110)
-ROUGH_DISTANCES = 5 * 90
 PLACE_UNITS = 25_920_000
 GALAXY_B_V_CMAG = round(GALAXY_B_V * 100)
 HIP_NUMBERS, GAIA_DR3_IDS = (1, 120_416), (1, 2**63 - 1)
@@ -400,17 +398,10 @@ def encode_labels(rows: Iterable[Sequence[str]]) -> bytes:
     return _encode_name_entries((index, name) for index, row in enumerate(rows) for name in row)
 
 
-def _distance(light_years: float, is_exact: bool) -> int:
-    if light_years == 0:
-        return 0
-    shown = Decimal(light_years)
-    if is_exact:
-        return 1 + ROUGH_DISTANCES + round(shown * 10)
-    shown = Context(prec=2, rounding=ROUND_HALF_UP).plus(shown)
-    power = shown.adjusted() - 1
-    if not -1 <= power <= 3:
-        raise ValueError(f"{light_years} light years is out of range")
-    return 1 + (power + 1) * 90 + int(shown.scaleb(-power)) - 10
+def _float_bits(value: float) -> int:
+    if not 0 <= value < math.inf:
+        raise ValueError(f"{value} is negative or not finite")
+    return int.from_bytes(struct.pack("<f", value), "little")
 
 
 def encode_star_facts(facts: Sequence[StarFacts]) -> list[tuple[int, bytes]]:
@@ -420,7 +411,8 @@ def encode_star_facts(facts: Sequence[StarFacts]) -> list[tuple[int, bytes]]:
         (
             _integer(each.hd, HD_NUMBERS),
             _integer(each.sao, SAO_NUMBERS),
-            _distance(each.distance_ly, each.exact),
+            _float_bits(each.distance_ly),
+            int(each.exact),
             _integer(each.hr, HR_NUMBERS),
             index_of[each.spectral_type],
         )

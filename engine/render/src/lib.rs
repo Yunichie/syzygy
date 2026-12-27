@@ -13,13 +13,15 @@ mod records;
 mod sky;
 mod view;
 
+use std::ops::Range;
+
 use arcs::ArcsPipeline;
 use caps::Window;
 use deep_sky::DeepSkyPipeline;
 use discs::DiscsPipeline;
 use frame::FrameInstances;
-use glass::{GlassPipeline, SKY_FORMAT};
-use ground::GroundPipeline;
+use glass::{Band, GlassPipeline, sky_format};
+use ground::{GroundPipeline, Horizon};
 use labels::LabelsPipeline;
 use lines::LinesPipeline;
 use milky_way::MilkyWayPipeline;
@@ -325,16 +327,7 @@ impl SurfaceRenderer {
                 .unwrap_or(wgpu::CompositeAlphaMode::Auto),
             view_formats: Vec::new(),
         };
-        let pipelines = match early_pipelines {
-            Some(mut pipelines) => {
-                if format != LIKELY_FORMAT {
-                    pipelines.glass = GlassPipeline::new(&gpu.device, format, [1, 1]);
-                }
-                pipelines.set_geometry(&gpu.device, geometry)?;
-                pipelines
-            }
-            None => Pipelines::new(&gpu.device, &gpu.queue, format, [1, 1], geometry)?,
-        };
+        let pipelines = Pipelines::fitted(early_pipelines, &gpu, format, geometry)?;
         let mut renderer = Self {
             surface,
             config,
@@ -446,7 +439,7 @@ impl SurfaceRenderer {
 }
 
 struct Pipelines {
-    view: ViewUniforms,
+    views: [ViewUniforms; 3],
     sky: SkyPipeline,
     milky_way: MilkyWayPipeline,
     deep_sky: DeepSkyPipeline,
@@ -468,30 +461,43 @@ impl Pipelines {
         size_px: [u32; 2],
         geometry: Geometry<'_>,
     ) -> Result<Self, RenderError> {
-        let view = ViewUniforms::new(device);
+        let views = [(); 3].map(|()| ViewUniforms::new(device));
+        let layout = views[0].layout();
+        let sky_format = sky_format(format);
         let frame = FrameInstances::new(device);
         let buffer = frame.buffer();
-        let discs = DiscsPipeline::new(device, queue, SKY_FORMAT, view.layout(), buffer);
+        let discs = DiscsPipeline::new(device, queue, sky_format, layout, buffer);
         Ok(Self {
-            sky: SkyPipeline::new(device, SKY_FORMAT, view.layout()),
-            milky_way: MilkyWayPipeline::new(device, SKY_FORMAT, view.layout(), discs.map_layout()),
-            deep_sky: DeepSkyPipeline::new(device, SKY_FORMAT, view.layout(), geometry.deep_sky)?,
-            arcs: ArcsPipeline::new(device, SKY_FORMAT, view.layout(), buffer),
-            lines: LinesPipeline::new(device, SKY_FORMAT, view.layout(), geometry.lines)?,
-            points: PointsPipeline::new(
-                device,
-                SKY_FORMAT,
-                view.layout(),
-                geometry.points,
-                buffer,
-            )?,
+            sky: SkyPipeline::new(device, sky_format, layout),
+            milky_way: MilkyWayPipeline::new(device, sky_format, layout, discs.map_layout()),
+            deep_sky: DeepSkyPipeline::new(device, sky_format, layout, geometry.deep_sky)?,
+            arcs: ArcsPipeline::new(device, sky_format, layout, buffer),
+            lines: LinesPipeline::new(device, sky_format, layout, geometry.lines)?,
+            points: PointsPipeline::new(device, sky_format, layout, geometry.points, buffer)?,
             discs,
-            ground: GroundPipeline::new(device, SKY_FORMAT, view.layout()),
-            labels: LabelsPipeline::new(device, SKY_FORMAT, view.layout(), buffer),
+            ground: GroundPipeline::new(device, sky_format, layout),
+            labels: LabelsPipeline::new(device, sky_format, layout, buffer),
             glass: GlassPipeline::new(device, format, size_px),
-            view,
+            views,
             frame,
         })
+    }
+
+    fn fitted(
+        early: Option<Self>,
+        gpu: &Gpu,
+        format: wgpu::TextureFormat,
+        geometry: Geometry<'_>,
+    ) -> Result<Self, RenderError> {
+        let Some(mut pipelines) = early.filter(|_| sky_format(format) == sky_format(LIKELY_FORMAT))
+        else {
+            return Self::new(&gpu.device, &gpu.queue, format, [1, 1], geometry);
+        };
+        if format != LIKELY_FORMAT {
+            pipelines.glass = GlassPipeline::new(&gpu.device, format, [1, 1]);
+        }
+        pipelines.set_geometry(&gpu.device, geometry)?;
+        Ok(pipelines)
     }
 
     fn set_geometry(
@@ -519,11 +525,72 @@ impl Pipelines {
         self.deep_sky
             .write_galaxies(device, &draw.galaxies, draw.galaxy_version)?;
         self.discs.write(&mut self.frame, &draw.discs)?;
-        self.glass.write(queue, pixels_per_dp, draw)?;
+        self.glass.write(device, queue, pixels_per_dp, draw)?;
         self.arcs.write(&mut self.frame, &draw.arcs)?;
         self.labels.write_labels(&mut self.frame, &draw.labels)?;
         self.frame.write(queue);
         Ok(())
+    }
+
+    fn draw_sky(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        view: &ViewUniforms,
+        band: &Band,
+        window: &Window,
+        size: wgpu::Extent3d,
+        draw: &DrawList,
+    ) {
+        let Self {
+            sky,
+            milky_way,
+            deep_sky,
+            arcs,
+            lines,
+            points,
+            discs,
+            ground,
+            labels,
+            ..
+        } = self;
+        let (width_px, height_px) = (size.width as f32, size.height as f32);
+        pass.set_viewport(0.0, -(band.lift_px as f32), width_px, height_px, 0.0, 1.0);
+        let keep = |pass: &mut wgpu::RenderPass<'_>, rows: &Range<u32>| {
+            let [start, end] = [rows.start, rows.end]
+                .map(|row| row.clamp(band.rows.start, band.rows.end) - band.lift_px);
+            pass.set_scissor_rect(0, start, size.width, end.saturating_sub(start));
+        };
+        let Horizon {
+            sky_rows,
+            ground_rows,
+        } = Horizon::new(&draw.camera, draw.ground_level, [size.width, size.height]);
+        keep(pass, &sky_rows);
+        if draw.sun.is_some() {
+            sky.draw(pass, view.bind_group());
+        }
+        if draw.milky_way_alpha > 0.0
+            && let Some(map) = discs.map(MILKY_WAY_MAP)
+        {
+            milky_way.draw(pass, view.bind_group(), map);
+        }
+        deep_sky.draw(pass, view.bind_group(), draw.deep_sky_count);
+        if draw.deep_sky_alpha > 0.0 {
+            deep_sky.draw_galaxies(pass, view.bind_group());
+        }
+        arcs.draw(pass, view.bind_group());
+        if draw.line_alpha > 0.0 {
+            lines.draw(pass, view.bind_group(), window);
+        }
+        points.draw_stars(pass, view.bind_group(), window, draw.limit_mag);
+        points.draw_faint(pass, view.bind_group(), window, draw.limit_mag);
+        discs.draw(pass, view.bind_group());
+        points.draw_bodies(pass, view.bind_group());
+        if !ground_rows.is_empty() {
+            keep(pass, &ground_rows);
+            ground.draw(pass, view.bind_group());
+        }
+        keep(pass, &band.rows);
+        labels.draw(pass, view.bind_group());
     }
 }
 
@@ -543,7 +610,10 @@ pub struct EarlyRenderer {
 
 impl EarlyRenderer {
     pub fn open(backend: Backend) -> Result<Self, RenderError> {
-        let (gpu, _) = open_gpu(backend, &|_| Ok(None))?;
+        if backend == Backend::Gles {
+            return Err(RenderError::NoGpu { backend });
+        }
+        let (gpu, _) = open_gpu(Backend::Vulkan, &|_| Ok(None))?;
         let pipelines = Pipelines::new(
             &gpu.device,
             &gpu.queue,
@@ -637,57 +707,54 @@ fn draw_frame(
     pixels_per_dp: f32,
     draw: &DrawList,
 ) {
-    let Pipelines {
-        view,
-        sky,
-        milky_way,
-        deep_sky,
-        arcs,
-        lines,
-        points,
-        discs,
-        ground,
-        labels,
-        glass,
-        ..
-    } = pipelines;
+    let glass = &pipelines.glass;
     let size = target.texture().size();
+    let whole = Band {
+        rows: 0..size.height,
+        lift_px: 0,
+    };
+    let [upper, lower] = glass.bands();
+    let bands = [&whole, upper, lower];
+    for (view, band) in pipelines.views.iter().zip(bands) {
+        view.write(
+            &gpu.queue,
+            size.width,
+            size.height,
+            pixels_per_dp,
+            draw,
+            band.lift_px,
+        );
+    }
     let window = Window::new([size.width, size.height], pixels_per_dp, draw);
-    view.write(&gpu.queue, size.width, size.height, pixels_per_dp, draw);
     let [r, g, b] = draw.sky_linear.map(f64::from);
     let sky_color = wgpu::Color { r, g, b, a: 1.0 };
     let mut encoder = gpu
         .device
         .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
-    {
+    let behind_glass = || {
+        pipelines
+            .views
+            .iter()
+            .zip(bands)
+            .skip(1)
+            .filter(|(_, band)| !band.rows.is_empty())
+    };
+    if behind_glass().next().is_some() {
         let mut pass = begin_pass(&mut encoder, glass.sky(), sky_color);
-        if draw.sun.is_some() {
-            sky.draw(&mut pass, view.bind_group());
+        for (view, band) in behind_glass() {
+            pipelines.draw_sky(&mut pass, view, band, &window, size, draw);
         }
-        if draw.milky_way_alpha > 0.0
-            && let Some(map) = discs.map(MILKY_WAY_MAP)
-        {
-            milky_way.draw(&mut pass, view.bind_group(), map);
-        }
-        deep_sky.draw(&mut pass, view.bind_group(), draw.deep_sky_count);
-        if draw.deep_sky_alpha > 0.0 {
-            deep_sky.draw_galaxies(&mut pass, view.bind_group());
-        }
-        arcs.draw(&mut pass, view.bind_group());
-        if draw.line_alpha > 0.0 {
-            lines.draw(&mut pass, view.bind_group(), &window);
-        }
-        points.draw_stars(&mut pass, view.bind_group(), &window, draw.limit_mag);
-        points.draw_faint(&mut pass, view.bind_group(), &window, draw.limit_mag);
-        discs.draw(&mut pass, view.bind_group());
-        points.draw_bodies(&mut pass, view.bind_group());
-        if draw.ground_level > -1.0 {
-            ground.draw(&mut pass, view.bind_group());
-        }
-        labels.draw(&mut pass, view.bind_group());
     }
     glass.soften(&mut encoder);
-    glass.draw(&mut begin_pass(&mut encoder, target, wgpu::Color::BLACK));
+    {
+        let mut pass = begin_pass(&mut encoder, target, sky_color);
+        if glass.is_copied() {
+            glass.copy(&mut pass);
+        } else {
+            pipelines.draw_sky(&mut pass, &pipelines.views[0], &whole, &window, size, draw);
+        }
+        glass.draw(&mut pass);
+    }
     gpu.queue.submit([encoder.finish()]);
 }
 
@@ -885,6 +952,10 @@ mod tests {
             moves: false,
             v_mag: 6.0 - 10.0 * size_dp.log10(),
         }
+    }
+
+    pub(crate) fn empty() -> DrawList {
+        list(IDENTITY, &[])
     }
 
     fn list(camera: Camera, bodies: &[PointInstance]) -> DrawList {
@@ -3734,23 +3805,30 @@ mod tests {
             lines: &line,
             ..Geometry::default()
         };
-        for backend in BOTH_BACKENDS {
-            for geometry in [stars(&star), only_line, objects(&glow)] {
+        for backend in [Backend::Auto, Backend::Vulkan] {
+            for (geometry, format) in [
+                (stars(&star), LIKELY_FORMAT),
+                (only_line, LIKELY_FORMAT),
+                (objects(&glow), LIKELY_FORMAT),
+                (stars(&star), wgpu::TextureFormat::Rgba8Unorm),
+                (stars(&star), wgpu::TextureFormat::Bgra8UnormSrgb),
+            ] {
                 let draw = DrawList {
                     line_alpha: 1.0,
                     deep_sky_count: u32::try_from(geometry.deep_sky.len()).unwrap(),
                     ..deep(0.0, 0.0, 0)
                 };
-                let EarlyRenderer { gpu, mut pipelines } = EarlyRenderer::open(backend).unwrap();
-                pipelines.set_geometry(&gpu.device, geometry).unwrap();
+                let EarlyRenderer { gpu, pipelines } = EarlyRenderer::open(backend).unwrap();
+                let mut pipelines =
+                    Pipelines::fitted(Some(pipelines), &gpu, format, geometry).unwrap();
                 pipelines.glass.resize(&gpu.device, [64, 64]);
                 pipelines
                     .write(&gpu.device, &gpu.queue, 1.0, &draw)
                     .unwrap();
-                let early = read_frame(&gpu, &pipelines, LIKELY_FORMAT, [64, 64], 1.0, &draw);
+                let early = read_frame(&gpu, &pipelines, format, [64, 64], 1.0, &draw);
                 let usual = render_offscreen_as(
-                    backend,
-                    LIKELY_FORMAT,
+                    Backend::Vulkan,
+                    format,
                     [64, 64],
                     1.0,
                     geometry,
@@ -3758,10 +3836,20 @@ mod tests {
                     &draw,
                 )
                 .unwrap();
-                assert!(!is_black(&usual), "{backend:?} {geometry:?}");
-                assert_eq!(early, usual, "{backend:?} {geometry:?}");
+                assert!(!is_black(&usual), "{backend:?} {geometry:?} {format:?}");
+                assert_eq!(early, usual, "{backend:?} {geometry:?} {format:?}");
             }
         }
+    }
+
+    #[test]
+    fn gles_is_never_opened_early() {
+        assert!(matches!(
+            EarlyRenderer::open(Backend::Gles),
+            Err(RenderError::NoGpu {
+                backend: Backend::Gles
+            })
+        ));
     }
 
     #[test]
@@ -4322,6 +4410,76 @@ mod tests {
                 let bare = render_offscreen(backend, 256, 256, 1.0, &[], &day_sky()).unwrap();
                 let on_screen = rect_px[0] < 256.0;
                 assert_eq!(image != bare, on_screen, "{backend:?} {rect_px:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn glass_shows_the_same_sky_when_only_its_rows_are_kept() {
+        let bodies: Vec<PointInstance> = (0..200)
+            .map(|index| {
+                let (angle, away) = (index as f32 * 2.4, (index as f32 / 200.0).sqrt() * 1.9);
+                let [x, y] = [angle.cos() * away.sin(), angle.sin() * away.sin()];
+                point([x, y, -away.cos()], 1.0 + (index % 5) as f32)
+            })
+            .collect();
+        let bar = |rect_px| lens(LensKind::Bar, rect_px);
+        let panel = |rect_px| lens(LensKind::Panel, rect_px);
+        let ring = lens(LensKind::Ring, [100.0, 500.0, 90.0, 90.0]);
+        let layouts = [
+            vec![
+                bar([10.0, 30.0, 280.0, 60.0]),
+                bar([10.0, 1120.0, 280.0, 70.0]),
+            ],
+            vec![ring, panel([0.0, 800.0, 300.0, 460.0])],
+            vec![
+                panel([10.0, 200.0, 280.0, 300.0]),
+                panel([20.0, 700.5, 200.0, 90.0]),
+            ],
+            vec![bar([10.0, -30.0, 280.0, 60.0])],
+        ];
+        for (backend, height_px) in BOTH_BACKENDS
+            .into_iter()
+            .flat_map(|backend| [1200, 1172, 1203].map(|height_px| (backend, height_px)))
+        {
+            for (lenses, pixels_per_dp) in layouts.iter().zip([2.625, 2.625, 3.5, 4.0]) {
+                let draw = DrawList {
+                    lenses: lenses.clone(),
+                    line_alpha: 1.0,
+                    figure: Some(0),
+                    ground_linear: [0.10, 0.09, 0.07],
+                    ..list(
+                        Camera {
+                            fov_rad: 1.2,
+                            zenith_view: [0.0, 0.8, -0.6],
+                            ..IDENTITY
+                        },
+                        &bodies,
+                    )
+                };
+                let side = line([-0.2, -0.95, -0.24], [0.3, 0.95, -0.1]);
+                let geometry = Geometry {
+                    points: &[],
+                    lines: &[side],
+                    deep_sky: &[],
+                };
+                let [direct, copied] = [0.0, f32::MIN_POSITIVE].map(|night| {
+                    render_offscreen_as(
+                        backend,
+                        wgpu::TextureFormat::Rgba8UnormSrgb,
+                        [300, height_px],
+                        pixels_per_dp,
+                        geometry,
+                        &[],
+                        &DrawList {
+                            night,
+                            ..draw.clone()
+                        },
+                    )
+                    .unwrap()
+                });
+                let apart = direct.iter().zip(&copied).map(|(a, b)| a.abs_diff(*b));
+                assert!(apart.max() <= Some(1), "{backend:?} {height_px} {lenses:?}");
             }
         }
     }

@@ -69,9 +69,12 @@ fn sky_color(ray: vec3<f32>) -> vec3<f32> {
     let grey = dot(base, vec3<f32>(0.2126, 0.7152, 0.0722));
     let horizon = exp(-5.0 * max(dot(ray, view.zenith_view), 0.0));
     let to_sun = acos(clamp(dot(ray, view.sun_view), -1.0, 1.0));
-    let brightness = 0.65 + 0.45 * horizon + exp(-3.0 * to_sun);
-    let white = min(0.45 * horizon + 0.7 * exp(-5.0 * to_sun), 0.85);
-    let warm = low * horizon * exp(-1.5 * to_sun);
+    let glow = exp(-0.5 * to_sun);
+    let glow_3 = glow * glow * glow;
+    let glow_6 = glow_3 * glow_3;
+    let brightness = 0.65 + 0.45 * horizon + glow_6;
+    let white = min(0.45 * horizon + 0.7 * glow_6 * glow_3 * glow, 0.85);
+    let warm = low * horizon * glow_3;
     let pale = mix(base, vec3<f32>(grey), white);
     return min(mix(pale, grey * WARM, warm) * brightness, vec3<f32>(1.0));
 }

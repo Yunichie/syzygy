@@ -81,6 +81,36 @@ impl<'a> Table<'a> {
         Some(columns.map(move |(&low, &width)| above(low, bits.take(u32::from(width))?)))
     }
 
+    pub(crate) fn find<const N: usize>(&self, wanted: [i32; N]) -> Option<usize> {
+        let rows_per_block = 1 << self.block_shift;
+        let find_in_block = |first: usize| {
+            let Row {
+                lows,
+                widths,
+                mut bits,
+            } = self.row(first)?;
+            let (lows, widths): (&[_; N], &[_; N]) =
+                (lows.try_into().ok()?, widths.try_into().ok()?);
+            let mut packed = [(0, 0); N];
+            for (index, part) in packed.iter_mut().enumerate() {
+                let above_low =
+                    i64::from(wanted[index]) - i64::from(i32::from_le_bytes(lows[index]));
+                *part = (u32::try_from(above_low).ok()?, u32::from(widths[index]));
+                if u32::BITS - part.0.leading_zeros() > part.1 {
+                    return None;
+                }
+            }
+            (first..self.row_count.min(first + rows_per_block)).find(|_| {
+                packed.iter().fold(true, |same, &(part, width)| {
+                    (bits.take(width) == Some(part)) & same
+                })
+            })
+        };
+        (0..self.row_count)
+            .step_by(rows_per_block)
+            .find_map(find_in_block)
+    }
+
     fn row(&self, row: usize) -> Option<Row<'a>> {
         if row >= self.row_count {
             return None;
@@ -144,6 +174,20 @@ mod tests {
             [Some([0, 100]), Some([-5, 100]), Some([i32::MAX, 8]), None]
         );
         assert_eq!(table.get::<1>(0), None);
+        assert_eq!(
+            [
+                [0, 100],
+                [-5, 100],
+                [i32::MAX, 8],
+                [3, 100],
+                [-6, 100],
+                [0, 101],
+                [0, 8]
+            ]
+            .map(|row| table.find(row)),
+            [Some(0), Some(1), Some(2), None, None, None, None]
+        );
+        assert_eq!(table.find([0]), None);
         assert!(Table::whole(&bytes).is_none());
         assert!(Table::whole(&two_blocks()).is_some());
     }
@@ -184,6 +228,7 @@ mod tests {
                     for row in [0, 1, 2, table.len()] {
                         let _ = table.get::<2>(row);
                     }
+                    let _ = table.find([0, 100]);
                 }
             }
         }

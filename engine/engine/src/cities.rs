@@ -158,15 +158,11 @@ impl Cities {
     }
 
     fn nearest(&self, place: [f64; 3]) -> Option<(usize, f64)> {
-        (0..self.pack.city_count())
-            .filter_map(|index| {
-                let city = self.pack.city(index)?;
-                let there = direction(
-                    city.latitude_deg.to_radians(),
-                    city.longitude_east_deg.to_radians(),
-                );
-                Some((index, astro::dot(place, there)))
-            })
+        self.pack
+            .places()
+            .map(|place| place.map(f64::to_radians))
+            .map(|[latitude, longitude]| astro::dot(place, direction(latitude, longitude)))
+            .enumerate()
             .max_by(|a, b| a.1.total_cmp(&b.1))
     }
 }

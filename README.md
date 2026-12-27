@@ -40,7 +40,7 @@ uv run python -m syzygy_pipeline build-cities --cache build/cache --out build/as
 # Faint star pack (also needed by the app build; the first run asks the Gaia archive 768 questions, about an hour, then builds in minutes)
 uv run python -m syzygy_pipeline build-faint-stars --cache build/cache --out build/assets/faint-stars.syzp
 
-# Asteroid pack (also needed by the app build; reads reference/asteroids.csv and DE440s, follows 10,000 paths from 2000 to 2050 on half of the processor cores, about 2 minutes)
+# Asteroid pack (also needed by the app build; reads reference/asteroids.csv and DE440s, follows 10,000 paths from 2000 to 2050 on half of the processor cores, about 15 minutes; the paths are stored against the planet places of the core pack, so build both from the same sources)
 uv run python -m syzygy_pipeline build-asteroids --cache build/cache --out build/assets/asteroids.syzp
 
 # Galaxy pack (optional; the first run reads REGALADE (11.6 GB) in 256 pieces and keeps about 230 MB, which takes 20 minutes or more; if it stops, run it again and it carries on; then builds in minutes)

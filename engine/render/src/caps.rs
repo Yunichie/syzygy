@@ -59,31 +59,21 @@ pub(crate) fn octahedral([x, y, z]: [f32; 3]) -> [f32; 2] {
 #[expect(
     clippy::cast_possible_truncation,
     clippy::cast_sign_loss,
-    reason = "an octahedral coordinate is from -1 to 1"
+    reason = "a coordinate is from -1 to 1 and 256 by 256 places fit in 16 bits"
 )]
-pub(crate) fn place_on_curve(direction: [f32; 3]) -> u32 {
+pub(crate) fn place_on_curve(direction: [f32; 3]) -> u16 {
     let [mut x, mut y] =
         octahedral(direction).map(|part| ((part + 1.0) * 0.5 * (CURVE_SIDE - 1) as f32) as u32);
     let mut place = 0;
     let mut side = CURVE_SIDE / 2;
     while side > 0 {
-        let [right, top] = [x, y].map(|part| part & side > 0);
-        let quarter = match (right, top) {
-            (false, false) => 0,
-            (false, true) => 1,
-            (true, true) => 2,
-            (true, false) => 3,
-        };
-        place += side * side * quarter;
-        if !top {
-            if right {
-                [x, y] = [x, y].map(|part| CURVE_SIDE - 1 - part);
-            }
-            (x, y) = (y, x);
-        }
+        let [right, top] = [x, y].map(|part| u32::from(part & side > 0));
+        place = place * 4 + ((3 * right) ^ top);
+        let turn = ((x ^ y) ^ (right * (CURVE_SIDE - 1))) * (1 - top);
+        (x, y) = (x ^ turn, y ^ turn);
         side /= 2;
     }
-    place
+    place as u16
 }
 
 impl Cap {
