@@ -1,7 +1,7 @@
-use crate::{ADDED, create_pipeline};
+use crate::{ADDED, Pipeline, create_pipeline};
 
 pub(crate) struct MilkyWayPipeline {
-    pipeline: wgpu::RenderPipeline,
+    pipeline: Pipeline,
 }
 
 impl MilkyWayPipeline {
@@ -15,7 +15,7 @@ impl MilkyWayPipeline {
             device,
             "milky way",
             &[Some(view_layout), Some(map_layout)],
-            concat!(include_str!("view.wgsl"), include_str!("milky_way.wgsl")),
+            shader!("view"; "milky_way"),
             &[],
             wgpu::ColorTargetState {
                 format,

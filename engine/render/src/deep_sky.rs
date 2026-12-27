@@ -1,5 +1,7 @@
 use crate::records::{self, PADDING_BYTES};
-use crate::{ADDED, DeepSkyInstance, DeepSkyShape, PackedObject, RenderError, create_pipeline_of};
+use crate::{
+    ADDED, DeepSkyInstance, DeepSkyShape, PackedObject, Pipeline, RenderError, create_pipeline_of,
+};
 
 const MOST: f32 = i16::MAX as f32;
 const MILLIMAG: f32 = 1000.0;
@@ -79,7 +81,7 @@ impl DeepSkyInstance {
 }
 
 pub(crate) struct DeepSkyPipeline {
-    pipeline: wgpu::RenderPipeline,
+    pipeline: Pipeline,
     objects: Objects,
     galaxies: Objects,
     galaxy_version: u32,
@@ -125,7 +127,7 @@ impl Objects {
     fn draw_first(
         &self,
         pass: &mut wgpu::RenderPass<'_>,
-        pipeline: &wgpu::RenderPipeline,
+        pipeline: &Pipeline,
         view: &wgpu::BindGroup,
         count: u32,
     ) {
@@ -160,11 +162,7 @@ impl DeepSkyPipeline {
             device,
             "deep sky",
             &[Some(view_layout)],
-            concat!(
-                include_str!("view.wgsl"),
-                include_str!("records.wgsl"),
-                include_str!("deep_sky.wgsl")
-            ),
+            shader!("view", "records"; "deep_sky"),
             &records::slots(),
             wgpu::ColorTargetState {
                 format,

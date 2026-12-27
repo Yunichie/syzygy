@@ -1,6 +1,6 @@
 use std::ops::Range;
 
-use crate::RenderError;
+use crate::{Pipeline, RenderError};
 
 const SLOTS: usize = 5;
 const PAIR_BYTES: usize = 8;
@@ -61,7 +61,7 @@ pub(crate) fn buffer(
 
 pub(crate) fn draw(
     pass: &mut wgpu::RenderPass<'_>,
-    pipeline: &wgpu::RenderPipeline,
+    pipeline: &Pipeline,
     view: &wgpu::BindGroup,
     buffer: &wgpu::Buffer,
     first_byte: u64,

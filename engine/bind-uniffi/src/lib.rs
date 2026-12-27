@@ -74,6 +74,7 @@ pub enum SkyError {
 
 const MAX_PACK_BYTES: u64 = 64 * 1024 * 1024;
 const LOST_FRAME_RETRY_NS: u64 = 100_000_000;
+const PACK_FAULT_PAGES: usize = 4;
 
 fn sky_time(utc_unix_ms: i64) -> Result<astro::Utc, SkyError> {
     astro::Utc::from_unix_ms(utc_unix_ms).ok_or_else(|| SkyError::InvalidArgument {
@@ -1117,6 +1118,10 @@ impl SkyEngine {
         render::check_pixels_per_dp(pixels_per_dp)?;
         sky_time(utc_unix_ms)?;
         let (core, zone) = open_core(core_pack.map()?, deep_sky_pack.map()?, &time_zone)?;
+        for map in core.pack_maps() {
+            let start = map.as_ptr().expose_provenance();
+            memory::narrow_page_faults(&(start..start + map.len()), PACK_FAULT_PAGES);
+        }
         give_back_packs(&core)?;
         let observer = core_observer(zone, place)?;
         Ok(Arc::new(Self {
@@ -1155,6 +1160,10 @@ impl SkyEngine {
         let lenses = to_lenses(&lenses)?;
         self.sky()?.set_glass(lenses, solid);
         Ok(())
+    }
+
+    pub fn give_back_packs(&self) -> Result<(), SkyError> {
+        give_back_packs(self.sky()?.core())
     }
 
     pub fn add_faint_stars(&self, pack: &FaintPack) -> Result<(), SkyError> {
@@ -1281,6 +1290,15 @@ impl SkyEngine {
 
     pub fn details(&self) -> Result<Option<Details>, SkyError> {
         Ok(self.sky()?.details().map(Details::from))
+    }
+
+    pub fn prepare_unseen(&self) -> Result<(), SkyError> {
+        let mut sky = self.sky()?;
+        if let Some(attached) = self.surface()?.as_mut() {
+            attached.renderer.draw_everything();
+            sky.redraw_at(0);
+        }
+        Ok(())
     }
 
     pub fn frame(&self, now_ns: u64, utc_unix_ms: i64) -> Result<FrameOutcome, SkyError> {

@@ -39,12 +39,15 @@ impl Area {
         move |direction| dot(direction, centre) >= cos_reach
     }
 
-    pub(crate) fn tiles(self, tiles: &[Tile]) -> impl Iterator<Item = usize> {
+    pub(crate) fn tiles(
+        self,
+        tiles: impl Iterator<Item = Tile> + Clone,
+    ) -> impl Iterator<Item = usize> {
         let widest_rad = tiles
-            .iter()
+            .clone()
             .fold(0.0, |widest_rad, tile| tile.radius_rad.max(widest_rad));
         let cos_farthest = (self.reach_rad + widest_rad).min(PI).cos() - LENGTH_MARGIN;
-        let near = tiles.iter().enumerate().filter(move |(_, tile)| {
+        let near = tiles.enumerate().filter(move |(_, tile)| {
             dot(tile.centre, self.centre) >= cos_farthest
                 && separation_rad(tile.centre, self.centre) <= tile.radius_rad + self.reach_rad
         });
@@ -115,7 +118,7 @@ mod tests {
                 limit_mag: 12.0,
             };
             let holds = area.holds();
-            let touched: Vec<usize> = area.tiles(&tiles).collect();
+            let touched: Vec<usize> = area.tiles(tiles.iter().copied()).collect();
             for (index, tile) in tiles.iter().enumerate() {
                 let apart_rad = separation_rad(tile.centre, area.centre);
                 assert_eq!(

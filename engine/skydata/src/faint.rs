@@ -1,6 +1,6 @@
 use std::f64::consts::FRAC_PI_2;
 use std::ops::Range;
-use std::sync::OnceLock;
+use std::sync::atomic::{AtomicU8, Ordering};
 
 use crate::{
     Designation, FAINT_STARS, MANIFEST, MAX_HIPPARCOS, PackError, STAR_NUMBER_EXCEPTIONS,
@@ -21,6 +21,10 @@ const TAIL_EXCEPTION: u32 = PIXEL_EXCEPTION + (1 << 16);
 const PIXELS_PER_FACE_SIDE: f64 = 4_096.0;
 const IS_FAST: u8 = 0x80;
 const REDDEST_COLOUR: u8 = 120;
+const NUMBER_AT: usize = 48;
+const UNCHECKED: u8 = 0;
+const SOUND: u8 = 1;
+const BROKEN: u8 = 2;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FaintStar {
@@ -39,13 +43,21 @@ impl FaintStar {
 #[derive(Debug)]
 pub struct FaintStars<B> {
     bytes: B,
-    tiles: Vec<Tile>,
-    blocks: Vec<Block>,
+    tiles: Range<usize>,
+    starts: Vec<Starts>,
+    sound: Vec<[AtomicU8; 2]>,
     star_count: usize,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+struct Starts {
+    star: u32,
+    parts: [u32; 3],
 }
 
 #[derive(Debug)]
 struct Block {
+    tile: Tile,
     across: [f64; 3],
     along: [f64; 3],
     brightest_centimag: i16,
@@ -53,24 +65,8 @@ struct Block {
     tail_bits: u32,
     star_count: usize,
     mark_count: usize,
-    stars: Checked,
-    numbers: Checked,
-    exceptions: Range<usize>,
-}
-
-#[derive(Debug)]
-struct Checked {
-    range: Range<usize>,
-    crc: u32,
-    is_sound: OnceLock<bool>,
-}
-
-impl Checked {
-    fn read<'a>(&self, pack: &'a [u8]) -> &'a [u8] {
-        let bytes = pack.get(self.range.clone()).unwrap_or_default();
-        let is_sound = self.is_sound.get_or_init(|| crc32(bytes) == self.crc);
-        if *is_sound { bytes } else { &[] }
-    }
+    crcs: [u32; 2],
+    parts: [Range<usize>; 3],
 }
 
 impl<B: AsRef<[u8]>> FaintStars<B> {
@@ -91,40 +87,51 @@ impl<B: AsRef<[u8]>> FaintStars<B> {
             let range = pack.subslice_range(section(kind)?);
             range.map(Range::from).ok_or(PackError::Truncated)
         };
-        let mut rest = [
+        let parts = [
             range(FAINT_STARS)?,
             range(STAR_NUMBERS)?,
             range(STAR_NUMBER_EXCEPTIONS)?,
         ];
+        let tiles = range(TILES)?;
         let (records, remainder) = section(TILES)?.as_chunks::<TILE_LEN>();
         let bad = |reason| bad_section(TILES, reason);
         if !remainder.is_empty() || records.is_empty() {
             return Err(bad("length is not a whole number of records"));
         }
-        let mut tiles = Vec::with_capacity(records.len());
-        let mut blocks: Vec<Block> = Vec::with_capacity(records.len());
-        let mut star_count = 0;
+        let mut starts = Vec::with_capacity(records.len());
+        let mut next = [0, 1, 2].map(|part: usize| parts[part].start);
+        let (mut star_count, mut last_number) = (0, None);
         for record in records {
-            let (tile, block) = read_tile(record, star_count, &mut rest)
+            let start = |at: usize| u32::try_from(at).ok();
+            let block = start(star_count)
+                .zip(start(next[0]).zip(start(next[1])).zip(start(next[2])))
+                .and_then(|(star, ((stars, numbers), exceptions))| {
+                    let parts = [stars, numbers, exceptions];
+                    starts.push(Starts { star, parts });
+                    read_tile(record, *starts.last()?)
+                })
+                .filter(|block| {
+                    let ends = block.parts.iter().zip(&parts);
+                    ends.into_iter().all(|(part, all)| part.end <= all.end)
+                })
                 .ok_or_else(|| bad("a value is out of range"))?;
-            if blocks
-                .last()
-                .is_some_and(|last| last.number >= block.number)
-            {
+            if last_number.is_some_and(|last| last >= block.number) {
                 return Err(bad("tiles are not in order"));
             }
+            last_number = Some(block.number);
             star_count += block.star_count;
-            tiles.push(tile);
-            blocks.push(block);
+            next = block.parts.map(|part| part.end);
         }
-        if !rest.iter().all(Range::is_empty) {
+        if next != parts.map(|part| part.end) {
             return Err(bad("tiles do not divide the stars"));
         }
         drop(section);
+        let sound = starts.iter().map(|_| Default::default()).collect();
         Ok(Self {
             bytes,
             tiles,
-            blocks,
+            starts,
+            sound,
             star_count,
         })
     }
@@ -137,8 +144,34 @@ impl<B: AsRef<[u8]>> FaintStars<B> {
         self.star_count
     }
 
-    pub fn tiles(&self) -> &[Tile] {
-        &self.tiles
+    pub fn tiles(&self) -> impl Iterator<Item = Tile> + Clone {
+        let starts = self.starts.iter();
+        let tiles = self.records().iter().zip(starts);
+        tiles.filter_map(|(record, starts)| Some(read_tile(record, *starts)?.tile))
+    }
+
+    fn records(&self) -> &[[u8; TILE_LEN]] {
+        let tiles = self.bytes.as_ref().get(self.tiles.clone());
+        tiles.unwrap_or_default().as_chunks().0
+    }
+
+    fn block(&self, tile: usize) -> Option<Block> {
+        read_tile(self.records().get(tile)?, *self.starts.get(tile)?)
+    }
+
+    fn part(&self, tile: usize, block: &Block, part: usize) -> &[u8] {
+        let range = block.parts.get(part).cloned();
+        let bytes = range.and_then(|range| self.bytes.as_ref().get(range));
+        let bytes = bytes.unwrap_or_default();
+        let sound = self.sound.get(tile).and_then(|sound| sound.get(part));
+        let is_sound = sound.is_some_and(|sound| {
+            if sound.load(Ordering::Relaxed) == UNCHECKED {
+                let is_sound = block.crcs.get(part) == Some(&crc32(bytes));
+                sound.store(if is_sound { SOUND } else { BROKEN }, Ordering::Relaxed);
+            }
+            sound.load(Ordering::Relaxed) == SOUND
+        });
+        if is_sound { bytes } else { &[] }
     }
 
     pub fn stars_to(
@@ -146,27 +179,27 @@ impl<B: AsRef<[u8]>> FaintStars<B> {
         tile: usize,
         limit_mag: f64,
     ) -> impl Iterator<Item = (usize, FaintStar)> {
-        let tile = self.tiles.get(tile).zip(self.blocks.get(tile));
-        tile.map(|(tile, block)| Stars {
-            index: tile.first,
-            limit_mag,
-            records: self.records(block),
-            plane: block.plane(tile),
-        })
-        .into_iter()
-        .flatten()
+        self.block(tile)
+            .map(|block| Stars {
+                index: block.tile.first,
+                limit_mag,
+                records: self.stars(tile, &block),
+                plane: block.plane(),
+            })
+            .into_iter()
+            .flatten()
     }
 
     pub fn star(&self, index: usize) -> Option<FaintStar> {
         let (tile, block) = self.tile_of(index)?;
-        let record = self.records(block).nth(index - tile.first)?;
-        Some(block.plane(tile).star(record))
+        let record = self.stars(tile, &block).nth(index - block.tile.first)?;
+        Some(block.plane().star(record))
     }
 
     pub fn designation(&self, index: usize) -> Option<Designation> {
         let (tile, block) = self.tile_of(index)?;
-        let position = index - tile.first;
-        let exceptions = || self.exceptions(&block.exceptions);
+        let position = index - block.tile.first;
+        let exceptions = || self.exceptions(&block);
         let own = |values: Range<u32>| {
             let found = exceptions().find(|(at, value)| *at == position && values.contains(value));
             found.map(|(_, value)| value - values.start)
@@ -183,7 +216,7 @@ impl<B: AsRef<[u8]>> FaintStars<B> {
             .count();
         let high_tail = own(TAIL_EXCEPTION..u32::MAX).unwrap_or(0);
         let tail = u64::from(high_tail) << block.tail_bits
-            | self.tail(block, position.checked_sub(hipparcos_before)?)?;
+            | self.tail(tile, &block, position.checked_sub(hipparcos_before)?)?;
         Some(Designation::GaiaDr3(
             u64::from(block.number) << 51
                 | u64::from(pixel) << 35
@@ -199,17 +232,16 @@ impl<B: AsRef<[u8]>> FaintStars<B> {
             Designation::Hipparcos(_) | Designation::Tycho2 { .. } => return None,
         };
         let number = u16::try_from(id >> 51).ok()?;
-        let tile = self
-            .blocks
-            .binary_search_by_key(&number, |block| block.number)
-            .ok()?;
-        let (first, block) = (self.tiles.get(tile)?.first, self.blocks.get(tile)?);
+        let tile = self.records().binary_search_by_key(&number, tile_number);
+        let tile = tile.ok()?;
+        let block = self.block(tile)?;
+        let first = block.tile.first;
         let tail = (id >> 7 & 0x1FF_FFFF) << 1 | id >> 32 & 1;
         let low_tail = tail & low_bits(block.tail_bits);
         (0..block.star_count)
-            .filter(|&slot| self.tail(block, slot) == Some(low_tail))
+            .filter(|&slot| self.tail(tile, &block, slot) == Some(low_tail))
             .map(|slot| {
-                self.exceptions(&block.exceptions)
+                self.exceptions(&block)
                     .filter(|&(_, value)| value < PIXEL_EXCEPTION)
                     .fold(first + slot, |at, (hipparcos, _)| {
                         at + usize::from(first + hipparcos <= at)
@@ -219,21 +251,22 @@ impl<B: AsRef<[u8]>> FaintStars<B> {
     }
 
     fn find_hipparcos(&self, hip: u32) -> Option<usize> {
-        let mut tiles = self.tiles.iter().zip(&self.blocks);
-        tiles.find_map(|(tile, block)| {
-            let mut exceptions = self.exceptions(&block.exceptions);
-            let (position, _) = exceptions.find(|&(_, value)| value == hip)?;
-            Some(tile.first + position)
+        (0..self.starts.len()).find_map(|tile| {
+            let block = self.block(tile)?;
+            let (position, _) = self.exceptions(&block).find(|&(_, value)| value == hip)?;
+            Some(block.tile.first + position)
         })
     }
 
-    fn tile_of(&self, index: usize) -> Option<(&Tile, &Block)> {
-        let tile = self.tiles.partition_point(|tile| tile.first <= index) - 1;
-        self.tiles.get(tile).zip(self.blocks.get(tile))
+    fn tile_of(&self, index: usize) -> Option<(usize, Block)> {
+        let star = u32::try_from(index).ok()?;
+        let after = self.starts.partition_point(|starts| starts.star <= star);
+        let tile = after.checked_sub(1)?;
+        Some((tile, self.block(tile)?))
     }
 
-    fn records(&self, block: &Block) -> Records<'_> {
-        let bytes = block.stars.read(self.bytes.as_ref());
+    fn stars(&self, tile: usize, block: &Block) -> Records<'_> {
+        let bytes = self.part(tile, block, 0);
         let words = bytes.as_chunks().0;
         let (words, rest) = words.split_at_checked(block.star_count).unwrap_or_default();
         let (marks, rest) = rest.split_at_checked(block.mark_count).unwrap_or_default();
@@ -246,8 +279,9 @@ impl<B: AsRef<[u8]>> FaintStars<B> {
         }
     }
 
-    fn exceptions(&self, range: &Range<usize>) -> impl Iterator<Item = (usize, u32)> {
-        let bytes = self.bytes.as_ref().get(range.clone()).unwrap_or_default();
+    fn exceptions(&self, block: &Block) -> impl Iterator<Item = (usize, u32)> + use<'_, B> {
+        let [.., range] = block.parts.clone();
+        let bytes = self.bytes.as_ref().get(range).unwrap_or_default();
         let entries = bytes.as_chunks::<EXCEPTION_LEN>().0.iter();
         entries.filter_map(|entry| {
             let entry = u32::from_le_bytes(*entry);
@@ -256,8 +290,8 @@ impl<B: AsRef<[u8]>> FaintStars<B> {
         })
     }
 
-    fn tail(&self, block: &Block, slot: usize) -> Option<u64> {
-        let words = block.numbers.read(self.bytes.as_ref()).as_chunks().0;
+    fn tail(&self, tile: usize, block: &Block, slot: usize) -> Option<u64> {
+        let words = self.part(tile, block, 1).as_chunks().0;
         let word = |at: usize| words.get(at).map(|word| u64::from_le_bytes(*word));
         let bit = slot * usize::try_from(block.tail_bits).ok()?;
         let (at, shift) = (bit / 64, bit % 64);
@@ -344,9 +378,9 @@ impl Iterator for Stars<'_> {
 }
 
 impl Block {
-    fn plane(&self, tile: &Tile) -> Plane {
+    fn plane(&self) -> Plane {
         Plane {
-            centre: tile.centre,
+            centre: self.tile.centre,
             across: self.across,
             along: self.along,
         }
@@ -414,11 +448,11 @@ fn to_u32(value: f64) -> Option<u32> {
         .then_some(value as u32)
 }
 
-fn read_tile(
-    record: &[u8; TILE_LEN],
-    first: usize,
-    rest: &mut [Range<usize>; 3],
-) -> Option<(Tile, Block)> {
+fn tile_number(record: &[u8; TILE_LEN]) -> u16 {
+    u16::from_le_bytes([record[NUMBER_AT], record[NUMBER_AT + 1]])
+}
+
+fn read_tile(record: &[u8; TILE_LEN], starts: Starts) -> Option<Block> {
     let (words, _) = record.as_chunks::<4>();
     let (floats, rest_of_words) = words.split_first_chunk::<10>()?;
     let [cx, cy, cz, radius_rad, ax, ay, az, bx, by, bz] =
@@ -427,11 +461,12 @@ fn read_tile(
         return None;
     };
     let pair = |[a, b, c, d]: [u8; 4]| [[a, b], [c, d]].map(u16::from_le_bytes);
-    let [number, star_count] = pair(count);
+    let [_, star_count] = pair(count);
     let [fast_count, exception_count] = pair(more).map(usize::from);
     let [tail_bits, number_words] = pair(last);
     let [brightest, faintest] = [[mags[0], mags[1]], [mags[2], mags[3]]].map(i16::from_le_bytes);
     let (star_count, tail_bits) = (usize::from(star_count), u32::from(tail_bits));
+    let number = tile_number(record);
     let steps = [ax, ay, az, bx, by, bz];
     if !steps.iter().all(|step| step.abs() < LARGEST_STEP)
         || !(1..=MOST_STARS_IN_TILE).contains(&star_count)
@@ -442,22 +477,20 @@ fn read_tile(
     }
     let mag_count = usize::try_from(i32::from(faintest) - i32::from(brightest)).ok()?;
     let mark_count = (star_count + mag_count).div_ceil(64);
-    let mut take = |part: usize, length: usize, crc: [u8; 4]| {
-        let rest = rest.get_mut(part)?;
-        let end = rest
-            .start
-            .checked_add(length)
-            .filter(|end| *end <= rest.end)?;
-        let range = rest.start..end;
-        rest.start = end;
-        Some(Checked {
-            range,
-            crc: u32::from_le_bytes(crc),
-            is_sound: OnceLock::new(),
-        })
-    };
     let star_words = star_count + mark_count + (2 * fast_count).div_ceil(WORD_LEN);
-    let block = Block {
+    let lengths = [
+        star_words * WORD_LEN,
+        usize::from(number_words) * WORD_LEN,
+        exception_count * EXCEPTION_LEN,
+    ];
+    let mut parts = [const { 0..0 }; 3];
+    for (part, (start, length)) in parts.iter_mut().zip(starts.parts.iter().zip(lengths)) {
+        let start = usize::try_from(*start).ok()?;
+        *part = start..start.checked_add(length)?;
+    }
+    let first = usize::try_from(starts.star).ok()?;
+    Some(Block {
+        tile: Tile::new([cx, cy, cz], radius_rad, first)?,
         across: [ax, ay, az],
         along: [bx, by, bz],
         brightest_centimag: brightest,
@@ -465,11 +498,9 @@ fn read_tile(
         tail_bits,
         star_count,
         mark_count,
-        stars: take(0, star_words * WORD_LEN, stars_crc)?,
-        numbers: take(1, usize::from(number_words) * WORD_LEN, numbers_crc)?,
-        exceptions: take(2, exception_count * EXCEPTION_LEN, [0; 4])?.range,
-    };
-    Some((Tile::new([cx, cy, cz], radius_rad, first)?, block))
+        crcs: [stars_crc, numbers_crc].map(u32::from_le_bytes),
+        parts,
+    })
 }
 
 #[cfg(test)]
@@ -486,7 +517,7 @@ mod tests {
     const RAD_PER_MAS: f64 = std::f64::consts::PI / 648_000_000.0;
 
     fn stars<B: AsRef<[u8]>>(faint: &FaintStars<B>, limit_mag: f64) -> Vec<(usize, FaintStar)> {
-        let tiles = 0..=faint.tiles().len();
+        let tiles = 0..=faint.tiles().count();
         tiles
             .flat_map(|tile| faint.stars_to(tile, limit_mag))
             .collect()
@@ -496,7 +527,7 @@ mod tests {
     fn reads_the_golden_faint_stars() {
         let faint = FaintStars::open(GOLDEN).unwrap();
         assert_eq!(faint.star_count(), 5);
-        let firsts: Vec<usize> = faint.tiles().iter().map(|tile| tile.first).collect();
+        let firsts: Vec<usize> = faint.tiles().map(|tile| tile.first).collect();
         assert_eq!(firsts, [0, 3]);
         let all = stars(&faint, 99.0);
         let expected = [
@@ -534,7 +565,7 @@ mod tests {
     #[test]
     fn a_tile_holds_its_stars() {
         let faint = FaintStars::open(GOLDEN).unwrap();
-        for (tile, place) in faint.tiles().iter().enumerate() {
+        for (tile, place) in faint.tiles().enumerate() {
             assert_near(place.centre.map(|axis| axis * axis).iter().sum(), 1.0, 1e-6);
             for (_, star) in faint.stars_to(tile, 99.0) {
                 let apart: f64 = (0..3)
@@ -611,7 +642,7 @@ mod tests {
     #[test]
     fn a_damaged_tile_counts_as_empty() {
         let whole = FaintStars::open(GOLDEN).unwrap();
-        let first_tile = whole.blocks[0].stars.range.clone();
+        let first_tile = whole.block(0).unwrap().parts[0].clone();
         for index in section_range(STARS_ENTRY) {
             let mut pack = GOLDEN.to_vec();
             pack[index] ^= 0x10;
@@ -634,9 +665,10 @@ mod tests {
     fn resealed_tiles(mut pack: Vec<u8>) -> Vec<u8> {
         let tiles = section_range(TILE_ENTRY);
         let whole = FaintStars::open(GOLDEN).unwrap();
-        for (tile, block) in whole.blocks.iter().enumerate() {
-            for (part, at) in [(&block.stars, 40), (&block.numbers, 44)] {
-                let crc = crc32(&pack[part.range.clone()]).to_le_bytes();
+        for tile in 0..whole.records().len() {
+            let [stars, numbers, _] = whole.block(tile).unwrap().parts;
+            for (part, at) in [(stars, 40), (numbers, 44)] {
+                let crc = crc32(&pack[part]).to_le_bytes();
                 let at = tiles.start + tile * TILE_LEN + at;
                 pack[at..at + 4].copy_from_slice(&crc);
             }

@@ -36,18 +36,22 @@ fn vertex_main(@builtin(vertex_index) vertex_index: u32, lens: Lens) -> Varyings
     return out;
 }
 
+fn sky_at(at: vec2<f32>, level: f32) -> vec3<f32> {
+    return textureSampleLevel(sky, sky_sampler, at, level).rgb;
+}
+
 fn blurred(at: vec2<f32>, level: f32) -> vec3<f32> {
     let along = 0.8 * exp2(level) / glass.sky_px;
     let across = DIAGONAL * along;
-    let sum = 2.0 * textureSampleLevel(sky, sky_sampler, at, level).rgb
-        + textureSampleLevel(sky, sky_sampler, at + vec2<f32>(along.x, 0.0), level).rgb
-        + textureSampleLevel(sky, sky_sampler, at - vec2<f32>(along.x, 0.0), level).rgb
-        + textureSampleLevel(sky, sky_sampler, at + vec2<f32>(0.0, along.y), level).rgb
-        + textureSampleLevel(sky, sky_sampler, at - vec2<f32>(0.0, along.y), level).rgb
-        + textureSampleLevel(sky, sky_sampler, at + across, level).rgb
-        + textureSampleLevel(sky, sky_sampler, at - across, level).rgb
-        + textureSampleLevel(sky, sky_sampler, at + vec2<f32>(across.x, -across.y), level).rgb
-        + textureSampleLevel(sky, sky_sampler, at - vec2<f32>(across.x, -across.y), level).rgb;
+    let sum = 2.0 * sky_at(at, level)
+        + sky_at(at + vec2<f32>(along.x, 0.0), level)
+        + sky_at(at - vec2<f32>(along.x, 0.0), level)
+        + sky_at(at + vec2<f32>(0.0, along.y), level)
+        + sky_at(at - vec2<f32>(0.0, along.y), level)
+        + sky_at(at + across, level)
+        + sky_at(at - across, level)
+        + sky_at(at + vec2<f32>(across.x, -across.y), level)
+        + sky_at(at - vec2<f32>(across.x, -across.y), level);
     return sum / 10.0;
 }
 
@@ -94,9 +98,9 @@ fn fragment_main(in: Varyings) -> @location(0) vec4<f32> {
         let blue_at = (sky_at_px + bend_px.b * outward) / glass.sky_px;
         if is_ring {
             color = linear_to_srgb(vec3<f32>(
-                textureSampleLevel(sky, sky_sampler, red_at, 0.0).r,
-                textureSampleLevel(sky, sky_sampler, green_at, 0.0).g,
-                textureSampleLevel(sky, sky_sampler, blue_at, 0.0).b,
+                sky_at(red_at, 0.0).r,
+                sky_at(green_at, 0.0).g,
+                sky_at(blue_at, 0.0).b,
             ));
         } else {
             color = blurred(green_at, in.level);

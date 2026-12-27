@@ -95,6 +95,12 @@ class GlassTest {
                         .copy(Bitmap.Config.ARGB_8888, false)
                 (0 until image.width).map { Color.red(image.getPixel(it, image.height / 2)) }
             }
+            val replaced = {
+                var gone = false
+                scenario.onActivity { gone = it.window.decorView.sky() == null }
+                gone
+            }
+            assertTrue("sky stayed", eventually { replaced() })
             assertTrue("never dark", eventually { row().all { it == 0 } })
             val press = PressInteraction.Press(Offset(side / 2f, side / 2f))
             assertTrue("no glow", eventually { presses.tryEmit(press) && row().max() > 60 })

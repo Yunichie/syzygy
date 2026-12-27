@@ -20,6 +20,7 @@ thiserror.workspace = true
 raw-window-handle.workspace = true
 uniffi.workspace = true
 log.workspace = true
+libc.workspace = true
 
 [lints]
 workspace = true

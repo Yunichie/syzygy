@@ -107,7 +107,16 @@ impl Core {
     }
 
     pub fn pack_maps(&self) -> impl Iterator<Item = &Mmap> {
-        [self.pack.bytes()].into_iter().chain(self.deep_sky.bytes())
+        let asteroids = self
+            .asteroids
+            .iter()
+            .map(|asteroids| asteroids.pack().bytes());
+        [self.pack.bytes()]
+            .into_iter()
+            .chain(self.deep_sky.bytes())
+            .chain(asteroids)
+            .chain(self.faint.iter().map(|pack| pack.bytes()))
+            .chain(self.galaxies.iter().map(|pack| pack.bytes()))
     }
 
     pub fn star(&self, index: usize) -> Option<StarIdentity<'_>> {

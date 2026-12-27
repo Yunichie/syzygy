@@ -28,6 +28,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.pointerInput
@@ -158,7 +159,10 @@ private fun Modifier.lit(
     off: Float,
 ): Modifier {
     val strength = animateFloatAsState(if (on) 1f else off)
-    return graphicsLayer { alpha = strength.value }
+    return graphicsLayer {
+        alpha = strength.value
+        compositingStrategy = CompositingStrategy.ModulateAlpha
+    }
 }
 
 @Composable

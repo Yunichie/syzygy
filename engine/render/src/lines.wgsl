@@ -23,10 +23,8 @@ const OTHERS: f32 = 0.0152;
 
 fn along(start: vec3<f32>, end: vec3<f32>, share: f32) -> vec3<f32> {
     let angle = 2.0 * asin(clamp(length(end - start) * 0.5, 0.0, 1.0));
-    if angle < 1e-3 {
-        return normalize(mix(start, end, share));
-    }
-    return (sin((1.0 - share) * angle) * start + sin(share * angle) * end) / sin(angle);
+    let arc = (sin((1.0 - share) * angle) * start + sin(share * angle) * end) / sin(angle);
+    return select(arc, normalize(mix(start, end, share)), angle < 1e-3);
 }
 
 @vertex

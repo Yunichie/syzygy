@@ -1,6 +1,6 @@
 use crate::frame::{FrameInstances, count_up_to};
 use crate::{
-    ATLAS_SIZE_PX, AtlasRect, LabelInstance, MAX_LABELS, RenderError, create_pipeline,
+    ATLAS_SIZE_PX, AtlasRect, LabelInstance, MAX_LABELS, Pipeline, RenderError, create_pipeline,
     texture_group, texture_layout, write_f32s,
 };
 
@@ -99,7 +99,7 @@ fn create_atlas(
 }
 
 pub(crate) struct LabelsPipeline {
-    pipeline: wgpu::RenderPipeline,
+    pipeline: Pipeline,
     atlas_layout: wgpu::BindGroupLayout,
     atlas: wgpu::Texture,
     atlas_bind_group: wgpu::BindGroup,
@@ -121,18 +121,20 @@ impl LabelsPipeline {
             device,
             "labels",
             &[Some(view_layout), Some(&atlas_layout)],
-            concat!(include_str!("view.wgsl"), include_str!("labels.wgsl")),
+            shader!("view"; "labels"),
             &[Some(wgpu::VertexBufferLayout {
                 array_stride: INSTANCE_BYTES as u64,
                 step_mode: wgpu::VertexStepMode::Instance,
-                attributes: &wgpu::vertex_attr_array![
-                    0 => Float32x3,
-                    1 => Float32x2,
-                    2 => Float32x2,
-                    3 => Float32x2,
-                    4 => Float32x3,
-                    5 => Float32,
-                ],
+                attributes: &const {
+                    wgpu::vertex_attr_array![
+                        0 => Float32x3,
+                        1 => Float32x2,
+                        2 => Float32x2,
+                        3 => Float32x2,
+                        4 => Float32x3,
+                        5 => Float32,
+                    ]
+                },
             })],
             wgpu::ColorTargetState {
                 format,

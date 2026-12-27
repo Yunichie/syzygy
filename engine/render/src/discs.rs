@@ -1,11 +1,13 @@
 use crate::frame::{FrameInstances, count_up_to};
 use crate::{
-    DiscInstance, MAX_DISCS, MAX_MAPS, RenderError, Shading, create_pipeline, texture_group,
-    texture_layout, write_f32s,
+    DiscInstance, MAX_DISCS, MAX_MAPS, Pipeline, RenderError, Shading, create_pipeline,
+    texture_group, texture_layout, write_f32s,
 };
 
 const INSTANCE_BYTES: usize = 124;
 
+const BAND_BYTES: u32 = 1 << 20;
+const EDGE_PX: f32 = 4.0;
 pub(crate) const MOST_BYTES: usize = MAX_DISCS * INSTANCE_BYTES;
 
 fn instance_bytes(disc: &DiscInstance) -> [u8; INSTANCE_BYTES] {
@@ -65,14 +67,23 @@ fn half_size(rgba: &[u8], [width_px, height_px]: [usize; 2]) -> Vec<u8> {
         .collect()
 }
 
+fn is_unseen(disc: &DiscInstance, shown_px: [f32; 2]) -> bool {
+    let widest = disc.ring.map_or(1.0, |ring| ring.outer.max(1.0));
+    let [right_px, up_px] = [disc.right_px, disc.up_px].map(|[x, y]| x.hypot(y));
+    let reach_px = widest * (right_px + up_px) + EDGE_PX;
+    let mut sides = disc.centre_px.iter().zip(shown_px);
+    disc.alpha <= 0.0
+        || sides.any(|(at_px, side_px)| at_px + reach_px < 0.0 || at_px - reach_px > side_px)
+}
+
 pub(crate) struct DiscsPipeline {
-    pipeline: wgpu::RenderPipeline,
+    pipeline: Pipeline,
     frame: wgpu::Buffer,
     first_byte: u64,
     layout: wgpu::BindGroupLayout,
     blank: wgpu::BindGroup,
     maps: [Option<wgpu::BindGroup>; MAX_MAPS],
-    drawn: [[Option<usize>; 2]; MAX_DISCS],
+    drawn: [Option<[Option<usize>; 2]>; MAX_DISCS],
     count: usize,
 }
 
@@ -90,25 +101,27 @@ impl DiscsPipeline {
             device,
             "discs",
             &[Some(view_layout), Some(&layout), Some(&layout)],
-            concat!(include_str!("view.wgsl"), include_str!("discs.wgsl")),
+            shader!("view"; "discs"),
             &[Some(wgpu::VertexBufferLayout {
                 array_stride: INSTANCE_BYTES as u64,
                 step_mode: wgpu::VertexStepMode::Instance,
-                attributes: &wgpu::vertex_attr_array![
-                    0 => Float32x2,
-                    1 => Float32x2,
-                    2 => Float32x2,
-                    3 => Float32x3,
-                    4 => Float32x3,
-                    5 => Float32x3,
-                    6 => Float32,
-                    7 => Float32x3,
-                    8 => Float32x3,
-                    9 => Float32x3,
-                    10 => Float32,
-                    11 => Float32,
-                    12 => Float32x2,
-                ],
+                attributes: &const {
+                    wgpu::vertex_attr_array![
+                        0 => Float32x2,
+                        1 => Float32x2,
+                        2 => Float32x2,
+                        3 => Float32x3,
+                        4 => Float32x3,
+                        5 => Float32x3,
+                        6 => Float32,
+                        7 => Float32x3,
+                        8 => Float32x3,
+                        9 => Float32x3,
+                        10 => Float32,
+                        11 => Float32,
+                        12 => Float32x2,
+                    ]
+                },
             })],
             wgpu::ColorTargetState {
                 format,
@@ -123,7 +136,7 @@ impl DiscsPipeline {
             layout,
             blank,
             maps: [const { None }; MAX_MAPS],
-            drawn: [[None; 2]; MAX_DISCS],
+            drawn: [None; MAX_DISCS],
             count: 0,
         }
     }
@@ -132,13 +145,15 @@ impl DiscsPipeline {
         &mut self,
         frame: &mut FrameInstances,
         discs: &[DiscInstance],
+        only_on: Option<[f32; 2]>,
     ) -> Result<(), RenderError> {
         self.count = count_up_to(MAX_DISCS, "discs", discs.len())? as usize;
         let maps = &self.maps;
         let loaded = |slot: &usize| maps.get(*slot).is_some_and(Option::is_some);
         let shown = discs.iter().zip(&mut self.drawn).map(|(disc, drawn)| {
             let ring = disc.ring.filter(|ring| loaded(&ring.map));
-            *drawn = [disc.map.filter(loaded), ring.map(|ring| ring.map)];
+            let is_left_out = only_on.is_some_and(|shown_px| is_unseen(disc, shown_px));
+            *drawn = (!is_left_out).then_some([disc.map.filter(loaded), ring.map(|ring| ring.map)]);
             instance_bytes(&DiscInstance { ring, ..*disc })
         });
         self.first_byte = frame.push(shown);
@@ -174,12 +189,12 @@ impl DiscsPipeline {
     }
 
     pub(crate) fn draw(&self, pass: &mut wgpu::RenderPass<'_>, view: &wgpu::BindGroup) {
-        if self.count == 0 {
-            return;
-        }
-        pass.set_pipeline(&self.pipeline);
-        pass.set_bind_group(0, view, &[]);
         for (index, slots) in self.drawn.iter().take(self.count).enumerate() {
+            let Some(slots) = slots else {
+                continue;
+            };
+            pass.set_pipeline(&self.pipeline);
+            pass.set_bind_group(0, view, &[]);
             for (group, slot) in (1..).zip(slots) {
                 let map = slot.and_then(|slot| self.map(slot));
                 pass.set_bind_group(group, map.unwrap_or(&self.blank), &[]);
@@ -224,23 +239,32 @@ fn map_group(
             let larger = size_px.map(|side| (side >> (mip_level - 1)).max(1) as usize);
             level = half_size(&level, larger).into();
         }
-        queue.write_texture(
-            wgpu::TexelCopyTextureInfo {
-                mip_level,
-                ..texture.as_image_copy()
-            },
-            &level,
-            wgpu::TexelCopyBufferLayout {
-                offset: 0,
-                bytes_per_row: Some(width * 4),
-                rows_per_image: None,
-            },
-            wgpu::Extent3d {
-                width,
-                height,
-                depth_or_array_layers: 1,
-            },
-        );
+        let row_bytes = width * 4;
+        let band_height = (BAND_BYTES / row_bytes).max(1);
+        let bands = level.chunks((band_height * row_bytes) as usize);
+        for (y, band) in (0..height).step_by(band_height as usize).zip(bands) {
+            queue.write_texture(
+                wgpu::TexelCopyTextureInfo {
+                    mip_level,
+                    origin: wgpu::Origin3d { x: 0, y, z: 0 },
+                    ..texture.as_image_copy()
+                },
+                band,
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(row_bytes),
+                    rows_per_image: None,
+                },
+                wgpu::Extent3d {
+                    width,
+                    height: band_height.min(height - y),
+                    depth_or_array_layers: 1,
+                },
+            );
+            if height > band_height {
+                queue.submit([]);
+            }
+        }
     }
     texture_group(
         device,
@@ -249,4 +273,41 @@ fn map_group(
         &texture.create_view(&wgpu::TextureViewDescriptor::default()),
         wgpu::AddressMode::Repeat,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::RingInstance;
+
+    #[test]
+    fn discs_beside_the_screen_or_faded_out_are_unseen() {
+        let ring = RingInstance {
+            map: 0,
+            inner: 1.2,
+            outer: 2.0,
+        };
+        for (centre_px, ring, expected) in [
+            ([50.0, 50.0], None, false),
+            ([-13.0, 50.0], None, false),
+            ([-15.0, 50.0], None, true),
+            ([-15.0, 50.0], Some(ring), false),
+            ([-25.0, 50.0], Some(ring), true),
+            ([50.0, 213.0], None, false),
+            ([50.0, 215.0], None, true),
+            ([f32::NAN, 50.0], None, false),
+        ] {
+            let disc = DiscInstance {
+                centre_px,
+                right_px: [3.0, 4.0],
+                up_px: [4.0, -3.0],
+                ring,
+                ..crate::tests::full_disc()
+            };
+            let found = is_unseen(&disc, [100.0, 200.0]);
+            assert_eq!(found, expected, "{centre_px:?} {ring:?}");
+            let faded = DiscInstance { alpha: 0.0, ..disc };
+            assert!(is_unseen(&faded, [100.0, 200.0]));
+        }
+    }
 }

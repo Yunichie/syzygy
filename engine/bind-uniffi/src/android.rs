@@ -1,12 +1,11 @@
 use std::ffi::c_void;
 use std::ptr::NonNull;
 use std::sync::Mutex;
-use std::thread::{Builder, JoinHandle};
 
 use raw_window_handle::{
     AndroidDisplayHandle, AndroidNdkWindowHandle, RawDisplayHandle, RawWindowHandle,
 };
-use render::{EarlyRenderer, RenderError, SurfaceRenderer};
+use render::{EarlyRenderer, SurfaceRenderer};
 
 use crate::{Attached, GpuInfo, GraphicsBackend, SkyEngine, SkyError};
 
@@ -99,12 +98,7 @@ pub unsafe extern "system" fn Java_app_syzygy_NativeWindows_fromSurface(
         })
 }
 
-struct Opening {
-    backend: render::Backend,
-    thread: JoinHandle<Result<EarlyRenderer, RenderError>>,
-}
-
-static OPENING: Mutex<Option<Opening>> = Mutex::new(None);
+static EARLY: Mutex<Option<(render::Backend, EarlyRenderer)>> = Mutex::new(None);
 
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_app_syzygy_NativeWindows_openRenderer(
@@ -118,18 +112,16 @@ pub extern "system" fn Java_app_syzygy_NativeWindows_openRenderer(
         _ => render::Backend::Auto,
     };
     std::panic::catch_unwind(|| {
-        let thread = Builder::new().spawn(move || EarlyRenderer::open(backend));
-        if let (Ok(thread), Ok(mut opening)) = (thread, OPENING.lock()) {
-            *opening = Some(Opening { backend, thread });
+        if let (Ok(renderer), Ok(mut early)) = (EarlyRenderer::open(backend), EARLY.lock()) {
+            *early = Some((backend, renderer));
         }
     })
     .unwrap_or_default();
 }
 
 fn take_early_renderer(backend: render::Backend) -> Option<EarlyRenderer> {
-    let opening = OPENING.lock().ok()?.take()?;
-    let renderer = opening.thread.join().ok()?.ok()?;
-    (opening.backend == backend).then_some(renderer)
+    let (opened_for, renderer) = EARLY.lock().ok()?.take()?;
+    (opened_for == backend).then_some(renderer)
 }
 
 struct NativeWindow(NonNull<c_void>);

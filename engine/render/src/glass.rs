@@ -1,8 +1,8 @@
 use std::ops::Range;
 
 use crate::{
-    DrawList, LensInstance, LensKind, MAX_LENSES, RenderError, begin_pass, create_pipeline,
-    ground::row, texture_group, texture_layout, uniform_layout, write_f32s,
+    DrawList, LensInstance, LensKind, MAX_LENSES, Pipeline, RenderError, begin_pass,
+    create_pipeline, ground::row, texture_group, texture_layout, uniform_layout, write_f32s,
 };
 
 const UNIFORM_BYTES: usize = 48;
@@ -90,9 +90,9 @@ struct Level {
 }
 
 pub(crate) struct GlassPipeline {
-    copy: wgpu::RenderPipeline,
-    soften: wgpu::RenderPipeline,
-    lens: wgpu::RenderPipeline,
+    copy: Pipeline,
+    soften: Pipeline,
+    lens: Pipeline,
     lenses: wgpu::Buffer,
     lens_count: u32,
     uniforms: wgpu::Buffer,
@@ -125,22 +125,24 @@ impl GlassPipeline {
         let instances = [Some(wgpu::VertexBufferLayout {
             array_stride: LENS_BYTES as u64,
             step_mode: wgpu::VertexStepMode::Instance,
-            attributes: &wgpu::vertex_attr_array![
-                0 => Float32x4,
-                1 => Float32,
-                2 => Float32,
-                3 => Float32,
-                4 => Float32,
-                5 => Float32,
-                6 => Float32,
-                7 => Float32,
-            ],
+            attributes: &const {
+                wgpu::vertex_attr_array![
+                    0 => Float32x4,
+                    1 => Float32,
+                    2 => Float32,
+                    3 => Float32,
+                    4 => Float32,
+                    5 => Float32,
+                    6 => Float32,
+                    7 => Float32,
+                ]
+            },
         })];
         let copy = create_pipeline(
             device,
             "glass",
             &layouts,
-            concat!(include_str!("glass.wgsl"), include_str!("copy.wgsl")),
+            shader!("glass"; "copy"),
             &[],
             format.into(),
         );
@@ -148,7 +150,7 @@ impl GlassPipeline {
             device,
             "soften",
             &layouts,
-            concat!(include_str!("glass.wgsl"), include_str!("soften.wgsl")),
+            shader!("glass"; "soften"),
             &instances,
             sky_format(format).into(),
         );
@@ -156,7 +158,7 @@ impl GlassPipeline {
             device,
             "lens",
             &layouts,
-            concat!(include_str!("glass.wgsl"), include_str!("lens.wgsl")),
+            shader!("glass"; "lens"),
             &instances,
             wgpu::ColorTargetState {
                 format,
@@ -187,6 +189,10 @@ impl GlassPipeline {
             is_copied: false,
             encode_srgb: !format.has_srgb_suffix(),
         }
+    }
+
+    pub(crate) fn screen_px(&self) -> [u32; 2] {
+        self.screen_px
     }
 
     pub(crate) fn resize(&mut self, device: &wgpu::Device, screen_px: [u32; 2]) {

@@ -27,9 +27,6 @@ fn vertex_main(@builtin(vertex_index) vertex_index: u32, pairs: Pairs) -> Varyin
     let fade = clamp(view.deep_sky_limit_mag - turn_and_mag.y * MAG, 0.0, 1.0);
     let centre = moved(direction, vec3<f32>(0.0));
     let seen = view.view_from_icrs * centre;
-    if seen.z > 0.9 || fade <= 0.0 {
-        return out;
-    }
     let shape = object.second.y >> 30u;
     let is_symbol = shape > 0u;
     let sizes = object.third.x;
@@ -41,9 +38,6 @@ fn vertex_main(@builtin(vertex_index) vertex_index: u32, pairs: Pairs) -> Varyin
     let margin_px = select(0.0, view.pixels_per_dp + 1.0, is_symbol);
     let from_middle_px = abs(seen.xy) / (1.0 - seen.z) * view.projection_scale * 0.5 * view.viewport_px;
     let reach_px = half_px.x + margin_px + REFRACTION_RAD * px_per_rad;
-    if any(from_middle_px > 0.5 * view.viewport_px + 1.5 * reach_px) {
-        return out;
-    }
     let across = length(direction.xy);
     let east = select(vec3<f32>(0.0, 1.0, 0.0), vec3<f32>(-direction.y, direction.x, 0.0) / across, across > 0.0);
     let north = cross(direction, east);
@@ -51,19 +45,19 @@ fn vertex_main(@builtin(vertex_index) vertex_index: u32, pairs: Pairs) -> Varyin
     let turn = vec2<f32>(1.0 - half_tan * half_tan, 2.0 * half_tan) / (1.0 + half_tan * half_tan);
     let major = turn.x * north + turn.y * east;
     let minor = turn.x * east - turn.y * north;
-    var corner = object.corner;
-    if (sizes & (1u << 30u)) != 0u {
-        let at = vertex_index % 3u + (sizes >> 31u);
-        corner = vec2<f32>(f32(at & 1u), f32(at >> 1u)) * 2.0 - 1.0;
-    }
+    let at = vertex_index % 3u + (sizes >> 31u);
+    let square = vec2<f32>(f32(at & 1u), f32(at >> 1u)) * 2.0 - 1.0;
+    let corner = select(object.corner, square, (sizes & (1u << 30u)) != 0u);
     out.from_centre = corner * (1.0 + margin_px / half_px);
     let reach_rad = out.from_centre * half_px / px_per_rad;
-    out.position = project(normalize(centre + reach_rad.x * major + reach_rad.y * minor));
-    out.clip = out.position.xy;
+    let is_seen = seen.z <= 0.9 && fade > 0.0 && all(from_middle_px <= 0.5 * view.viewport_px + 1.5 * reach_px);
+    let position = project(normalize(centre + reach_rad.x * major + reach_rad.y * minor));
+    out.clip = position.xy;
     let root = color_of(object.second.y);
     out.color_linear = root * root * fade * view.deep_sky_alpha;
     out.radius_px = half_px.x;
     out.shape = f32(shape);
+    out.position = select(out.position, position, is_seen);
     return out;
 }
 

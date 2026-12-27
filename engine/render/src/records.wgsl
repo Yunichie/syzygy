@@ -14,17 +14,15 @@ struct Record {
 }
 
 fn record(pairs: Pairs, vertex_index: u32) -> Record {
-    switch vertex_index % 3u {
-        case 0u: {
-            return Record(pairs.c, pairs.d, pairs.e, vec2<f32>(-1.7320508, -1.0));
-        }
-        case 1u: {
-            return Record(pairs.b, pairs.c, pairs.d, vec2<f32>(1.7320508, -1.0));
-        }
-        default: {
-            return Record(pairs.a, pairs.b, pairs.c, vec2<f32>(0.0, 2.0));
-        }
-    }
+    let corner = vertex_index % 3u;
+    let is_first = corner == 0u;
+    let is_second = corner == 1u;
+    return Record(
+        select(select(pairs.a, pairs.b, is_second), pairs.c, is_first),
+        select(select(pairs.b, pairs.c, is_second), pairs.d, is_first),
+        select(select(pairs.c, pairs.d, is_second), pairs.e, is_first),
+        select(select(vec2<f32>(0.0, 2.0), vec2<f32>(1.7320508, -1.0), is_second), vec2<f32>(-1.7320508, -1.0), is_first),
+    );
 }
 
 fn color_of(word: u32) -> vec3<f32> {

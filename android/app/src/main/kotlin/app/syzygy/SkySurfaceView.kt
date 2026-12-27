@@ -42,20 +42,29 @@ import java.util.TimeZone
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import java.util.concurrent.FutureTask
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
 import kotlin.math.abs
 
 object NativeWindows {
+    private var engineThread: ExecutorService? = null
+
     init {
         System.loadLibrary("syzygy")
     }
+
+    fun openEarly(backend: GraphicsBackend) {
+        engineThread = Executors.newSingleThreadExecutor().apply { execute { openRenderer(backend.ordinal) } }
+    }
+
+    fun takeEngineThread(): ExecutorService = engineThread?.also { engineThread = null } ?: Executors.newSingleThreadExecutor()
 
     @JvmStatic
     external fun fromSurface(surface: Surface): Long
 
     @JvmStatic
-    external fun openRenderer(backend: Int)
+    private external fun openRenderer(backend: Int)
 
     @JvmStatic
     external fun lockPixels(bitmap: Bitmap): Long
@@ -123,11 +132,12 @@ class SkySurfaceView(
     private val onSources: (List<Source>) -> Unit,
 ) : SurfaceView(context),
     SurfaceHolder.Callback {
-    private val engineThread: ExecutorService = Executors.newSingleThreadExecutor()
+    private val engineThread = NativeWindows.takeEngineThread()
     private var engine: SkyEngine? = null
     private var stage = Stage.DETACHED
     private var selected: Selected? = null
     private var shownMinute: TimeState? = null
+    private var prepared = false
     private var searchAgain: (() -> Unit)? = null
     private var options: SkyOptions? = null
     private var tapped = false
@@ -139,7 +149,22 @@ class SkySurfaceView(
     private val framePending = AtomicBoolean(false)
     private val commands = ConcurrentLinkedQueue<Command>()
     private val tick = Runnable { requestFrame() }
-    private val giveBack = Runnable { thread(priority = Thread.MIN_PRIORITY) { giveBackMemory() } }
+    private val prepareUnseen =
+        Runnable {
+            onEngine {
+                engine?.prepareUnseen()
+                prepared = true
+            }
+            requestFrame()
+        }
+    private val giveBack =
+        Runnable {
+            onEngine { engine?.giveBackPacks() }
+            thread(priority = Thread.MIN_PRIORITY) {
+                Runtime.getRuntime().gc()
+                giveBackMemory()
+            }
+        }
     private val labels = LabelRasterizer(resources.displayMetrics)
 
     @Volatile private var place: Place? = initialPlace
@@ -163,12 +188,18 @@ class SkySurfaceView(
     init {
         holder.addCallback(this)
         val density = resources.displayMetrics.density
-        onEngine { open(density) }
+        val opening = FutureTask { open(density) }
+        thread(block = opening::run)
+        onEngine { use(opening.get()) }
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
         gestures.onTouchEvent(event)
         onTouched()
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> removeCallbacks(giveBack)
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> giveBackLater()
+        }
         if (event.actionMasked == MotionEvent.ACTION_UP) performClick()
         return true
     }
@@ -190,7 +221,7 @@ class SkySurfaceView(
     ) {
         val density = resources.displayMetrics.density
         onEngine {
-            val engine = engine ?: open(density)
+            val engine = engine ?: open(density).also(::use)
             if (stage == Stage.DETACHED) {
                 attach(engine, holder.surface, width, height)
                 drawFrame(System.nanoTime())
@@ -330,6 +361,7 @@ class SkySurfaceView(
     private fun drawFrame(frameTimeNanos: Long) {
         framePending.set(false)
         val engine = engine?.takeIf { stage != Stage.DETACHED } ?: return
+        removeCallbacks(prepareUnseen)
         sendQueued(engine)
         engine.setGlass(glass, glassSolid)
         val frameUnixMs = System.currentTimeMillis() - (System.nanoTime() - frameTimeNanos) / 1_000_000
@@ -346,7 +378,10 @@ class SkySurfaceView(
             val time = engine.time().toMinute()
             val minutePassed = time != shownMinute
             if (now != selected || minutePassed) publish(engine, now)
-            if (minutePassed) publishTime(time)
+            if (minutePassed) {
+                publishTime(time)
+                giveBackLater()
+            }
             if (tapped && now != null) post(onObjectTapped)
             tapped = false
         }
@@ -357,6 +392,7 @@ class SkySurfaceView(
         for (id in outcome.mapRequests) {
             engine.mapImage(id)?.let { loadMap(id, it) }
         }
+        if (!prepared) postDelayed(prepareUnseen, SETTLE_MS)
         val nextFrameNs = outcome.nextFrameNs
         if (outcome.animating || outcome.labelRequests.isNotEmpty()) {
             post(::requestFrame)
@@ -451,6 +487,7 @@ class SkySurfaceView(
                 stage = Stage.DETACHED
             }.get()
         removeCallbacks(tick)
+        removeCallbacks(prepareUnseen)
         giveBackLater()
     }
 
@@ -462,6 +499,7 @@ class SkySurfaceView(
     override fun onDetachedFromWindow() {
         super.onDetachedFromWindow()
         removeCallbacks(tick)
+        removeCallbacks(prepareUnseen)
         removeCallbacks(giveBack)
         onEngine { engine?.close() }
         engineThread.shutdown()
@@ -475,10 +513,12 @@ class SkySurfaceView(
                     val timeZone = TimeZone.getDefault().id
                     SkyEngine(core.packFile(), deepSky.packFile(), System.currentTimeMillis(), place, timeZone, density)
                 }
-            }.also {
-                engine = it
-                updateDeclination(it)
             }
+
+    private fun use(opened: SkyEngine) {
+        engine = opened
+        updateDeclination(opened)
+    }
 
     private fun attach(
         engine: SkyEngine,
@@ -491,8 +531,8 @@ class SkySurfaceView(
         val gpu = engine.attach(NativeWindows.fromSurface(surface).toULong(), width.toUInt(), height.toUInt(), backend)
         Log.i(TAG, "Engine ${engineVersion()} on $gpu")
         stage = Stage.ATTACHED
+        prepared = false
         publish(engine, engine.selected())
-        publishTime(engine.time().toMinute())
     }
 
     private fun publish(
@@ -522,5 +562,6 @@ class SkySurfaceView(
         const val GALAXY_PACK = "galaxies.syzp"
         const val MINUTE_MS = 60_000L
         const val GIVE_BACK_DELAY_MS = 5_000L
+        const val SETTLE_MS = 250L
     }
 }

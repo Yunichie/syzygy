@@ -1,4 +1,4 @@
-use crate::create_pipeline;
+use crate::{Pipeline, create_pipeline};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SkySun {
@@ -23,7 +23,7 @@ pub fn sky_at(base_linear: [f64; 3], low: f64, sin_altitude: f64, cos_to_sun: f6
 }
 
 pub(crate) struct SkyPipeline {
-    pipeline: wgpu::RenderPipeline,
+    pipeline: Pipeline,
 }
 
 impl SkyPipeline {
@@ -36,7 +36,7 @@ impl SkyPipeline {
             device,
             "sky",
             &[Some(view_layout)],
-            concat!(include_str!("view.wgsl"), include_str!("sky.wgsl")),
+            shader!("view"; "sky"),
             &[],
             wgpu::ColorTargetState {
                 format,

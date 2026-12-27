@@ -1,6 +1,6 @@
 use std::ops::Range;
 
-use crate::{Camera, create_pipeline};
+use crate::{Camera, Pipeline, create_pipeline};
 
 const MARGIN_PX: f64 = 2.0;
 const SHADER_ERROR: f64 = 2e-6;
@@ -73,7 +73,7 @@ pub(crate) fn row(px: f64, height_px: u32) -> u32 {
 }
 
 pub(crate) struct GroundPipeline {
-    pipeline: wgpu::RenderPipeline,
+    pipeline: Pipeline,
 }
 
 impl GroundPipeline {
@@ -86,7 +86,7 @@ impl GroundPipeline {
             device,
             "ground",
             &[Some(view_layout)],
-            concat!(include_str!("view.wgsl"), include_str!("ground.wgsl")),
+            shader!("view"; "ground"),
             &[],
             wgpu::ColorTargetState {
                 format,

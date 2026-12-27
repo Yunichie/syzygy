@@ -215,6 +215,17 @@ class SkyEngineTest {
     }
 
     @Test
+    fun unseenPlanetsArePreparedInOneFrame() {
+        SkyEngine(corePack(), deepSkyPack(), OPEN_MS, null, "Etc/UTC", 1f).use { engine ->
+            engine.attach(window(), SIZE_PX, SIZE_PX, GraphicsBackend.AUTO)
+            engine.frameAt(0uL)
+            engine.prepareUnseen()
+            assertTrue(engine.frameAt(FRAME_NS).drew)
+            assertFalse(engine.frameAt(2uL * FRAME_NS).drew)
+        }
+    }
+
+    @Test
     fun dragRedrawsAndFlingAnimates() {
         SkyEngine(corePack(), deepSkyPack(), OPEN_MS, null, "Etc/UTC", 1f).use { engine ->
             engine.attach(window(), SIZE_PX, SIZE_PX, GraphicsBackend.AUTO)
@@ -586,6 +597,7 @@ class SkyEngineTest {
             SkyEngine(corePack(), deepSkyPack(), OPEN_MS, SIRIUS_DUE_SOUTH_AT_30_DEG, "Etc/UTC", 1f).use { engine ->
                 engine.attach(window(), SIZE_PX, SIZE_PX, backend)
                 assertTrue(engine.frameAt(0uL).drew)
+                engine.giveBackPacks()
                 giveBackMemory()
                 assertTrue(engine.search("Sirius", List(9) { "" }).isNotEmpty())
                 engine.send(Command.Zoom(1.1f))

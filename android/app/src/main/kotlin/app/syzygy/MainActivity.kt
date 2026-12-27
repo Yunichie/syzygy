@@ -55,7 +55,7 @@ class MainActivity : ComponentActivity() {
                 "gles" -> GraphicsBackend.GLES
                 else -> GraphicsBackend.AUTO
             }
-        NativeWindows.openRenderer(backend.ordinal)
+        NativeWindows.openEarly(backend)
         thread { uniffiEnsureInitialized() }
         super.onCreate(savedInstanceState)
         enableEdgeToEdge(

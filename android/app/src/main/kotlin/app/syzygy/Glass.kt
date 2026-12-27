@@ -16,6 +16,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.findRootCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -82,6 +83,7 @@ fun Modifier.glass(
         }
     }.graphicsLayer {
         this.alpha = shown()
+        if (kind == GlassKind.BAR) compositingStrategy = CompositingStrategy.ModulateAlpha
         glass.change(key) { it?.copy(alpha = shown()) }
     }.clip(shape)
 }

@@ -1,7 +1,9 @@
 use crate::caps::{Caps, Placed, Window, place_on_curve};
 use crate::frame::{FrameInstances, count_up_to};
 use crate::records::{self, PADDING_BYTES, RECORD_BYTES};
-use crate::{ADDED, MAX_BODIES, PackedPoint, PointInstance, RenderError, create_pipeline_of};
+use crate::{
+    ADDED, MAX_BODIES, PackedPoint, Pipeline, PointInstance, RenderError, create_pipeline_of,
+};
 
 const FASTEST_RAD_PER_YEAR: f32 = 5.1e-5;
 const MOST: f32 = i16::MAX as f32;
@@ -33,6 +35,8 @@ impl PointInstance {
     }
 }
 
+const UNSEEN_MARGIN_MAG: f32 = 0.01;
+
 pub(crate) fn pack_bodies(
     bodies: &[PointInstance],
 ) -> Result<(u32, impl Iterator<Item = PackedPoint>), RenderError> {
@@ -41,7 +45,7 @@ pub(crate) fn pack_bodies(
 }
 
 pub(crate) struct PointsPipeline {
-    pipeline: wgpu::RenderPipeline,
+    pipeline: Pipeline,
     stars: Points,
     faint: Points,
     faint_version: u32,
@@ -110,11 +114,7 @@ impl PointsPipeline {
             device,
             "points",
             &[Some(view_layout)],
-            concat!(
-                include_str!("view.wgsl"),
-                include_str!("records.wgsl"),
-                include_str!("points.wgsl")
-            ),
+            shader!("view", "records"; "points"),
             &records::slots(),
             wgpu::ColorTargetState {
                 format,
@@ -146,10 +146,19 @@ impl PointsPipeline {
         &mut self,
         frame: &mut FrameInstances,
         bodies: &[PointInstance],
+        only_above: Option<f32>,
     ) -> Result<(), RenderError> {
         let (count, packed) = pack_bodies(bodies)?;
         self.first_body_byte = frame.push(packed);
-        self.body_count = count;
+        let may_be_seen = |limit_mag: f32| {
+            let mut bodies = bodies.iter();
+            bodies.any(|body| body.v_mag < limit_mag + UNSEEN_MARGIN_MAG)
+        };
+        self.body_count = if only_above.is_none_or(may_be_seen) {
+            count
+        } else {
+            0
+        };
         Ok(())
     }
 

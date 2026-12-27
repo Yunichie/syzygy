@@ -1,3 +1,6 @@
+#[macro_use]
+mod shader;
+
 mod arcs;
 mod caps;
 mod deep_sky;
@@ -13,6 +16,7 @@ mod records;
 mod sky;
 mod view;
 
+use std::cell::LazyCell;
 use std::ops::Range;
 
 use arcs::ArcsPipeline;
@@ -27,6 +31,7 @@ use lines::LinesPipeline;
 use milky_way::MilkyWayPipeline;
 use points::PointsPipeline;
 use raw_window_handle::{RawDisplayHandle, RawWindowHandle};
+use shader::Shader;
 use sky::SkyPipeline;
 pub use sky::{SkySun, sky_at};
 use view::ViewUniforms;
@@ -327,7 +332,8 @@ impl SurfaceRenderer {
                 .unwrap_or(wgpu::CompositeAlphaMode::Auto),
             view_formats: Vec::new(),
         };
-        let pipelines = Pipelines::fitted(early_pipelines, &gpu, format, geometry)?;
+        let mut pipelines = Pipelines::fitted(early_pipelines, &gpu, format, geometry)?;
+        pipelines.quick_frames = QUICK_FRAMES;
         let mut renderer = Self {
             surface,
             config,
@@ -351,6 +357,10 @@ impl SurfaceRenderer {
                 .glass
                 .resize(&self.gpu.device, [width_px, height_px]);
         }
+    }
+
+    pub fn draw_everything(&mut self) {
+        self.pipelines.quick_frames = 0;
     }
 
     pub fn render(&mut self, draw: &DrawList) -> Result<bool, RenderError> {
@@ -438,6 +448,8 @@ impl SurfaceRenderer {
     }
 }
 
+const QUICK_FRAMES: u8 = 3;
+
 struct Pipelines {
     views: [ViewUniforms; 3],
     sky: SkyPipeline,
@@ -451,6 +463,7 @@ struct Pipelines {
     labels: LabelsPipeline,
     glass: GlassPipeline,
     frame: FrameInstances,
+    quick_frames: u8,
 }
 
 impl Pipelines {
@@ -480,6 +493,7 @@ impl Pipelines {
             glass: GlassPipeline::new(device, format, size_px),
             views,
             frame,
+            quick_frames: 0,
         })
     }
 
@@ -518,13 +532,26 @@ impl Pipelines {
         draw: &DrawList,
     ) -> Result<(), RenderError> {
         self.deep_sky.check(draw.deep_sky_count)?;
+        let is_quick = self.quick_frames > 0;
+        if self.quick_frames > 1 {
+            self.quick_frames -= 1;
+        }
         self.frame.clear();
-        self.points.write_bodies(&mut self.frame, &draw.bodies)?;
+        self.points.write_bodies(
+            &mut self.frame,
+            &draw.bodies,
+            is_quick.then_some(draw.limit_mag),
+        )?;
         self.points
             .write_faint(device, &draw.faint_stars, draw.faint_version)?;
         self.deep_sky
             .write_galaxies(device, &draw.galaxies, draw.galaxy_version)?;
-        self.discs.write(&mut self.frame, &draw.discs)?;
+        let only_on = is_quick.then(|| {
+            let screen_px = self.glass.screen_px();
+            let horizon = Horizon::new(&draw.camera, draw.ground_level, screen_px);
+            [screen_px[0], horizon.sky_rows.end].map(|side_px| side_px as f32)
+        });
+        self.discs.write(&mut self.frame, &draw.discs, only_on)?;
         self.glass.write(device, queue, pixels_per_dp, draw)?;
         self.arcs.write(&mut self.frame, &draw.arcs)?;
         self.labels.write_labels(&mut self.frame, &draw.labels)?;
@@ -573,7 +600,10 @@ impl Pipelines {
         {
             milky_way.draw(pass, view.bind_group(), map);
         }
-        deep_sky.draw(pass, view.bind_group(), draw.deep_sky_count);
+        let is_first_frame = self.quick_frames + 1 == QUICK_FRAMES;
+        if !is_first_frame {
+            deep_sky.draw(pass, view.bind_group(), draw.deep_sky_count);
+        }
         if draw.deep_sky_alpha > 0.0 {
             deep_sky.draw_galaxies(pass, view.bind_group());
         }
@@ -671,6 +701,7 @@ fn open_gpu(
         };
         let Ok((device, queue)) =
             pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+                required_features: shader::ready_made(&adapter),
                 required_limits:
                     wgpu::Limits::downlevel_webgl2_defaults().using_resolution(adapter.limits()),
                 memory_hints: wgpu::MemoryHints::Manual {
@@ -862,14 +893,16 @@ fn texture_group(
     })
 }
 
+type Pipeline = LazyCell<wgpu::RenderPipeline, Box<dyn FnOnce() -> wgpu::RenderPipeline + Send>>;
+
 fn create_pipeline(
     device: &wgpu::Device,
-    label: &str,
+    label: &'static str,
     bind_group_layouts: &[Option<&wgpu::BindGroupLayout>],
-    shader: &str,
-    buffers: &[Option<wgpu::VertexBufferLayout<'_>>],
+    shader: Shader,
+    buffers: &[Option<wgpu::VertexBufferLayout<'static>>],
     target: wgpu::ColorTargetState,
-) -> wgpu::RenderPipeline {
+) -> Pipeline {
     let strip = wgpu::PrimitiveTopology::TriangleStrip;
     create_pipeline_of(
         strip,
@@ -885,45 +918,49 @@ fn create_pipeline(
 fn create_pipeline_of(
     topology: wgpu::PrimitiveTopology,
     device: &wgpu::Device,
-    label: &str,
+    label: &'static str,
     bind_group_layouts: &[Option<&wgpu::BindGroupLayout>],
-    shader: &str,
-    buffers: &[Option<wgpu::VertexBufferLayout<'_>>],
+    shader: Shader,
+    buffers: &[Option<wgpu::VertexBufferLayout<'static>>],
     target: wgpu::ColorTargetState,
-) -> wgpu::RenderPipeline {
+) -> Pipeline {
     let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
         label: Some(label),
         bind_group_layouts,
         immediate_size: 0,
     });
-    let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-        label: Some(label),
-        source: wgpu::ShaderSource::Wgsl(shader.into()),
-    });
-    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-        label: Some(label),
-        layout: Some(&layout),
-        vertex: wgpu::VertexState {
-            module: &module,
-            entry_point: Some("vertex_main"),
-            compilation_options: wgpu::PipelineCompilationOptions::default(),
-            buffers,
-        },
-        primitive: wgpu::PrimitiveState {
-            topology,
-            ..wgpu::PrimitiveState::default()
-        },
-        depth_stencil: None,
-        multisample: wgpu::MultisampleState::default(),
-        fragment: Some(wgpu::FragmentState {
-            module: &module,
-            entry_point: Some("fragment_main"),
-            compilation_options: wgpu::PipelineCompilationOptions::default(),
-            targets: &[Some(target)],
-        }),
-        multiview_mask: None,
-        cache: None,
-    })
+    let (owned_device, buffers) = (device.clone(), buffers.to_vec());
+    let pipeline = Pipeline::new(Box::new(move || {
+        let [vertex, fragment] = shader.modules(&owned_device, label);
+        owned_device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some(label),
+            layout: Some(&layout),
+            vertex: wgpu::VertexState {
+                module: &vertex,
+                entry_point: Some(shader::VERTEX_MAIN),
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+                buffers: &buffers,
+            },
+            primitive: wgpu::PrimitiveState {
+                topology,
+                ..wgpu::PrimitiveState::default()
+            },
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState::default(),
+            fragment: Some(wgpu::FragmentState {
+                module: &fragment,
+                entry_point: Some(shader::FRAGMENT_MAIN),
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+                targets: &[Some(target)],
+            }),
+            multiview_mask: None,
+            cache: None,
+        })
+    }));
+    if shader::are_ready_made(device) {
+        LazyCell::force(&pipeline);
+    }
+    pipeline
 }
 
 #[cfg(test)]
@@ -2724,7 +2761,7 @@ mod tests {
         }
     }
 
-    fn full_disc() -> DiscInstance {
+    pub(crate) fn full_disc() -> DiscInstance {
         disc(POLE_UP, 1.0, FROM_THE_VIEWER)
     }
 
@@ -3123,6 +3160,50 @@ mod tests {
             assert_colour(colour(-28.0, 0.0), [0, 0, LIT], &context);
             assert_colour(colour(0.0, 30.0), [LIT; 3], &context);
             assert_colour(colour(0.0, -30.0), [LIT, 0, 0], &context);
+        }
+    }
+
+    #[test]
+    fn every_part_of_a_large_map_is_uploaded() {
+        const SIZE_PX: [u32; 2] = [2048, 1024];
+        const ROWS: u32 = 64;
+        let colours = [RED, GREEN, BLUE];
+        let map: Vec<u8> = (0..SIZE_PX[1])
+            .flat_map(|y| [colours[(y / ROWS % 3) as usize]; SIZE_PX[0] as usize])
+            .flatten()
+            .collect();
+        for backend in BOTH_BACKENDS {
+            for part in [2, 6, 10_u8] {
+                let latitude_rad = std::f32::consts::PI * (0.5 - (f32::from(part) + 0.5) / 16.0);
+                let disc = with_map(DiscInstance {
+                    centre_px: [64.0, 64.0 + 1000.0 * latitude_rad.sin()],
+                    right_px: [1000.0, 0.0],
+                    up_px: [0.0, -1000.0],
+                    shading: Shading::Glowing,
+                    ..full_disc()
+                });
+                let uploads = [Upload::Map(3, SIZE_PX, &map)];
+                let format = wgpu::TextureFormat::Rgba8UnormSrgb;
+                let draw = with_discs(&[disc]);
+                let image = render_offscreen_as(
+                    backend,
+                    format,
+                    [128, 128],
+                    1.0,
+                    stars(&[]),
+                    &uploads,
+                    &draw,
+                )
+                .unwrap();
+                let [red, green, blue, _] = pixel(&image, 128, 64, 64);
+                let expected = colours[usize::from(part % 3)].map(|channel| channel.min(LIT));
+                let context = format!("{backend:?} {part}");
+                assert_colour(
+                    [red, green, blue],
+                    [expected[0], expected[1], expected[2]],
+                    &context,
+                );
+            }
         }
     }
 
@@ -3707,6 +3788,52 @@ mod tests {
             points: &[],
             lines: &[],
             deep_sky,
+        }
+    }
+
+    #[test]
+    fn quick_frames_only_leave_out_deep_sky_objects() {
+        const SIZE_PX: [u32; 2] = [128, 128];
+        let format = wgpu::TextureFormat::Rgba8UnormSrgb;
+        let glow = [ellipse(0.0, 0.0, [20.0; 2], 0.0)];
+        let beside = DiscInstance {
+            centre_px: [-500.0, 64.0],
+            ..full_disc()
+        };
+        let on_screen = DiscInstance {
+            centre_px: [128.0, 128.0],
+            ..full_disc()
+        };
+        let draw = DrawList {
+            discs: vec![beside, on_screen],
+            bodies: vec![point([0.5, 0.0, -1.0], 2.0), point([0.0, 0.5, -1.0], 40.0)],
+            ..deep(0.0, 0.0, 1)
+        };
+        for backend in BOTH_BACKENDS {
+            let frames = |quick_frames: u8, draw: &DrawList| -> Vec<Vec<u8>> {
+                let (gpu, _) = open_gpu(backend, &|_| Ok(None)).unwrap();
+                let (device, queue) = (&gpu.device, &gpu.queue);
+                let mut pipelines =
+                    Pipelines::new(device, queue, format, SIZE_PX, objects(&glow)).unwrap();
+                pipelines.quick_frames = quick_frames;
+                let mut frame = || {
+                    pipelines.write(device, queue, 1.0, draw).unwrap();
+                    read_frame(&gpu, &pipelines, format, SIZE_PX, 1.0, draw)
+                };
+                vec![frame(), frame(), frame()]
+            };
+            let whole = frames(0, &draw);
+            let without_glow = frames(
+                0,
+                &DrawList {
+                    deep_sky_count: 0,
+                    ..draw.clone()
+                },
+            );
+            assert!(whole[0] != without_glow[0], "{backend:?}: no glow");
+            let quick = frames(QUICK_FRAMES, &draw);
+            assert!(quick[0] == without_glow[0], "{backend:?}: the first frame");
+            assert!(quick[1..] == whole[1..], "{backend:?}: the later frames");
         }
     }
 

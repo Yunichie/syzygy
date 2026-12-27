@@ -1,7 +1,7 @@
 use wgpu::util::DeviceExt;
 
 use crate::caps::{Caps, Placed, Window};
-use crate::{LineInstance, RenderError, create_pipeline, write_f32s};
+use crate::{LineInstance, Pipeline, RenderError, create_pipeline, write_f32s};
 
 const INSTANCE_BYTES: usize = 52;
 const VERTICES: u32 = 34;
@@ -25,7 +25,7 @@ fn instance_bytes(line: &LineInstance) -> [u8; INSTANCE_BYTES] {
 }
 
 pub(crate) struct LinesPipeline {
-    pipeline: wgpu::RenderPipeline,
+    pipeline: Pipeline,
     instances: wgpu::Buffer,
     caps: Caps,
 }
@@ -72,17 +72,19 @@ impl LinesPipeline {
             device,
             "lines",
             &[Some(view_layout)],
-            concat!(include_str!("view.wgsl"), include_str!("lines.wgsl")),
+            shader!("view"; "lines"),
             &[Some(wgpu::VertexBufferLayout {
                 array_stride: INSTANCE_BYTES as u64,
                 step_mode: wgpu::VertexStepMode::Instance,
-                attributes: &wgpu::vertex_attr_array![
-                    0 => Float32x3,
-                    1 => Float32x3,
-                    2 => Float32x3,
-                    3 => Float32x3,
-                    4 => Float32,
-                ],
+                attributes: &const {
+                    wgpu::vertex_attr_array![
+                        0 => Float32x3,
+                        1 => Float32x3,
+                        2 => Float32x3,
+                        3 => Float32x3,
+                        4 => Float32,
+                    ]
+                },
             })],
             wgpu::ColorTargetState {
                 format,

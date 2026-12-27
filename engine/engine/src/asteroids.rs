@@ -31,7 +31,7 @@ pub(crate) struct Asteroids {
 
 #[derive(Clone, Copy, Debug)]
 struct Rough {
-    index: usize,
+    index: u32,
     from_earth_au: [f32; 3],
     au_per_day: [f32; 3],
     brightest_mag: f32,
@@ -51,6 +51,7 @@ pub(crate) struct AsteroidView {
     orbits: BTreeMap<usize, Orbit>,
     around: Option<Around>,
     rough: Vec<Rough>,
+    fainter: Vec<(f32, u32)>,
     shown: Vec<(usize, BodyPlace)>,
 }
 
@@ -175,36 +176,41 @@ impl AsteroidView {
             self.orbits.clear();
             self.around = None;
         }
+        let limit_mag = scene.asteroid_limit_mag(camera.fov_rad);
+        let is_bright = |brightest_mag: f32| f64::from(brightest_mag) < limit_mag;
         let is_held = |around: &Around| (around.tdb_jd - tdb_jd).abs() <= HELD_DAYS;
         if !self.around.as_ref().is_some_and(is_held) {
             self.around = Around::new(core.bodies.ephemeris(), tdb_jd);
             self.rough.clear();
-            if let (Some(around), Some(year)) = (&self.around, year) {
-                let indexes = 0..asteroids.pack.asteroid_count();
-                self.rough.reserve_exact(indexes.len());
-                self.rough
-                    .extend(indexes.filter_map(|index| match self.orbits.get(&index) {
-                        Some(orbit) => around.rough(asteroids, index, orbit, 0.0, 0.0),
-                        None if asteroids.pack.is_hidden(index, year) => None,
-                        None => {
-                            let (orbit, margin_rad, margin_mag) = asteroids.guide(index, tdb_jd)?;
-                            around.rough(asteroids, index, &orbit, margin_rad, margin_mag)
-                        }
-                    }));
-                self.rough
-                    .sort_unstable_by(|a, b| a.brightest_mag.total_cmp(&b.brightest_mag));
+            self.fainter.clear();
+            for index in 0..asteroids.pack.asteroid_count() {
+                match self.guess(asteroids, index) {
+                    Some(rough) if is_bright(rough.brightest_mag) => self.rough.push(rough),
+                    Some(rough) => self.fainter.push((rough.brightest_mag, rough.index)),
+                    None => {}
+                }
             }
+            self.rough
+                .sort_unstable_by(|a, b| a.brightest_mag.total_cmp(&b.brightest_mag));
+            self.fainter.sort_unstable_by(|a, b| b.0.total_cmp(&a.0));
         }
         let Some(around) = self.around else {
             return;
         };
+        while let Some((brightest_mag, index)) = self.fainter.pop_if(|faint| is_bright(faint.0)) {
+            let rough = usize::try_from(index).ok();
+            let rough = rough.and_then(|index| self.guess(asteroids, index));
+            self.rough.extend(rough.map(|rough| Rough {
+                brightest_mag,
+                ..rough
+            }));
+        }
         if let Some(Target::Asteroid(index)) = selection
             && !self.orbits.contains_key(&index)
             && let Some(orbit) = asteroids.orbit(core.bodies.ephemeris(), index, tdb_jd)
         {
             self.orbits.insert(index, orbit);
         }
-        let limit_mag = scene.asteroid_limit_mag(camera.fov_rad);
         let wanted = match selection {
             Some(Target::Asteroid(index)) if limit_mag > NIGHT_LIMIT_MAG => Some(index),
             _ => None,
@@ -219,14 +225,20 @@ impl AsteroidView {
         let is_near = |rough: &Rough| rough.is_near(tdb_jd - around.tdb_jd, centre, reach_sin_cos);
         let bright = self
             .rough
-            .partition_point(|rough| f64::from(rough.brightest_mag) < limit_mag);
-        let (bright, faint) = self.rough.split_at_mut(bright);
-        let wanted_rough = faint.iter_mut().find(|rough| wanted == Some(rough.index));
-        for rough in bright.iter_mut().chain(wanted_rough) {
+            .partition_point(|rough| is_bright(rough.brightest_mag));
+        let mut wanted_rough = wanted
+            .and_then(|index| self.guess(asteroids, index))
+            .filter(|wanted| {
+                let mut listed = self.rough.iter().take(bright);
+                !listed.any(|rough| rough.index == wanted.index)
+            });
+        for rough in self.rough.iter_mut().take(bright).chain(&mut wanted_rough) {
             if !is_near(rough) {
                 continue;
             }
-            let index = rough.index;
+            let Ok(index) = usize::try_from(rough.index) else {
+                continue;
+            };
             let orbit = match self.orbits.entry(index) {
                 Entry::Occupied(held) => *held.get(),
                 Entry::Vacant(empty) => {
@@ -272,6 +284,20 @@ impl AsteroidView {
                 v_mag: to_f32(place.v_mag - (dimmed_mag - faintest_mag).max(0.0)),
             }
         }));
+    }
+}
+
+impl AsteroidView {
+    fn guess(&self, asteroids: &Asteroids, index: usize) -> Option<Rough> {
+        let around = self.around.as_ref()?;
+        if let Some(orbit) = self.orbits.get(&index) {
+            return around.rough(asteroids, index, orbit, 0.0, 0.0);
+        }
+        if asteroids.pack.is_hidden(index, self.year?) {
+            return None;
+        }
+        let (orbit, margin_rad, margin_mag) = asteroids.guide(index, around.tdb_jd)?;
+        around.rough(asteroids, index, &orbit, margin_rad, margin_mag)
     }
 }
 
@@ -327,7 +353,7 @@ impl Around {
         let h_mag = asteroids.pack.asteroid(index)?.h_mag;
         let (sin_margin, cos_margin) = margin_rad.sin_cos();
         Some(Rough {
-            index,
+            index: u32::try_from(index).ok()?,
             from_earth_au: from_earth_au.map(to_f32),
             au_per_day: au_per_day.map(to_f32),
             brightest_mag: to_f32(h_mag + 5.0 * nearest_au2.log10() - margin_mag),
@@ -483,6 +509,24 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn zooming_in_finds_what_a_fresh_view_finds() {
+        let mut sky = with_asteroids();
+        let mut most_waiting = 0;
+        for index in 0..3 {
+            sky.asteroids = AsteroidView::default();
+            set_time(&mut sky, YEAR_2000_MS + DAY_MS);
+            for fov_deg in [90.0, 20.0, 5.0, 1.0, 0.3, 40.0, 0.5] {
+                let shown = show(&mut sky, index, fov_deg).bodies;
+                most_waiting = most_waiting.max(sky.asteroids.fainter.len());
+                let held = std::mem::take(&mut sky.asteroids);
+                assert_eq!(draw(&mut sky).bodies, shown, "{index} {fov_deg}");
+                sky.asteroids = held;
+            }
+        }
+        assert!(most_waiting > 0);
+    }
+
+    #[test]
     fn asteroids_hide_outside_their_years() {
         let mut sky = with_asteroids();
         for (unix_ms, places) in [
@@ -496,9 +540,11 @@ pub(crate) mod tests {
             set_time(&mut sky, unix_ms);
             let found = [0, 1, 2].map(|index| sky.asteroid_place(index).is_some());
             assert_eq!(found, places, "{unix_ms}");
-            let rough = &sky.asteroids.rough;
-            let listed = [0, 1, 2].map(|index| rough.iter().any(|each| each.index == index));
-            assert_eq!(listed, places, "{unix_ms}");
+            let view = &sky.asteroids;
+            let bright = view.rough.iter().map(|rough| rough.index);
+            let listed = bright.chain(view.fainter.iter().map(|faint| faint.1));
+            let counts = [0, 1, 2].map(|wanted| listed.clone().filter(|&at| at == wanted).count());
+            assert_eq!(counts, places.map(usize::from), "{unix_ms}");
         }
         assert!(sky.asteroids.shown.is_empty());
         let hits = sky.search("ceres", &[]);

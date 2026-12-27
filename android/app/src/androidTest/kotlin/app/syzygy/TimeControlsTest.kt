@@ -475,7 +475,7 @@ class TimeControlsTest {
     @Test
     fun theShownTimeIsAWholeMinute() {
         withPausedSky(GREENWICH, SHOWN_MS) { sky ->
-            sky.send(Command.SetTime(SHOWN_MS + 105_000, animated = false))
+            sky.post { sky.send(Command.SetTime(SHOWN_MS + 105_000, animated = false)) }
             assertTrue(eventually { time?.unixMs != SHOWN_MS })
             assertEquals(SHOWN_MS + 60_000, time?.unixMs)
         }
@@ -986,6 +986,7 @@ class TimeControlsTest {
         test: (SkySurfaceView) -> Unit,
     ) {
         place = at
+        time = null
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             scenario.onActivity {
                 it.setContent {

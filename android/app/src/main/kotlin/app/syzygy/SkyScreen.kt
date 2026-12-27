@@ -119,7 +119,6 @@ fun SkyScreen(
     var sources by remember { mutableStateOf(emptyList<Source>()) }
     var searchText by rememberSaveable { mutableStateOf("") }
     var hits by remember { mutableStateOf<List<Hit>?>(null) }
-    var whatsUp by remember { mutableStateOf<List<VisibleObject>?>(null) }
     val shownTime = time?.takeUnless { failed }
     val needsTonight = panel == SkyPanel.TONIGHT || panel == SkyPanel.SEARCH
     val tonight = remember(place?.place, needsTonight, shownTime == null) { mutableStateOf<Optional<TonightReport>?>(null) }
@@ -218,8 +217,9 @@ fun SkyScreen(
     }
 
     val listsWhatsUp = panel == SkyPanel.SEARCH && searchText.isEmpty() && shownTime != null
-    LaunchedEffect(listsWhatsUp, place?.place, shownTime?.unixMs?.div(WHATS_UP_MAX_AGE_MS)) {
-        if (listsWhatsUp) sky.get()?.whatsUp { if (searchText.isEmpty()) whatsUp = it } else whatsUp = null
+    val whatsUp = remember(listsWhatsUp) { mutableStateOf<List<VisibleObject>?>(null) }
+    LaunchedEffect(whatsUp, place?.place, shownTime?.unixMs?.div(WHATS_UP_MAX_AGE_MS)) {
+        if (listsWhatsUp) sky.get()?.whatsUp { whatsUp.value = it }
     }
 
     val fadeAfterMs = LocalAccessibilityManager.current?.calculateRecommendedTimeoutMillis(4_000, containsControls = true) ?: 4_000
@@ -393,7 +393,7 @@ fun SkyScreen(
                                     ?.orElse(null)
                                     ?.highlights
                                     .orEmpty(),
-                            whatsUp = lastOf(whatsUp),
+                            whatsUp = lastOf(whatsUp.value),
                             onText = { searchText = it },
                             onPick = ::pick,
                             onPickHighlight = ::pickTonight,

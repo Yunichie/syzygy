@@ -1,5 +1,5 @@
 use crate::frame::{FrameInstances, count_up_to};
-use crate::{ArcInstance, MAX_ARCS, RenderError, create_pipeline, write_f32s};
+use crate::{ArcInstance, MAX_ARCS, Pipeline, RenderError, create_pipeline, write_f32s};
 
 const INSTANCE_BYTES: usize = 64;
 const VERTICES: u32 = 194;
@@ -33,7 +33,7 @@ fn instance_bytes(arc: &ArcInstance) -> [u8; INSTANCE_BYTES] {
 }
 
 pub(crate) struct ArcsPipeline {
-    pipeline: wgpu::RenderPipeline,
+    pipeline: Pipeline,
     frame: wgpu::Buffer,
     first_byte: u64,
     arc_count: u32,
@@ -50,20 +50,22 @@ impl ArcsPipeline {
             device,
             "arcs",
             &[Some(view_layout)],
-            concat!(include_str!("view.wgsl"), include_str!("arcs.wgsl")),
+            shader!("view"; "arcs"),
             &[Some(wgpu::VertexBufferLayout {
                 array_stride: INSTANCE_BYTES as u64,
                 step_mode: wgpu::VertexStepMode::Instance,
-                attributes: &wgpu::vertex_attr_array![
-                    0 => Float32x3,
-                    1 => Float32x3,
-                    2 => Float32x3,
-                    3 => Float32,
-                    4 => Float32x3,
-                    5 => Float32,
-                    6 => Float32,
-                    7 => Float32,
-                ],
+                attributes: &const {
+                    wgpu::vertex_attr_array![
+                        0 => Float32x3,
+                        1 => Float32x3,
+                        2 => Float32x3,
+                        3 => Float32,
+                        4 => Float32x3,
+                        5 => Float32,
+                        6 => Float32,
+                        7 => Float32,
+                    ]
+                },
             })],
             wgpu::ColorTargetState {
                 format,

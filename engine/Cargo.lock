@@ -140,6 +140,7 @@ version = "0.1.0"
 dependencies = [
  "astro",
  "engine",
+ "libc",
  "log",
  "memmap2",
  "raw-window-handle",
@@ -973,6 +974,7 @@ name = "render"
 version = "0.1.0"
 dependencies = [
  "astro",
+ "naga",
  "pollster",
  "raw-window-handle",
  "thiserror",
@@ -1562,6 +1564,7 @@ dependencies = [
  "hashbrown 0.17.2",
  "js-sys",
  "log",
+ "naga",
  "profiling",
  "raw-window-handle",
  "smallvec",
