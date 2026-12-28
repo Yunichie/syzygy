@@ -26,7 +26,7 @@ impl Area {
         radius_px: f64,
         limit_mag: f64,
     ) -> Option<Self> {
-        let (centre, reach_rad) = scene.cone(camera, at_px, radius_px)?;
+        let (centre, reach_rad) = scene.catalogue_cone(camera, at_px, radius_px)?;
         Some(Self {
             centre,
             reach_rad,

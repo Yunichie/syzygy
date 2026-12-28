@@ -16,6 +16,7 @@ const LARGEST_STEP: f64 = 1e-6;
 const STEPS_PER_PLACE: f64 = 32.0;
 const MOST_TAIL_BITS: u32 = 26;
 const VALUE_BITS: u32 = 18;
+const VALUE_MASK: u32 = (1 << VALUE_BITS) - 1;
 const PIXEL_EXCEPTION: u32 = 1 << 17;
 const TAIL_EXCEPTION: u32 = PIXEL_EXCEPTION + (1 << 16);
 const PIXELS_PER_FACE_SIDE: f64 = 4_096.0;
@@ -145,9 +146,17 @@ impl<B: AsRef<[u8]>> FaintStars<B> {
     }
 
     pub fn tiles(&self) -> impl Iterator<Item = Tile> + Clone {
-        let starts = self.starts.iter();
-        let tiles = self.records().iter().zip(starts);
-        tiles.filter_map(|(record, starts)| Some(read_tile(record, *starts)?.tile))
+        let tiles = self.records().iter().zip(&self.starts);
+        tiles.map(|(record, starts)| {
+            let words = record.as_chunks::<4>().0;
+            let [x, y, z, radius_rad] =
+                [0, 1, 2, 3].map(|at| f64::from(f32::from_le_bytes(words[at])));
+            Tile {
+                centre: [x, y, z],
+                radius_rad,
+                first: starts.star as usize,
+            }
+        })
     }
 
     fn records(&self) -> &[[u8; TILE_LEN]] {
@@ -251,11 +260,17 @@ impl<B: AsRef<[u8]>> FaintStars<B> {
     }
 
     fn find_hipparcos(&self, hip: u32) -> Option<usize> {
-        (0..self.starts.len()).find_map(|tile| {
-            let block = self.block(tile)?;
-            let (position, _) = self.exceptions(&block).find(|&(_, value)| value == hip)?;
-            Some(block.tile.first + position)
-        })
+        let first = self.starts.first()?.parts[2];
+        let [.., last] = self.block(self.starts.len().checked_sub(1)?)?.parts;
+        let all = self.bytes.as_ref().get(first as usize..last.end)?;
+        let value = |entry: &[u8; EXCEPTION_LEN]| u32::from_le_bytes(*entry) & VALUE_MASK;
+        let entries = all.as_chunks::<EXCEPTION_LEN>().0;
+        let at = entries.iter().position(|entry| value(entry) == hip)?;
+        let at = u32::try_from(at * EXCEPTION_LEN).ok()?.checked_add(first)?;
+        let after = self.starts.partition_point(|starts| starts.parts[2] <= at);
+        let block = self.block(after.checked_sub(1)?)?;
+        let (position, _) = self.exceptions(&block).find(|&(_, value)| value == hip)?;
+        Some(block.tile.first + position)
     }
 
     fn tile_of(&self, index: usize) -> Option<(usize, Block)> {
@@ -286,7 +301,7 @@ impl<B: AsRef<[u8]>> FaintStars<B> {
         entries.filter_map(|entry| {
             let entry = u32::from_le_bytes(*entry);
             let position = usize::try_from(entry >> VALUE_BITS).ok()?;
-            Some((position, entry & ((1 << VALUE_BITS) - 1)))
+            Some((position, entry & VALUE_MASK))
         })
     }
 

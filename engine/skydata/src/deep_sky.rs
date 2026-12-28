@@ -3,7 +3,7 @@ use std::ops::Range;
 
 use crate::{
     DEEP_SKY, DEEP_SKY_DESIGNATIONS, MANIFEST, NAMES, Names, PackError, Source, bad_section,
-    range_in, read_names, read_sources, sections, table::Table,
+    range_in, read_counted_names, read_names, read_sources, sections, table::Table,
 };
 
 const PLACE_UNITS: i32 = 25_920_000;
@@ -59,12 +59,12 @@ impl<B: AsRef<[u8]>> DeepSkyPack<B> {
         let section = sections(pack, &[MANIFEST, DEEP_SKY, DEEP_SKY_DESIGNATIONS, NAMES])?;
         read_sources(section(MANIFEST)?)?;
         let object_count = check_objects(section(DEEP_SKY)?)?;
-        let designations = read_names(
+        let (_, named) = read_counted_names(
             DEEP_SKY_DESIGNATIONS,
             section(DEEP_SKY_DESIGNATIONS)?,
             object_count,
         )?;
-        if designations.object_count() != object_count {
+        if named != object_count {
             return Err(bad_section(
                 DEEP_SKY_DESIGNATIONS,
                 "an object has no designation",

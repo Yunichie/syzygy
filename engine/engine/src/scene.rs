@@ -9,6 +9,9 @@ use crate::fades::{Fades, Layer};
 use crate::{STAR_EPOCH_JD, StarEpoch, deep_sky};
 
 const MAX_CATALOGUE_OFFSET_RAD: f64 = PI / 90.0;
+const MAX_REFRACTION_RAD: f64 = PI / 270.0;
+const MAX_ABERRATION_RAD: f64 = 1.1e-4;
+const FASTEST_STAR_RAD_PER_YEAR: f64 = 6e-5;
 
 const DUSK_SUN_RAD: f64 = PI / 60.0;
 const DARK_SUN_RAD: f64 = -PI / 9.0;
@@ -82,7 +85,7 @@ impl Scene {
         radius_px: f64,
     ) -> impl Fn([f64; 3]) -> bool + use<> {
         let cone = self
-            .cone(camera, centre_px, radius_px)
+            .catalogue_cone(camera, centre_px, radius_px)
             .map(|(centre, reach_rad)| (centre, reach_rad.cos()));
         move |direction| {
             cone.is_some_and(|(centre, cos_reach)| astro::dot(centre, direction) >= cos_reach)
@@ -99,6 +102,22 @@ impl Scene {
         let reach_rad = 2.0 * radius_px / camera.pixels_per_unit()? + MAX_CATALOGUE_OFFSET_RAD;
         let centre_icrs = rotate_back(&self.horizontal_from_icrs, centre);
         Some((centre_icrs, reach_rad.min(PI)))
+    }
+
+    pub(crate) fn catalogue_cone(
+        &self,
+        camera: &Camera,
+        centre_px: [f64; 2],
+        radius_px: f64,
+    ) -> Option<([f64; 3], f64)> {
+        let (centre, _) = self.cone(camera, centre_px, radius_px)?;
+        let shown_rad = 2.0 * radius_px / camera.pixels_per_unit()?;
+        let altitude_rad = camera.unproject(centre_px)?[2].clamp(-1.0, 1.0).asin();
+        let lowest_rad = altitude_rad - shown_rad - MAX_REFRACTION_RAD;
+        let offset_rad = astro::refraction_rad(lowest_rad)
+            + MAX_ABERRATION_RAD
+            + FASTEST_STAR_RAD_PER_YEAR * self.epoch.years.abs();
+        Some((centre, (shown_rad + offset_rad).min(PI)))
     }
 
     pub(crate) fn visible(&self, icrs: [f64; 3], v_mag: f64) -> bool {

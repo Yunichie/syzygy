@@ -2,8 +2,8 @@ use std::ops::Range;
 
 use crate::{
     CITIES, CITY_NAMES, CITY_REGIONS, CITY_ZONES, MANIFEST, Names, PackError, RAD_PER_ARCSEC,
-    TIME_ZONES, bad_section, range_in, read_names, read_zones, sections, table::Table, zone_arcsec,
-    zone_name,
+    TIME_ZONES, bad_section, range_in, read_counted_names, read_names, read_zones, sections,
+    table::Table, zone_arcsec, zone_name,
 };
 
 const MAX_LATITUDE: u32 = 9_000_000;
@@ -44,8 +44,8 @@ impl<B: AsRef<[u8]>> CitiesPack<B> {
         let section = sections(pack, &known)?;
         let texts = |kind| read_names(kind, section(kind)?, usize::from(u16::MAX));
         let city_count = check_cities(section(CITIES)?, texts(CITY_REGIONS)?, texts(CITY_ZONES)?)?;
-        let names = read_names(CITY_NAMES, section(CITY_NAMES)?, city_count)?;
-        if names.object_count() != city_count {
+        let (_, named) = read_counted_names(CITY_NAMES, section(CITY_NAMES)?, city_count)?;
+        if named != city_count {
             return Err(bad_section(CITY_NAMES, "a city has no name"));
         }
         read_zones(section(TIME_ZONES)?)?;
@@ -113,16 +113,25 @@ fn check_cities(section: &[u8], regions: Names<'_>, zones: Names<'_>) -> Result<
     let cities = Table::whole(section)
         .filter(|cities| cities.len() > 0)
         .ok_or_else(|| bad("not a table of cities"))?;
+    if !regions.iter().all(|(_, region)| region.is_char_boundary(2)) {
+        return Err(bad("a region has no country"));
+    }
+    let population = |index| {
+        let [latitude, longitude, population, region, zone] = cities.get(index)?;
+        let is_on_earth =
+            latitude.unsigned_abs() <= MAX_LATITUDE && longitude.unsigned_abs() <= MAX_LONGITUDE;
+        let has_texts = usize::try_from(region).ok()? < regions.len()
+            && usize::try_from(zone).ok()? < zones.len();
+        let population = u32::try_from(population).ok()?;
+        (is_on_earth && has_texts).then_some(population)
+    };
     let mut last = u32::MAX;
     for index in 0..cities.len() {
-        let city = cities
-            .get(index)
-            .and_then(|row| read_city(row, regions, zones))
-            .ok_or_else(|| bad("a value is out of range"))?;
-        if city.population > last {
+        let population = population(index).ok_or_else(|| bad("a value is out of range"))?;
+        if population > last {
             return Err(bad("cities are not sorted by population"));
         }
-        last = city.population;
+        last = population;
     }
     Ok(cities.len())
 }
@@ -219,6 +228,15 @@ mod tests {
             check(&[good, larger]).err(),
             Some(bad_section(CITIES, "cities are not sorted by population"))
         );
+        for region in ["F", "F\u{e9}"] {
+            let len = i32::try_from(region.len()).unwrap();
+            let short = [&table_of(&[[0, 0, len]]), region.as_bytes()].concat();
+            let short = read_names(CITY_REGIONS, &short, 1).unwrap();
+            assert_eq!(
+                check_cities(&table_of(&[good]), short, texts).err(),
+                Some(bad_section(CITIES, "a region has no country"))
+            );
+        }
         for section in [&b""[..], &[0; 16], &table_of(&[[0; 4]])] {
             assert!(check_cities(section, texts, texts).is_err());
         }

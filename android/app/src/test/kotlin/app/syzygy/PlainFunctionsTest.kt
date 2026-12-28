@@ -6,12 +6,15 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import app.syzygy.engine.Command
 import app.syzygy.engine.Place
+import app.syzygy.engine.Selected
+import app.syzygy.engine.SkyObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.text.NumberFormat
 import java.time.Instant
 import java.time.ZoneId
 import java.util.Locale
@@ -44,6 +47,17 @@ class PlainFunctionsTest {
             for (error in listOf(null, -1f, 0.3f)) assertFalse(isCompassPoor(status, error, false))
             assertTrue(isCompassPoor(status, 0.3f, true))
             assertFalse(isCompassPoor(status, 0.25f, true))
+        }
+    }
+
+    @Test
+    fun theCardRoundsAsItsTextDoes() {
+        val degrees = NumberFormat.getIntegerInstance(Locale.US)
+        for (altitudeDeg in listOf(-3.2, 0.5, 1.5, 2.5, 29.4999, 29.5001, 89.7)) {
+            val selected = Selected(SkyObject.Constellation("Lyra"), null, altitudeDeg, 337.4, null, null, null, true, null, false)
+            val onCard = selected.onCard()
+            assertEquals(degrees.format(altitudeDeg.coerceAtLeast(0.0)), degrees.format(onCard.altitudeDeg))
+            assertEquals(7.0, onCard.azimuthDeg, 0.0)
         }
     }
 

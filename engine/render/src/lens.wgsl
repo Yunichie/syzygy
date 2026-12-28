@@ -40,8 +40,8 @@ fn sky_at(at: vec2<f32>, level: f32) -> vec3<f32> {
     return textureSampleLevel(sky, sky_sampler, at, level).rgb;
 }
 
-fn blurred(at: vec2<f32>, level: f32) -> vec3<f32> {
-    let along = 0.8 * exp2(level) / glass.sky_px;
+fn blurred(at: vec2<f32>, level: f32, spread_px: f32) -> vec3<f32> {
+    let along = spread_px / glass.sky_px;
     let across = DIAGONAL * along;
     let sum = 2.0 * sky_at(at, level)
         + sky_at(at + vec2<f32>(along.x, 0.0), level)
@@ -92,22 +92,25 @@ fn fragment_main(in: Varyings) -> @location(0) vec4<f32> {
         let sine = slope * cosine;
         let along_normal = REFRACTION * cosine - sqrt(1.0 - REFRACTION * REFRACTION * sine * sine);
         let bend_px = height_px * sine * along_normal / (REFRACTION - along_normal * cosine);
+        let spread_px = select(0.8 * exp2(in.level), 0.0, is_ring);
         let sky_at_px = in.position.xy - vec2<f32>(0.0, in.lift_px);
         let red_at = (sky_at_px + bend_px.r * outward) / glass.sky_px;
         let green_at = (sky_at_px + bend_px.g * outward) / glass.sky_px;
         let blue_at = (sky_at_px + bend_px.b * outward) / glass.sky_px;
-        if is_ring {
-            color = linear_to_srgb(vec3<f32>(
-                sky_at(red_at, 0.0).r,
-                sky_at(green_at, 0.0).g,
-                sky_at(blue_at, 0.0).b,
-            ));
-        } else {
-            color = blurred(green_at, in.level);
-            if bend_px.r - bend_px.b > UNSEEN_SPREAD_PX {
-                color.r = blurred(red_at, in.level).r;
-                color.b = blurred(blue_at, in.level).b;
+        color = blurred(green_at, in.level, spread_px);
+        if is_ring || bend_px.r - bend_px.b > UNSEEN_SPREAD_PX {
+            for (var i = 0; i < 2; i++) {
+                let read = blurred(select(red_at, blue_at, i == 1), in.level, spread_px);
+                if i == 0 {
+                    color.r = read.r;
+                } else {
+                    color.b = read.b;
+                }
             }
+        }
+        if is_ring {
+            color = linear_to_srgb(color);
+        } else {
             color = mix(color, vec3<f32>(0.055, 0.053, 0.05), glass.shade) + 0.028;
         }
     }

@@ -6,7 +6,8 @@ use crate::{
 
 const INSTANCE_BYTES: usize = 124;
 
-const BAND_BYTES: u32 = 1 << 20;
+const BAND_BYTES: u32 = 1 << 19;
+const BANDS_AT_ONCE: u32 = 2;
 const EDGE_PX: f32 = 4.0;
 pub(crate) const MOST_BYTES: usize = MAX_DISCS * INSTANCE_BYTES;
 
@@ -51,20 +52,35 @@ pub(crate) fn check_map(
     })
 }
 
-fn half_size(rgba: &[u8], [width_px, height_px]: [usize; 2]) -> Vec<u8> {
-    let texels = rgba.as_chunks::<4>().0;
-    (0..(height_px / 2).max(1))
-        .flat_map(|y| (0..(width_px / 2).max(1)).map(move |x| (2 * x, 2 * y)))
-        .flat_map(|(x, y)| {
-            let (right, below) = ((x + 1).min(width_px - 1), (y + 1).min(height_px - 1));
-            let corners = [(x, y), (right, y), (x, below), (right, below)]
-                .map(|(x, y)| texels[y * width_px + x]);
-            [0, 1, 2, 3].map(|channel| {
-                let sum: u16 = corners.iter().map(|texel| u16::from(texel[channel])).sum();
-                u8::try_from(sum / 4).unwrap_or(u8::MAX)
-            })
-        })
-        .collect()
+fn halve(band: &[u8], row_bytes: usize, half: &mut [u8]) {
+    let is_strip = row_bytes == 4 || band.len() == row_bytes;
+    let [rows_bytes, half_row_bytes, below_at] = if is_strip {
+        [band.len(), half.len(), 0]
+    } else {
+        [2 * row_bytes, row_bytes / 8 * 4, row_bytes]
+    };
+    let half_rows = half.chunks_exact_mut(half_row_bytes);
+    for (half_row, above) in half_rows.zip(band.chunks(rows_bytes)) {
+        let below = &above[below_at..];
+        let wide_at = half_row.len() / 16 * 16;
+        let (wide, narrow) = half_row.split_at_mut(wide_at);
+        average::<32, 16>(above, below, wide);
+        average::<8, 4>(&above[2 * wide_at..], &below[2 * wide_at..], narrow);
+    }
+}
+
+fn average<const FROM: usize, const TO: usize>(above: &[u8], below: &[u8], half: &mut [u8]) {
+    let pairs = above.as_chunks::<FROM>().0.iter().zip(below.as_chunks().0);
+    for (texels, (above, below)) in half.as_chunks_mut::<TO>().0.iter_mut().zip(pairs) {
+        let below: &[u8; FROM] = below;
+        let sums: [u16; FROM] =
+            std::array::from_fn(|at| u16::from(above[at]) + u16::from(below[at]));
+        *texels = std::array::from_fn(|at| {
+            let left = at / 4 * 8 + at % 4;
+            let [mean, _] = ((sums[left] + sums[left + 4]) / 4).to_le_bytes();
+            mean
+        });
+    }
 }
 
 fn is_unseen(disc: &DiscInstance, shown_px: [f32; 2]) -> bool {
@@ -228,19 +244,20 @@ fn map_group(
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
         format: wgpu::TextureFormat::Rgba8UnormSrgb,
-        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING
+            | wgpu::TextureUsages::COPY_DST
+            | wgpu::TextureUsages::RENDER_ATTACHMENT,
         view_formats: &[],
         texture_binding_view_dimension: None,
     });
     let mut level = std::borrow::Cow::Borrowed(rgba);
     for mip_level in 0..texture.mip_level_count() {
         let [width, height] = size_px.map(|side| (side >> mip_level).max(1));
-        if mip_level > 0 {
-            let larger = size_px.map(|side| (side >> (mip_level - 1)).max(1) as usize);
-            level = half_size(&level, larger).into();
-        }
+        let [half_width, half_height] = [width, height].map(|side| (side / 2).max(1));
         let row_bytes = width * 4;
-        let band_height = (BAND_BYTES / row_bytes).max(1);
+        let band_height = (BAND_BYTES / row_bytes / 2).max(1) * 2;
+        let mut half = vec![0; (half_width * half_height * 4) as usize];
+        let mut half_bands = half.chunks_mut((band_height / 2 * half_width * 4) as usize);
         let bands = level.chunks((band_height * row_bytes) as usize);
         for (y, band) in (0..height).step_by(band_height as usize).zip(bands) {
             queue.write_texture(
@@ -261,10 +278,14 @@ fn map_group(
                     depth_or_array_layers: 1,
                 },
             );
-            if height > band_height {
+            if let Some(half_band) = half_bands.next() {
+                halve(band, row_bytes as usize, half_band);
+            }
+            if (y / band_height + 1).is_multiple_of(BANDS_AT_ONCE) {
                 queue.submit([]);
             }
         }
+        level = half.into();
     }
     texture_group(
         device,
@@ -279,6 +300,41 @@ fn map_group(
 mod tests {
     use super::*;
     use crate::RingInstance;
+
+    #[test]
+    fn halving_averages_neighbours_of_any_size() {
+        for [width, height] in [
+            [2, 2],
+            [8, 6],
+            [7, 5],
+            [2, 9],
+            [1, 2],
+            [1, 7],
+            [5, 1],
+            [11, 4],
+            [11, 1],
+        ] {
+            let rgba: Vec<u8> = (0..=u8::MAX)
+                .rev()
+                .step_by(7)
+                .cycle()
+                .take(width * height * 4)
+                .collect();
+            let [half_width, half_height] = [width, height].map(|side| (side / 2).max(1));
+            let mut half = vec![0; half_width * half_height * 4];
+            halve(&rgba, width * 4, &mut half);
+            for (index, found) in half.into_iter().enumerate() {
+                let (texel, channel) = (index / 4, index % 4);
+                let [x, y] = [texel % half_width, texel / half_width].map(|at| 2 * at);
+                let corners = [[x, y], [x + 1, y], [x, y + 1], [x + 1, y + 1]].map(|[x, y]| {
+                    let texel = y.min(height - 1) * width + x.min(width - 1);
+                    u16::from(rgba[texel * 4 + channel])
+                });
+                let expected = corners.iter().sum::<u16>() / 4;
+                assert_eq!(u16::from(found), expected, "{width}×{height} {index}");
+            }
+        }
+    }
 
     #[test]
     fn discs_beside_the_screen_or_faded_out_are_unseen() {

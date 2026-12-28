@@ -100,9 +100,11 @@ fun SkyScreen(
     onSelected: (Selected?, Details?) -> Unit,
     onTime: (TimeState) -> Unit,
     modifier: Modifier = Modifier,
+    skyShown: Boolean = true,
     onPlace: (SavedPlace) -> Unit = {},
     options: SkyOptions = SkyOptions(),
     onOptions: ((SkyOptions) -> SkyOptions) -> Unit = {},
+    onDetailsShown: (Boolean) -> Unit = {},
     sensor: Sensor? = pointingSensor(LocalContext.current.getSystemService(SensorManager::class.java)),
     controlsFade: Boolean = !hasAccessibilityService(),
     isCompassPoor: (Int, Float?, Boolean) -> Boolean = ::isCompassPoor,
@@ -119,7 +121,8 @@ fun SkyScreen(
     var sources by remember { mutableStateOf(emptyList<Source>()) }
     var searchText by rememberSaveable { mutableStateOf("") }
     var hits by remember { mutableStateOf<List<Hit>?>(null) }
-    val shownTime = time?.takeUnless { failed }
+    val readyTime = time?.takeUnless { failed }
+    val shownTime = readyTime?.takeIf { skyShown }
     val needsTonight = panel == SkyPanel.TONIGHT || panel == SkyPanel.SEARCH
     val tonight = remember(place?.place, needsTonight, shownTime == null) { mutableStateOf<Optional<TonightReport>?>(null) }
     var missedJump by remember(place?.place, selected?.`object`) { mutableStateOf(false) }
@@ -298,8 +301,8 @@ fun SkyScreen(
                     .padding(horizontal = 14.dp, vertical = 8.dp),
             ) {
                 Column(horizontalAlignment = Alignment.Start, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Fading(visible = barsShown) { shown ->
-                        shownTime?.let {
+                    Fading(visible = barsShown, ready = readyTime != null && !skyShown) { shown ->
+                        readyTime?.let {
                             SkyTopBar(
                                 place = place?.let { saved -> placeName(LocalResources.current, saved) },
                                 time = it,
@@ -331,7 +334,11 @@ fun SkyScreen(
                         }
                     }
                 }
-                Fading(visible = shownTime != null && controlsShown && sheet == null, Modifier.align(Alignment.BottomCenter)) { shown ->
+                Fading(
+                    visible = shownTime != null && controlsShown && sheet == null,
+                    ready = readyTime != null && !skyShown,
+                    Modifier.align(Alignment.BottomCenter),
+                ) { shown ->
                     SkyBottomBar(
                         pointing = pointing.takeIf { sensor != null },
                         shown = shown,
@@ -352,7 +359,7 @@ fun SkyScreen(
                 kind = sheet,
                 selected = selected,
                 onClose = { closed -> if (closed == SheetKind.CARD) send(Command.Deselect) else panel = null },
-                more = { kind, shownCard ->
+                more = { kind, shownCard, isShown ->
                     when (kind) {
                         SheetKind.TIME ->
                             shownTime?.let {
@@ -365,6 +372,7 @@ fun SkyScreen(
                             }
                         SheetKind.CARD ->
                             shownCard?.let {
+                                LaunchedEffect(isShown) { onDetailsShown(isShown) }
                                 SelectionDetails(it, shownDetails, shownUnixMs, onSources = { showSources = true })
                             }
                         else -> Unit
@@ -430,7 +438,7 @@ private fun SheetHost(
     kind: SheetKind?,
     selected: Selected?,
     onClose: (SheetKind) -> Unit,
-    more: @Composable (SheetKind, Selected?) -> Unit,
+    more: @Composable (SheetKind, Selected?, isShown: Boolean) -> Unit,
     rest: @Composable (SheetKind, Selected?, close: () -> Unit) -> Unit,
 ) {
     val shownKind = lastOf(kind) ?: return
@@ -448,7 +456,7 @@ private fun SheetHost(
             if (it == SheetStop.HIDDEN) close() else stop = it
         },
         onHidden = { gone = true },
-        more = if (shownKind.firstStop == SheetStop.REST) ({ more(shownKind, shownCard) }) else null,
+        more = if (shownKind.firstStop == SheetStop.REST) ({ isShown -> more(shownKind, shownCard, isShown) }) else null,
     ) { rest(shownKind, shownCard, close) }
 }
 
@@ -462,12 +470,13 @@ private fun <T : Any> lastOf(value: T?): T? {
 @Composable
 private fun Fading(
     visible: Boolean,
+    ready: Boolean,
     modifier: Modifier = Modifier,
     content: @Composable (shown: () -> Float) -> Unit,
 ) {
     val strength = animateFloatAsState(if (visible) 1f else 0f, spring(stiffness = POPOVER_STIFFNESS))
     val isDrawn by remember { derivedStateOf { strength.value > 0f } }
-    if (visible || isDrawn) Box(modifier) { content { strength.value } }
+    if (visible || ready || isDrawn) Box(modifier) { content { strength.value } }
 }
 
 @Composable

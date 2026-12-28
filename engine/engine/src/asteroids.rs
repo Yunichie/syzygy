@@ -17,6 +17,7 @@ pub type AsteroidPack = skydata::Asteroids<Mmap>;
 
 const HELD_DAYS: f64 = 1.0;
 const SPEED_MARGIN: f64 = 1.1;
+const ROUGH_RAD: f64 = 1.0_f64.to_radians();
 const DRIFT_YEARS: f64 = 25.0;
 const B_V_MAG: f64 = 0.72;
 const VISIBLE_MARGIN_MAG: f64 = 0.5;
@@ -155,6 +156,22 @@ impl AsteroidView {
             None => asteroids.orbit(core.bodies.ephemeris(), index, tdb_jd)?,
         };
         asteroids.place(core, &orbit, vantage, index)
+    }
+
+    pub(crate) fn rough_direction(
+        &self,
+        core: &Core,
+        vantage: &Vantage,
+        index: usize,
+    ) -> Option<([f64; 3], f64)> {
+        let tdb_jd = astro::tdb_jd(vantage.utc);
+        let days = tdb_jd - self.around.as_ref()?.tdb_jd;
+        if days.abs() > HELD_DAYS || self.year != asteroid_year(tdb_jd) {
+            return None;
+        }
+        let rough = self.guess(core.asteroids.as_ref()?, index)?;
+        let margin_rad = f64::from(rough.margin_sin_cos.0).atan2(rough.margin_sin_cos.1.into());
+        Some((rough.direction(days), margin_rad + ROUGH_RAD))
     }
 
     pub(crate) fn refresh(
@@ -506,6 +523,34 @@ pub(crate) mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_search_knows_which_asteroids_are_up() {
+        let mut sky = with_asteroids();
+        let numbers = [0, 1, 2].map(|index| golden().asteroid(index).unwrap().number);
+        let (mut up, mut quick) = (0, 0);
+        for step in 0..2_000 {
+            let held_ms = YEAR_2000_MS + DAY_MS + step * DAY_MS * 9;
+            set_time(&mut sky, held_ms);
+            for later_ms in [0, DAY_MS / 3, DAY_MS * 4 / 5] {
+                let (unix_ms, animated) = (held_ms + later_ms, false);
+                sky.handle(Command::SetTime { unix_ms, animated });
+                for (index, number) in numbers.into_iter().enumerate() {
+                    let hit = sky.search(&number.to_string(), &[])[0];
+                    assert_eq!(hit.target, Target::Asteroid(index));
+                    let vantage = &sky.scene.vantage;
+                    let rough = sky.asteroids.rough_direction(sky.core(), vantage, index);
+                    quick += usize::from(rough.is_some());
+                    up += usize::from(hit.up == Some(true));
+                    sky.handle(Command::SelectObject { id: hit.id });
+                    let selected = sky.selected().map(|selected| selected.up);
+                    assert_eq!(hit.up, selected, "{step} {later_ms} {index}");
+                }
+            }
+        }
+        assert!((6_000..12_000).contains(&up), "{up}");
+        assert!(quick > 12_000, "{quick}");
     }
 
     #[test]

@@ -8,6 +8,7 @@ use render::{AtlasRect, LensInstance, LensKind, MAX_LABELS, MAX_LENSES};
 use skydata::Magnitude;
 
 use crate::asteroids::{AsteroidPack, AsteroidView, Asteroids};
+use crate::atmosphere::{self, NIGHT_LIMIT_MAG};
 use crate::bodies::BodyPlace;
 use crate::camera::{Camera, azimuth_rad};
 use crate::clock::{Clock, TimeState};
@@ -22,9 +23,9 @@ use crate::maps::Maps;
 use crate::pointing::view_from_phone;
 use crate::scene::{Scene, apparent_horizontal};
 use crate::search;
-use crate::select::{self, Hit, Selected, Target, Visible};
+use crate::select::{Hit, Selected, Tap, Target, Visible};
 use crate::tiles::TileView;
-use crate::{BODY_COUNT, Core, STAR_EPOCH_JD, atmosphere, deep_sky, to_f32};
+use crate::{BODY_COUNT, Core, STAR_EPOCH_JD, deep_sky, to_f32};
 
 const EARTH_ROTATION_RAD_PER_S: f64 = 7.292_115_146_706_979e-5;
 const CARD_REFRESH_S: f64 = 1.0;
@@ -187,7 +188,7 @@ impl Sky {
                 sky_linear: [0.0; 3],
                 sun: None,
                 ground_linear: atmosphere::GROUND_NIGHT_LINEAR.map(to_f32),
-                limit_mag: to_f32(atmosphere::NIGHT_LIMIT_MAG),
+                limit_mag: to_f32(NIGHT_LIMIT_MAG),
                 full_brightness_mag: 0.0,
                 arcs: Vec::with_capacity(render::MAX_ARCS),
                 line_alpha: 0.0,
@@ -268,81 +269,7 @@ impl Sky {
                 if self.dirty {
                     self.refresh_scene();
                 }
-                let radius_px = SELECT_RADIUS_DP * self.camera.pixels_per_dp;
-                let near = self.scene.near(&self.camera, [x_px, y_px], radius_px);
-                let bodies = astro::Body::ALL
-                    .into_iter()
-                    .zip(self.scene.places)
-                    .enumerate()
-                    .filter_map(|(index, (body, place))| {
-                        let place = place?;
-                        let reach_px = match discs::drawn(&self.scene, &self.camera, index) {
-                            Drawn::Disc { radius_px } => discs::reach_px(index, radius_px),
-                            Drawn::Dot => 0.0,
-                            Drawn::Hidden => return None,
-                        };
-                        Some((Target::Body(body), place.direction, place.v_mag, reach_px))
-                    });
-                let star_limit_mag = self.scene.star_limit_mag(self.camera.fov_rad);
-                let is_close = |icrs, reach_px| {
-                    let px = self.scene.screen_px(&self.camera, icrs);
-                    px.is_some_and(|px| {
-                        select::distance_px(px, [x_px, y_px], reach_px) <= radius_px
-                    })
-                };
-                let stars = self
-                    .scene
-                    .cone(&self.camera, [x_px, y_px], radius_px)
-                    .into_iter()
-                    .flat_map(|(centre, reach_rad)| {
-                        self.core.stars_around(centre, reach_rad, star_limit_mag)
-                    })
-                    .map(|(index, star)| {
-                        let v_mag = f64::from(crate::shown_v_mag(&star));
-                        (index, crate::vectors(&star), v_mag)
-                    })
-                    .filter(|&(_, star, v_mag)| v_mag < star_limit_mag && near(star.position))
-                    .map(|(index, star, v_mag)| {
-                        (Target::Star(index), self.scene.moved(&star), v_mag, 0.0)
-                    });
-                let faint_stars = faint::near(
-                    &self.core,
-                    &self.scene,
-                    &self.camera,
-                    [x_px, y_px],
-                    radius_px,
-                );
-                let limit_mag = self.scene.deep_sky_limit_mag(self.camera.fov_rad);
-                let objects = self
-                    .core
-                    .deep_sky
-                    .visible(&self.scene, limit_mag, &near)
-                    .map(|(index, icrs, mag)| (Target::DeepSky(index), icrs, mag, 0.0));
-                let galaxies = galaxies::near(
-                    &self.core,
-                    &self.scene,
-                    &self.camera,
-                    [x_px, y_px],
-                    radius_px,
-                );
-                let asteroids = self.asteroids.shown().iter().map(|&(index, place)| {
-                    (Target::Asteroid(index), place.direction, place.v_mag, 0.0)
-                });
-                let candidates = bodies
-                    .chain(stars)
-                    .chain(faint_stars)
-                    .filter(|&(_, icrs, v_mag, reach_px)| {
-                        is_close(icrs, reach_px)
-                            && self.scene.dimmed_mag(icrs, v_mag) < star_limit_mag
-                    })
-                    .chain(objects)
-                    .chain(galaxies)
-                    .chain(asteroids)
-                    .filter_map(|(target, icrs, v_mag, reach_px)| {
-                        let px = self.scene.screen_px(&self.camera, icrs)?;
-                        Some((target, px, v_mag, reach_px))
-                    });
-                self.selection = select::pick(candidates, [x_px, y_px], radius_px);
+                self.selection = self.object_at([x_px, y_px]);
                 self.camera.hold(None);
                 self.events = None;
                 self.dirty = true;
@@ -417,6 +344,65 @@ impl Sky {
                 .point(view_from_phone(quaternion, quarter_turns, declination_rad)),
             Command::StopPointing { animated } => self.camera.stop_pointing(animated),
         }
+    }
+
+    fn object_at(&self, at_px: [f64; 2]) -> Option<Target> {
+        let (core, scene, camera) = (&self.core, &self.scene, &self.camera);
+        let radius_px = SELECT_RADIUS_DP * camera.pixels_per_dp;
+        let star_limit_mag = scene.star_limit_mag(camera.fov_rad);
+        let mut tap = Tap::new(at_px, radius_px);
+        let offer_star = |tap: &mut Tap, (target, icrs, v_mag, reach_px)| {
+            if let Some(px) = scene.screen_px(camera, icrs)
+                && tap.is_close(px, reach_px)
+                && scene.dimmed_mag(icrs, v_mag) < star_limit_mag
+            {
+                tap.offer(target, px, v_mag, reach_px);
+            }
+        };
+        for (index, (body, place)) in astro::Body::ALL.into_iter().zip(scene.places).enumerate() {
+            let reach_px = match discs::drawn(scene, camera, index) {
+                Drawn::Disc { radius_px } => discs::reach_px(index, radius_px),
+                Drawn::Dot => 0.0,
+                Drawn::Hidden => continue,
+            };
+            if let Some(place) = place {
+                let body = (Target::Body(body), place.direction, place.v_mag, reach_px);
+                offer_star(&mut tap, body);
+            }
+        }
+        let (centre, reach_rad) = scene.catalogue_cone(camera, at_px, radius_px)?;
+        let near = scene.near(camera, at_px, radius_px);
+        for (index, star) in core.stars_around(centre, reach_rad, star_limit_mag) {
+            let v_mag = f64::from(crate::shown_v_mag(&star));
+            if v_mag > tap.faintest_mag() {
+                break;
+            }
+            let star = crate::vectors(&star);
+            if v_mag < star_limit_mag && near(star.position) {
+                let icrs = scene.moved(&star);
+                offer_star(&mut tap, (Target::Star(index), icrs, v_mag, 0.0));
+            }
+        }
+        let is_faint = tap.faintest_mag() > NIGHT_LIMIT_MAG;
+        let faint_stars = is_faint.then(|| faint::near(core, scene, camera, at_px, radius_px));
+        let faint_stars = faint_stars.into_iter().flatten();
+        faint_stars.for_each(|star| offer_star(&mut tap, star));
+        let limit_mag = scene.deep_sky_limit_mag(camera.fov_rad);
+        let objects = core.deep_sky.visible(scene, limit_mag, near);
+        let objects = objects.map(|(index, icrs, mag)| (Target::DeepSky(index), icrs, mag, 0.0));
+        let galaxies = is_faint.then(|| galaxies::near(core, scene, camera, at_px, radius_px));
+        let asteroids = self.asteroids.shown().iter();
+        let asteroids = asteroids
+            .map(|&(index, place)| (Target::Asteroid(index), place.direction, place.v_mag, 0.0));
+        objects
+            .chain(galaxies.into_iter().flatten())
+            .chain(asteroids)
+            .for_each(|(target, icrs, v_mag, reach_px)| {
+                if let Some(px) = scene.screen_px(camera, icrs) {
+                    tap.offer(target, px, v_mag, reach_px);
+                }
+            });
+        tap.target()
     }
 
     pub fn set_glass(&mut self, lenses: Vec<LensInstance>, solid: bool) {
@@ -598,7 +584,7 @@ impl Sky {
                 .events
                 .filter(|&(of, ..)| of == target)
                 .map_or_else(Events::default, |(.., events)| events),
-            up: self.is_up(target, icrs)?,
+            up: self.is_up(target, icrs),
             constellation: match target {
                 Target::Constellation(_) => None,
                 _ => self.core.constellations.at(icrs),
@@ -621,9 +607,10 @@ impl Sky {
         ids.into_iter()
             .filter_map(|id| {
                 let target = self.core.target(id)?;
-                let up = self
-                    .place(target)
-                    .and_then(|(icrs, _)| self.is_up(target, icrs));
+                let up = self.is_clearly_up(target).or_else(|| {
+                    let (icrs, _) = self.place(target)?;
+                    Some(self.is_up(target, icrs))
+                });
                 Some(Hit { id, target, up })
             })
             .collect()
@@ -919,11 +906,27 @@ impl Sky {
         )))
     }
 
-    fn is_up(&self, target: Target, icrs: [f64; 3]) -> Option<bool> {
-        let true_altitude_rad = rotate(self.scene.horizontal_from_icrs, icrs)[2]
-            .clamp(-1.0, 1.0)
-            .asin();
-        Some(true_altitude_rad >= almanac::rise_level_rad(self.sight(target)?))
+    fn is_clearly_up(&self, target: Target) -> Option<bool> {
+        let Target::Asteroid(index) = target else {
+            return None;
+        };
+        let vantage = &self.scene.vantage;
+        let (icrs, margin_rad) = self.asteroids.rough_direction(&self.core, vantage, index)?;
+        let above_rad = self.true_altitude_rad(icrs) - almanac::RISE_RAD;
+        (above_rad.abs() > margin_rad).then_some(above_rad > 0.0)
+    }
+
+    fn true_altitude_rad(&self, icrs: [f64; 3]) -> f64 {
+        let horizontal = rotate(self.scene.horizontal_from_icrs, icrs);
+        horizontal[2].clamp(-1.0, 1.0).asin()
+    }
+
+    fn is_up(&self, target: Target, icrs: [f64; 3]) -> bool {
+        let rise_level_rad = match target {
+            Target::Body(body) => almanac::rise_level_rad(Sight::Body(body)),
+            _ => almanac::RISE_RAD,
+        };
+        self.true_altitude_rad(icrs) >= rise_level_rad
     }
 
     fn refresh_scene(&mut self) {
@@ -2270,6 +2273,48 @@ pub(crate) mod tests {
         for id in [DARKNESS, FAINT_GALAXY] {
             assert_eq!(tap_middle(&mut facing(id, 2.0)), Some(id));
         }
+    }
+
+    #[test]
+    fn a_tap_reaches_every_star_in_its_circle() {
+        let radius_px = SELECT_RADIUS_DP * 3.0;
+        let mut seen = 0;
+        let mut sky = sky(1080, 2400, 3.0);
+        draw_at(&mut sky, 0);
+        for years in [-116.0, 0.0, 85.0] {
+            sky.scene.epoch.years = years;
+            sky.scene.epoch.earth_beta = [1.01e-4, 0.0, 0.0];
+            for step in 0..5_000_u32 {
+                let shares = [0.618_034, 0.754_878, 0.569_84].map(|by| f64::from(step) * by % 1.0);
+                let at_px = [1080.0 * shares[0], 2400.0 * shares[1]];
+                let (sin, cos) = (TAU * shares[2]).sin_cos();
+                sky.camera.fov_rad = [0.01, 0.3, 1.5][step as usize % 3];
+                sky.camera.altitude_rad = f64::from(step % 90).to_radians();
+                let shown = sky.camera.unproject(at_px).unwrap();
+                let position = rotate_back(&sky.scene.horizontal_from_icrs, shown);
+                let east = astro::cross(position, [0.0, 0.0, 1.0]);
+                let north = astro::cross(position, east);
+                let length = astro::dot(east, east).sqrt();
+                let motion =
+                    |axis: usize| (east[axis] * sin + north[axis] * cos) / length * 5.05e-5;
+                let star = astro::StarVectors {
+                    position,
+                    motion_rad_per_year: [motion(0), motion(1), motion(2)],
+                };
+                let icrs = sky.scene.moved(&star);
+                let Some(px) = sky.scene.screen_px(&sky.camera, icrs) else {
+                    continue;
+                };
+                for turn in 0..8_u32 {
+                    let (sin, cos) = (f64::from(turn) * TAU / 8.0).sin_cos();
+                    let tap_px = [px[0] + radius_px * cos, px[1] + radius_px * sin];
+                    let near = sky.scene.near(&sky.camera, tap_px, radius_px);
+                    assert!(near(position), "{years} {step} {turn}");
+                    seen += 1;
+                }
+            }
+        }
+        assert!(seen > 50_000, "{seen}");
     }
 
     #[test]

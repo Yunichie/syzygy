@@ -172,7 +172,7 @@ fun GlassSheet(
     onStop: (SheetStop) -> Unit,
     modifier: Modifier = Modifier,
     onHidden: () -> Unit = {},
-    more: (@Composable () -> Unit)? = null,
+    more: (@Composable (isShown: Boolean) -> Unit)? = null,
     rest: @Composable () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
@@ -292,6 +292,7 @@ fun GlassSheet(
             ) {
                 Box(Modifier.onSizeChanged { moreTopPx = it.height + with(density) { HANDLE_SPACE.roundToPx() } }) { rest() }
                 if (more != null) {
+                    val showsMore by remember(shownPx) { derivedStateOf { height.px > shownPx } }
                     Box(
                         Modifier.layout { measurable, constraints ->
                             val placeable = measurable.measure(constraints)
@@ -300,7 +301,7 @@ fun GlassSheet(
                                 if (strength > 0) placeable.placeWithLayer(0, 0) { alpha = strength }
                             }
                         },
-                    ) { more() }
+                    ) { more(showsMore) }
                 }
             }
             Handle(

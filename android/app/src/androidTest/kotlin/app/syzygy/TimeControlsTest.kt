@@ -39,6 +39,7 @@ import app.syzygy.engine.BodyKind
 import app.syzygy.engine.Command
 import app.syzygy.engine.Designation
 import app.syzygy.engine.Details
+import app.syzygy.engine.GlassLens
 import app.syzygy.engine.GraphicsBackend
 import app.syzygy.engine.Place
 import app.syzygy.engine.Selected
@@ -50,6 +51,7 @@ import app.syzygy.engine.TimeJump
 import app.syzygy.engine.TimeState
 import app.syzygy.engine.TonightReport
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -957,6 +959,34 @@ class TimeControlsTest {
         sky: SkySurfaceView,
         belowCentreDp: Int,
     ): SkyObject? = selectedAt(sky, belowCentreDp)?.`object`
+
+    @Test
+    fun theBarsStayHiddenUntilTheSkyIsShown() {
+        var skyShown by mutableStateOf(false)
+        time = TimeState(SHOWN_MS, 1.0, live = false, atLimit = false)
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            lateinit var sky: SkySurfaceView
+            scenario.onActivity {
+                it.setContent {
+                    val home = GREENWICH.here()
+                    val onSky = { _: Selected?, _: Details? -> }
+                    SkyScreen(false, GraphicsBackend.AUTO, home, false, null, null, time, {}, {}, {}, onSky, {}, skyShown = skyShown)
+                }
+            }
+            val isDrawn = {
+                scenario.onActivity { sky = checkNotNull(it.window.decorView.sky()) }
+                field(sky, "stage").toString() == "DRAWN"
+            }
+            val start = timeText(SHOWN_MS, Locale.getDefault(), ZoneId.systemDefault())
+            assertTrue("no sky", eventually { chipText() == start && isDrawn() })
+            awaitFrames()
+            assertEquals(emptyList<GlassLens>(), field(sky, "glass"))
+            assertFalse("bars before the sky", timeChip()?.isVisibleToUser == true)
+            skyShown = true
+            assertTrue("no bars", eventually { timeChip()?.isVisibleToUser == true })
+            assertTrue("no glass", eventually { (field(sky, "glass") as List<*>).size >= 4 })
+        }
+    }
 
     private fun selectedAt(
         sky: SkySurfaceView,

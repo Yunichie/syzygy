@@ -34,7 +34,9 @@ class MainActivity : ComponentActivity() {
     private var askForLocation by mutableStateOf(false)
     private var selected by mutableStateOf<Selected?>(null)
     private var details by mutableStateOf<Details?>(null)
-    private var time by mutableStateOf<TimeState?>(null)
+    private var latest: Pair<Selected?, Details?> = null to null
+    private var detailsShown = true
+    private var time by mutableStateOf<TimeState?>(TimeState(System.currentTimeMillis(), 1.0, live = true, atLimit = false).toMinute())
     private var options by mutableStateOf(SkyOptions())
 
     private val locationPermission =
@@ -57,6 +59,7 @@ class MainActivity : ComponentActivity() {
             }
         NativeWindows.openEarly(backend)
         thread { uniffiEnsureInitialized() }
+        thread { startWindowRenderer() }
         super.onCreate(savedInstanceState)
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
@@ -80,6 +83,7 @@ class MainActivity : ComponentActivity() {
                 selected = selected,
                 details = details,
                 time = time,
+                skyShown = firstFrameShown,
                 onUseLocation = { onDone ->
                     onLocated = onDone
                     locationPermission.launch(Manifest.permission.ACCESS_COARSE_LOCATION)
@@ -99,8 +103,8 @@ class MainActivity : ComponentActivity() {
                     time = null
                 },
                 onSelected = { shown, itsDetails ->
-                    selected = shown
-                    details = itsDetails
+                    latest = shown to itsDetails
+                    if (detailsShown || !looksTheSame(selected to details, latest)) showLatest()
                 },
                 onTime = { time = it },
                 options = options,
@@ -108,8 +112,17 @@ class MainActivity : ComponentActivity() {
                     options = change(options)
                     optionsStore.save(options)
                 },
+                onDetailsShown = {
+                    detailsShown = it
+                    if (it) showLatest()
+                },
             )
         }
+    }
+
+    private fun showLatest() {
+        selected = latest.first
+        details = latest.second
     }
 
     override fun onStart() {

@@ -359,6 +359,16 @@ impl SurfaceRenderer {
         }
     }
 
+    pub fn finish_last_frame(&self) -> Result<(), RenderError> {
+        self.gpu
+            .device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .map(|_| ())
+            .map_err(|error| RenderError::Setup {
+                reason: error.to_string(),
+            })
+    }
+
     pub fn draw_everything(&mut self) {
         self.pipelines.quick_frames = 0;
     }

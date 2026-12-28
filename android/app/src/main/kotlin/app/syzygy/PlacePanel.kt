@@ -86,6 +86,10 @@ data class FoundPlaces(
     val cities: List<City>,
 )
 
+private fun Cities.prepareSearch() {
+    search("a")
+}
+
 private fun Cities.find(text: String): FoundPlaces? {
     if (text.isBlank()) return null
     val spot = coordinatesIn(text) ?: return FoundPlaces(null, search(text.encodeToByteArray().decodeToString()))
@@ -105,7 +109,10 @@ fun PlacePanel(
     val context = LocalContext.current
     LaunchedEffect(context) {
         withContext(Dispatchers.Default) {
-            openCities(context).use { cities -> snapshotFlow { text }.collect { found = cities.find(it) } }
+            openCities(context).use { cities ->
+                cities.prepareSearch()
+                snapshotFlow { text }.collect { found = cities.find(it) }
+            }
         }
     }
     PlaceChoices(text, found, notice, { text = it }, onUseLocation, onPlace, onClose, modifier)

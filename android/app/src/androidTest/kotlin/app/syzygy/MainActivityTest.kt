@@ -2,6 +2,7 @@ package app.syzygy
 
 import android.animation.ValueAnimator
 import android.graphics.PixelFormat
+import android.os.Build
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import android.view.InputDevice
@@ -9,6 +10,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowInsets
+import android.view.accessibility.AccessibilityNodeInfo
 import androidx.core.view.children
 import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
@@ -133,6 +135,41 @@ class MainActivityTest {
             assertTrue(sunsetMs.toString(), sunsetMs in dayOf(QUEUED_MS, ZoneId.systemDefault()))
         }
     }
+
+    @Test
+    fun anOpenedCardCountsTheSeconds() {
+        FirstFrames.clear()
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            assertTrue("sky never drew after launch", FirstFrames.awaitOne())
+            scenario.onActivity { checkNotNull(it.window.decorView.sky()).send(Command.SelectObject(8u)) }
+            val azimuths = mutableSetOf<String>()
+            assertTrue(
+                "$azimuths",
+                (1..200).any {
+                    Thread.sleep(100)
+                    val shown = nodes()
+                    val label = shown.indexOfFirst { it.text?.toString() == "Azimuth" }
+                    if (label >= 0) {
+                        azimuths += shown[label + 1].text.toString()
+                    } else {
+                        shown
+                            .firstOrNull { it.contentDescription?.toString() == "Drag handle" }
+                            ?.performAction(AccessibilityNodeInfo.ACTION_EXPAND)
+                    }
+                    azimuths.size >= 4
+                },
+            )
+        }
+    }
+
+    private fun nodes(): List<AccessibilityNodeInfo> {
+        val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) automation.clearCache()
+        return automation.rootInActiveWindow?.let(::withDescendants).orEmpty()
+    }
+
+    private fun withDescendants(node: AccessibilityNodeInfo): List<AccessibilityNodeInfo> =
+        listOf(node) + (0 until node.childCount).mapNotNull { node.getChild(it) }.flatMap(::withDescendants)
 
     private fun tap(
         x: Float,

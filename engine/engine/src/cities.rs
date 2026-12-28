@@ -2,9 +2,8 @@ use std::sync::OnceLock;
 
 use skydata::{CitiesPack, PackError};
 
-use crate::search::{Name, Names, fold};
+use crate::search::{Best, Names, fold};
 
-const MAX_HITS: usize = 20;
 const MAX_CHARS: usize = 64;
 const NEAR_KM: f64 = 50.0;
 const EARTH_RADIUS_KM: f64 = 6_371.0;
@@ -34,21 +33,24 @@ struct Index {
 
 impl Index {
     fn of(pack: &CitiesPack<Vec<u8>>) -> Self {
-        let names = pack.names();
-        let is_title = |at: usize| {
-            let before = at.checked_sub(1).and_then(|before| names.get(before));
-            before.map(|(id, _)| id) != names.get(at).map(|(id, _)| id)
+        let mut index = Self {
+            titles: Names::default(),
+            other_names: Names::default(),
         };
-        let which = |wanted: bool| {
-            (0..names.len())
-                .filter(move |&at| is_title(at) == wanted)
-                .filter_map(|at| names.get(at))
-                .filter_map(|(id, name)| Some((u32::try_from(id).ok()?, name)))
-        };
-        Self {
-            titles: Names::of(which(true)),
-            other_names: Names::of(which(false)),
+        let mut last = None;
+        for (city, name) in pack.names().iter() {
+            let names = if last.replace(city) == Some(city) {
+                &mut index.other_names
+            } else {
+                &mut index.titles
+            };
+            if let Ok(id) = u32::try_from(city) {
+                names.add(id, name, false);
+            }
         }
+        index.titles.shrink();
+        index.other_names.shrink();
+        index
     }
 }
 
@@ -106,35 +108,21 @@ impl Cities {
         if query.is_empty() {
             return Vec::new();
         }
-        let rank = |name: &Name| {
-            let same_words = name.word_count() == words;
-            match name.start_rank(&query)? {
-                1.. if whole => None,
-                0 if !same_words => Some(1),
-                rank => Some(rank),
-            }
-        };
+        let city = |id: u32| self.city(usize::try_from(id).ok()?);
         let index = self.index.get_or_init(|| Index::of(&self.pack));
-        let titles = index.titles.iter().map(|name| (false, name));
-        let others = index.other_names.iter().map(|name| (true, name));
-        let mut hits: Vec<(usize, bool, u32)> = titles
-            .chain(others)
-            .filter_map(|(is_other, name)| Some((rank(&name)?, is_other, name.id)))
-            .collect();
-        hits.sort_unstable();
-        let mut found: Vec<u32> = Vec::new();
-        let mut cities = Vec::new();
-        for (_, _, id) in hits {
-            if found.len() == MAX_HITS {
-                break;
-            }
-            let city = usize::try_from(id).ok().and_then(|id| self.city(id));
-            if let Some(city) = city.filter(|city| !found.contains(&id) && wanted(city)) {
-                found.push(id);
-                cities.push(city);
-            }
+        let mut best = Best::default();
+        for (is_other, names) in [(0, &index.titles), (1, &index.other_names)] {
+            names.find(&query, &mut best, false, |name, rank| {
+                let rank = match rank {
+                    1.. if whole => return None,
+                    0 => usize::from(names.words(name).count() != words),
+                    rank => rank,
+                };
+                let is_wanted = !whole || city(name.id).is_some_and(|city| wanted(&city));
+                is_wanted.then_some(2 * rank + is_other)
+            });
         }
-        cities
+        best.into_ids().into_iter().filter_map(city).collect()
     }
 
     pub fn near(&self, latitude_deg: f64, longitude_east_deg: f64) -> Option<City<'_>> {

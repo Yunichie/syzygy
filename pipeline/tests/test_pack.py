@@ -293,12 +293,17 @@ class StarFactsSectionTest(unittest.TestCase):
         near = replace(self.FACTS, distance_ly=8.5, exact=True, spectral_type="A0m", names=())
         facts, types, names = pack.encode_star_facts([self.FACTS, pack.StarFacts(), near])
         self.assertEqual((facts[0], types[0], names[0]), (16, 17, 18))
+        numbers, rest = [], facts[1]
+        for _ in range(3):
+            rows, rest = split_table(rest)
+            numbers.append(rows)
+        self.assertEqual(numbers, [[(n,), (0,), (n,)] for n in (39801, 113271, 2061)])
         self.assertEqual(
-            table_rows(facts[1]),
+            table_rows(rest),
             [
-                (39801, 113271, *struct.unpack("<i", struct.pack("<f", 497.5)), 0, 2061, 2),
-                (0, 0, 0, 0, 0, 0),
-                (39801, 113271, *struct.unpack("<i", struct.pack("<f", 8.5)), 1, 2061, 1),
+                (*struct.unpack("<i", struct.pack("<f", 497.5)), 0, 2),
+                (0, 0, 0),
+                (*struct.unpack("<i", struct.pack("<f", 8.5)), 1, 1),
             ],
         )
         self.assertEqual(split_table(types[1]), ([(0, 0, 3), (1, 3, 4)], b"A0mM2Ib"))

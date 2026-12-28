@@ -1,9 +1,13 @@
-use skydata::{Designation, StarFacts};
+use skydata::{Designation, StarCatalogue};
 
 use crate::{BODY_COUNT, Core, Target};
 
 const MAX_HITS: usize = 20;
 const MAX_CHARS: usize = 64;
+const INSIDE_RANK: usize = 3;
+const LAST_ORDER: usize = 4;
+const BLOCK_LEN: usize = 64;
+const GATHER_BITS: u64 = 0x0102_0408_1020_4080;
 const GREEK: [(char, &str); 24] = [
     ('α', "alpha"),
     ('β', "beta"),
@@ -57,49 +61,49 @@ const ACCENTED: [(&str, &str); 20] = [
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Name<'a> {
     pub(crate) id: u32,
+    start: usize,
     letters: &'a str,
-    word_starts: &'a [u16],
-    greek: bool,
-    numbered: bool,
     comes_last: bool,
 }
 
 impl Name<'_> {
-    pub(crate) fn word_count(&self) -> usize {
-        self.word_starts.len()
-    }
-
-    fn order(&self, rank: usize) -> (bool, usize) {
-        (self.comes_last && rank > 0, rank)
-    }
-
-    fn rank(&self, query: &str) -> Option<usize> {
-        let (&first, rest) = query.as_bytes().split_first()?;
-        let letters = self.letters.as_bytes();
-        let is_inside = letters.iter().enumerate().any(|(at, &letter)| {
-            letter == first
-                && letters
-                    .get(at + 1..)
-                    .is_some_and(|after| after.starts_with(rest))
-        });
-        is_inside.then(|| self.start_rank(query).unwrap_or(3))
-    }
-
-    pub(crate) fn start_rank(&self, query: &str) -> Option<usize> {
-        if self.letters == query {
-            Some(0)
-        } else if self.letters.starts_with(query) {
-            Some(1)
-        } else if self
-            .word_starts
-            .iter()
-            .filter_map(|&start| self.letters.get(usize::from(start)..))
-            .any(|word| word.starts_with(query))
-        {
-            Some(2)
+    fn order(&self, rank: usize) -> usize {
+        if self.comes_last && rank > 0 {
+            LAST_ORDER + rank
         } else {
-            None
+            rank
         }
+    }
+}
+
+#[derive(Debug, Default)]
+pub(crate) struct Best {
+    ids: [Vec<u32>; 2 * LAST_ORDER],
+}
+
+impl Best {
+    fn is_open(&self, order: usize) -> bool {
+        let mut before = self.ids.iter().take(order + 1);
+        before.all(|ids| ids.len() < MAX_HITS)
+    }
+
+    pub(crate) fn add(&mut self, order: usize, id: u32) {
+        if self.is_open(order)
+            && let Some(ids) = self.ids.get_mut(order)
+            && !ids.contains(&id)
+        {
+            ids.push(id);
+        }
+    }
+
+    pub(crate) fn into_ids(self) -> Vec<u32> {
+        let mut found = Vec::new();
+        for id in self.ids.into_iter().flatten() {
+            if found.len() < MAX_HITS && !found.contains(&id) {
+                found.push(id);
+            }
+        }
+        found
     }
 }
 
@@ -107,20 +111,19 @@ impl Name<'_> {
 struct Entry {
     id: u32,
     letters_end: u32,
-    words_end: u32,
-    greek: bool,
-    numbered: bool,
     comes_last: bool,
 }
 
 #[derive(Debug, Default)]
 pub(crate) struct Names {
     letters: String,
-    word_starts: Vec<u16>,
+    word_starts: Vec<u64>,
     entries: Vec<Entry>,
+    folded: String,
 }
 
 impl Names {
+    #[cfg(test)]
     pub(crate) fn of<'a>(names: impl IntoIterator<Item = (u32, &'a str)>) -> Self {
         let mut all = Self::default();
         all.extend(names, false);
@@ -131,46 +134,124 @@ impl Names {
         for (id, text) in names {
             self.add(id, text, comes_last);
         }
-        self.letters.shrink_to_fit();
-        self.word_starts.shrink_to_fit();
-        self.entries.shrink_to_fit();
     }
 
-    fn add(&mut self, id: u32, text: &str, comes_last: bool) {
-        let folded = fold(text);
-        let first = self.letters.len();
-        for word in folded.split(' ') {
-            self.word_starts
-                .extend(u16::try_from(self.letters.len() - first));
+    pub(crate) fn add(&mut self, id: u32, text: &str, comes_last: bool) {
+        self.folded.clear();
+        fold_into(text, &mut self.folded);
+        for word in self.folded.split(' ') {
+            let at = self.letters.len();
             self.letters.push_str(word);
+            let blocks = self.letters.len().div_ceil(BLOCK_LEN);
+            self.word_starts.resize(blocks, 0);
+            if let Some(starts) = self.word_starts.get_mut(at / BLOCK_LEN) {
+                *starts |= 1 << (at % BLOCK_LEN);
+            }
         }
-        let end = |length: usize| u32::try_from(length).unwrap_or(u32::MAX);
         self.entries.push(Entry {
             id,
-            letters_end: end(self.letters.len()),
-            words_end: end(self.word_starts.len()),
-            greek: is_greek(&folded),
-            numbered: folded.contains(char::is_numeric),
+            letters_end: u32::try_from(self.letters.len()).unwrap_or(u32::MAX),
             comes_last,
         });
     }
 
-    pub(crate) fn iter(&self) -> impl Iterator<Item = Name<'_>> {
-        let starts = std::iter::once(Entry::default()).chain(self.entries.iter().copied());
-        starts.zip(&self.entries).map(|(before, entry)| {
-            let span = |from: u32, to: u32| from as usize..to as usize;
-            let letters = span(before.letters_end, entry.letters_end);
-            let words = span(before.words_end, entry.words_end);
-            Name {
-                id: entry.id,
-                letters: self.letters.get(letters).unwrap_or_default(),
-                word_starts: self.word_starts.get(words).unwrap_or_default(),
-                greek: entry.greek,
-                numbered: entry.numbered,
-                comes_last: entry.comes_last,
-            }
+    pub(crate) fn shrink(&mut self) {
+        self.letters.shrink_to_fit();
+        self.word_starts.shrink_to_fit();
+        self.entries.shrink_to_fit();
+        self.folded = String::new();
+    }
+
+    fn iter(&self) -> impl Iterator<Item = Name<'_>> {
+        (0..self.entries.len()).filter_map(|index| self.name(index))
+    }
+
+    fn name(&self, index: usize) -> Option<Name<'_>> {
+        let entry = self.entries.get(index)?;
+        let before = index.checked_sub(1).and_then(|at| self.entries.get(at));
+        let start = before.map_or(0, |before| before.letters_end as usize);
+        Some(Name {
+            id: entry.id,
+            start,
+            letters: self.letters.get(start..entry.letters_end as usize)?,
+            comes_last: entry.comes_last,
         })
     }
+
+    pub(crate) fn find(
+        &self,
+        query: &str,
+        best: &mut Best,
+        inside: bool,
+        order: impl Fn(&Name, usize) -> Option<usize>,
+    ) {
+        let (letters, query) = (self.letters.as_bytes(), query.as_bytes());
+        let mut index = 0;
+        for (block, &starts) in self.word_starts.iter().enumerate() {
+            let first = block * BLOCK_LEN;
+            let is_wanted_inside = inside && best.is_open(INSIDE_RANK);
+            let mut found = if is_wanted_inside { u64::MAX } else { starts };
+            for (at, &letter) in query.iter().enumerate().take(2) {
+                let letters = letters.get(first + at..).unwrap_or_default();
+                let block = letters.first_chunk().copied().unwrap_or_else(|| {
+                    std::array::from_fn(|at| letters.get(at).copied().unwrap_or(0))
+                });
+                found &= places(&block, letter);
+            }
+            while found != 0 {
+                let bit = found.trailing_zeros();
+                let at = first + bit as usize;
+                found &= found - 1;
+                let rest = letters.get(at..).unwrap_or_default();
+                if !rest.starts_with(query) {
+                    continue;
+                }
+                let entries = self.entries.get(index..).unwrap_or_default();
+                index += entries
+                    .iter()
+                    .take_while(|entry| entry.letters_end as usize <= at)
+                    .count();
+                let Some(name) = self.name(index) else {
+                    return;
+                };
+                if name.letters.len() < at - name.start + query.len() {
+                    continue;
+                }
+                let rank = if at == name.start {
+                    usize::from(name.letters.len() != query.len())
+                } else if starts >> bit & 1 == 1 {
+                    2
+                } else {
+                    INSIDE_RANK
+                };
+                if let Some(order) = order(&name, rank) {
+                    best.add(order, name.id);
+                }
+            }
+        }
+    }
+
+    pub(crate) fn words<'a>(&self, name: &Name<'a>) -> impl Iterator<Item = &'a str> {
+        let is_start = |&at: &usize| {
+            let at = name.start + at;
+            let starts = self.word_starts.get(at / BLOCK_LEN);
+            starts.is_some_and(|starts| starts >> (at % BLOCK_LEN) & 1 == 1)
+        };
+        let ends = (1..name.letters.len()).filter(is_start);
+        let ends = ends.chain([name.letters.len()]);
+        ends.scan(0, |start, end| {
+            name.letters.get(std::mem::replace(start, end)..end)
+        })
+    }
+}
+
+fn places(letters: &[u8; BLOCK_LEN], wanted: u8) -> u64 {
+    let same: [u8; BLOCK_LEN] = std::array::from_fn(|at| u8::from(letters[at] == wanted));
+    let groups = same.as_chunks().0.iter().enumerate();
+    groups.fold(0, |found, (group, same)| {
+        let bits = u64::from_le_bytes(*same).wrapping_mul(GATHER_BITS) >> 56;
+        found | bits << (8 * group)
+    })
 }
 
 #[derive(Debug)]
@@ -192,7 +273,8 @@ impl Index {
         let first = core.star_count() + core.constellations.names.len();
         let deep_sky = core.deep_sky.names();
         let deep_sky = deep_sky.filter_map(|(index, name)| Some((id(first + index)?, name)));
-        let mut names = Names::of(constellations.chain(others).chain(deep_sky));
+        let mut names = Names::default();
+        names.extend(constellations.chain(others).chain(deep_sky), false);
         let stars = core.pack.star_designations().iter();
         let stars = stars.filter_map(|(at, name)| Some((id(at)?, name)));
         let asteroids = core.asteroids.iter();
@@ -200,6 +282,7 @@ impl Index {
             .flat_map(|asteroids| asteroids.pack().names().iter())
             .filter_map(|(at, name)| Some((core.id(Target::Asteroid(at))?, name)));
         names.extend(stars.chain(asteroids), true);
+        names.shrink();
         Self { names }
     }
 
@@ -216,9 +299,9 @@ impl Index {
     }
 
     pub(crate) fn find(&self, core: &Core, text: &str, body_names: &[String]) -> Vec<u32> {
-        let bodies = Names::of((0..).zip(body_names.iter().map(String::as_str)));
+        let bodies = (0..).zip(body_names.iter().map(String::as_str));
         if text.trim().is_empty() {
-            return bodies.iter().map(|body| body.id).collect();
+            return bodies.map(|(id, _)| id).collect();
         }
         let cut: String = text.chars().take(MAX_CHARS).collect();
         let folded = fold(&cut);
@@ -238,33 +321,21 @@ impl Index {
         if query.is_empty() {
             return Vec::new();
         }
-        let best = |rank: &dyn Fn(&Name) -> Option<usize>| {
-            let mut hits: Vec<((bool, usize), u32)> = bodies
-                .iter()
-                .chain(self.names.iter())
-                .filter_map(|name| Some((name.order(rank(&name)?), name.id)))
-                .collect();
-            hits.sort_by_key(|&(rank, _)| rank);
-            let mut found = Vec::new();
-            for (_, id) in hits {
-                if found.len() < MAX_HITS && !found.contains(&id) {
-                    found.push(id);
-                }
-            }
-            found
-        };
+        let mut body_index = Names::default();
+        body_index.extend(bodies, false);
+        let indexes = [&body_index, &self.names];
         let is_asteroid = |id: u32| matches!(core.target(id), Some(Target::Asteroid(_)));
-        let mut hits = best(&|name| {
-            name.rank(&query)
-                .filter(|&rank| rank < 3 || !(greek || is_asteroid(name.id)))
-        });
-        let galaxy = core.galaxies.as_ref().and_then(|pack| pack.find(&cut));
-        if let Some(id) = galaxy.and_then(|index| core.id(Target::Galaxy(index)))
-            && !bodies
-                .iter()
-                .chain(self.names.iter())
-                .any(|name| name.letters == query)
-        {
+        let mut best = Best::default();
+        for names in indexes {
+            names.find(&query, &mut best, !greek, |name, rank| {
+                (rank < INSIDE_RANK || !is_asteroid(name.id)).then(|| name.order(rank))
+            });
+        }
+        let is_exact = !best.ids[0].is_empty();
+        let mut hits = best.into_ids();
+        let galaxies = core.galaxies.as_ref().filter(|_| !is_exact);
+        let galaxy = galaxies.and_then(|pack| pack.find(&cut));
+        if let Some(id) = galaxy.and_then(|index| core.id(Target::Galaxy(index))) {
             hits.insert(0, id);
             hits.truncate(MAX_HITS);
             return hits;
@@ -278,10 +349,6 @@ impl Index {
             4..8 => 1,
             _ => 2,
         };
-        let is_exact = self
-            .names
-            .iter()
-            .any(|name| name.letters == query && hits.contains(&name.id));
         if is_exact
             || !hits.iter().all(|&id| is_asteroid(id))
             || typos == 0
@@ -290,13 +357,20 @@ impl Index {
         {
             return hits;
         }
-        let mut corrected = best(&|name| {
-            if name.greek || name.numbered {
-                return None;
+        let mut best = Best::default();
+        for names in indexes {
+            for name in names.iter() {
+                if !name.letters.bytes().any(|letter| letter.is_ascii_digit())
+                    && let Some(changes) = distance(&query, name.letters, typos)
+                    && !names.words(&name).next().is_some_and(is_greek)
+                    && !name.letters.contains(char::is_numeric)
+                    && (hits.is_empty() || !is_asteroid(name.id))
+                {
+                    best.add(name.order(changes), name.id);
+                }
             }
-            distance(&query, name.letters, typos)
-                .filter(|_| hits.is_empty() || !is_asteroid(name.id))
-        });
+        }
+        let mut corrected = best.into_ids();
         corrected.extend(hits);
         corrected.truncate(MAX_HITS);
         corrected
@@ -325,11 +399,7 @@ fn numbered_asteroid(core: &Core, folded: &str) -> Option<(u32, bool)> {
     let (number, name) = folded.split_once(' ').unwrap_or((folded, ""));
     let number: u32 = number.parse().ok()?;
     let pack = core.asteroids.as_ref()?.pack();
-    let is_wanted = |&index: &usize| {
-        let asteroid = pack.asteroid(index);
-        asteroid.is_some_and(|asteroid| asteroid.number == number)
-    };
-    let index = (0..pack.asteroid_count()).find(is_wanted)?;
+    let index = pack.find(number)?;
     let known = pack.name(index).map(fold).unwrap_or_default();
     let id = core.id(Target::Asteroid(index))?;
     known
@@ -338,18 +408,17 @@ fn numbered_asteroid(core: &Core, folded: &str) -> Option<(u32, bool)> {
 }
 
 fn catalogue_star(core: &Core, folded: &str) -> Option<usize> {
-    let of = |name| folded.strip_prefix(name)?.trim().parse::<u32>().ok();
-    let position = |is_wanted: &dyn Fn(&StarFacts) -> bool| {
-        (0..core.star_count()).find(|&index| core.star_facts(index).as_ref().is_some_and(is_wanted))
-    };
-    if let Some(number) = of("hd").filter(|&number| number > 0) {
-        return position(&|facts| facts.hd == number);
-    }
-    if let Some(number) = of("hr").filter(|&number| number > 0) {
-        return position(&|facts| u32::from(facts.hr) == number);
-    }
-    let number = of("sao").filter(|&number| number > 0)?;
-    position(&|facts| facts.sao == number)
+    let catalogues = [
+        ("hd", StarCatalogue::HenryDraper),
+        ("hr", StarCatalogue::BrightStar),
+        ("sao", StarCatalogue::Sao),
+    ];
+    catalogues.into_iter().find_map(|(name, catalogue)| {
+        let number = folded.strip_prefix(name)?.trim().parse::<u32>().ok()?;
+        core.pack
+            .find_catalogue_star(catalogue, number)
+            .filter(|_| number > 0)
+    })
 }
 
 fn catalogue_spelling(mut query: String) -> String {
@@ -380,37 +449,50 @@ fn is_greek(folded: &str) -> bool {
 
 pub(crate) fn fold(text: &str) -> String {
     let mut folded = String::with_capacity(text.len());
-    for letter in text.chars().flat_map(char::to_lowercase) {
-        match letter {
-            _ if !letter.is_ascii()
-                && let Some(&(_, plain)) = ACCENTED
-                    .iter()
-                    .find(|(letters, _)| letters.contains(letter)) =>
-            {
-                folded.push_str(plain);
-            }
-            '¹' => folded.push('1'),
-            '²' => folded.push('2'),
-            '³' => folded.push('3'),
-            '\''
-            | '`'
-            | '\u{2018}'
-            | '\u{2019}'
-            | '\u{2bb}'
-            | '\u{2bc}'
-            | '\u{300}'..='\u{36f}' => {}
-            _ if letter.is_alphanumeric() => {
-                match GREEK.iter().find(|&&(symbol, _)| symbol == letter) {
-                    Some((_, name)) => folded.push_str(name),
-                    None => folded.push(letter),
-                }
-            }
-            _ if folded.ends_with(' ') || folded.is_empty() => {}
-            _ => folded.push(' '),
-        }
-    }
-    folded.truncate(folded.trim_end().len());
+    fold_into(text, &mut folded);
     folded
+}
+
+fn fold_into(text: &str, folded: &mut String) {
+    let mut rest = text;
+    loop {
+        let plain = rest.bytes().take_while(u8::is_ascii_alphanumeric).count();
+        folded.push_str(rest.get(..plain).unwrap_or_default());
+        let mut letters = rest.get(plain..).unwrap_or_default().chars();
+        let Some(letter) = letters.next() else {
+            break;
+        };
+        letter
+            .to_lowercase()
+            .for_each(|letter| fold_letter(letter, folded));
+        rest = letters.as_str();
+    }
+    folded.make_ascii_lowercase();
+    folded.truncate(folded.trim_end().len());
+}
+
+fn fold_letter(letter: char, folded: &mut String) {
+    match letter {
+        _ if !letter.is_ascii()
+            && let Some(&(_, plain)) = ACCENTED
+                .iter()
+                .find(|(letters, _)| letters.contains(letter)) =>
+        {
+            folded.push_str(plain);
+        }
+        '¹' => folded.push('1'),
+        '²' => folded.push('2'),
+        '³' => folded.push('3'),
+        '\'' | '`' | '\u{2018}' | '\u{2019}' | '\u{2bb}' | '\u{2bc}' | '\u{300}'..='\u{36f}' => {}
+        _ if letter.is_alphanumeric() => {
+            match GREEK.iter().find(|&&(symbol, _)| symbol == letter) {
+                Some((_, name)) => folded.push_str(name),
+                None => folded.push(letter),
+            }
+        }
+        _ if folded.ends_with(' ') || folded.is_empty() => {}
+        _ => folded.push(' '),
+    }
 }
 
 pub(crate) fn distance(a: &str, b: &str, limit: usize) -> Option<usize> {
@@ -713,6 +795,46 @@ mod tests {
         assert_eq!(index.find(&golden(), "scorp", &[]), [10, 20]);
         assert_eq!(index.find(&golden(), "α Cen", &[]), [50]);
         assert_eq!(index.find(&golden(), "beta centauri", &[]), [0_u32; 0]);
+    }
+
+    #[test]
+    fn a_name_is_ranked_by_where_the_query_starts() {
+        let words = ["a", "ab", "ba", "aab", "é日", "b日a", "abba", "babab"];
+        let titles: Vec<String> = (0..600_usize)
+            .map(|at| {
+                let count = at % 4 + 1;
+                let picks = (1..=count).map(|step| words[at * step / count % words.len()]);
+                picks.collect::<Vec<_>>().join(" ")
+            })
+            .collect();
+        for shown in [600, 25, 3] {
+            let titles = titles.iter().take(shown);
+            let names = Names::of((0..).step_by(2).zip(titles.clone().map(String::as_str)));
+            for query in [
+                "a", "b", "ab", "ba", "abab", "aba", "日", "日a", "babab", "c",
+            ] {
+                let rank = |title: &String| {
+                    let (folded, joined) = (fold(title), fold(title).replace(' ', ""));
+                    let starts = folded.match_indices(' ').enumerate();
+                    let mut starts = starts.map(|(spaces, (at, _))| at - spaces);
+                    match joined.find(query)? {
+                        0 => Some(usize::from(joined != query)),
+                        _ if starts.any(|at| joined[at..].starts_with(query)) => Some(2),
+                        _ => Some(INSIDE_RANK),
+                    }
+                };
+                let ids = (0..).step_by(2).zip(titles.clone());
+                let mut plain: Vec<(usize, u32)> = ids
+                    .filter_map(|(id, title)| Some((rank(title)?, id)))
+                    .collect();
+                plain.sort_unstable();
+                plain.truncate(MAX_HITS);
+                let mut best = Best::default();
+                names.find(query, &mut best, true, |_, rank| Some(rank));
+                let plain: Vec<u32> = plain.into_iter().map(|(_, id)| id).collect();
+                assert_eq!(best.into_ids(), plain, "{shown} {query}");
+            }
+        }
     }
 
     #[test]

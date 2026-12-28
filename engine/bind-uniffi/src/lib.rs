@@ -1292,6 +1292,13 @@ impl SkyEngine {
         Ok(self.sky()?.details().map(Details::from))
     }
 
+    pub fn finish_last_frame(&self) -> Result<(), SkyError> {
+        if let Some(attached) = self.surface()?.as_ref() {
+            attached.renderer.finish_last_frame()?;
+        }
+        Ok(())
+    }
+
     pub fn prepare_unseen(&self) -> Result<(), SkyError> {
         let mut sky = self.sky()?;
         if let Some(attached) = self.surface()?.as_mut() {

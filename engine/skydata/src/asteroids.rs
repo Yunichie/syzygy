@@ -125,6 +125,12 @@ impl<B: AsRef<[u8]>> Asteroids<B> {
         records.get(index).map(read_asteroid)
     }
 
+    pub fn find(&self, number: u32) -> Option<usize> {
+        let records = self.section(&self.asteroids).as_chunks::<ASTEROID_LEN>().0;
+        let mut numbers = records.iter().map(|&[n0, n1, n2, n3, ..]| [n0, n1, n2, n3]);
+        numbers.position(|each| u32::from_le_bytes(each) == number)
+    }
+
     pub fn names(&self) -> Names<'_> {
         Names::of_section(self.section(&self.names))
     }
@@ -234,6 +240,11 @@ mod tests {
         let ceres = pack.asteroid(0).unwrap();
         assert_eq!((ceres.number, pack.asteroid_count()), (1, 3));
         assert_eq!(pack.asteroid(3), None);
+        for index in 0..3 {
+            let number = pack.asteroid(index).unwrap().number;
+            assert_eq!(pack.find(number), Some(index));
+        }
+        assert_eq!(pack.find(0), None);
         assert_eq!(pack.names().get(1), Some((1, "Test Éros")));
         assert_near(ceres.h_mag, 3.34, 1e-9);
         assert_near(pack.asteroid(2).unwrap().g, -0.12, 1e-9);

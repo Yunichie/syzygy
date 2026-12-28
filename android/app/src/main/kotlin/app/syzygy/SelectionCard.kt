@@ -199,6 +199,16 @@ private fun nextEventText(
     }
 }
 
+fun looksTheSame(
+    shown: Pair<Selected?, Details?>,
+    next: Pair<Selected?, Details?>,
+): Boolean =
+    shown.first?.onCard() == next.first?.onCard() &&
+        shown.second?.run { phase to spectralType } == next.second?.run { phase to spectralType }
+
+fun Selected.onCard(): Selected =
+    copy(vMag = null, altitudeDeg = Math.rint(altitudeDeg.coerceAtLeast(0.0)), azimuthDeg = compassPoint(azimuthDeg).toDouble())
+
 @Composable
 fun SelectionCard(
     selected: Selected,

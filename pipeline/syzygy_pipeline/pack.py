@@ -407,19 +407,17 @@ def _float_bits(value: float) -> int:
 def encode_star_facts(facts: Sequence[StarFacts]) -> list[tuple[int, bytes]]:
     types = sorted({each.spectral_type for each in facts} - {""})
     index_of = {"": 0} | {name: index for index, name in enumerate(types, 1)}
-    rows = [
-        (
-            _integer(each.hd, HD_NUMBERS),
-            _integer(each.sao, SAO_NUMBERS),
-            _float_bits(each.distance_ly),
-            int(each.exact),
-            _integer(each.hr, HR_NUMBERS),
-            index_of[each.spectral_type],
-        )
-        for each in facts
+    tables = [
+        [(_integer(each.hd, HD_NUMBERS),) for each in facts],
+        [(_integer(each.sao, SAO_NUMBERS),) for each in facts],
+        [(_integer(each.hr, HR_NUMBERS),) for each in facts],
+        [
+            (_float_bits(each.distance_ly), int(each.exact), index_of[each.spectral_type])
+            for each in facts
+        ],
     ]
     return [
-        (STAR_FACTS, encode_table(rows)),
+        (STAR_FACTS, b"".join(map(encode_table, tables))),
         (SPECTRAL_TYPES, encode_labels((name,) for name in types)),
         (STAR_DESIGNATIONS, encode_labels(each.names for each in facts)),
     ]

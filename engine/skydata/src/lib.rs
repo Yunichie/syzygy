@@ -206,6 +206,13 @@ pub struct StarFacts {
     pub spectral_type: Option<u16>,
 }
 
+#[derive(Clone, Copy, Debug)]
+pub enum StarCatalogue {
+    HenryDraper,
+    Sao,
+    BrightStar,
+}
+
 #[derive(Clone, Debug)]
 pub struct StarColours {
     start_mag: f64,
@@ -276,14 +283,6 @@ impl<'a> Names<'a> {
             .map_while(move |at| self.get(at))
             .take_while(move |&(of, _)| of == object)
             .map(|(_, text)| text)
-    }
-
-    fn object_count(&self) -> usize {
-        let mut last = None;
-        let objects = (0..self.len()).filter_map(|at| Some(self.entry(at)?.0));
-        objects
-            .filter(|&object| last.replace(object) != Some(object))
-            .count()
     }
 
     fn entry(&self, at: usize) -> Option<(usize, Range<usize>)> {
@@ -450,9 +449,9 @@ impl<B: AsRef<[u8]>> Pack<B> {
             .zip(&self.star_zones)
             .filter(move |(_, zone)| zones[usize::from(**zone)])
             .filter_map(move |(index, _)| Some((index, stars?.get::<6>(index)?)))
+            .take_while(move |&(_, [.., v, _])| star_v_mag(v) <= limit_mag)
             .filter(move |&(_, [ra, dec, ..])| is_near([ra, dec], [1; 2]))
             .filter_map(|(index, row)| Some((index, read_core_star(row)?)))
-            .take_while(move |(_, star)| star.v_mag <= limit_mag)
     }
 
     pub fn designation(&self, index: usize) -> Option<Designation> {
@@ -484,7 +483,21 @@ impl<B: AsRef<[u8]>> Pack<B> {
     }
 
     pub fn star_facts(&self, index: usize) -> Option<StarFacts> {
-        read_facts(self.table(&self.star_facts)?.get(index)?)
+        self.fact_tables()?.get(index)
+    }
+
+    pub fn find_catalogue_star(&self, catalogue: StarCatalogue, number: u32) -> Option<usize> {
+        let tables = self.fact_tables()?;
+        let numbers = match catalogue {
+            StarCatalogue::HenryDraper => tables.hd,
+            StarCatalogue::Sao => tables.sao,
+            StarCatalogue::BrightStar => tables.hr,
+        };
+        numbers.find([i32::try_from(number).ok()?])
+    }
+
+    fn fact_tables(&self) -> Option<FactTables<'_>> {
+        FactTables::split(self.bytes.as_ref().get(self.star_facts.clone())?)
     }
 
     fn table(&self, range: &Range<usize>) -> Option<Table<'_>> {
@@ -684,13 +697,17 @@ fn turn_units(angle_rad: f64) -> i32 {
     ((angle_rad % TAU / RAD_PER_UNIT).round() as i64 as u32).cast_signed()
 }
 
+fn star_v_mag(v: i32) -> f64 {
+    f64::from(v) / 1000.0
+}
+
 fn read_core_star([ra, dec, pm_ra, pm_dec, v, b_v]: [i32; 6]) -> Option<Star> {
     (dec.unsigned_abs() <= 1 << 30).then(|| Star {
         ra_rad: f64::from(ra.cast_unsigned()) * RAD_PER_UNIT,
         dec_rad: f64::from(dec) * RAD_PER_UNIT,
         pm_ra_cosdec_mas_per_yr: f64::from(pm_ra) / 100.0,
         pm_dec_mas_per_yr: f64::from(pm_dec) / 100.0,
-        v_mag: f64::from(v) / 1000.0,
+        v_mag: star_v_mag(v),
         b_v_mag: (b_v != i32::from(UNKNOWN_B_V)).then(|| f64::from(b_v) / 1000.0),
     })
 }
@@ -912,11 +929,11 @@ fn read_spectral_types(section: &[u8]) -> Result<Names<'_>, PackError> {
 
 fn check_star_facts(section: &[u8], star_count: usize, type_count: usize) -> Result<(), PackError> {
     let bad = |reason| bad_section(STAR_FACTS, reason);
-    let facts = Table::whole(section)
-        .filter(|table| table.len() == star_count)
+    let tables = FactTables::split(section)
+        .filter(|tables| tables.len() == Some(star_count))
         .ok_or_else(|| bad("not a row for every star"))?;
     let in_range = |star| {
-        facts.get(star).and_then(read_facts).is_some_and(|facts| {
+        tables.get(star).is_some_and(|facts| {
             facts.hd <= MAX_HD
                 && facts.sao <= MAX_SAO
                 && facts.hr <= MAX_HR
@@ -931,20 +948,55 @@ fn check_star_facts(section: &[u8], star_count: usize, type_count: usize) -> Res
     Ok(())
 }
 
-fn read_facts([hd, sao, distance, exact, hr, spectral_type]: [i32; 6]) -> Option<StarFacts> {
-    let distance_ly = f32::from_bits(u32::try_from(distance).ok()?);
-    let exact = exact != 0;
-    if !distance_ly.is_finite() || (exact && distance_ly == 0.0) {
-        return None;
+struct FactTables<'a> {
+    hd: Table<'a>,
+    sao: Table<'a>,
+    hr: Table<'a>,
+    others: Table<'a>,
+}
+
+impl<'a> FactTables<'a> {
+    fn split(section: &'a [u8]) -> Option<Self> {
+        let (hd, rest) = Table::split(section)?;
+        let (sao, rest) = Table::split(rest)?;
+        let (hr, rest) = Table::split(rest)?;
+        let others = Table::whole(rest)?;
+        Some(Self {
+            hd,
+            sao,
+            hr,
+            others,
+        })
     }
-    Some(StarFacts {
-        hd: u32::try_from(hd).ok()?,
-        sao: u32::try_from(sao).ok()?,
-        hr: u16::try_from(hr).ok()?,
-        distance_ly: (distance_ly > 0.0).then_some(distance_ly),
-        exact,
-        spectral_type: u16::try_from(spectral_type).ok()?.checked_sub(1),
-    })
+
+    fn len(&self) -> Option<usize> {
+        let numbers = [self.hd, self.sao, self.hr];
+        let len = self.others.len();
+        numbers
+            .iter()
+            .all(|table| table.len() == len)
+            .then_some(len)
+    }
+
+    fn get(&self, star: usize) -> Option<StarFacts> {
+        let [hd] = self.hd.get(star)?;
+        let [sao] = self.sao.get(star)?;
+        let [hr] = self.hr.get(star)?;
+        let [distance, exact, spectral_type] = self.others.get(star)?;
+        let distance_ly = f32::from_bits(u32::try_from(distance).ok()?);
+        let exact = exact != 0;
+        if !distance_ly.is_finite() || (exact && distance_ly == 0.0) {
+            return None;
+        }
+        Some(StarFacts {
+            hd: u32::try_from(hd).ok()?,
+            sao: u32::try_from(sao).ok()?,
+            hr: u16::try_from(hr).ok()?,
+            distance_ly: (distance_ly > 0.0).then_some(distance_ly),
+            exact,
+            spectral_type: u16::try_from(spectral_type).ok()?.checked_sub(1),
+        })
+    }
 }
 
 fn read_constellations(section: &[u8]) -> Result<Vec<Constellation<'_>>, PackError> {
@@ -1129,11 +1181,33 @@ fn read_sources(section: &[u8]) -> Result<Vec<Source<'_>>, PackError> {
     Ok(sources)
 }
 
+fn has_control(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    let is_control = |found: bool, byte: &u8| found | byte.is_ascii_control();
+    let pairs = bytes.iter().zip(bytes.iter().skip(1));
+    bytes.iter().fold(false, is_control)
+        || pairs.fold(false, |found, pair| {
+            found | (*pair.0 == 0xC2) & (*pair.1 < 0xA0)
+        })
+}
+
 fn read_names(kind: u32, section: &[u8], object_count: usize) -> Result<Names<'_>, PackError> {
+    Ok(read_counted_names(kind, section, object_count)?.0)
+}
+
+fn read_counted_names(
+    kind: u32,
+    section: &[u8],
+    object_count: usize,
+) -> Result<(Names<'_>, usize), PackError> {
     let bad = |reason| bad_section(kind, reason);
     let (entries, texts) = Table::split(section).ok_or_else(|| bad("entries are truncated"))?;
     let names = Names { entries, texts };
-    let (mut previous, mut blob_end) = (0, 0);
+    let printable = std::str::from_utf8(texts)
+        .ok()
+        .filter(|texts| !has_control(texts))
+        .ok_or_else(|| bad("a name is not printable UTF-8"))?;
+    let (mut previous, mut blob_end, mut named) = (0, 0, 0);
     for at in 0..names.len() {
         let (index, text) = names
             .entry(at)
@@ -1144,20 +1218,19 @@ fn read_names(kind: u32, section: &[u8], object_count: usize) -> Result<Names<'_
         if text.start != blob_end || !(1..=MAX_NAME_LEN).contains(&text.len()) {
             return Err(bad("names do not tile the blob"));
         }
+        named += usize::from(at == 0 || index != previous);
         (previous, blob_end) = (index, text.end);
-        let name = names
-            .texts
-            .get(text)
-            .ok_or_else(|| bad("a name is past the blob"))?;
-        std::str::from_utf8(name)
-            .ok()
-            .filter(|name| !name.chars().any(char::is_control))
-            .ok_or_else(|| bad("a name is not printable UTF-8"))?;
+        if blob_end > texts.len() {
+            return Err(bad("a name is past the blob"));
+        }
+        if !printable.is_char_boundary(blob_end) {
+            return Err(bad("a name is not printable UTF-8"));
+        }
     }
     if blob_end != names.texts.len() {
         return Err(bad("names do not tile the blob"));
     }
-    Ok(names)
+    Ok((names, named))
 }
 
 fn read_lines(
@@ -1414,7 +1487,12 @@ mod tests {
             2_491,
             1,
         ];
-        let check = |row: [i32; 6]| check_star_facts(&table_of(&[row; 4]), 4, 2);
+        let tables = |[hd, sao, distance, exact, hr, spectral_type]: [i32; 6], count: usize| {
+            let numbers = [hd, sao, hr].map(|number| table_of(&vec![[number]; count]));
+            let others = table_of(&vec![[distance, exact, spectral_type]; count]);
+            [numbers.concat(), others].concat()
+        };
+        let check = |row: [i32; 6]| check_star_facts(&tables(row, 4), 4, 2);
         assert_eq!(check(good), Ok(()));
         for (column, value) in [
             (0, 359_084),
@@ -1437,7 +1515,15 @@ mod tests {
             );
         }
         assert_eq!(
-            check_star_facts(&table_of(&[good; 3]), 4, 2).err(),
+            check_star_facts(&tables(good, 3), 4, 2).err(),
+            bad("not a row for every star")
+        );
+        let uneven = [
+            table_of(&[[1]; 3]),
+            tables(good, 4)[table_of(&[[1]; 4]).len()..].to_vec(),
+        ];
+        assert_eq!(
+            check_star_facts(&uneven.concat(), 4, 2).err(),
             bad("not a row for every star")
         );
         let gap = [table_of(&[[0, 0, 1], [2, 1, 1]]), b"AB".to_vec()].concat();
@@ -1844,7 +1930,8 @@ mod tests {
         assert_eq!(read(&[[0, 0, 3], [0, 3, 2], [4, 5, 1]], b"abcdef"), Ok(3));
         let long = [b'a'; MAX_NAME_LEN + 1];
         assert_eq!(read(&[[0, 0, 64]], &long[1..]), Ok(1));
-        let cases: [(&[[i32; 3]], &[u8]); 10] = [
+        assert_eq!(read(&[[0, 0, 2], [0, 2, 2]], b"\xC2\xA0\xC3\x85"), Ok(2));
+        let cases: [(&[[i32; 3]], &[u8]); 13] = [
             (&[[5, 0, 1]], b"a"),
             (&[[-1, 0, 1]], b"a"),
             (&[[1, 0, 1], [0, 1, 1]], b"ab"),
@@ -1853,6 +1940,9 @@ mod tests {
             (&[[0, 0, 65]], &long),
             (&[[0, 0, 1]], b"\xFF"),
             (&[[0, 0, 1]], b"\n"),
+            (&[[0, 0, 3]], b"a\xC2\x85"),
+            (&[[0, 0, 1], [0, 1, 1]], b"\xC3\xA9"),
+            (&[[0, 0, 1], [0, 1, 1]], b"a"),
             (&[[0, 0, 2]], b"a"),
             (&[[0, 0, 1]], b"ab"),
         ];

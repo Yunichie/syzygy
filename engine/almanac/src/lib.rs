@@ -17,7 +17,7 @@ const PRECISION_MS: i64 = 500;
 const HALF_DAY_MS: i64 = 43_200_000;
 pub const CURVE_POINTS: usize = 61;
 pub const SUN_MOON_RISE_RAD: f64 = (-50.0_f64 / 60.0).to_radians();
-const RISE_RAD: f64 = (-34.0_f64 / 60.0).to_radians();
+pub const RISE_RAD: f64 = (-34.0_f64 / 60.0).to_radians();
 pub const ASTRONOMICAL_RAD: f64 = (-18.0_f64).to_radians();
 
 const ALTITUDE: usize = 0;

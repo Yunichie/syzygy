@@ -120,6 +120,9 @@ private fun gridString(
 
 private const val EIGHTH_TURN_ARCMIN = 2_700
 private const val ARCMIN_PER_MINUTE = 15
+private const val MINUTE_MS = 60_000L
+
+fun TimeState.toMinute(): TimeState = copy(unixMs = unixMs - Math.floorMod(unixMs, MINUTE_MS))
 
 class SkySurfaceView(
     context: Context,
@@ -146,9 +149,16 @@ class SkySurfaceView(
     @Volatile private var glass = emptyList<GlassLens>()
 
     @Volatile private var glassSolid = false
+
+    @Volatile private var awaitsBars = false
     private val framePending = AtomicBoolean(false)
     private val commands = ConcurrentLinkedQueue<Command>()
     private val tick = Runnable { requestFrame() }
+    private val stopAwaitingBars =
+        Runnable {
+            awaitsBars = false
+            requestFrame()
+        }
     private val prepareUnseen =
         Runnable {
             onEngine {
@@ -263,6 +273,7 @@ class SkySurfaceView(
 
     fun setGlass(lenses: List<GlassLens>) {
         glass = lenses
+        awaitsBars = false
         drawNow()
     }
 
@@ -354,7 +365,7 @@ class SkySurfaceView(
     }
 
     private fun requestFrame() {
-        if (engineThread.isShutdown || !framePending.compareAndSet(false, true)) return
+        if (awaitsBars || engineThread.isShutdown || !framePending.compareAndSet(false, true)) return
         Choreographer.getInstance().postFrameCallback { frameTimeNanos -> onEngine { drawFrame(frameTimeNanos) } }
     }
 
@@ -362,6 +373,7 @@ class SkySurfaceView(
         framePending.set(false)
         val engine = engine?.takeIf { stage != Stage.DETACHED } ?: return
         removeCallbacks(prepareUnseen)
+        if (!prepared && glass.any { it.alpha < 1f }) engine.finishLastFrame()
         sendQueued(engine)
         engine.setGlass(glass, glassSolid)
         val frameUnixMs = System.currentTimeMillis() - (System.nanoTime() - frameTimeNanos) / 1_000_000
@@ -369,6 +381,8 @@ class SkySurfaceView(
         if (outcome.drew && stage == Stage.ATTACHED) {
             stage = Stage.DRAWN
             if (BuildConfig.DEBUG) FirstFrames.record()
+            awaitsBars = glass.isEmpty()
+            postDelayed(stopAwaitingBars, BARS_WAIT_MS)
             post(onFirstFrame)
             giveBackLater()
             if (!bigPacksAsked) loadBigPacks()
@@ -549,18 +563,16 @@ class SkySurfaceView(
         post { onTime(time) }
     }
 
-    private fun TimeState.toMinute(): TimeState = copy(unixMs = unixMs - Math.floorMod(unixMs, MINUTE_MS))
-
     private enum class Stage { DETACHED, ATTACHED, DRAWN }
 
     private companion object {
         const val TAG = "Syzygy"
+        const val BARS_WAIT_MS = 100L
         const val CORE_PACK = "core.syzp"
         const val DEEP_SKY_PACK = "deep-sky.syzp"
         const val FAINT_PACK = "faint-stars.syzp"
         const val ASTEROID_PACK = "asteroids.syzp"
         const val GALAXY_PACK = "galaxies.syzp"
-        const val MINUTE_MS = 60_000L
         const val GIVE_BACK_DELAY_MS = 5_000L
         const val SETTLE_MS = 250L
     }
