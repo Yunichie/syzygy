@@ -10,6 +10,7 @@ from syzygy_pipeline.pack import SeriesRecord
 
 START_JD, END_JD = 2_415_018.5, 2_488_436.5
 GRID_STEP_DAYS = 0.173
+COARSE_STEP = 64
 DEGREES = (7, 9, 11, 13, 15, 17, 19, 23, 27)
 INTERVALS_DAYS = tuple(2.0**power for power in range(12))
 SEARCH_BUDGET_ARCSEC = 0.5
@@ -27,8 +28,12 @@ ORDER = (10, 1, 2, 3, 4, 5, 6, 7, 8, 301)
 Position = Callable[[np.ndarray], np.ndarray]
 
 
+def _segment_count(interval_days: float) -> int:
+    return math.ceil((END_JD - START_JD) / interval_days)
+
+
 def fit_series(naif_id: int, position: Position, interval_days: float, degree: int) -> SeriesRecord:
-    count = math.ceil((END_JD - START_JD) / interval_days)
+    count = _segment_count(interval_days)
     nodes = np.cos(np.pi * (np.arange(degree + 1) + 0.5) / (degree + 1))
     starts = START_JD + interval_days * np.arange(count)
     jd = starts[:, None] + (nodes[None, :] + 1) / 2 * interval_days
@@ -73,21 +78,18 @@ def max_angle_arcsec(truth: np.ndarray, approx: np.ndarray) -> float:
 
 
 def cheapest(
-    naif_id: int, position: Position, error: Callable[[SeriesRecord], float], budget: float
+    naif_id: int, position: Position, error: Callable[[SeriesRecord, int], float], budget: float
 ) -> SeriesRecord:
-    best = None
-    for degree in DEGREES:
-        for interval_days in INTERVALS_DAYS:
-            series = fit_series(naif_id, position, interval_days, degree)
-            if error(series) <= budget and (
-                best is None
-                or (series.coefficients.nbytes, -interval_days)
-                < (best.coefficients.nbytes, -best.interval_days)
-            ):
-                best = series
-    if best is None:
-        raise SystemExit(f"no fit for {naif_id} within {budget}")
-    return best
+    by_size = sorted(
+        (_segment_count(interval_days) * (degree + 1), -interval_days, degree)
+        for degree in DEGREES
+        for interval_days in INTERVALS_DAYS
+    )
+    for _, negative_interval_days, degree in by_size:
+        series = fit_series(naif_id, position, -negative_interval_days, degree)
+        if error(series, COARSE_STEP) <= budget and error(series, 1) <= budget:
+            return series
+    raise SystemExit(f"no fit for {naif_id} within {budget}")
 
 
 def fit_ephemeris(
@@ -113,16 +115,17 @@ def fit_ephemeris(
         truth = {naif_id: position(grid) for naif_id, position in positions.items()}
         earth = truth[EMB] - truth[MOON] / (1 + ratio)
 
-        def search_error(naif_id: int) -> Callable[[SeriesRecord], float]:
-            if naif_id == EMB:
-                return lambda series: float(
-                    np.linalg.norm(evaluate(series, grid) - truth[EMB], axis=0).max()
-                )
-            if naif_id == MOON:
-                return lambda series: max_angle_arcsec(truth[MOON], evaluate(series, grid))
-            return lambda series: max_angle_arcsec(
-                truth[naif_id] - earth, evaluate(series, grid) - earth
-            )
+        def search_error(naif_id: int) -> Callable[[SeriesRecord, int], float]:
+            def error(series: SeriesRecord, step: int) -> float:
+                fitted = evaluate(series, grid[::step])
+                known = truth[naif_id][:, ::step]
+                if naif_id == EMB:
+                    return float(np.linalg.norm(fitted - known, axis=0).max())
+                if naif_id == MOON:
+                    return max_angle_arcsec(known, fitted)
+                return max_angle_arcsec(known - earth[:, ::step], fitted - earth[:, ::step])
+
+            return error
 
         budgets = {EMB: EMB_BUDGET_KM, MOON: MOON_SEARCH_BUDGET_ARCSEC}
         series = {

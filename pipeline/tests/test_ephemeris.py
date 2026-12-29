@@ -39,24 +39,25 @@ class EphemerisTest(unittest.TestCase):
         np.testing.assert_array_equal(ephemeris.evaluate(series, jd)[0], [1.0, 2.0, 3.0, 3.0])
 
     def test_cheapest_prefers_fewer_bytes(self) -> None:
-        candidates = []
+        def error(series: SeriesRecord, step: int) -> float:
+            grid = COARSE_GRID[::step]
+            return ephemeris.max_angle_arcsec(circle(grid), ephemeris.evaluate(series, grid))
 
-        def error(series: SeriesRecord) -> float:
-            value = ephemeris.max_angle_arcsec(
-                circle(COARSE_GRID), ephemeris.evaluate(series, COARSE_GRID)
-            )
-            candidates.append((series.coefficients.nbytes, value))
-            return value
-
+        passing = [
+            (series.coefficients.nbytes, -interval_days, degree)
+            for degree in ephemeris.DEGREES
+            for interval_days in ephemeris.INTERVALS_DAYS
+            if error(series := ephemeris.fit_series(1, circle, interval_days, degree), 1) <= 0.5
+        ]
         chosen = ephemeris.cheapest(1, circle, error, 0.5)
-        self.assertEqual(len(candidates), len(ephemeris.DEGREES) * len(ephemeris.INTERVALS_DAYS))
+        shape = chosen.coefficients.shape
         self.assertEqual(
-            chosen.coefficients.nbytes, min(size for size, value in candidates if value <= 0.5)
+            (chosen.coefficients.nbytes, -chosen.interval_days, shape[2] - 1), min(passing)
         )
 
     def test_no_fit_within_budget_exits(self) -> None:
         with self.assertRaises(SystemExit):
-            ephemeris.cheapest(1, circle, lambda series: 1.0, 0.0)
+            ephemeris.cheapest(1, circle, lambda series, step: 1.0, 0.0)
 
     def test_max_angle_arcsec(self) -> None:
         angle = math.pi / 648_000
