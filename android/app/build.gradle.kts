@@ -20,7 +20,7 @@ android {
         versionCode = 1
         versionName = "0.1.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
+        ndk { abiFilters += providers.gradleProperty("abi").orNull?.let(::listOf) ?: listOf("arm64-v8a", "x86_64") }
     }
 
     buildTypes {
@@ -170,7 +170,7 @@ androidComponents {
         val bindings =
             tasks.register<UniffiKotlinBindings>("uniffiBindings$name") {
                 workspaceDir.set(rustWorkspace)
-                library.set(cargo.flatMap { it.outputDir.file("arm64-v8a/libsyzygy.so") })
+                library.set(cargo.flatMap { it.outputDir.file("${it.abis.get().first()}/libsyzygy.so") })
             }
         variant.sources.assets?.addStaticSourceDirectory(packAssets.asFile.path)
         variant.sources.jniLibs?.addGeneratedSourceDirectory(cargo, CargoNdkBuild::outputDir)
