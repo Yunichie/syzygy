@@ -83,6 +83,13 @@ class ReadTest(unittest.TestCase):
             ],
         )
 
+    def test_written_codes_read_back_in_order(self) -> None:
+        codes = [(27989, "HD 39801"), (27989, "* alf Ori"), (32349, "HR 2491")]
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "codes.csv"
+            star_facts.write_codes(path, codes)
+            self.assertEqual(star_facts.read_codes(path), codes)
+
     def test_numbers_keep_the_first_code_and_the_right_constellation(self) -> None:
         codes = [
             (27989, "58 Ori"),

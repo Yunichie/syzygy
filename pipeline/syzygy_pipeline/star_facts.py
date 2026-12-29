@@ -101,6 +101,18 @@ def read_iau_codes(path: Path) -> list[tuple[int, str]]:
     return codes
 
 
+def write_codes(path: Path, codes: Iterable[tuple[int, str]]) -> None:
+    with path.open("w", newline="", encoding="utf-8") as file:
+        writer = csv.writer(file, lineterminator="\n")
+        writer.writerow(["hip", "code"])
+        writer.writerows(codes)
+
+
+def read_codes(path: Path) -> list[tuple[int, str]]:
+    with path.open(newline="", encoding="utf-8") as file:
+        return [(int(row["hip"]), row["code"]) for row in csv.DictReader(file)]
+
+
 def star_numbers(
     codes: Iterable[tuple[int, str]], homes: Mapping[int, str]
 ) -> dict[int, dict[str, str]]:

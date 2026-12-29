@@ -56,6 +56,9 @@ uv run python -m syzygy_pipeline asteroids --cache build/cache --out reference/a
 # Star names (build-core reads reference/star-names.csv; to refresh it, fetch from the IAU and Wikidata, review the diff and commit)
 uv run python -m syzygy_pipeline names --cache build/cache --out reference/star-names.csv
 
+# Star numbers (build-core reads reference/star-numbers.csv; to refresh it, fetch from the IAU and Wikidata, review the diff and commit)
+uv run python -m syzygy_pipeline star-numbers --cache build/cache --out reference/star-numbers.csv
+
 # The Milky Way (build-core reads reference/milky-way.webp; to redraw it, add up Gaia's faint stars in 192 queries, about 2 hours; if the archive stops one, run it again and it carries on)
 uv run python -m syzygy_pipeline milky-way --cache build/cache --out reference/milky-way.webp
 

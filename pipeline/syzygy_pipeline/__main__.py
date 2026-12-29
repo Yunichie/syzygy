@@ -38,6 +38,7 @@ from syzygy_pipeline.showers import MeteorShower, read_showers
 PIPELINE = Path(__file__).parent.parent
 BRIGHT_STARS = PIPELINE / "reference" / "bright-stars.csv"
 STAR_NAMES = PIPELINE / "reference" / "star-names.csv"
+STAR_NUMBERS = PIPELINE / "reference" / "star-numbers.csv"
 CITIES = PIPELINE / "reference" / "cities.csv"
 ASTEROIDS = PIPELINE / "reference" / "asteroids.csv"
 NICKNAMES = PIPELINE / "reference" / "nicknames.csv"
@@ -335,6 +336,19 @@ def _merged_stars(sources: dict, cache: Path) -> tuple[list[pack.StarRecord], me
     )
 
 
+def write_star_numbers(cache: Path, out: Path) -> None:
+    sources = _sources()
+    codes = [
+        *star_facts.read_iau_codes(fetch(sources["iau_star_names"], cache)),
+        *star_facts.read_wikidata_codes(fetch(sources["wikidata_star_numbers"], cache)),
+    ]
+    core, _ = _merged_stars(sources, cache)
+    known = {star.hip for star in core}
+    chosen = list(dict.fromkeys(code for code in codes if code[0] in known))
+    star_facts.write_codes(out, chosen)
+    print(f"{len(chosen)} star numbers, {out}")
+
+
 def write_milky_way(cache: Path, out: Path) -> None:
     sources = _sources()
     _, report = _merged_stars(sources, cache)
@@ -378,10 +392,6 @@ def build_core(cache: Path, out: Path) -> None:
     ]
     maps.append((MILKY_WAY_MAP_ID, MILKY_WAY.read_bytes()))
     ordered = pack.core_order(core)
-    codes = [
-        *star_facts.read_iau_codes(fetch(sources["iau_star_names"], cache)),
-        *star_facts.read_wikidata_codes(fetch(sources["wikidata_star_numbers"], cache)),
-    ]
     boundaries = constellations.read_boundaries()
     homes = {
         star.hip: constellations.holder(
@@ -399,7 +409,7 @@ def build_core(cache: Path, out: Path) -> None:
             if merge.is_well_measured(row)
         },
         star_facts.read_hipparcos_facts(fetch(sources["hipparcos_facts"], cache)),
-        star_facts.star_numbers(codes, homes),
+        star_facts.star_numbers(star_facts.read_codes(STAR_NUMBERS), homes),
     )
     star_facts.validate(ordered, facts)
     print(f"{sum(each.distance_ly > 0 for each in facts)} stars with a distance")
@@ -750,6 +760,11 @@ def main(argv: Sequence[str] | None = None) -> None:
     )
     names_parser.add_argument("--cache", type=Path, required=True)
     names_parser.add_argument("--out", type=Path, required=True)
+    numbers_parser = commands.add_parser(
+        "star-numbers", help="write the star numbers from the IAU and Wikidata to a CSV"
+    )
+    numbers_parser.add_argument("--cache", type=Path, required=True)
+    numbers_parser.add_argument("--out", type=Path, required=True)
     milky_way_parser = commands.add_parser(
         "milky-way", help="draw the Milky Way from Gaia's faint stars"
     )
@@ -804,6 +819,8 @@ def main(argv: Sequence[str] | None = None) -> None:
         golden(arguments.stars, arguments.out)
     elif arguments.command == "names":
         write_names(arguments.cache, arguments.out)
+    elif arguments.command == "star-numbers":
+        write_star_numbers(arguments.cache, arguments.out)
     elif arguments.command == "milky-way":
         write_milky_way(arguments.cache, arguments.out)
     elif arguments.command == "build-faint-stars":
