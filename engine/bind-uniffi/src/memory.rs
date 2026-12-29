@@ -44,9 +44,13 @@ fn unchanged_maps(smaps: impl BufRead) -> Vec<Map> {
     for line in smaps.lines().map_while(Result::ok) {
         if line.contains('-') && line.starts_with(|digit: char| digit.is_ascii_hexdigit()) {
             last = read_map(&line);
-        } else if let Some(size) = line.strip_prefix("Anonymous:") {
-            let is_unchanged = size.trim() == "0 kB";
-            unchanged.extend(last.take().filter(|_| is_unchanged));
+        } else if let Some((name, size)) = line.split_once(':') {
+            let is_empty = size.trim() == "0 kB";
+            match name {
+                "Anonymous" => last = last.filter(|_| is_empty),
+                "Swap" => unchanged.extend(last.take().filter(|_| is_empty)),
+                _ => {}
+            }
         }
     }
     unchanged
@@ -149,21 +153,32 @@ mod tests {
 10000-12000 r--p 00001000 fe:01 77                         /data/app/a/base.apk
 Size:                  8 kB
 Anonymous:             0 kB
+Swap:                  0 kB
 12000-14000 r-xp 00003000 fe:01 77                         /data/app/a/lib/x.so
 VmFlags: rd ex mr mw me
 Anonymous:             0 kB
+Swap:                  0 kB
 14000-15000 r--p 00005000 fe:01 77                         /data/app/a/lib/x.so
 Anonymous:             4 kB
+Swap:                  0 kB
 15000-16000 rw-p 00006000 fe:01 77                         /data/app/a/lib/x.so
 Anonymous:             0 kB
+Swap:                  0 kB
 16000-17000 r--s 00007000 fe:01 77                         /data/app/a/base.apk
 Anonymous:             0 kB
+Swap:                  0 kB
 17000-18000 r--p 00000000 fe:01 78                         /system/framework/x.apk
 Anonymous:             0 kB
+Swap:                  0 kB
 18000-19000 r--p 00000000 00:00 0                          [anon:.bss]
 Anonymous:             0 kB
+Swap:                  0 kB
 19000-1a000 r--p 00000000 00:00 0
 Anonymous:             0 kB
+Swap:                  0 kB
+1a000-1b000 r--p 00005000 fe:01 77                         /data/app/a/lib/x.so
+Anonymous:             0 kB
+Swap:                  4 kB
 ";
 
     fn own_maps() -> Vec<(Range<usize>, u32)> {
@@ -199,7 +214,7 @@ Anonymous:             0 kB
                 map(0x17000..0x18000, false),
             ]
         );
-        assert!(unchanged_maps(&b"10000 r--p\nAnonymous: 0 kB\n"[..]).is_empty());
+        assert!(unchanged_maps(&b"10000 r--p\nAnonymous: 0 kB\nSwap: 0 kB\n"[..]).is_empty());
     }
 
     #[test]

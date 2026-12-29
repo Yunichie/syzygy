@@ -600,6 +600,7 @@ class SkyEngineTest {
                 engine.attach(window(), SIZE_PX, SIZE_PX, backend)
                 assertTrue(engine.frameAt(0uL).drew)
                 engine.giveBackPacks()
+                shell("cmd activity compact full app.syzygy")
                 giveBackMemory()
                 assertTrue(engine.search("Sirius", List(9) { "" }).isNotEmpty())
                 engine.send(Command.Zoom(1.1f))

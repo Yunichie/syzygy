@@ -45,7 +45,7 @@ internal fun withAnimationsScaled(
     }
 }
 
-private fun shell(command: String): String {
+internal fun shell(command: String): String {
     val output = InstrumentationRegistry.getInstrumentation().uiAutomation.executeShellCommand(command)
     return ParcelFileDescriptor.AutoCloseInputStream(output).use { it.readBytes().decodeToString().trim() }
 }
