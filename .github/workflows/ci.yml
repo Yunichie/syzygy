@@ -82,119 +82,107 @@ jobs:
       - run: uv run ruff format --check .
       - run: uv run python -m unittest discover
 
-  pack:
+  release:
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
-    defaults:
-      run:
-        working-directory: pipeline
-    outputs:
-      key: ${{ steps.key.outputs.key }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - id: key
-        run: echo "key=packs-${{ hashFiles('pipeline/sources.toml', 'pipeline/pyproject.toml', 'pipeline/uv.lock', 'pipeline/reference/**', 'pipeline/syzygy_pipeline/**') }}" >> "$GITHUB_OUTPUT"
-      - name: Find the packs built from these sources
-        id: pack
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: pipeline/build/assets
-          key: ${{ steps.key.outputs.key }}
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-        if: steps.pack.outputs.cache-hit != 'true'
-        with:
-          version: 0.13.6
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: pipeline/build/cache
-          key: catalogues-${{ hashFiles('pipeline/sources.toml') }}
-          restore-keys: catalogues-
-      - name: Download the catalogues that are missing
-        if: steps.pack.outputs.cache-hit != 'true'
-        env:
-          FETCH: |
-            import tomllib
-            from pathlib import Path
-            from syzygy_pipeline.fetch import fetch
-            from syzygy_pipeline.maps import MAPS
-            sources = tomllib.loads(Path("sources.toml").read_text())
-            for name in ("gaia_dr3_bright", "hipparcos", "tycho2", "de440s", "tzdata", "openngc", "openngc_addendum", *MAPS):
-                fetch(sources[name], Path("build/cache"))
-        run: |
-          for _ in 1 2 3; do
-            uv run --locked python -c "$FETCH" && exit 0
-            sleep 60
-          done
-          exit 1
-      - name: Build the core pack
-        if: steps.pack.outputs.cache-hit != 'true'
-        run: uv run --locked python -m syzygy_pipeline build-core --cache build/cache --out build/assets/core.syzp
-      - name: Build the deep-sky pack
-        if: steps.pack.outputs.cache-hit != 'true'
-        run: uv run --locked python -m syzygy_pipeline build-deep-sky --cache build/cache --out build/assets/deep-sky.syzp
-      - name: Build the cities pack
-        if: steps.pack.outputs.cache-hit != 'true'
-        run: uv run --locked python -m syzygy_pipeline build-cities --cache build/cache --out build/assets/cities.syzp
-
-  android:
-    needs: pack
-    strategy:
-      fail-fast: false
-      matrix:
-        task: [build, device]
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 20
     defaults:
       run:
         working-directory: android
     env:
       ORG_GRADLE_PROJECT_goldenPacks: true
       ORG_GRADLE_PROJECT_galaxiesAllowed: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/android-setup
+      - name: Use the small test packs
+        run: |
+          mkdir -p ../pipeline/build/assets
+          cp ../engine/skydata/tests/data/golden.syzp ../pipeline/build/assets/core.syzp
+          for pack in deep-sky cities faint-stars asteroids galaxies; do
+            cp "../engine/skydata/tests/data/golden-$pack.syzp" "../pipeline/build/assets/$pack.syzp"
+          done
+      - run: ./gradlew assembleRelease ktlintCheck lintDebug testDebugUnitTest
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: release-reports
+          path: android/app/build/reports
+
+  device-build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      ORG_GRADLE_PROJECT_goldenPacks: true
+      ORG_GRADLE_PROJECT_abi: x86_64
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Find the packs built from these sources
+        id: packs
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: pipeline/build/assets
+          key: packs-${{ hashFiles('pipeline/sources.toml', 'pipeline/pyproject.toml', 'pipeline/uv.lock', 'pipeline/reference/**', 'pipeline/syzygy_pipeline/**') }}
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        if: steps.packs.outputs.cache-hit != 'true'
+        with:
+          version: 0.13.6
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: catalogues
+        if: steps.packs.outputs.cache-hit != 'true'
+        with:
+          path: pipeline/build/cache
+          key: catalogues-${{ hashFiles('pipeline/sources.toml') }}
+          restore-keys: catalogues-
+      - name: Build the core, deep-sky and cities packs
+        if: steps.packs.outputs.cache-hit != 'true'
+        working-directory: pipeline
+        run: |
+          for pack in core deep-sky cities; do
+            for wait_s in 20 60 0; do
+              uv run --locked python -m syzygy_pipeline "build-$pack" --cache build/cache --out "build/assets/$pack.syzp" && break
+              sleep "$wait_s"
+            done
+            [ -f "build/assets/$pack.syzp" ]
+          done
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: steps.packs.outputs.cache-hit != 'true' && steps.catalogues.outputs.cache-hit != 'true'
+        with:
+          path: pipeline/build/cache
+          key: catalogues-${{ hashFiles('pipeline/sources.toml') }}
+      - name: Use the small faint star, asteroid and galaxy packs
+        run: |
+          for pack in faint-stars asteroids galaxies; do
+            cp "engine/skydata/tests/data/golden-$pack.syzp" "pipeline/build/assets/$pack.syzp"
+          done
+      - uses: ./.github/actions/android-setup
+      - run: ./gradlew assembleDebug assembleDebugAndroidTest
+        working-directory: android
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: device-apks
+          path: android/app/build/outputs/apk
+          compression-level: 0
+          retention-days: 1
+
+  device:
+    needs: device-build
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
       SYSTEM_IMAGE: system-images;android-36;default;x86_64
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: pipeline/build/assets
-          key: ${{ needs.pack.outputs.key }}
-          fail-on-cache-miss: true
-      - name: Use the small faint star, asteroid and galaxy packs
-        run: |
-          cp ../engine/skydata/tests/data/golden-faint-stars.syzp ../pipeline/build/assets/faint-stars.syzp
-          cp ../engine/skydata/tests/data/golden-asteroids.syzp ../pipeline/build/assets/asteroids.syzp
-          cp ../engine/skydata/tests/data/golden-galaxies.syzp ../pipeline/build/assets/galaxies.syzp
-      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
-        with:
-          distribution: temurin
-          java-version: 21
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/.gradle/caches
-            ~/.gradle/wrapper
-          key: gradle-${{ matrix.task }}-${{ hashFiles('android/gradle/**', 'android/**/*.kts') }}
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          workspaces: engine
-          key: ${{ matrix.task }}
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-      - name: Install the Android SDK packages
-        run: |
-          ndk=$(sed -n 's/^ndk = "\(.*\)"/\1/p' gradle/libs.versions.toml)
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" platform-tools "platforms;android-37.2" "build-tools;36.1.0" "ndk;$ndk" > /dev/null
-      - run: cargo install cargo-ndk --version 4.1.2 --locked
-      - name: Build, lint and run the JVM tests
-        if: matrix.task == 'build'
-        run: ./gradlew assembleRelease ktlintCheck lintDebug testDebugUnitTest
-      - name: Build the device tests
-        if: matrix.task == 'device'
-        run: ./gradlew assembleDebug assembleDebugAndroidTest
       - name: Start the emulator
-        if: matrix.task == 'device'
         run: |
           sudo chmod 666 /dev/kvm
           export ANDROID_AVD_HOME="$RUNNER_TEMP/avd"
@@ -204,24 +192,28 @@ jobs:
           echo "hw.gpu.enabled=yes" >> "$ANDROID_AVD_HOME/ci.avd/config.ini"
           nohup "$ANDROID_HOME/emulator/emulator" -avd ci -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect > "$RUNNER_TEMP/emulator.log" 2>&1 &
           echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: device-apks
+          path: android/app/build/outputs/apk
       - name: Keep system error dialogs off the screen
-        if: matrix.task == 'device'
         run: timeout 300 adb wait-for-device shell 'until settings put global hide_error_dialogs 1; do sleep 1; done'
-      - name: Run the device tests
-        if: matrix.task == 'device'
-        run: ./device-tests.sh
+      - run: android/device-tests.sh ${{ matrix.part }} ${{ strategy.job-total }}
+      - name: Keep the device's log
+        if: failure()
+        run: adb logcat -b all -d > "$RUNNER_TEMP/device.log"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
         with:
-          name: android-${{ matrix.task }}-reports
+          name: device-${{ matrix.part }}-reports
           path: |
-            android/app/build/reports
-            android/app/build/outputs/androidTest-results
+            android/app/build/outputs/device-tests.txt
             ${{ runner.temp }}/emulator.log
+            ${{ runner.temp }}/device.log
 
   gate:
     if: always()
-    needs: [rust-lint, rust-test, pipeline, pack, android]
+    needs: [rust-lint, rust-test, pipeline, release, device-build, device]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions: {}

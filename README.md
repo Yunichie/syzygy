@@ -69,6 +69,7 @@ cd android
 ./gradlew assembleRelease ktlintCheck lintDebug
 ./gradlew testDebugUnitTest
 ./device-tests.sh                       # needs a device or emulator; fails if fewer tests ran than are written
+./device-tests.sh 2 14                  # runs the second of 14 parts with the APKs already built
 
 # Engine
 cd engine

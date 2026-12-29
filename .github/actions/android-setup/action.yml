@@ -1,0 +1,29 @@
+name: android-setup
+description: Java, caches, Android SDK packages and cargo-ndk for a Gradle build
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+      with:
+        distribution: temurin
+        java-version: 21
+    - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          ~/.gradle/caches
+          ~/.gradle/wrapper
+        key: gradle-${{ github.job }}-${{ hashFiles('android/gradle/**', 'android/**/*.kts') }}
+        restore-keys: gradle-${{ github.job }}-
+    - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      with:
+        workspaces: engine
+        save-if: ${{ github.ref == 'refs/heads/main' }}
+    - name: Install the Android SDK packages
+      shell: bash
+      working-directory: android
+      run: |
+        ndk=$(sed -n 's/^ndk = "\(.*\)"/\1/p' gradle/libs.versions.toml)
+        "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" platform-tools "platforms;android-37.2" "build-tools;36.1.0" "ndk;$ndk" > /dev/null
+    - shell: bash
+      run: cargo install cargo-ndk --version 4.1.2 --locked
