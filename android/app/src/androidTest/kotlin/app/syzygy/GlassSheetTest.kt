@@ -124,7 +124,7 @@ class GlassSheetTest {
     fun aSheetCanBeCaughtMidway() =
         withSheet { restTop ->
             stop = SheetStop.FULL
-            assertTrue(eventually { top() < restTop - 20 * density })
+            assertTrue(eventually { top() < restTop - 100 * density })
             drag(10, 10f)
             settles(SheetStop.REST)
             assertTrue("${top()} is not $restTop", eventually { abs(top() - restTop) <= 1 })
