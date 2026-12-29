@@ -62,7 +62,6 @@ pub(crate) fn buffer(
 pub(crate) fn draw(
     pass: &mut wgpu::RenderPass<'_>,
     pipeline: &Pipeline,
-    view: &wgpu::BindGroup,
     buffer: &wgpu::Buffer,
     first_byte: u64,
     ranges: impl IntoIterator<Item = Range<u32>>,
@@ -75,7 +74,6 @@ pub(crate) fn draw(
         return;
     }
     pass.set_pipeline(pipeline);
-    pass.set_bind_group(0, view, &[]);
     let first_pair = first_byte - PADDING_BYTES as u64;
     for (slot, start) in (0..).zip((first_pair..).step_by(PAIR_BYTES)).take(SLOTS) {
         pass.set_vertex_buffer(slot, buffer.slice(start..));

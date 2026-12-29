@@ -3,6 +3,7 @@ mod shader;
 
 mod arcs;
 mod caps;
+mod cover;
 mod deep_sky;
 mod discs;
 mod frame;
@@ -21,8 +22,10 @@ use std::ops::Range;
 
 use arcs::ArcsPipeline;
 use caps::Window;
+use cover::{Area, Cover};
 use deep_sky::DeepSkyPipeline;
 use discs::DiscsPipeline;
+pub use discs::SmallerMaps;
 use frame::FrameInstances;
 use glass::{Band, GlassPipeline, sky_format};
 use ground::{GroundPipeline, Horizon};
@@ -34,7 +37,7 @@ use raw_window_handle::{RawDisplayHandle, RawWindowHandle};
 use shader::Shader;
 use sky::SkyPipeline;
 pub use sky::{SkySun, sky_at};
-use view::ViewUniforms;
+use view::VIEWS;
 
 pub const MAX_BODIES: usize = 265;
 pub const MAX_DISCS: usize = 9;
@@ -421,12 +424,12 @@ impl SurfaceRenderer {
     pub fn upload_map(
         &mut self,
         slot: usize,
-        size_px: [u32; 2],
         rgba: &[u8],
+        smaller: &SmallerMaps,
     ) -> Result<(), RenderError> {
         self.pipelines
             .discs
-            .upload(&self.gpu.device, &self.gpu.queue, slot, size_px, rgba)
+            .upload(&self.gpu.device, &self.gpu.queue, slot, rgba, smaller)
     }
 
     pub fn gpu_info(&self) -> GpuInfo {
@@ -461,7 +464,7 @@ impl SurfaceRenderer {
 const QUICK_FRAMES: u8 = 3;
 
 struct Pipelines {
-    views: [ViewUniforms; 3],
+    views: [wgpu::BindGroup; VIEWS],
     sky: SkyPipeline,
     milky_way: MilkyWayPipeline,
     deep_sky: DeepSkyPipeline,
@@ -484,10 +487,12 @@ impl Pipelines {
         size_px: [u32; 2],
         geometry: Geometry<'_>,
     ) -> Result<Self, RenderError> {
-        let views = [(); 3].map(|()| ViewUniforms::new(device));
-        let layout = views[0].layout();
         let sky_format = sky_format(format);
         let frame = FrameInstances::new(device);
+        let [first, second, third] = [0, 1, 2].map(|slot| frame.uniforms(device, "view", slot));
+        let (layout, view) = first;
+        let views = [view, second.1, third.1];
+        let layout = &layout;
         let buffer = frame.buffer();
         let discs = DiscsPipeline::new(device, queue, sky_format, layout, buffer);
         Ok(Self {
@@ -500,7 +505,7 @@ impl Pipelines {
             discs,
             ground: GroundPipeline::new(device, sky_format, layout),
             labels: LabelsPipeline::new(device, sky_format, layout, buffer),
-            glass: GlassPipeline::new(device, format, size_px),
+            glass: GlassPipeline::new(device, format, size_px, &frame),
             views,
             frame,
             quick_frames: 0,
@@ -518,7 +523,7 @@ impl Pipelines {
             return Self::new(&gpu.device, &gpu.queue, format, [1, 1], geometry);
         };
         if format != LIKELY_FORMAT {
-            pipelines.glass = GlassPipeline::new(&gpu.device, format, [1, 1]);
+            pipelines.glass = GlassPipeline::new(&gpu.device, format, [1, 1], &pipelines.frame);
         }
         pipelines.set_geometry(&gpu.device, geometry)?;
         Ok(pipelines)
@@ -542,27 +547,33 @@ impl Pipelines {
         draw: &DrawList,
     ) -> Result<(), RenderError> {
         self.deep_sky.check(draw.deep_sky_count)?;
-        let is_quick = self.quick_frames > 0;
         if self.quick_frames > 1 {
             self.quick_frames -= 1;
         }
         self.frame.clear();
-        self.points.write_bodies(
-            &mut self.frame,
-            &draw.bodies,
-            is_quick.then_some(draw.limit_mag),
-        )?;
+        self.points
+            .write_bodies(&mut self.frame, &draw.bodies, draw.limit_mag)?;
         self.points
             .write_faint(device, &draw.faint_stars, draw.faint_version)?;
         self.deep_sky
             .write_galaxies(device, &draw.galaxies, draw.galaxy_version)?;
-        let only_on = is_quick.then(|| {
-            let screen_px = self.glass.screen_px();
-            let horizon = Horizon::new(&draw.camera, draw.ground_level, screen_px);
-            [screen_px[0], horizon.sky_rows.end].map(|side_px| side_px as f32)
-        });
-        self.discs.write(&mut self.frame, &draw.discs, only_on)?;
-        self.glass.write(device, queue, pixels_per_dp, draw)?;
+        let screen_px = self.glass.screen_px();
+        let horizon = Horizon::new(&draw.camera, draw.ground_level, screen_px);
+        let sky_px = [screen_px[0], horizon.sky_rows.end].map(|side_px| side_px as f32);
+        self.discs.write(&mut self.frame, &draw.discs, sky_px)?;
+        self.glass
+            .write(device, &mut self.frame, pixels_per_dp, draw)?;
+        view::write(
+            &mut self.frame,
+            screen_px,
+            pixels_per_dp,
+            draw,
+            self.glass.bands(),
+        );
+        let [whole, ..] = self.glass.bands();
+        let screen = Window::new(screen_px, &whole.rows, pixels_per_dp, draw);
+        self.points.look(&screen, draw.limit_mag);
+        self.lines.look(&screen);
         self.arcs.write(&mut self.frame, &draw.arcs)?;
         self.labels.write_labels(&mut self.frame, &draw.labels)?;
         self.frame.write(queue);
@@ -572,10 +583,10 @@ impl Pipelines {
     fn draw_sky(
         &self,
         pass: &mut wgpu::RenderPass<'_>,
-        view: &ViewUniforms,
+        view: &wgpu::BindGroup,
         band: &Band,
         window: &Window,
-        size: wgpu::Extent3d,
+        cover: &Cover,
         draw: &DrawList,
     ) {
         let Self {
@@ -590,47 +601,62 @@ impl Pipelines {
             labels,
             ..
         } = self;
-        let (width_px, height_px) = (size.width as f32, size.height as f32);
-        pass.set_viewport(0.0, -(band.lift_px as f32), width_px, height_px, 0.0, 1.0);
-        let keep = |pass: &mut wgpu::RenderPass<'_>, rows: &Range<u32>| {
+        let [width_px, height_px] = cover.screen_px;
+        let lift_px = band.lift_px as f32;
+        pass.set_bind_group(0, view, &[]);
+        pass.set_viewport(0.0, -lift_px, width_px as f32, height_px as f32, 0.0, 1.0);
+        let keep_area = |pass: &mut wgpu::RenderPass<'_>, Area { columns, rows }: Area| {
             let [start, end] = [rows.start, rows.end]
                 .map(|row| row.clamp(band.rows.start, band.rows.end) - band.lift_px);
-            pass.set_scissor_rect(0, start, size.width, end.saturating_sub(start));
+            let rows = start..end.max(start);
+            Area { columns, rows }.keep(pass);
+        };
+        let keep = |pass: &mut wgpu::RenderPass<'_>, rows: &Range<u32>| {
+            let columns = 0..width_px;
+            let rows = rows.clone();
+            keep_area(pass, Area { columns, rows });
         };
         let Horizon {
             sky_rows,
             ground_rows,
-        } = Horizon::new(&draw.camera, draw.ground_level, [size.width, size.height]);
-        keep(pass, &sky_rows);
-        if draw.sun.is_some() {
-            sky.draw(pass, view.bind_group());
+        } = Horizon::new(&draw.camera, draw.ground_level, cover.screen_px);
+        let [sky_rows, ground_rows] = [sky_rows, ground_rows]
+            .map(|rows| rows.start.max(band.rows.start)..rows.end.min(band.rows.end));
+        if !sky_rows.is_empty() {
+            cover.beside(&sky_rows, |area| {
+                keep_area(pass, area);
+                if draw.sun.is_some() {
+                    sky.draw(pass);
+                }
+                if draw.milky_way_alpha > 0.0
+                    && let Some(map) = discs.map(MILKY_WAY_MAP)
+                {
+                    milky_way.draw(pass, map);
+                }
+            });
+            keep(pass, &sky_rows);
+            let is_first_frame = self.quick_frames + 1 == QUICK_FRAMES;
+            if !is_first_frame {
+                deep_sky.draw(pass, draw.deep_sky_count);
+            }
+            if draw.deep_sky_alpha > 0.0 {
+                deep_sky.draw_galaxies(pass);
+            }
+            arcs.draw(pass);
+            if draw.line_alpha > 0.0 {
+                lines.draw(pass, window);
+            }
+            points.draw_stars(pass, window, draw.limit_mag);
+            points.draw_faint(pass, window, draw.limit_mag);
+            discs.draw(pass);
+            points.draw_bodies(pass);
         }
-        if draw.milky_way_alpha > 0.0
-            && let Some(map) = discs.map(MILKY_WAY_MAP)
-        {
-            milky_way.draw(pass, view.bind_group(), map);
-        }
-        let is_first_frame = self.quick_frames + 1 == QUICK_FRAMES;
-        if !is_first_frame {
-            deep_sky.draw(pass, view.bind_group(), draw.deep_sky_count);
-        }
-        if draw.deep_sky_alpha > 0.0 {
-            deep_sky.draw_galaxies(pass, view.bind_group());
-        }
-        arcs.draw(pass, view.bind_group());
-        if draw.line_alpha > 0.0 {
-            lines.draw(pass, view.bind_group(), window);
-        }
-        points.draw_stars(pass, view.bind_group(), window, draw.limit_mag);
-        points.draw_faint(pass, view.bind_group(), window, draw.limit_mag);
-        discs.draw(pass, view.bind_group());
-        points.draw_bodies(pass, view.bind_group());
-        if !ground_rows.is_empty() {
-            keep(pass, &ground_rows);
-            ground.draw(pass, view.bind_group());
-        }
+        cover.beside(&ground_rows, |area| {
+            keep_area(pass, area);
+            ground.draw(pass);
+        });
         keep(pass, &band.rows);
-        labels.draw(pass, view.bind_group());
+        labels.draw(pass);
     }
 }
 
@@ -749,24 +775,10 @@ fn draw_frame(
     draw: &DrawList,
 ) {
     let glass = &pipelines.glass;
-    let size = target.texture().size();
-    let whole = Band {
-        rows: 0..size.height,
-        lift_px: 0,
-    };
-    let [upper, lower] = glass.bands();
-    let bands = [&whole, upper, lower];
-    for (view, band) in pipelines.views.iter().zip(bands) {
-        view.write(
-            &gpu.queue,
-            size.width,
-            size.height,
-            pixels_per_dp,
-            draw,
-            band.lift_px,
-        );
-    }
-    let window = Window::new([size.width, size.height], pixels_per_dp, draw);
+    let screen_px = glass.screen_px();
+    let [whole, ..] = glass.bands();
+    let [whole_view, ..] = &pipelines.views;
+    let window = |band: &Band| Window::new(screen_px, &band.rows, pixels_per_dp, draw);
     let [r, g, b] = draw.sky_linear.map(f64::from);
     let sky_color = wgpu::Color { r, g, b, a: 1.0 };
     let mut encoder = gpu
@@ -776,23 +788,30 @@ fn draw_frame(
         pipelines
             .views
             .iter()
-            .zip(bands)
+            .zip(glass.bands())
             .skip(1)
             .filter(|(_, band)| !band.rows.is_empty())
     };
     if behind_glass().next().is_some() {
         let mut pass = begin_pass(&mut encoder, glass.sky(), sky_color);
         for (view, band) in behind_glass() {
-            pipelines.draw_sky(&mut pass, view, band, &window, size, draw);
+            let cover = Cover::none(screen_px);
+            pipelines.draw_sky(&mut pass, view, band, &window(band), &cover, draw);
         }
     }
     glass.soften(&mut encoder);
     {
         let mut pass = begin_pass(&mut encoder, target, sky_color);
+        let cover = Cover::behind(&draw.lenses, screen_px);
         if glass.is_copied() {
-            glass.copy(&mut pass);
+            cover.beside(&whole.rows, |area| {
+                area.keep(&mut pass);
+                glass.copy(&mut pass);
+            });
+            let [width_px, height_px] = screen_px;
+            pass.set_scissor_rect(0, 0, width_px, height_px);
         } else {
-            pipelines.draw_sky(&mut pass, &pipelines.views[0], &whole, &window, size, draw);
+            pipelines.draw_sky(&mut pass, whole_view, whole, &window(whole), &cover, draw);
         }
         glass.draw(&mut pass);
     }
@@ -816,35 +835,6 @@ fn begin_pass<'a>(
         })],
         ..wgpu::RenderPassDescriptor::default()
     })
-}
-
-fn uniform_layout(
-    device: &wgpu::Device,
-    label: &str,
-    buffer: &wgpu::Buffer,
-) -> (wgpu::BindGroupLayout, wgpu::BindGroup) {
-    let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-        label: Some(label),
-        entries: &[wgpu::BindGroupLayoutEntry {
-            binding: 0,
-            visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
-            ty: wgpu::BindingType::Buffer {
-                ty: wgpu::BufferBindingType::Uniform,
-                has_dynamic_offset: false,
-                min_binding_size: None,
-            },
-            count: None,
-        }],
-    });
-    let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-        label: Some(label),
-        layout: &layout,
-        entries: &[wgpu::BindGroupEntry {
-            binding: 0,
-            resource: buffer.as_entire_binding(),
-        }],
-    });
-    (layout, bind_group)
 }
 
 fn texture_layout(device: &wgpu::Device, label: &str) -> wgpu::BindGroupLayout {
@@ -1177,13 +1167,10 @@ mod tests {
                         .upload(&gpu.device, &gpu.queue, rect, alpha)?;
                 }
                 Upload::Map(slot, [width_px, height_px], rgba) => {
-                    pipelines.discs.upload(
-                        &gpu.device,
-                        &gpu.queue,
-                        slot,
-                        [width_px, height_px],
-                        rgba,
-                    )?;
+                    let smaller = SmallerMaps::new([width_px, height_px], rgba)?;
+                    pipelines
+                        .discs
+                        .upload(&gpu.device, &gpu.queue, slot, rgba, &smaller)?;
                 }
             }
         }

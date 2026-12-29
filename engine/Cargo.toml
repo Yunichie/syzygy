@@ -47,3 +47,12 @@ opt-level = "z"
 
 [profile.release.package.bind-uniffi]
 opt-level = "z"
+
+[profile.release.package.wgpu]
+opt-level = "s"
+
+[profile.release.package.wgpu-core]
+opt-level = "s"
+
+[profile.release.package.wgpu-hal]
+opt-level = "s"

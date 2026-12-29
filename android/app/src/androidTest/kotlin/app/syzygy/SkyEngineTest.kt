@@ -1,5 +1,6 @@
 package app.syzygy
 
+import android.graphics.Bitmap
 import android.graphics.ImageFormat
 import android.media.ImageReader
 import android.os.Handler
@@ -28,6 +29,7 @@ import app.syzygy.engine.SkyEvent
 import app.syzygy.engine.SkyException
 import app.syzygy.engine.SkyLayer
 import app.syzygy.engine.SkyObject
+import app.syzygy.engine.SmallerMaps
 import app.syzygy.engine.TimeJump
 import app.syzygy.engine.giveBackMemory
 import org.junit.After
@@ -613,7 +615,10 @@ class SkyEngineTest {
             engine.send(Command.SetLayer(SkyLayer.ATMOSPHERE, false, animated = false))
             assertEquals(listOf(8u), engine.closeUpOf(8u, 0uL))
             engine.mapImage(8u)
-            assertThrows(SkyException.InvalidArgument::class.java) { engine.addMap(8u, 2u, 2u, 0uL) }
+            assertThrows(SkyException.InvalidArgument::class.java) { SmallerMaps(2u, 2u, 0uL) }
+            smallerMaps(Bitmap.createBitmap(2, 2, Bitmap.Config.ARGB_8888)).use { smaller ->
+                assertThrows(SkyException.InvalidArgument::class.java) { engine.addMap(8u, 0uL, smaller) }
+            }
             engine.send(Command.Zoom(1.1f))
             val next = engine.frameAt(FRAME_NS)
             assertTrue(next.drew && next.mapRequests.isEmpty())

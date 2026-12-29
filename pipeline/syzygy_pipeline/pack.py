@@ -145,6 +145,9 @@ def _encode_blocks(table: np.ndarray, rows_per_block: int) -> bytes:
     lows = np.minimum.reduceat(table, firsts)
     spans = np.maximum.reduceat(table, firsts) - lows
     widths = sum((spans >> place > 0).astype(np.uint8) for place in range(32))
+    lowest = lows + spans - (1 << widths.astype(np.int64)) + 1
+    for block in range(1, len(lows)):
+        lows[block] = np.clip(lows[block - 1], lowest[block], lows[block])
     block_of = np.arange(len(table)) // rows_per_block
     counts = np.diff(np.append(firsts, len(table)))
     ends = np.cumsum(counts * widths.sum(axis=1))

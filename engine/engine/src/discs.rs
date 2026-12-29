@@ -6,7 +6,7 @@ use crate::camera::Camera;
 use crate::maps::Maps;
 use crate::scene::Scene;
 use crate::select::Target;
-use crate::{Core, deep_sky, dot_radius_px, to_f32};
+use crate::{Core, SMALLEST_DOT_DP, deep_sky, dot_radius_px, to_f32};
 
 const MIN_RADIUS_DP: f64 = 6.0;
 const RING_RADIUS_DP: f64 = 23.0;
@@ -43,7 +43,9 @@ pub(crate) fn drawn(scene: &Scene, camera: &Camera, body: usize) -> Drawn {
     }
     if is_covered(scene, &place) {
         Drawn::Hidden
-    } else if radius_px > dot_radius_px(scene, camera, place.v_mag) {
+    } else if radius_px > SMALLEST_DOT_DP / 2.0 * camera.pixels_per_dp
+        && radius_px > dot_radius_px(scene, camera, place.v_mag)
+    {
         Drawn::Disc { radius_px }
     } else {
         Drawn::Dot
@@ -56,6 +58,7 @@ pub(crate) fn is_covered(scene: &Scene, place: &BodyPlace) -> bool {
         .filter_map(|cover| scene.places[cover])
         .any(|cover| {
             cover.distance_au < place.distance_au
+                && dot(cover.direction, place.direction) > 1.0 - cover.radius_rad.powi(2)
                 && separation_rad(cover.direction, place.direction) + place.radius_rad
                     < cover.radius_rad
         })
@@ -109,6 +112,7 @@ pub(crate) fn fill(
     dots.clear();
     discs.clear();
     maps.begin_frame();
+    let how: [Drawn; BODY_COUNT] = std::array::from_fn(|body| drawn(scene, camera, body));
     let distance_au = |body: usize| scene.places[body].map_or(0.0, |place| place.distance_au);
     let mut order: [usize; BODY_COUNT] = std::array::from_fn(|body| body);
     order.sort_unstable_by(|&a, &b| distance_au(b).total_cmp(&distance_au(a)));
@@ -116,7 +120,7 @@ pub(crate) fn fill(
         let Some(place) = scene.places[body] else {
             continue;
         };
-        match drawn(scene, camera, body) {
+        match how[body] {
             Drawn::Dot => dots.push(bodies.point(body, &place)),
             Drawn::Disc { radius_px } => {
                 let Some(disc) = disc(scene, camera, bodies, maps, body, &place, radius_px) else {
@@ -138,7 +142,8 @@ pub(crate) fn fill(
     }
     for body in 0..BODY_COUNT {
         if let Some(place) = scene.places[body]
-            && let Some(gap_px) = gap_radius_px(scene, camera, body, &place)
+            && let (Drawn::Dot, Drawn::Disc { radius_px }) = (how[body], how[MOON])
+            && let Some(gap_px) = gap_radius_px(scene, camera, &place, radius_px)
         {
             discs.extend(
                 disc(scene, camera, bodies, maps, body, &place, gap_px).map(|gap| DiscInstance {
@@ -162,12 +167,7 @@ fn in_view(camera: &Camera, centre_px: [f32; 2], reach_px: f64) -> bool {
         })
 }
 
-fn gap_radius_px(scene: &Scene, camera: &Camera, body: usize, place: &BodyPlace) -> Option<f64> {
-    let (Drawn::Dot, Drawn::Disc { radius_px }) =
-        (drawn(scene, camera, body), drawn(scene, camera, MOON))
-    else {
-        return None;
-    };
+fn gap_radius_px(scene: &Scene, camera: &Camera, place: &BodyPlace, radius_px: f64) -> Option<f64> {
     let screen_px = |place: &BodyPlace| camera.project(scene.drawn_horizontal(place.direction));
     let [moon_x_px, moon_y_px] = screen_px(&scene.places[MOON]?)?;
     let [x_px, y_px] = screen_px(place)?;

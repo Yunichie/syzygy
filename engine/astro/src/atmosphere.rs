@@ -42,6 +42,10 @@ pub fn extinction_mag(apparent_altitude_rad: f64) -> f64 {
     EXTINCTION_MAG_PER_AIRMASS * (airmass(apparent_altitude_rad) - 1.0)
 }
 
+pub fn most_extinction_mag(sin_altitude: f64) -> f64 {
+    EXTINCTION_MAG_PER_AIRMASS * (1.0 / sin_altitude.abs() - 1.0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -55,6 +59,18 @@ mod tests {
         for (degrees, expected) in [(90.0_f64, 0.0), (30.0, 0.248), (10.0, 1.146)] {
             let actual = extinction_mag(degrees.to_radians());
             assert!((actual - expected).abs() <= 2e-3, "{actual} at {degrees}");
+        }
+    }
+
+    #[test]
+    fn extinction_stays_below_its_quick_estimate() {
+        for hundredth in 0..=9_000 {
+            let altitude_rad = f64::from(hundredth).to_radians() / 100.0;
+            let (actual, most) = (
+                extinction_mag(altitude_rad),
+                most_extinction_mag(altitude_rad.sin()),
+            );
+            assert!(actual < most, "{actual} at {altitude_rad}, at most {most}");
         }
     }
 

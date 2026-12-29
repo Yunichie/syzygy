@@ -1,8 +1,10 @@
+use std::ops::Range;
+
 use crate::bits::Bits;
 
 const HEADER_LEN: usize = 16;
 const MAX_ROWS_PER_BLOCK: usize = 4_096;
-const SEEN_BITS: u64 = u64::MAX >> 7;
+const SEEN_BITS: usize = 57;
 const GROUP_ROWS: usize = 8;
 const WINDOW: usize = 264;
 
@@ -24,7 +26,6 @@ struct Row<'a> {
 struct Pattern {
     start: usize,
     row_width: usize,
-    mask: u64,
     wanted: u64,
 }
 
@@ -32,7 +33,7 @@ impl Pattern {
     fn new<const N: usize>(block: &[u8], wanted: [i32; N]) -> Option<Self> {
         let (start, columns) = block.split_first_chunk()?;
         let (lows, widths) = columns.split_at_checked(N * 4)?;
-        let (mut mask, mut packed, mut row_width) = (0_u64, 0_u64, 0_u32);
+        let (mut packed, mut row_width) = (0_u64, 0_u32);
         for ((low, width), wanted) in lows.as_chunks().0.iter().zip(widths).zip(wanted) {
             let width = Some(u32::from(*width)).filter(|&width| width <= u32::BITS)?;
             let above_low = i64::from(wanted) - i64::from(i32::from_le_bytes(*low));
@@ -40,15 +41,13 @@ impl Pattern {
             if u32::BITS - above_low.leading_zeros() > width {
                 return None;
             }
-            mask |= ((1 << width) - 1_u64).unbounded_shl(row_width);
             packed |= u64::from(above_low).unbounded_shl(row_width);
             row_width += width;
         }
         Some(Self {
             start: usize::try_from(u32::from_le_bytes(*start)).ok()?,
             row_width: usize::try_from(row_width).ok()?,
-            mask: mask & SEEN_BITS,
-            wanted: packed & SEEN_BITS,
+            wanted: packed & (u64::MAX >> (64 - SEEN_BITS)),
         })
     }
 
@@ -58,34 +57,43 @@ impl Pattern {
         groups: usize,
         check: impl Fn(usize) -> Option<usize>,
     ) -> Option<usize> {
-        if self.mask == 0 {
-            return (0..groups).find_map(check);
-        }
-        let spare = SEEN_BITS.count_ones() - (u64::BITS - self.mask.leading_zeros());
-        let per_word = 1 + usize::try_from(spare).ok()? / self.row_width.max(1);
-        match GROUP_ROWS.div_ceil(per_word) {
-            1 => self.scan::<1>(data, GROUP_ROWS, groups, check),
-            2 => self.scan::<2>(data, GROUP_ROWS / 2, groups, check),
-            3 => self.scan::<3>(data, 3, groups, check),
-            4 => self.scan::<4>(data, 2, groups, check),
-            _ => self.scan::<GROUP_ROWS>(data, 1, groups, check),
+        match self.row_width {
+            0 => (0..groups).find_map(check),
+            1..=8 => self.scan::<1>(data, groups, check),
+            9..=19 => self.scan::<2>(data, groups, check),
+            20..=SEEN_BITS => self.scan::<4>(data, groups, check),
+            _ => self.scan::<GROUP_ROWS>(data, groups, check),
         }
     }
 
     fn scan<const WORDS: usize>(
         &self,
         data: &[u8],
-        per_word: usize,
         groups: usize,
         check: impl Fn(usize) -> Option<usize>,
     ) -> Option<usize> {
-        let lowest = self.mask & self.mask.wrapping_neg();
-        let highest = 1 << (u64::BITS - 1 - self.mask.leading_zeros());
-        let every_row = (0..per_word).fold(0, |all, row| all | 1_u64 << (row * self.row_width));
-        let fields = [self.mask, self.wanted, lowest, highest].map(|field| field * every_row);
+        let per_word = GROUP_ROWS / WORDS;
+        let seen = self.row_width.min(SEEN_BITS);
+        let left_out = (per_word * seen).saturating_sub(SEEN_BITS);
         let words = std::array::from_fn(|word| {
             let bit = self.start % 8 + word * per_word * self.row_width;
-            (bit / 8, fields.map(|field| field << (bit % 8)))
+            let first = (bit + left_out / 2) / 8;
+            let mut fields = [0; 4];
+            for start in (0..per_word).map(|row| bit + row * self.row_width) {
+                let clipped = (first * 8).saturating_sub(start);
+                let shift = start.saturating_sub(first * 8);
+                let end = (shift + seen - clipped).min(64);
+                let (lowest, highest) = (1 << shift, 1 << (end - 1));
+                let wanted = self.wanted >> clipped << shift;
+                for (field, bits) in
+                    fields
+                        .iter_mut()
+                        .zip([highest - lowest, wanted, lowest, highest])
+                {
+                    *field |= bits;
+                }
+            }
+            (first, fields)
         });
         let data = data.get(self.start / 8..)?;
         let step = self.row_width;
@@ -116,19 +124,19 @@ fn next_match<const WORDS: usize>(
     step: usize,
 ) -> Option<usize> {
     let words = *words;
-    let mut at = 0;
-    while let Some(window) = data.get(at..).and_then(<[u8]>::first_chunk::<WINDOW>) {
+    let mut rest = data;
+    while let Some(window) = rest.first_chunk::<WINDOW>() {
         let mut hits = 0;
-        for (first, [mask, wanted, lowest, highest]) in words {
+        for (first, [below_highest, wanted, lowest, highest]) in words {
             let first = first & 0xFF;
             let word = u64::from_le_bytes(std::array::from_fn(|byte| window[first + byte]));
-            let apart = (word & mask) ^ wanted;
-            hits |= apart.wrapping_sub(lowest) & !apart & highest;
+            let apart = (word ^ wanted) & below_highest;
+            hits |= apart.wrapping_sub(lowest) & highest;
         }
         if hits != 0 {
-            return Some(at / step);
+            return Some((data.len() - rest.len()) / step);
         }
-        at += step;
+        rest = rest.get(step..)?;
     }
     None
 }
@@ -210,15 +218,61 @@ impl<'a> Table<'a> {
         }
         let is_wanted = |row: &usize| self.get(*row) == Some(wanted);
         let rows_per_block = 1 << self.block_shift;
-        let firsts = (0..self.row_count).step_by(rows_per_block);
-        let mut blocks = firsts.zip(self.blocks.chunks_exact(block_len(N)?));
-        blocks.find_map(|(first, block)| {
-            let end = self.row_count.min(first + rows_per_block);
-            let pattern = Pattern::new(block, wanted)?;
-            pattern.find(self.data, (end - first).div_ceil(GROUP_ROWS), |group| {
-                let first = first + group * GROUP_ROWS;
-                (first..end.min(first + GROUP_ROWS)).find(is_wanted)
-            })
+        let mut blocks = self.blocks.chunks_exact(block_len(N)?).peekable();
+        let mut first = 0;
+        let mut most_joined = 8 * rows_per_block;
+        while let Some(mut block) = blocks.next() {
+            let pattern = Pattern::new(block, wanted);
+            let widths = block.iter().rev().take(N);
+            let block_bits = widths.map(|&width| u64::from(width)).sum::<u64>() << self.block_shift;
+            let mut end = first + rows_per_block;
+            while end - first < most_joined
+                && let Some(next) = blocks.next_if(|next| goes_on(block, next, block_bits))
+            {
+                block = next;
+                end += rows_per_block;
+            }
+            most_joined *= 2;
+            let end = end.min(self.row_count);
+            let found = pattern.and_then(|pattern| {
+                pattern.find(self.data, (end - first).div_ceil(GROUP_ROWS), |group| {
+                    let first = first + group * GROUP_ROWS;
+                    (first..end.min(first + GROUP_ROWS)).find(is_wanted)
+                })
+            });
+            if found.is_some() {
+                return found;
+            }
+            first = end;
+        }
+        None
+    }
+
+    pub(crate) fn first_at_least(&self, wanted: i32) -> usize {
+        let is_less = |value: Option<i32>| value.is_some_and(|value| value < wanted);
+        let rows_per_block = 1 << self.block_shift;
+        let blocks = 0..self.row_count.div_ceil(rows_per_block);
+        let later = partition(blocks, |block| {
+            let row = self.read(block << self.block_shift);
+            is_less(row.and_then(|mut row| row.next()?))
+        });
+        let Some(start) = later.checked_sub(1).map(|block| block << self.block_shift) else {
+            return 0;
+        };
+        let rows = start + 1..self.row_count.min(start + rows_per_block);
+        let Some((&low, &width, row)) = self
+            .row(start)
+            .and_then(|row| Some((row.lows.first()?, row.widths.first()?, row)))
+        else {
+            return start;
+        };
+        let row_width: usize = row.widths.iter().map(|&width| usize::from(width)).sum();
+        partition(rows, |at| {
+            let mut bits = row.bits.after((at - start) * row_width);
+            is_less(
+                bits.take(u32::from(width))
+                    .and_then(|more| above(low, more)),
+            )
         })
     }
 
@@ -243,8 +297,25 @@ impl<'a> Table<'a> {
     }
 }
 
+fn partition(mut range: Range<usize>, is_before: impl Fn(usize) -> bool) -> usize {
+    while !range.is_empty() {
+        let middle = usize::midpoint(range.start, range.end);
+        if is_before(middle) {
+            range.start = middle + 1;
+        } else {
+            range.end = middle;
+        }
+    }
+    range.start
+}
+
 fn above(low: [u8; 4], more: u32) -> Option<i32> {
     i32::from_le_bytes(low).checked_add_unsigned(more)
+}
+
+fn goes_on(block: &[u8], next: &[u8], block_bits: u64) -> bool {
+    let start = |block: &[u8]| Some(u64::from(u32::from_le_bytes(*block.first_chunk()?)));
+    block.get(4..) == next.get(4..) && start(next) == start(block).map(|start| start + block_bits)
 }
 
 fn block_len(columns: usize) -> Option<usize> {
@@ -310,6 +381,11 @@ mod tests {
             [1, 0],
             [0, 5],
             [0, 0],
+            [8, 0],
+            [9, 0],
+            [0, 18],
+            [20, 0],
+            [25, 32],
             [3, 2],
             [13, 32],
             [32, 30],
@@ -346,10 +422,38 @@ mod tests {
     }
 
     #[test]
+    fn finds_where_a_value_would_begin() {
+        let firsts: Vec<i32> = (0..75).map(|row| (row * row / 90) * 2 - 7).collect();
+        let lows = [-7, -7, firsts[64]];
+        let (mut bits, mut blocks) = (Vec::new(), Vec::new());
+        for (row, first) in firsts.iter().enumerate() {
+            if row % 32 == 0 {
+                let start = u32::try_from(bits.len()).unwrap();
+                blocks.push((start, [lows[row / 32], 0], [7, 5]));
+            }
+            let value = (first - lows[row / 32]).unsigned_abs();
+            bits.extend((0..7).map(|bit| (value >> bit & 1) == 1));
+            bits.extend([true; 5]);
+        }
+        let mut data = vec![0; bits.len().div_ceil(8)];
+        for (at, _) in bits.iter().enumerate().filter(|(_, bit)| **bit) {
+            data[at / 8] |= 1 << (at % 8);
+        }
+        let counts = [75, 32, 2, u32::try_from(data.len()).unwrap()];
+        let bytes = table(counts, &blocks, &data);
+        let table = Table::whole(&bytes).unwrap();
+        for wanted in -10..130 {
+            let expected = firsts.partition_point(|&first| first < wanted);
+            assert_eq!(table.first_at_least(wanted), expected, "{wanted}");
+        }
+    }
+
+    #[test]
     fn a_table_without_rows_is_empty() {
         let bytes = table([0, 1, 0, 0], &[], &[]);
         let table = Table::whole(&bytes).unwrap();
         assert_eq!((table.len(), table.get::<2>(0)), (0, None));
+        assert_eq!(table.first_at_least(3), 0);
         assert_eq!(Table::default().len(), 0);
     }
 
@@ -382,6 +486,7 @@ mod tests {
                         let _ = table.get::<2>(row);
                     }
                     let _ = table.find([0, 100]);
+                    let _ = table.first_at_least(1);
                 }
             }
         }

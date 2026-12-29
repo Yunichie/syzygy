@@ -388,20 +388,25 @@ impl Sky {
         let faint_stars = faint_stars.into_iter().flatten();
         faint_stars.for_each(|star| offer_star(&mut tap, star));
         let limit_mag = scene.deep_sky_limit_mag(camera.fov_rad);
-        let objects = core.deep_sky.visible(scene, limit_mag, near);
-        let objects = objects.map(|(index, icrs, mag)| (Target::DeepSky(index), icrs, mag, 0.0));
+        let objects =
+            core.deep_sky
+                .visible(scene, limit_mag, 0..core.deep_sky.object_count(), near);
+        for seen in objects {
+            if let Some(px) = scene.screen_px_at(camera, seen.horizontal) {
+                tap.offer(Target::DeepSky(seen.index), px, seen.mag, 0.0);
+            }
+        }
         let galaxies = is_faint.then(|| galaxies::near(core, scene, camera, at_px, radius_px));
         let asteroids = self.asteroids.shown().iter();
         let asteroids = asteroids
             .map(|&(index, place)| (Target::Asteroid(index), place.direction, place.v_mag, 0.0));
-        objects
-            .chain(galaxies.into_iter().flatten())
-            .chain(asteroids)
-            .for_each(|(target, icrs, v_mag, reach_px)| {
+        galaxies.into_iter().flatten().chain(asteroids).for_each(
+            |(target, icrs, v_mag, reach_px)| {
                 if let Some(px) = scene.screen_px(camera, icrs) {
                     tap.offer(target, px, v_mag, reach_px);
                 }
-            });
+            },
+        );
         tap.target()
     }
 
@@ -2149,6 +2154,7 @@ pub(crate) mod tests {
         sky.camera.fov_rad = FRAC_PI_2;
         let pack = crate::tests::GOLDEN_DEEP_SKY;
         assert_eq!(sky.core.add_deep_sky(crate::tests::mapped(pack)), Ok(()));
+        sky.labels.forget_held();
     }
 
     fn move_sirius(sky: &mut Sky, [x, y, z]: [f64; 3], v_mag: f64) {
@@ -2273,6 +2279,48 @@ pub(crate) mod tests {
         for id in [DARKNESS, FAINT_GALAXY] {
             assert_eq!(tap_middle(&mut facing(id, 2.0)), Some(id));
         }
+    }
+
+    #[test]
+    fn a_star_at_the_edge_of_the_screen_may_be_on_it() {
+        let mut sky = sky(1080, 2400, 3.0);
+        draw_at(&mut sky, 0);
+        let [mut on_screen, mut left_out] = [0, 0];
+        for years in [-116.0, 0.0, 85.0] {
+            sky.scene.epoch.years = years;
+            sky.scene.epoch.earth_beta = [1.01e-4, 0.0, 0.0];
+            for step in 0..9_000_u32 {
+                let shares = [0.618_034, 0.754_878, 0.569_84].map(|by| f64::from(step) * by % 1.0);
+                let around_edge = f64::from(step / 2 % 2) + 0.04 * (shares[1] - 0.5);
+                let mut place = [shares[0], around_edge];
+                place.rotate_left(step as usize % 2);
+                sky.camera.fov_rad = [0.01, 0.3, 1.5, 3.0][step as usize / 4 % 4];
+                sky.camera.altitude_rad = f64::from(step % 90).to_radians();
+                let at_px = [1080.0 * place[0], 2400.0 * place[1]];
+                let position = icrs_at(&sky, at_px);
+                let (sin, cos) = (TAU * shares[2]).sin_cos();
+                let east = astro::cross(position, [0.0, 0.0, 1.0]);
+                let north = astro::cross(position, east);
+                let length = astro::dot(east, east).sqrt();
+                let star = astro::StarVectors {
+                    position,
+                    motion_rad_per_year: [0, 1, 2]
+                        .map(|axis| (east[axis] * sin + north[axis] * cos) / length * 5.05e-5),
+                };
+                let shown = sky.scene.screen_px(&sky.camera, sky.scene.moved(&star));
+                let is_shown = shown.is_some_and(|[x_px, y_px]| {
+                    (0.0..=1080.0).contains(&x_px) && (0.0..=2400.0).contains(&y_px)
+                });
+                let may = sky.scene.may_be_on_screen(&sky.camera).unwrap()(position);
+                assert!(may || !is_shown, "{years} {step} {shown:?}");
+                on_screen += u32::from(is_shown);
+                left_out += u32::from(!may);
+            }
+        }
+        assert!(
+            on_screen > 5_000 && left_out > 1_000,
+            "{on_screen} {left_out}"
+        );
     }
 
     #[test]
@@ -2450,6 +2498,7 @@ pub(crate) mod tests {
             let (sin, cos) = altitude_deg.to_radians().sin_cos();
             let icrs = rotate_back(&sky.scene.horizontal_from_icrs, [cos, 0.0, sin]);
             sky.core.deep_sky.directions[0] = icrs.map(to_f32);
+            sky.labels.forget_held();
             sky.handle(Command::SelectObject { id: CLUSTER });
             switch(&mut sky, Command::Centre { animated: false });
             assert_eq!(sky.label_requests().contains(&CLUSTER), seen);
@@ -3867,6 +3916,7 @@ pub(crate) mod tests {
             panic!("no cluster");
         };
         sky.core.deep_sky.directions.clear();
+        sky.labels.forget_held();
         for row in 0_u8..12 {
             for column in 0_u8..7 {
                 let pixel = [

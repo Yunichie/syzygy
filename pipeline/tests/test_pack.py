@@ -72,6 +72,13 @@ class TableTest(unittest.TestCase):
         self.assertLess(len(pack.encode_table(steady)), 300 * 2)
         self.assertEqual(split_table(pack.encode_table([]) + b"rest"), ([], b"rest"))
 
+    def test_neighbouring_blocks_share_their_lowest_value(self) -> None:
+        rows = [(low + 5 * (row % 2),) for low in (10, 11, 9, 200) for row in range(4)]
+        encoded = pack._encode_blocks(np.array(rows, np.int64), 4)
+        blocks = struct.iter_unpack("<IiB", encoded[pack.TABLE_HEADER.size :][: 4 * 9])
+        self.assertEqual([low for _, low, _ in blocks], [10, 10, 9, 198])
+        self.assertEqual(table_rows(encoded), rows)
+
     def test_rows_out_of_range_are_refused(self) -> None:
         for rows in ([(2**31,)], [(-(2**31) - 1,)], [1, 2]):
             with self.subTest(rows), self.assertRaises(ValueError):

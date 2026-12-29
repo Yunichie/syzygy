@@ -124,19 +124,12 @@ impl Objects {
         clippy::cast_possible_truncation,
         reason = "the objects are counted in 32 bits"
     )]
-    fn draw_first(
-        &self,
-        pass: &mut wgpu::RenderPass<'_>,
-        pipeline: &Pipeline,
-        view: &wgpu::BindGroup,
-        count: u32,
-    ) {
+    fn draw_first(&self, pass: &mut wgpu::RenderPass<'_>, pipeline: &Pipeline, count: u32) {
         let halved = self.halved.partition_point(|&index| index < count) as u32;
         let records = 0..count + halved;
         records::draw(
             pass,
             pipeline,
-            view,
             &self.buffer,
             PADDING_BYTES as u64,
             Some(records),
@@ -212,12 +205,12 @@ impl DeepSkyPipeline {
         Ok(())
     }
 
-    pub(crate) fn draw(&self, pass: &mut wgpu::RenderPass<'_>, view: &wgpu::BindGroup, count: u32) {
-        self.objects.draw_first(pass, &self.pipeline, view, count);
+    pub(crate) fn draw(&self, pass: &mut wgpu::RenderPass<'_>, count: u32) {
+        self.objects.draw_first(pass, &self.pipeline, count);
     }
 
-    pub(crate) fn draw_galaxies(&self, pass: &mut wgpu::RenderPass<'_>, view: &wgpu::BindGroup) {
+    pub(crate) fn draw_galaxies(&self, pass: &mut wgpu::RenderPass<'_>) {
         self.galaxies
-            .draw_first(pass, &self.pipeline, view, self.galaxies.count);
+            .draw_first(pass, &self.pipeline, self.galaxies.count);
     }
 }

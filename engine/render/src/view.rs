@@ -1,54 +1,7 @@
-use crate::{DrawList, LensKind, uniform_layout, write_f32s};
+use crate::{DrawList, LensKind, frame::FrameInstances, glass::Band};
 
-const UNIFORM_BYTES: usize = 208;
+pub(crate) const VIEWS: usize = 3;
 const PANEL_TOP: usize = 37;
-
-pub(crate) struct ViewUniforms {
-    buffer: wgpu::Buffer,
-    layout: wgpu::BindGroupLayout,
-    bind_group: wgpu::BindGroup,
-}
-
-impl ViewUniforms {
-    pub(crate) fn new(device: &wgpu::Device) -> Self {
-        let buffer = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("view"),
-            size: UNIFORM_BYTES as u64,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-        let (layout, bind_group) = uniform_layout(device, "view", &buffer);
-        Self {
-            buffer,
-            layout,
-            bind_group,
-        }
-    }
-
-    pub(crate) fn write(
-        &self,
-        queue: &wgpu::Queue,
-        width_px: u32,
-        height_px: u32,
-        pixels_per_dp: f32,
-        draw: &DrawList,
-        lift_px: u32,
-    ) {
-        let mut bytes = [0u8; UNIFORM_BYTES];
-        let mut values = uniform_values(width_px, height_px, pixels_per_dp, draw);
-        values[PANEL_TOP] -= lift_px as f32;
-        write_f32s(&mut bytes, values);
-        queue.write_buffer(&self.buffer, 0, &bytes);
-    }
-
-    pub(crate) fn layout(&self) -> &wgpu::BindGroupLayout {
-        &self.layout
-    }
-
-    pub(crate) fn bind_group(&self) -> &wgpu::BindGroup {
-        &self.bind_group
-    }
-}
 
 pub(crate) fn projection_scale([width_px, height_px]: [u32; 2], fov_rad: f32) -> [f32; 2] {
     let (width, height) = (width_px as f32, height_px as f32);
@@ -57,6 +10,21 @@ pub(crate) fn projection_scale([width_px, height_px]: [u32; 2], fov_rad: f32) ->
         scale * height.min(width) / width,
         scale * height.min(width) / height,
     ]
+}
+
+pub(crate) fn write(
+    frame: &mut FrameInstances,
+    [width_px, height_px]: [u32; 2],
+    pixels_per_dp: f32,
+    draw: &DrawList,
+    bands: &[Band; VIEWS],
+) {
+    let values = uniform_values(width_px, height_px, pixels_per_dp, draw);
+    for (slot, band) in bands.iter().enumerate() {
+        let mut values = values;
+        values[PANEL_TOP] -= band.lift_px as f32;
+        frame.write_uniforms(slot, values);
+    }
 }
 
 pub(crate) fn uniform_values(

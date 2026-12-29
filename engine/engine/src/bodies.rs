@@ -1,5 +1,5 @@
 use std::fmt::Debug;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use astro::{Body, ChebyshevSeries, Coefficients, Ephemeris};
 use render::PointInstance;
@@ -34,6 +34,7 @@ struct PackedSeries<B> {
     pack: Arc<Pack<B>>,
     at: usize,
     count: usize,
+    last: Mutex<(usize, Vec<f64>)>,
 }
 
 impl<B: PackBytes> Coefficients for PackedSeries<B> {
@@ -42,7 +43,19 @@ impl<B: PackBytes> Coefficients for PackedSeries<B> {
     }
 
     fn read_segment(&self, segment: usize, out: &mut [f64]) -> Option<()> {
-        self.pack.series_segment(self.at, segment, out)
+        let Ok(mut last) = self.last.try_lock() else {
+            return self.pack.series_segment(self.at, segment, out);
+        };
+        let (held, values) = &mut *last;
+        if *held == segment && values.len() == out.len() {
+            out.copy_from_slice(values);
+            return Some(());
+        }
+        self.pack.series_segment(self.at, segment, out)?;
+        *held = segment;
+        values.clear();
+        values.extend_from_slice(out);
+        Some(())
     }
 }
 
@@ -63,6 +76,7 @@ fn series<B: PackBytes>(pack: &Arc<Pack<B>>) -> Vec<ChebyshevSeries> {
             pack: Arc::clone(pack),
             at,
             count: series.segment_count * 3 * (series.degree + 1),
+            last: Mutex::default(),
         }),
     };
     pack.series().iter().enumerate().map(read).collect()

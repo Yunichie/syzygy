@@ -974,6 +974,22 @@ fn to_tonight(
     })
 }
 
+#[derive(uniffi::Object)]
+pub struct SmallerMaps(render::SmallerMaps);
+
+#[uniffi::export]
+impl SmallerMaps {
+    #[uniffi::constructor]
+    pub fn new(width_px: u32, height_px: u32, rgba_address: u64) -> Result<Arc<Self>, SkyError> {
+        let size_px = [width_px, height_px];
+        let (start, length) = map_pixels(size_px, rgba_address)?;
+        // SAFETY: `rgba_address` comes from `NativeWindows.lockPixels`, and the bitmap of this
+        // size stays locked and unchanged until this call returns.
+        let rgba = unsafe { std::slice::from_raw_parts(start.as_ptr(), length) };
+        Ok(Arc::new(Self(render::SmallerMaps::new(size_px, rgba)?)))
+    }
+}
+
 struct Attached {
     renderer: render::SurfaceRenderer,
     _window: Box<dyn Send + Sync>,
@@ -1364,17 +1380,17 @@ impl SkyEngine {
     pub fn add_map(
         &self,
         id: u32,
-        width_px: u32,
-        height_px: u32,
         rgba_address: u64,
+        smaller: &SmallerMaps,
     ) -> Result<(), SkyError> {
         if let Some(attached) = self.surface()?.as_mut() {
-            let size_px = [width_px, height_px];
-            let (start, length) = map_pixels(size_px, rgba_address)?;
+            let (start, length) = map_pixels(smaller.0.size_px(), rgba_address)?;
             // SAFETY: `rgba_address` comes from `NativeWindows.lockPixels`, and the bitmap of
             // this size stays locked and unchanged until this call returns.
             let rgba = unsafe { std::slice::from_raw_parts(start.as_ptr(), length) };
-            attached.renderer.upload_map(id as usize, size_px, rgba)?;
+            attached
+                .renderer
+                .upload_map(id as usize, rgba, &smaller.0)?;
         }
         self.sky()?.map_loaded(id);
         Ok(())
@@ -2667,7 +2683,8 @@ mod tests {
         assert_eq!(engine.map_image(4), Ok(Some(b"Jupiter".to_vec())));
         assert_eq!(engine.map_image(1), Ok(None));
         assert_eq!(engine.map_image(u32::MAX), Ok(None));
-        assert_eq!(engine.add_map(4, 1, 1, 0), Ok(()));
+        let smaller = SmallerMaps(render::SmallerMaps::new([1, 1], &[0; 4]).expect("a map"));
+        assert_eq!(engine.add_map(4, 0, &smaller), Ok(()));
         let outcome = engine.frame(0, OPEN_MS).expect("frame");
         assert!(outcome.map_requests.is_empty());
     }

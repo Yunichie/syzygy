@@ -9,6 +9,13 @@ impl<'a> Bits<'a> {
         Self { bytes, at }
     }
 
+    pub(crate) fn after(&self, count: usize) -> Self {
+        Self {
+            bytes: self.bytes,
+            at: self.at.saturating_add(count),
+        }
+    }
+
     pub(crate) fn take(&mut self, width: u32) -> Option<u32> {
         let word = self.word();
         let end = self.at.checked_add(usize::try_from(width).ok()?)?;

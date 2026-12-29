@@ -1,6 +1,6 @@
 use std::f64::consts::{FRAC_PI_2, PI};
 
-use astro::rotate;
+use astro::{multiply, rotate};
 
 use crate::atmosphere;
 use crate::bodies::{BODY_COUNT, Bodies, BodyPlace};
@@ -112,12 +112,35 @@ impl Scene {
     ) -> Option<([f64; 3], f64)> {
         let (centre, _) = self.cone(camera, centre_px, radius_px)?;
         let shown_rad = 2.0 * radius_px / camera.pixels_per_unit()?;
+        let offset_rad = self.most_offset_rad(camera, centre_px, shown_rad)?;
+        Some((centre, (shown_rad + offset_rad).min(PI)))
+    }
+
+    fn most_offset_rad(&self, camera: &Camera, centre_px: [f64; 2], shown_rad: f64) -> Option<f64> {
         let altitude_rad = camera.unproject(centre_px)?[2].clamp(-1.0, 1.0).asin();
         let lowest_rad = altitude_rad - shown_rad - MAX_REFRACTION_RAD;
-        let offset_rad = astro::refraction_rad(lowest_rad)
-            + MAX_ABERRATION_RAD
-            + FASTEST_STAR_RAD_PER_YEAR * self.epoch.years.abs();
-        Some((centre, (shown_rad + offset_rad).min(PI)))
+        Some(
+            astro::refraction_rad(lowest_rad)
+                + MAX_ABERRATION_RAD
+                + FASTEST_STAR_RAD_PER_YEAR * self.epoch.years.abs(),
+        )
+    }
+
+    pub(crate) fn may_be_on_screen(
+        &self,
+        camera: &Camera,
+    ) -> Option<impl Fn([f64; 3]) -> bool + use<>> {
+        let pixels_per_unit = camera.pixels_per_unit()?;
+        let centre_px = [camera.width_px, camera.height_px].map(|side_px| f64::from(side_px) / 2.0);
+        let half = centre_px.map(|half_px| half_px / pixels_per_unit);
+        let shown_rad = 2.0 * half[0].hypot(half[1]);
+        let offset = self.most_offset_rad(camera, centre_px, shown_rad)?;
+        let view_from_icrs = multiply(camera.view_from_horizontal(), self.horizontal_from_icrs);
+        Some(move |direction| {
+            let [x, y, z] = rotate(view_from_icrs, direction);
+            let depth = 1.0 - z + offset;
+            x.abs() <= half[0] * depth + offset && y.abs() <= half[1] * depth + offset
+        })
     }
 
     pub(crate) fn visible(&self, icrs: [f64; 3], v_mag: f64) -> bool {
@@ -125,8 +148,25 @@ impl Scene {
     }
 
     pub(crate) fn dimmed_mag(&self, icrs: [f64; 3], v_mag: f64) -> f64 {
-        let altitude_rad = self.drawn_horizontal(icrs)[2].clamp(-1.0, 1.0).asin();
-        v_mag + self.layers.amount(Layer::Atmosphere) * astro::extinction_mag(altitude_rad.abs())
+        if self.layers.amount(Layer::Atmosphere) <= 0.0 {
+            return v_mag;
+        }
+        self.dimmed_mag_at(self.drawn_horizontal(icrs), v_mag)
+    }
+
+    pub(crate) fn is_brighter_at(&self, horizontal: [f64; 3], v_mag: f64, limit_mag: f64) -> bool {
+        let atmosphere = self.layers.amount(Layer::Atmosphere);
+        v_mag + atmosphere * astro::most_extinction_mag(horizontal[2]) < limit_mag
+            || self.dimmed_mag_at(horizontal, v_mag) < limit_mag
+    }
+
+    fn dimmed_mag_at(&self, horizontal: [f64; 3], v_mag: f64) -> f64 {
+        let atmosphere = self.layers.amount(Layer::Atmosphere);
+        if atmosphere <= 0.0 {
+            return v_mag;
+        }
+        let altitude_rad = horizontal[2].clamp(-1.0, 1.0).asin();
+        v_mag + atmosphere * astro::extinction_mag(altitude_rad.abs())
     }
 
     pub(crate) fn star_limit_mag(&self, fov_rad: f64) -> f64 {
@@ -208,7 +248,10 @@ impl Scene {
     }
 
     pub(crate) fn screen_px(&self, camera: &Camera, icrs: [f64; 3]) -> Option<[f64; 2]> {
-        let horizontal = self.drawn_horizontal(icrs);
+        self.screen_px_at(camera, self.drawn_horizontal(icrs))
+    }
+
+    pub(crate) fn screen_px_at(&self, camera: &Camera, horizontal: [f64; 3]) -> Option<[f64; 2]> {
         if self.is_under_ground(horizontal) {
             return None;
         }

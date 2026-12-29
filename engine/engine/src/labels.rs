@@ -10,6 +10,7 @@ use crate::fades::Layer;
 use crate::grids::{self, GridMark, PlacedMark};
 use crate::scene::{Scene, true_horizontal};
 use crate::select::Target;
+use crate::tiles::TileView;
 use crate::{BODY_COUNT, Core, atmosphere, to_f32};
 
 const MAX_LABEL_REQUESTS: usize = 8;
@@ -149,6 +150,9 @@ pub(crate) struct Labels {
     last_spots: Vec<(u32, usize)>,
     names: Vec<(f64, usize, Candidate)>,
     marks: Vec<PlacedMark>,
+    stars: Vec<usize>,
+    objects: Vec<usize>,
+    held_view: TileView,
 }
 
 impl Labels {
@@ -166,12 +170,20 @@ impl Labels {
             last_spots: Vec::with_capacity(MAX_LABELS),
             names: Vec::with_capacity(usize::from(u8::MAX)),
             marks: Vec::with_capacity(MAX_LABELS),
+            stars: Vec::new(),
+            objects: Vec::new(),
+            held_view: TileView::default(),
         }
     }
 
     #[cfg(test)]
     pub(crate) fn rect(&self, id: u32) -> Option<AtlasRect> {
         self.atlas.get(id)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn forget_held(&mut self) {
+        self.held_view = TileView::default();
     }
 
     pub(crate) fn requests(&self) -> &[u32] {
@@ -204,27 +216,43 @@ impl Labels {
         self.placed_px.clear();
         std::mem::swap(&mut self.spots, &mut self.last_spots);
         self.spots.clear();
+        let may_be_on_screen = scene.may_be_on_screen(camera);
+        let near = |direction| may_be_on_screen.as_ref().is_some_and(|may| may(direction));
         let body_v_mag =
             |index: usize| scene.places[index].map_or(f64::INFINITY, |place| place.v_mag);
         let mut order: [usize; BODY_COUNT] = std::array::from_fn(|index| index);
         order.sort_unstable_by(|&a, &b| body_v_mag(a).total_cmp(&body_v_mag(b)));
         let mut bodies = order
             .into_iter()
-            .filter(|&index| !matches!(discs::drawn(scene, camera, index), Drawn::Hidden))
             .filter_map(|index| {
-                let place = scene.places[index]?;
-                Some((
-                    u32::try_from(index).ok()?,
-                    place.direction,
-                    place.v_mag,
-                    BODY_NAME,
-                ))
+                let place = scene.places[index].filter(|place| near(place.direction))?;
+                if let Drawn::Hidden = discs::drawn(scene, camera, index) {
+                    return None;
+                }
+                Some(Named {
+                    id: u32::try_from(index).ok()?,
+                    icrs: place.direction,
+                    anchor_px: seen_px(scene, camera, place.direction, place.v_mag)?,
+                    mag: place.v_mag,
+                    strength: BODY_NAME,
+                })
             })
-            .filter(|&(_, icrs, v_mag, _)| scene.visible(icrs, v_mag))
             .peekable();
         let limit_mag = label_limit_mag(camera.fov_rad).min(scene.limit_mag);
         let centre_px = [camera.width_px, camera.height_px].map(|side_px| f64::from(side_px) / 2.0);
-        let near = scene.near(camera, centre_px, centre_px[0].hypot(centre_px[1]));
+        let radius_px = centre_px[0].hypot(centre_px[1]);
+        let cone = scene.catalogue_cone(camera, centre_px, radius_px);
+        let mut near_stars = std::mem::take(&mut self.stars);
+        let mut near_objects = std::mem::take(&mut self.objects);
+        if let Some(area) = cone.and_then(|cone| self.held_view.renewed_around(cone, 0.0)) {
+            near_stars.clear();
+            let holds = area.holds();
+            let stars = core.named_stars.iter().enumerate();
+            let held = stars.filter(|(_, star)| holds(star.direction));
+            near_stars.extend(held.map(|(index, _)| index));
+            near_objects.clear();
+            near_objects.extend(core.deep_sky.within(area));
+        }
         let has_lines = scene.line_alpha() > 0.0;
         if has_lines && !self.had_lines {
             self.last_spots.clear();
@@ -232,29 +260,41 @@ impl Labels {
         self.knows_lines = false;
         self.had_lines = has_lines;
         self.wanted.clear();
-        let mut stars = core
-            .named_stars
+        let mut stars = near_stars
             .iter()
+            .map_while(|&index| core.named_stars.get(index))
             .take_while(|star| f64::from(star.v_mag) <= limit_mag)
             .filter(|star| near(star.direction))
             .filter_map(|star| {
-                let v_mag = f64::from(star.v_mag);
-                Some((
-                    u32::try_from(BODY_COUNT + star.index).ok()?,
-                    core.star_direction(star.index, &scene.epoch)?,
-                    v_mag,
-                    star_strength(v_mag),
-                ))
+                let mag = f64::from(star.v_mag);
+                let icrs = core.star_direction(star.index, &scene.epoch)?;
+                Some(Named {
+                    id: u32::try_from(BODY_COUNT + star.index).ok()?,
+                    icrs,
+                    anchor_px: seen_px(scene, camera, icrs, mag)?,
+                    mag,
+                    strength: star_strength(mag),
+                })
             })
-            .filter(|&(_, icrs, v_mag, _)| scene.visible(icrs, v_mag))
             .peekable();
         let deep_sky_limit_mag =
             scene.deep_sky_limit_mag(camera.fov_rad) - LABELLED_ABOVE_LIMIT_MAG;
         let mut objects = core
             .deep_sky
-            .visible(scene, deep_sky_limit_mag, &near)
-            .filter_map(|(index, icrs, mag)| {
-                Some((core.id(Target::DeepSky(index))?, icrs, mag, DEEP_SKY_NAME))
+            .visible(
+                scene,
+                deep_sky_limit_mag,
+                near_objects.iter().copied(),
+                &near,
+            )
+            .filter_map(|seen| {
+                Some(Named {
+                    id: core.id(Target::DeepSky(seen.index))?,
+                    icrs: seen.icrs,
+                    anchor_px: on_screen(scene, camera, seen.horizontal)?,
+                    mag: seen.mag,
+                    strength: DEEP_SKY_NAME,
+                })
             })
             .peekable();
         let mut asteroids = around
@@ -262,14 +302,18 @@ impl Labels {
             .iter()
             .take(MAX_ASTEROID_NAMES)
             .filter_map(|&(index, place)| {
-                let id = core.id(Target::Asteroid(index))?;
-                Some((id, place.direction, place.v_mag, DEEP_SKY_NAME))
+                let horizontal = scene.drawn_horizontal(place.direction);
+                Some(Named {
+                    id: core.id(Target::Asteroid(index))?,
+                    icrs: place.direction,
+                    anchor_px: on_screen(scene, camera, horizontal)?,
+                    mag: place.v_mag,
+                    strength: DEEP_SKY_NAME,
+                })
             })
             .peekable();
-        let candidates = std::iter::from_fn(|| {
-            let mag = |next: Option<&(u32, [f64; 3], f64, f64)>| {
-                next.map_or(f64::INFINITY, |candidate| candidate.2)
-            };
+        let candidates = std::iter::from_fn(move || {
+            let mag = |next: Option<&Named>| next.map_or(f64::INFINITY, |named| named.mag);
             let [body, star, object] = [mag(bodies.peek()), mag(stars.peek()), mag(objects.peek())];
             let asteroid = mag(asteroids.peek());
             if asteroid < object.min(star).min(body) {
@@ -292,21 +336,25 @@ impl Labels {
             if ringed == Some(id) { 1.0 } else { names_shown }
         };
         let is_named = |id: u32| name_shown(id) > 0.0;
-        let named = candidates.filter(|candidate| is_named(candidate.0));
-        let shown = named.filter_map(|(id, icrs, v_mag, strength)| {
-            Some((id, icrs, on_screen(scene, camera, icrs)?, v_mag, strength))
-        });
+        let shown = candidates.filter(|candidate| is_named(candidate.id));
         let context = Context {
             camera,
             lenses: around.lenses,
             sky: Some(scene),
             lines: if has_lines { &core.lines } else { &[] },
         };
-        for (id, icrs, anchor_px, v_mag, strength) in shown.take(MAX_OBJECT_LABELS) {
+        for named in shown.take(MAX_OBJECT_LABELS) {
+            let Named {
+                id,
+                icrs,
+                anchor_px,
+                mag,
+                strength,
+            } = named;
             let gap_px = if ringed == Some(id) {
                 ring_clear_px
             } else {
-                let dot_px = crate::dot_radius_px(scene, camera, v_mag);
+                let dot_px = crate::dot_radius_px(scene, camera, mag);
                 let disc_px = core
                     .target(id)
                     .map_or(0.0, |target| discs::radius_px(core, scene, camera, target));
@@ -323,6 +371,8 @@ impl Labels {
             };
             self.add(candidate, &OBJECT_SPOTS, |_| true, &context, placed);
         }
+        self.stars = near_stars;
+        self.objects = near_objects;
         if camera.fov_rad < MIN_NAME_FOV_RAD || scene.line_alpha() <= 0.0 {
             return;
         }
@@ -333,8 +383,9 @@ impl Labels {
                 .label_directions
                 .iter()
                 .enumerate()
+                .filter(|&(_, &icrs)| near(icrs))
                 .filter_map(|(index, &icrs)| {
-                    let anchor_px = on_screen(scene, camera, icrs)?;
+                    let anchor_px = on_screen(scene, camera, scene.drawn_horizontal(icrs))?;
                     let from_centre_px =
                         (anchor_px[0] - centre_px[0]).hypot(anchor_px[1] - centre_px[1]);
                     let id = core
@@ -464,8 +515,8 @@ impl Labels {
             let centre_px = [0, 1].map(|axis| (label_px[axis] + label_px[axis + 2]) / 2.0);
             let mut placed_px = self.placed_px.iter();
             !placed_px.any(|&placed_px| overlaps(placed_px, label_px))
-                && (spot == 0 || may_move_to(centre_px))
                 && context.visibility(label_px) > 0.0
+                && (spot == 0 || may_move_to(centre_px))
         };
         let last = self.last_spots.iter().find(|&&(of, _)| of == id);
         let last = last.map(|&(_, spot)| spot).filter(is_free);
@@ -502,6 +553,14 @@ impl Labels {
             alpha: to_f32(alpha),
         });
     }
+}
+
+struct Named {
+    id: u32,
+    icrs: [f64; 3],
+    anchor_px: [f64; 2],
+    mag: f64,
+    strength: f64,
 }
 
 struct Context<'a> {
@@ -559,10 +618,18 @@ fn crosses([from, to]: [[f64; 2]; 2], rect: [f64; 4]) -> bool {
     span[0] < span[1]
 }
 
-fn on_screen(scene: &Scene, camera: &Camera, icrs: [f64; 3]) -> Option<[f64; 2]> {
+fn seen_px(scene: &Scene, camera: &Camera, icrs: [f64; 3], v_mag: f64) -> Option<[f64; 2]> {
+    let horizontal = scene.drawn_horizontal(icrs);
+    let px = on_screen(scene, camera, horizontal)?;
+    scene
+        .is_brighter_at(horizontal, v_mag, scene.limit_mag)
+        .then_some(px)
+}
+
+fn on_screen(scene: &Scene, camera: &Camera, horizontal: [f64; 3]) -> Option<[f64; 2]> {
     let screen = [f64::from(camera.width_px), f64::from(camera.height_px)];
     scene
-        .screen_px(camera, icrs)
+        .screen_px_at(camera, horizontal)
         .filter(|px| (0..2).all(|axis| (0.0..=screen[axis]).contains(&px[axis])))
 }
 

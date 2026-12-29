@@ -389,9 +389,12 @@ fn star_point(star: &Star, vectors: &astro::StarVectors, colours: &StarColours) 
     }
 }
 
+const SMALLEST_DOT_DP: f64 = 1.0;
+
 fn dot_radius_px(scene: &Scene, camera: &Camera, v_mag: f64) -> f64 {
     let brighter_mag = scene.full_brightness_mag(camera.fov_rad) - v_mag;
-    10.0_f64.powf(0.1 * brighter_mag).clamp(1.0, 6.0) / 2.0 * camera.pixels_per_dp
+    let size_dp = 10.0_f64.powf(0.1 * brighter_mag);
+    size_dp.clamp(SMALLEST_DOT_DP, 6.0) / 2.0 * camera.pixels_per_dp
 }
 
 #[expect(

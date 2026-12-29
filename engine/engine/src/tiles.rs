@@ -68,7 +68,14 @@ impl TileView {
         limit_mag: f64,
     ) -> Option<Area> {
         let (centre, reach_rad) = view(scene, camera)?;
-        let reach_rad = reach_rad + REFRACTION_MARGIN_RAD;
+        self.renewed_around((centre, reach_rad + REFRACTION_MARGIN_RAD), limit_mag)
+    }
+
+    pub(crate) fn renewed_around(
+        &mut self,
+        (centre, reach_rad): ([f64; 3], f64),
+        limit_mag: f64,
+    ) -> Option<Area> {
         let limit_mag = (limit_mag / LIMIT_STEP_MAG).ceil() * LIMIT_STEP_MAG;
         if self.held.is_some_and(|held| {
             (held.limit_mag - limit_mag).abs() < 0.5 * LIMIT_STEP_MAG
@@ -98,6 +105,30 @@ fn view(scene: &Scene, camera: &Camera) -> Option<([f64; 3], f64)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_kept_area_covers_every_later_view() {
+        let turned = |angle_rad: f64| [angle_rad.sin(), 0.0, angle_rad.cos()];
+        let mut view = TileView::default();
+        let mut kept = None;
+        let mut renewals = 0;
+        for step in 0..4_000 {
+            let middle_rad = f64::from(step) * 0.003;
+            let reach_rad = 0.2 + 0.15 * (f64::from(step) * 0.01).sin();
+            if let Some(area) = view.renewed_around((turned(middle_rad), reach_rad), 0.0) {
+                kept = Some(area);
+                renewals += 1;
+            }
+            let holds = kept.unwrap().holds();
+            for part in [-1.0, -0.5, 0.0, 0.5, 1.0] {
+                assert!(
+                    holds(turned(middle_rad + part * reach_rad)),
+                    "{step} {part}"
+                );
+            }
+        }
+        assert!((20..1_000).contains(&renewals), "{renewals}");
+    }
 
     #[test]
     fn an_area_finds_every_tile_it_touches() {

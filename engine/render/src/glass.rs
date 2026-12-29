@@ -2,11 +2,13 @@ use std::ops::Range;
 
 use crate::{
     DrawList, LensInstance, LensKind, MAX_LENSES, Pipeline, RenderError, begin_pass,
-    create_pipeline, ground::row, texture_group, texture_layout, uniform_layout, write_f32s,
+    create_pipeline, frame::FrameInstances, ground::row, texture_group, texture_layout,
+    view::VIEWS, write_f32s,
 };
 
-const UNIFORM_BYTES: usize = 48;
+const UNIFORM_SLOT: usize = VIEWS;
 const LENS_BYTES: usize = 44;
+pub(crate) const MOST_BYTES: usize = MAX_LENSES * LENS_BYTES;
 const MIP_LEVELS: u32 = 4;
 const COARSEST_TEXEL_PX: u32 = 1 << (MIP_LEVELS - 1);
 const HEIGHT_STEP_PX: u32 = 256;
@@ -93,14 +95,14 @@ pub(crate) struct GlassPipeline {
     copy: Pipeline,
     soften: Pipeline,
     lens: Pipeline,
-    lenses: wgpu::Buffer,
+    frame: wgpu::Buffer,
+    first_byte: u64,
     lens_count: u32,
-    uniforms: wgpu::Buffer,
     uniform_group: wgpu::BindGroup,
     sky_layout: wgpu::BindGroupLayout,
     sky_format: wgpu::TextureFormat,
     sky: SkyTexture,
-    bands: [Band; 2],
+    bands: [Band; VIEWS],
     blur_level: f32,
     screen_px: [u32; 2],
     is_copied: bool,
@@ -112,14 +114,9 @@ impl GlassPipeline {
         device: &wgpu::Device,
         format: wgpu::TextureFormat,
         screen_px: [u32; 2],
+        frame: &FrameInstances,
     ) -> Self {
-        let uniforms = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("glass"),
-            size: UNIFORM_BYTES as u64,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-        let (uniform_layout, uniform_group) = uniform_layout(device, "glass", &uniforms);
+        let (uniform_layout, uniform_group) = frame.uniforms(device, "glass", UNIFORM_SLOT);
         let sky_layout = texture_layout(device, "sky");
         let layouts = [Some(&uniform_layout), Some(&sky_layout)];
         let instances = [Some(wgpu::VertexBufferLayout {
@@ -166,24 +163,18 @@ impl GlassPipeline {
                 write_mask: wgpu::ColorWrites::ALL,
             },
         );
-        let lenses = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("lenses"),
-            size: (MAX_LENSES * LENS_BYTES) as u64,
-            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
         Self {
             copy,
             soften,
             lens,
-            lenses,
+            frame: frame.buffer().clone(),
+            first_byte: 0,
             lens_count: 0,
-            uniforms,
             uniform_group,
             sky: sky_texture(device, &sky_layout, sky_format(format), [1, 1]),
             sky_layout,
             sky_format: sky_format(format),
-            bands: [Band::default(), Band::default()],
+            bands: Default::default(),
             blur_level: 0.0,
             screen_px,
             is_copied: false,
@@ -204,7 +195,7 @@ impl GlassPipeline {
         &self.sky.levels[0].target
     }
 
-    pub(crate) fn bands(&self) -> &[Band; 2] {
+    pub(crate) fn bands(&self) -> &[Band; VIEWS] {
         &self.bands
     }
 
@@ -241,6 +232,10 @@ impl GlassPipeline {
         }
         self.bands = [
             Band {
+                rows: 0..height_px,
+                lift_px: 0,
+            },
+            Band {
                 lift_px: if self.sky.size_px[1] == height_px {
                     0
                 } else {
@@ -258,7 +253,7 @@ impl GlassPipeline {
     pub(crate) fn write(
         &mut self,
         device: &wgpu::Device,
-        queue: &wgpu::Queue,
+        frame: &mut FrameInstances,
         pixels_per_dp: f32,
         draw: &DrawList,
     ) -> Result<(), RenderError> {
@@ -289,20 +284,14 @@ impl GlassPipeline {
         }
         self.keep(device, &mut rows[..readers]);
 
-        let mut lenses = [0; MAX_LENSES * LENS_BYTES];
-        for (bytes, lens) in lenses
-            .as_chunks_mut::<LENS_BYTES>()
-            .0
-            .iter_mut()
-            .zip(&draw.lenses)
-        {
+        let [_, upper, lower] = &self.bands;
+        self.first_byte = frame.push(draw.lenses.iter().map(|lens| {
             let kind = match lens.kind {
                 LensKind::Bar => 0.0,
                 LensKind::Panel => 1.0,
                 LensKind::Ring => 2.0,
             };
             let reading = read(lens);
-            let [upper, lower] = &self.bands;
             let band = if upper.rows.contains(&reading.rows.start) {
                 upper
             } else {
@@ -317,9 +306,10 @@ impl GlassPipeline {
                 reading.reach_px,
                 band.lift_px as f32,
             ];
-            write_f32s(bytes, lens.rect_px.into_iter().chain(values));
-        }
-        queue.write_buffer(&self.lenses, 0, &lenses);
+            let mut bytes = [0; LENS_BYTES];
+            write_f32s(&mut bytes, lens.rect_px.into_iter().chain(values));
+            bytes
+        }));
         self.lens_count = count;
 
         let [solid, encode_srgb] = [draw.glass_solid, self.encode_srgb].map(f32::from);
@@ -334,9 +324,7 @@ impl GlassPipeline {
             draw.night,
             encode_srgb,
         ];
-        let mut bytes = [0; UNIFORM_BYTES];
-        write_f32s(&mut bytes, values);
-        queue.write_buffer(&self.uniforms, 0, &bytes);
+        frame.write_uniforms(UNIFORM_SLOT, values);
         Ok(())
     }
 
@@ -350,7 +338,7 @@ impl GlassPipeline {
             pass.set_pipeline(&self.soften);
             pass.set_bind_group(0, &self.uniform_group, &[]);
             pass.set_bind_group(1, &sharper.bind_group, &[]);
-            pass.set_vertex_buffer(0, self.lenses.slice(..));
+            pass.set_vertex_buffer(0, self.frame.slice(self.first_byte..));
             pass.draw(0..4, 0..self.lens_count);
         }
     }
@@ -367,7 +355,7 @@ impl GlassPipeline {
             pass.set_bind_group(0, &self.uniform_group, &[]);
             pass.set_bind_group(1, &self.sky.bind_group, &[]);
             pass.set_pipeline(&self.lens);
-            pass.set_vertex_buffer(0, self.lenses.slice(..));
+            pass.set_vertex_buffer(0, self.frame.slice(self.first_byte..));
             pass.draw(0..4, 0..self.lens_count);
         }
     }
@@ -465,7 +453,8 @@ mod tests {
     fn the_sky_texture_is_only_as_high_as_glass_needs() {
         let (gpu, _) = crate::open_gpu(crate::Backend::Vulkan, &|_| Ok(None)).unwrap();
         let format = wgpu::TextureFormat::Bgra8UnormSrgb;
-        let mut glass = GlassPipeline::new(&gpu.device, format, [1080, 2400]);
+        let mut frame = FrameInstances::new(&gpu.device);
+        let mut glass = GlassPipeline::new(&gpu.device, format, [1080, 2400], &frame);
         let bars = [
             lens(120.0, 126.0, LensKind::Bar),
             lens(2220.0, 147.0, LensKind::Bar),
@@ -490,7 +479,8 @@ mod tests {
                 night,
                 ..crate::tests::empty()
             };
-            glass.write(&gpu.device, &gpu.queue, 2.625, &draw).unwrap();
+            frame.clear();
+            glass.write(&gpu.device, &mut frame, 2.625, &draw).unwrap();
             assert_eq!(glass.is_copied(), is_copied);
             assert_eq!(
                 glass.sky.size_px[1], expected_px,
@@ -503,7 +493,8 @@ mod tests {
                 lenses: lenses.to_vec(),
                 ..crate::tests::empty()
             };
-            glass.write(&gpu.device, &gpu.queue, 2.625, &draw).unwrap();
+            frame.clear();
+            glass.write(&gpu.device, &mut frame, 2.625, &draw).unwrap();
             assert!(!glass.is_copied());
             assert_eq!(glass.sky.size_px[1], expected_px, "{lenses:?}");
         }

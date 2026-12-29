@@ -97,9 +97,8 @@ impl GroundPipeline {
         Self { pipeline }
     }
 
-    pub(crate) fn draw(&self, pass: &mut wgpu::RenderPass<'_>, view: &wgpu::BindGroup) {
+    pub(crate) fn draw(&self, pass: &mut wgpu::RenderPass<'_>) {
         pass.set_pipeline(&self.pipeline);
-        pass.set_bind_group(0, view, &[]);
         pass.draw(0..3, 0..1);
     }
 }

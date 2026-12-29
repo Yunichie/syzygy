@@ -47,12 +47,18 @@ fn refract_view(direction: vec3<f32>) -> vec3<f32> {
 }
 
 fn view_ray(clip: vec2<f32>) -> vec3<f32> {
-    let q = clip / view.projection_scale;
+    return ray_through(clip / view.projection_scale);
+}
+
+fn ray_through(q: vec2<f32>) -> vec3<f32> {
     let r2 = dot(q, q);
     return vec3<f32>(2.0 * q, r2 - 1.0) / (r2 + 1.0);
 }
 
 fn haze(ray: vec3<f32>) -> f32 {
+    if view.atmosphere <= 0.0 {
+        return 1.0;
+    }
     let sin_altitude = abs(dot(ray, view.zenith_view));
     let airmass = 1.0 / (sin_altitude + 0.025 * exp(-11.0 * sin_altitude));
     return exp(-0.2303 * view.atmosphere * (airmass - 1.0));

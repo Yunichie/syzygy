@@ -91,12 +91,11 @@ impl ArcsPipeline {
         Ok(())
     }
 
-    pub(crate) fn draw(&self, pass: &mut wgpu::RenderPass<'_>, view: &wgpu::BindGroup) {
+    pub(crate) fn draw(&self, pass: &mut wgpu::RenderPass<'_>) {
         if self.arc_count == 0 {
             return;
         }
         pass.set_pipeline(&self.pipeline);
-        pass.set_bind_group(0, view, &[]);
         pass.set_vertex_buffer(0, self.frame.slice(self.first_byte..));
         pass.draw(0..VERTICES, 0..self.arc_count);
     }

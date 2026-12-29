@@ -270,16 +270,8 @@ impl<'a> Names<'a> {
     }
 
     pub fn of(self, object: usize) -> impl Iterator<Item = &'a str> + use<'a> {
-        let (mut first, mut end) = (0, self.len());
-        while first < end {
-            let middle = usize::midpoint(first, end);
-            if self.entry(middle).is_some_and(|(of, _)| of < object) {
-                first = middle + 1;
-            } else {
-                end = middle;
-            }
-        }
-        (first..self.len())
+        let wanted = i32::try_from(object).unwrap_or(i32::MAX);
+        (self.entries.first_at_least(wanted)..self.len())
             .map_while(move |at| self.get(at))
             .take_while(move |&(of, _)| of == object)
             .map(|(_, text)| text)

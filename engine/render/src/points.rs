@@ -9,7 +9,7 @@ const FASTEST_RAD_PER_YEAR: f32 = 5.1e-5;
 const MOST: f32 = i16::MAX as f32;
 const MILLIMAG: f32 = 1000.0;
 const CHUNK: u32 = 128;
-const WIDEST_GAP: u32 = 1;
+const WIDEST_GAP: u32 = 6;
 
 pub(crate) const MOST_BYTES: usize = MAX_BODIES * RECORD_BYTES;
 
@@ -146,19 +146,13 @@ impl PointsPipeline {
         &mut self,
         frame: &mut FrameInstances,
         bodies: &[PointInstance],
-        only_above: Option<f32>,
+        limit_mag: f32,
     ) -> Result<(), RenderError> {
         let (count, packed) = pack_bodies(bodies)?;
         self.first_body_byte = frame.push(packed);
-        let may_be_seen = |limit_mag: f32| {
-            let mut bodies = bodies.iter();
-            bodies.any(|body| body.v_mag < limit_mag + UNSEEN_MARGIN_MAG)
-        };
-        self.body_count = if only_above.is_none_or(may_be_seen) {
-            count
-        } else {
-            0
-        };
+        let mut bodies = bodies.iter();
+        let may_be_seen = bodies.any(|body| body.v_mag < limit_mag + UNSEEN_MARGIN_MAG);
+        self.body_count = if may_be_seen { count } else { 0 };
         Ok(())
     }
 
@@ -175,48 +169,43 @@ impl PointsPipeline {
         Ok(())
     }
 
+    pub(crate) fn look(&mut self, screen: &Window, limit_mag: f32) {
+        self.stars.caps.look(screen, limit_mag);
+        self.faint.caps.look(screen, limit_mag);
+    }
+
     pub(crate) fn draw_stars(
         &self,
         pass: &mut wgpu::RenderPass<'_>,
-        view: &wgpu::BindGroup,
         window: &Window,
         limit_mag: f32,
     ) {
-        self.draw_seen(pass, view, &self.stars, window, limit_mag);
+        self.draw_seen(pass, &self.stars, window, limit_mag);
     }
 
     pub(crate) fn draw_faint(
         &self,
         pass: &mut wgpu::RenderPass<'_>,
-        view: &wgpu::BindGroup,
         window: &Window,
         limit_mag: f32,
     ) {
-        self.draw_seen(pass, view, &self.faint, window, limit_mag);
+        self.draw_seen(pass, &self.faint, window, limit_mag);
     }
 
     fn draw_seen(
         &self,
         pass: &mut wgpu::RenderPass<'_>,
-        view: &wgpu::BindGroup,
         points: &Points,
         window: &Window,
         limit_mag: f32,
     ) {
         let seen = points.caps.seen(window, limit_mag, WIDEST_GAP);
         let first_byte = PADDING_BYTES as u64;
-        records::draw(pass, &self.pipeline, view, &points.buffer, first_byte, seen);
+        records::draw(pass, &self.pipeline, &points.buffer, first_byte, seen);
     }
 
-    pub(crate) fn draw_bodies(&self, pass: &mut wgpu::RenderPass<'_>, view: &wgpu::BindGroup) {
+    pub(crate) fn draw_bodies(&self, pass: &mut wgpu::RenderPass<'_>) {
         let all = Some(0..self.body_count);
-        records::draw(
-            pass,
-            &self.pipeline,
-            view,
-            &self.frame,
-            self.first_body_byte,
-            all,
-        );
+        records::draw(pass, &self.pipeline, &self.frame, self.first_body_byte, all);
     }
 }

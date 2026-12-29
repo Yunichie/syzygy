@@ -11,7 +11,8 @@ mod perturbation;
 mod time;
 
 pub use atmosphere::{
-    DAY_SKY_MAG, NIGHT_SKY_MAG, extinction_mag, naked_eye_limit, refraction_rad, sky_brightness,
+    DAY_SKY_MAG, NIGHT_SKY_MAG, extinction_mag, most_extinction_mag, naked_eye_limit,
+    refraction_rad, sky_brightness,
 };
 pub use ephemeris::{
     AU_KM, Apparent, Body, CatalogueStar, ChebyshevSeries, Coefficients, Ephemeris, EphemerisError,

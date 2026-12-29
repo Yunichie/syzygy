@@ -8,6 +8,7 @@ use skydata::{DeepSkyKind, DeepSkyObject, DeepSkyPack, Magnitude};
 use crate::camera::Camera;
 use crate::constellations::direction;
 use crate::scene::Scene;
+use crate::tiles::Area;
 use crate::{StarEpoch, to_f32};
 
 const LIMIT_MAG_AT_90_DEG: f64 = 6.0;
@@ -19,6 +20,13 @@ const UNKNOWN_SIZE_STRENGTH: f64 = 0.06;
 const SMALLEST_RADIUS_DP: f64 = 7.0;
 const EASY_V_MAG: f64 = 7.0;
 const EASY_SURFACE_BRIGHTNESS: f64 = 14.0;
+
+pub(crate) struct Seen {
+    pub index: usize,
+    pub icrs: [f64; 3],
+    pub horizontal: [f64; 3],
+    pub mag: f64,
+}
 
 #[derive(Debug, Default)]
 pub(crate) struct DeepSky {
@@ -100,15 +108,33 @@ impl DeepSky {
         &self,
         scene: &Scene,
         limit_mag: f64,
+        among: impl Iterator<Item = usize>,
         near: impl Fn([f64; 3]) -> bool,
-    ) -> impl Iterator<Item = (usize, [f64; 3], f64)> {
-        (0..self.drawn_count(scene, limit_mag))
+    ) -> impl Iterator<Item = Seen> {
+        let drawn = self.drawn_count(scene, limit_mag);
+        among
+            .take_while(move |&index| index < drawn)
             .filter_map(move |index| {
                 self.vectors(index).filter(|star| near(star.position))?;
                 let icrs = self.direction(index, &scene.epoch)?;
-                Some((index, icrs, self.object(index)?.display_mag))
+                Some(Seen {
+                    index,
+                    icrs,
+                    horizontal: scene.drawn_horizontal(icrs),
+                    mag: self.object(index)?.display_mag,
+                })
             })
-            .filter(move |&(_, icrs, mag)| scene.dimmed_mag(icrs, mag) <= limit_mag)
+            .filter(move |seen| {
+                scene.is_brighter_at(seen.horizontal, seen.mag, limit_mag.next_up())
+            })
+    }
+
+    pub(crate) fn within(&self, area: Area) -> impl Iterator<Item = usize> {
+        let holds = area.holds();
+        let directions = self.directions.iter().enumerate();
+        directions
+            .filter(move |(_, direction)| holds(direction.map(f64::from)))
+            .map(|(index, _)| index)
     }
 
     pub(crate) fn identity(&self, index: usize) -> Option<DeepSkyIdentity<'_>> {

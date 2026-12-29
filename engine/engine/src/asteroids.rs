@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 use std::collections::btree_map::Entry;
+use std::f64::consts::PI;
 use std::sync::Arc;
 
 use astro::{Ephemeris, ORBIT_YEAR_DAYS, Orbit, PlanetPull, Vantage};
@@ -11,6 +12,7 @@ use crate::atmosphere::NIGHT_LIMIT_MAG;
 use crate::bodies::{BODY_COUNT, BodyPlace};
 use crate::camera::Camera;
 use crate::scene::Scene;
+use crate::tiles::TileView;
 use crate::{Core, Target, discs, to_f32};
 
 pub type AsteroidPack = skydata::Asteroids<Mmap>;
@@ -53,6 +55,8 @@ pub(crate) struct AsteroidView {
     around: Option<Around>,
     rough: Vec<Rough>,
     fainter: Vec<(f32, u32)>,
+    near: Vec<usize>,
+    near_view: TileView,
     shown: Vec<(usize, BodyPlace)>,
 }
 
@@ -210,6 +214,7 @@ impl AsteroidView {
             self.rough
                 .sort_unstable_by(|a, b| a.brightest_mag.total_cmp(&b.brightest_mag));
             self.fainter.sort_unstable_by(|a, b| b.0.total_cmp(&a.0));
+            self.near_view = TileView::default();
         }
         let Some(around) = self.around else {
             return;
@@ -221,6 +226,7 @@ impl AsteroidView {
                 brightest_mag,
                 ..rough
             }));
+            self.near_view = TileView::default();
         }
         if let Some(Target::Asteroid(index)) = selection
             && !self.orbits.contains_key(&index)
@@ -238,6 +244,13 @@ impl AsteroidView {
         else {
             return;
         };
+        if let Some(area) = self.near_view.renewed_around((centre, reach_rad), 0.0) {
+            let reach_sin_cos = area.reach_rad.min(PI).sin_cos();
+            let rough = self.rough.iter().enumerate();
+            let near = rough.filter(|(_, rough)| rough.may_come_near(area.centre, reach_sin_cos));
+            self.near.clear();
+            self.near.extend(near.map(|(at, _)| at));
+        }
         let reach_sin_cos = reach_rad.sin_cos();
         let is_near = |rough: &Rough| rough.is_near(tdb_jd - around.tdb_jd, centre, reach_sin_cos);
         let bright = self
@@ -249,10 +262,15 @@ impl AsteroidView {
                 let mut listed = self.rough.iter().take(bright);
                 !listed.any(|rough| rough.index == wanted.index)
             });
-        for rough in self.rough.iter_mut().take(bright).chain(&mut wanted_rough) {
-            if !is_near(rough) {
+        let near = self.near.iter().take_while(|&&at| at < bright);
+        for at in near.map(Some).chain([None]) {
+            let rough = match at {
+                Some(&at) => self.rough.get_mut(at),
+                None => wanted_rough.as_mut(),
+            };
+            let Some(rough) = rough.filter(|rough| is_near(rough)) else {
                 continue;
-            }
+            };
             let Ok(index) = usize::try_from(rough.index) else {
                 continue;
             };
@@ -319,6 +337,17 @@ impl AsteroidView {
 }
 
 impl Rough {
+    fn may_come_near(&self, centre: [f64; 3], (sin_reach, cos_reach): (f64, f64)) -> bool {
+        let [from_earth_au, au_per_day] =
+            [self.from_earth_au, self.au_per_day].map(|vector| vector.map(f64::from));
+        let (sin_margin, cos_margin) = self.margin_sin_cos;
+        let (sin_margin, cos_margin) = (f64::from(sin_margin), f64::from(cos_margin));
+        let cos_farthest = cos_reach * cos_margin - sin_reach * sin_margin;
+        sin_reach * cos_margin + cos_reach * sin_margin < 0.0
+            || astro::dot(centre, from_earth_au) + 2.0 * HELD_DAYS * length(au_per_day)
+                >= cos_farthest * length(from_earth_au)
+    }
+
     fn direction(&self, days: f64) -> [f64; 3] {
         let from_earth_au = [0, 1, 2].map(|axis| {
             f64::from(self.from_earth_au[axis]) + f64::from(self.au_per_day[axis]) * days
@@ -479,6 +508,34 @@ pub(crate) mod tests {
             }
         }
         assert!(seen.into_iter().all(|count| count > 500), "{seen:?}");
+    }
+
+    #[test]
+    fn a_kept_list_shows_what_a_new_one_shows() {
+        let mut sky = with_asteroids();
+        set_time(&mut sky, YEAR_2000_MS + DAY_MS);
+        let mut seen = 0;
+        for step in 0..2_000_i64 {
+            set_time(&mut sky, YEAR_2000_MS + DAY_MS + step * 600_000);
+            let index = usize::try_from(step / 200 % 3).unwrap();
+            let aside_rad = (step as f64 * 0.05).sin() * 0.9;
+            let [x, y, z] = place_of(&sky, index).direction;
+            let (sin, cos) = aside_rad.sin_cos();
+            let fov_deg = [40.0, 10.0][usize::try_from(step / 100 % 2).unwrap()];
+            look_at(&mut sky, [x * cos - y * sin, x * sin + y * cos, z], fov_deg);
+            draw(&mut sky);
+            let shown = |sky: &Sky| -> Vec<usize> {
+                let shown = sky.asteroids.shown.iter();
+                shown.map(|&(index, _)| index).collect()
+            };
+            let kept = shown(&sky);
+            let view = std::mem::take(&mut sky.asteroids);
+            draw(&mut sky);
+            assert_eq!(kept, shown(&sky), "{step}");
+            seen += kept.len();
+            sky.asteroids = view;
+        }
+        assert!((200..6_000).contains(&seen), "{seen}");
     }
 
     #[test]

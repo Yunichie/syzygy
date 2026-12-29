@@ -427,9 +427,10 @@ class SkySurfaceView(
                 Log.w(TAG, "Couldn't read map $id")
                 return@thread
             }
+            val smaller = runCatching { smallerMaps(map) }
             post {
                 onEngine {
-                    engine?.addMap(id, map)
+                    engine?.addMap(id, map, smaller.getOrThrow())
                     post(::requestFrame)
                 }
             }
@@ -508,6 +509,7 @@ class SkySurfaceView(
     private fun giveBackLater() {
         removeCallbacks(giveBack)
         postDelayed(giveBack, GIVE_BACK_DELAY_MS)
+        postDelayed(giveBack, 2 * GIVE_BACK_DELAY_MS)
     }
 
     override fun onDetachedFromWindow() {

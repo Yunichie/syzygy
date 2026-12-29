@@ -112,7 +112,11 @@ impl DiscsPipeline {
         frame: &wgpu::Buffer,
     ) -> Self {
         let layout = texture_layout(device, "map");
-        let blank = map_group(device, queue, &layout, [1, 1], &[255; 4]);
+        let nothing_smaller = SmallerMaps {
+            size_px: [1, 1],
+            levels: Vec::new(),
+        };
+        let blank = map_group(device, queue, &layout, &[255; 4], &nothing_smaller);
         let pipeline = create_pipeline(
             device,
             "discs",
@@ -161,15 +165,15 @@ impl DiscsPipeline {
         &mut self,
         frame: &mut FrameInstances,
         discs: &[DiscInstance],
-        only_on: Option<[f32; 2]>,
+        sky_px: [f32; 2],
     ) -> Result<(), RenderError> {
         self.count = count_up_to(MAX_DISCS, "discs", discs.len())? as usize;
         let maps = &self.maps;
         let loaded = |slot: &usize| maps.get(*slot).is_some_and(Option::is_some);
         let shown = discs.iter().zip(&mut self.drawn).map(|(disc, drawn)| {
             let ring = disc.ring.filter(|ring| loaded(&ring.map));
-            let is_left_out = only_on.is_some_and(|shown_px| is_unseen(disc, shown_px));
-            *drawn = (!is_left_out).then_some([disc.map.filter(loaded), ring.map(|ring| ring.map)]);
+            *drawn = (!is_unseen(disc, sky_px))
+                .then_some([disc.map.filter(loaded), ring.map(|ring| ring.map)]);
             instance_bytes(&DiscInstance { ring, ..*disc })
         });
         self.first_byte = frame.push(shown);
@@ -181,17 +185,17 @@ impl DiscsPipeline {
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         slot: usize,
-        size_px: [u32; 2],
         rgba: &[u8],
+        smaller: &SmallerMaps,
     ) -> Result<(), RenderError> {
         check_map(
             device.limits().max_texture_dimension_2d,
             slot,
-            size_px,
+            smaller.size_px,
             rgba.len(),
         )?;
         if let Some(map) = self.maps.get_mut(slot) {
-            *map = Some(map_group(device, queue, &self.layout, size_px, rgba));
+            *map = Some(map_group(device, queue, &self.layout, rgba, smaller));
         }
         Ok(())
     }
@@ -204,13 +208,12 @@ impl DiscsPipeline {
         self.maps.get(slot)?.as_ref()
     }
 
-    pub(crate) fn draw(&self, pass: &mut wgpu::RenderPass<'_>, view: &wgpu::BindGroup) {
+    pub(crate) fn draw(&self, pass: &mut wgpu::RenderPass<'_>) {
         for (index, slots) in self.drawn.iter().take(self.count).enumerate() {
             let Some(slots) = slots else {
                 continue;
             };
             pass.set_pipeline(&self.pipeline);
-            pass.set_bind_group(0, view, &[]);
             for (group, slot) in (1..).zip(slots) {
                 let map = slot.and_then(|slot| self.map(slot));
                 pass.set_bind_group(group, map.unwrap_or(&self.blank), &[]);
@@ -225,13 +228,47 @@ impl DiscsPipeline {
     }
 }
 
+fn side_px(size_px: [u32; 2], mip_level: u32) -> [u32; 2] {
+    size_px.map(|side| (side >> mip_level).max(1))
+}
+
+fn level_count([width, height]: [u32; 2]) -> u32 {
+    width.max(height).ilog2() + 1
+}
+
+pub struct SmallerMaps {
+    size_px: [u32; 2],
+    levels: Vec<Vec<u8>>,
+}
+
+impl SmallerMaps {
+    pub fn new(size_px: [u32; 2], rgba: &[u8]) -> Result<Self, RenderError> {
+        check_map(u32::MAX, 0, size_px, rgba.len())?;
+        let mut levels: Vec<Vec<u8>> = Vec::new();
+        for mip_level in 1..level_count(size_px) {
+            let [above_width, _] = side_px(size_px, mip_level - 1);
+            let [width, height] = side_px(size_px, mip_level);
+            let mut level = vec![0; (width * height * 4) as usize];
+            let above = levels.last().map_or(rgba, Vec::as_slice);
+            halve(above, (above_width * 4) as usize, &mut level);
+            levels.push(level);
+        }
+        Ok(Self { size_px, levels })
+    }
+
+    pub fn size_px(&self) -> [u32; 2] {
+        self.size_px
+    }
+}
+
 fn map_group(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
     layout: &wgpu::BindGroupLayout,
-    size_px: [u32; 2],
     rgba: &[u8],
+    smaller: &SmallerMaps,
 ) -> wgpu::BindGroup {
+    let size_px = smaller.size_px;
     let [width, height] = size_px;
     let texture = device.create_texture(&wgpu::TextureDescriptor {
         label: Some("map"),
@@ -240,7 +277,7 @@ fn map_group(
             height,
             depth_or_array_layers: 1,
         },
-        mip_level_count: width.max(height).ilog2() + 1,
+        mip_level_count: level_count(size_px),
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
         format: wgpu::TextureFormat::Rgba8UnormSrgb,
@@ -250,14 +287,11 @@ fn map_group(
         view_formats: &[],
         texture_binding_view_dimension: None,
     });
-    let mut level = std::borrow::Cow::Borrowed(rgba);
-    for mip_level in 0..texture.mip_level_count() {
-        let [width, height] = size_px.map(|side| (side >> mip_level).max(1));
-        let [half_width, half_height] = [width, height].map(|side| (side / 2).max(1));
+    let levels = std::iter::once(rgba).chain(smaller.levels.iter().map(Vec::as_slice));
+    for (mip_level, level) in (0..).zip(levels) {
+        let [width, height] = side_px(size_px, mip_level);
         let row_bytes = width * 4;
-        let band_height = (BAND_BYTES / row_bytes / 2).max(1) * 2;
-        let mut half = vec![0; (half_width * half_height * 4) as usize];
-        let mut half_bands = half.chunks_mut((band_height / 2 * half_width * 4) as usize);
+        let band_height = (BAND_BYTES / row_bytes).max(1);
         let bands = level.chunks((band_height * row_bytes) as usize);
         for (y, band) in (0..height).step_by(band_height as usize).zip(bands) {
             queue.write_texture(
@@ -278,14 +312,10 @@ fn map_group(
                     depth_or_array_layers: 1,
                 },
             );
-            if let Some(half_band) = half_bands.next() {
-                halve(band, row_bytes as usize, half_band);
-            }
             if (y / band_height + 1).is_multiple_of(BANDS_AT_ONCE) {
                 queue.submit([]);
             }
         }
-        level = half.into();
     }
     texture_group(
         device,

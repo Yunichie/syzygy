@@ -26,14 +26,8 @@ impl MilkyWayPipeline {
         Self { pipeline }
     }
 
-    pub(crate) fn draw(
-        &self,
-        pass: &mut wgpu::RenderPass<'_>,
-        view: &wgpu::BindGroup,
-        map: &wgpu::BindGroup,
-    ) {
+    pub(crate) fn draw(&self, pass: &mut wgpu::RenderPass<'_>, map: &wgpu::BindGroup) {
         pass.set_pipeline(&self.pipeline);
-        pass.set_bind_group(0, view, &[]);
         pass.set_bind_group(1, map, &[]);
         pass.draw(0..3, 0..1);
     }

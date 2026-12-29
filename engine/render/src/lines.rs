@@ -1,11 +1,12 @@
 use wgpu::util::DeviceExt;
 
-use crate::caps::{Caps, Placed, Window};
+use crate::caps::{Caps, Placed, Window, place_on_curve};
 use crate::{LineInstance, Pipeline, RenderError, create_pipeline, write_f32s};
 
 const INSTANCE_BYTES: usize = 52;
 const VERTICES: u32 = 34;
 const CHUNK: u32 = 8;
+const WIDEST_GAP: u32 = 2;
 
 fn instance_bytes(line: &LineInstance) -> [u8; INSTANCE_BYTES] {
     let mut bytes = [0; INSTANCE_BYTES];
@@ -51,6 +52,8 @@ fn upload(
     let count = u32::try_from(lines.len()).map_err(|_| RenderError::InvalidArgument {
         reason: format!("too many lines: {}", lines.len()),
     })?;
+    let mut lines = lines.to_vec();
+    lines.sort_by_cached_key(|line| place_on_curve(placed(line).direction));
     let bytes: Vec<u8> = lines.iter().flat_map(instance_bytes).collect();
     let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
         label: Some("lines"),
@@ -108,18 +111,16 @@ impl LinesPipeline {
         Ok(())
     }
 
-    pub(crate) fn draw(
-        &self,
-        pass: &mut wgpu::RenderPass<'_>,
-        view: &wgpu::BindGroup,
-        window: &Window,
-    ) {
-        let mut seen = self.caps.seen(window, f32::INFINITY, 0).peekable();
+    pub(crate) fn look(&mut self, screen: &Window) {
+        self.caps.look(screen, f32::INFINITY);
+    }
+
+    pub(crate) fn draw(&self, pass: &mut wgpu::RenderPass<'_>, window: &Window) {
+        let mut seen = self.caps.seen(window, f32::INFINITY, WIDEST_GAP).peekable();
         if seen.peek().is_none() {
             return;
         }
         pass.set_pipeline(&self.pipeline);
-        pass.set_bind_group(0, view, &[]);
         pass.set_vertex_buffer(0, self.instances.slice(..));
         for range in seen {
             pass.draw(0..VERTICES, range);
