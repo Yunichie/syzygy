@@ -26,40 +26,38 @@ Linux or macOS. Versions are pinned in the repo; install only these:
 ## Build and check
 
 ```sh
-# Core pack (needed by the app build; downloads the ESA star catalogues and JPL DE440s (33 MB), IANA tzdata (about 480 KB) and the Moon and planet maps (3 MB) into build/cache on first run, then fits the ephemeris in about half a minute)
-# Gaia DR3 is CC BY-NC 3.0 IGO, so the core pack (and any APK carrying it) is for non-commercial use only
+# Core pack
 cd pipeline
 uv run python -m syzygy_pipeline build-core --cache build/cache --out build/assets/core.syzp
 
-# Deep-sky pack (also needed by the app build; downloads OpenNGC (4 MB), builds in seconds)
+# Deep-sky pack
 uv run python -m syzygy_pipeline build-deep-sky --cache build/cache --out build/assets/deep-sky.syzp
 
-# Cities pack (also needed by the app build; reads reference/cities.csv, builds in seconds)
+# Cities pack
 uv run python -m syzygy_pipeline build-cities --cache build/cache --out build/assets/cities.syzp
 
-# Faint star pack (also needed by the app build; the first run asks the Gaia archive 768 questions, about an hour, then builds in minutes)
+# Faint star pack
 uv run python -m syzygy_pipeline build-faint-stars --cache build/cache --out build/assets/faint-stars.syzp
 
-# Asteroid pack (also needed by the app build; reads reference/asteroids.csv and DE440s, follows 10,000 paths from 2000 to 2050 on half of the processor cores, about 15 minutes; the paths are stored against the planet places of the core pack, so build both from the same sources)
+# Asteroid pack
 uv run python -m syzygy_pipeline build-asteroids --cache build/cache --out build/assets/asteroids.syzp
 
-# Galaxy pack (optional; the first run reads REGALADE (11.6 GB) in 256 pieces and keeps about 230 MB, which takes 20 minutes or more; if it stops, run it again and it carries on; then builds in minutes)
-# REGALADE states no licence, so no release may include this pack until its authors agree: a release build stops if it finds one
+# Galaxy pack (optional; the first run reads REGALADE (11.6 GB) in 256 pieces and keeps about 230 MB)
 uv run python -m syzygy_pipeline build-galaxies --cache build/cache --out build/assets/galaxies.syzp
 
-# Cities (to refresh reference/cities.csv, put the new sha256 of both GeoNames files in sources.toml, review the diff and commit; GeoNames changes them daily)
+# Cities
 uv run python -m syzygy_pipeline cities --cache build/cache --out reference/cities.csv
 
-# Asteroids (to refresh reference/asteroids.csv, put the new sha256 of JPL's table (108 MB) in sources.toml, review the diff and commit; JPL changes it daily)
+# Asteroids
 uv run python -m syzygy_pipeline asteroids --cache build/cache --out reference/asteroids.csv
 
-# Star names (build-core reads reference/star-names.csv; to refresh it, fetch from the IAU and Wikidata, review the diff and commit)
+# Star names
 uv run python -m syzygy_pipeline names --cache build/cache --out reference/star-names.csv
 
-# Star numbers (build-core reads reference/star-numbers.csv; to refresh it, fetch from the IAU and Wikidata, review the diff and commit)
+# Star numbers
 uv run python -m syzygy_pipeline star-numbers --cache build/cache --out reference/star-numbers.csv
 
-# The Milky Way (build-core reads reference/milky-way.webp; to redraw it, add up Gaia's faint stars in 192 queries, about 2 hours; if the archive stops one, run it again and it carries on)
+# The Milky Way
 uv run python -m syzygy_pipeline milky-way --cache build/cache --out reference/milky-way.webp
 
 # App (builds the Rust engine for arm64-v8a and x86_64, generates Kotlin bindings)
