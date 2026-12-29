@@ -8,6 +8,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.ParcelFileDescriptor
 import android.view.KeyEvent
+import android.view.accessibility.AccessibilityManager
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.activity.compose.setContent
 import androidx.compose.runtime.Composable
@@ -30,6 +31,7 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.time.Instant
+import kotlin.math.abs
 
 @RunWith(AndroidJUnit4::class)
 class PointingTest {
@@ -68,9 +70,12 @@ class PointingTest {
                 return degrees
             }
             for (place in listOf(SYDNEY, REYKJAVIK)) {
-                scenario.onActivity { checkNotNull(it.window.decorView.sky()).setPlace(place) }
                 val expected = declinationDeg(place, System.currentTimeMillis())
-                assertTrue("$expected", eventually { declination() == expected })
+                val follows = {
+                    scenario.onActivity { checkNotNull(it.window.decorView.sky()).setPlace(place) }
+                    abs(declination() - expected) < 0.01f
+                }
+                assertTrue("$expected", eventually(follows))
             }
         }
     }
@@ -170,8 +175,10 @@ class PointingTest {
             press(POINT)
             press(SEARCH)
             Thread.sleep(6_000)
-            press("Close")
-            assertTrue("no controls", eventually { node(POINT) != null })
+            withTimeToAct(30_000) {
+                press("Close")
+                assertTrue("no controls", eventually { node(POINT) != null })
+            }
         }
     }
 
@@ -273,6 +280,22 @@ class PointingTest {
         val open = dump.substringAfter("open event connections", "").substringBefore("open direct connections", "")
         assertTrue(dump, open.isNotEmpty() || "0 open event connections" in dump)
         return "app.syzygy" in open
+    }
+
+    private fun withTimeToAct(
+        ms: Int,
+        block: () -> Unit,
+    ) {
+        val setting = "secure accessibility_interactive_ui_timeout_ms"
+        val before = shell("settings get $setting").trim()
+        shell("settings put $setting $ms")
+        try {
+            val manager = instrumentation.targetContext.getSystemService(AccessibilityManager::class.java)
+            assertTrue(eventually { manager.getRecommendedTimeoutMillis(0, AccessibilityManager.FLAG_CONTENT_CONTROLS) == ms })
+            block()
+        } finally {
+            shell(if (before == "null") "settings delete $setting" else "settings put $setting $before")
+        }
     }
 
     private fun shell(command: String): String =

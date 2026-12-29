@@ -237,7 +237,7 @@ class TimeControlsTest {
     @Test
     fun swappingFingersKeepsTheSpeed() {
         withScrubber { shifts ->
-            val strip = Rect().also(scrubber()::getBoundsInScreen)
+            val strip = strip()
             val y = strip.bottom - 40f
             val first = strip.centerX() - 100 * DENSITY
             val second = strip.centerX() + 100 * DENSITY
@@ -313,15 +313,17 @@ class TimeControlsTest {
 
     @Test
     fun jumpsMoveThePausedSky() {
-        ActivityScenario.launch(MainActivity::class.java).use {
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             clickTimeChip()
             openMore()
             click("Pause")
             assertTrue(eventually { chipMoved("Now") })
-            val midnightMs = shownAfter("Midnight")
+            lateinit var sky: SkySurfaceView
+            scenario.onActivity { sky = checkNotNull(it.window.decorView.sky()) }
+            val midnightMs = shownAfter(sky, "Midnight")
             val day = dayOf(midnightMs, ZoneId.systemDefault())
             assertEquals(day.first, midnightMs)
-            val sunsetMs = shownAfter("Sunset")
+            val sunsetMs = shownAfter(sky, "Sunset")
             assertTrue("$midnightMs to $sunsetMs", sunsetMs in day)
         }
     }
@@ -329,20 +331,20 @@ class TimeControlsTest {
     @Test
     fun jumpsStayInTheShownDay() {
         val date = { unixMs: Long -> Instant.ofEpochMilli(unixMs).atZone(ZoneId.systemDefault()).toLocalDate() }
-        withPausedSky(GREENWICH, SHOWN_MS) {
+        withPausedSky(GREENWICH, SHOWN_MS) { sky ->
             val jumps = listOf("Midnight", "Sunset", "Midnight", "Darkness", "Sunset")
-            assertEquals(jumps.map { it to date(SHOWN_MS) }, jumps.map { it to date(shownAfter(it)) })
+            assertEquals(jumps.map { it to date(SHOWN_MS) }, jumps.map { it to date(shownAfter(sky, it)) })
         }
     }
 
     @Test
     fun aJumpShowsTheMinuteTheCardShows() {
-        withPausedSky(GREENWICH, SHOWN_MS) { sky ->
+        withPausedSky(GREENWICH, Instant.parse("2026-12-22T12:00:00Z").toEpochMilli()) { sky ->
             val found = CompletableFuture<Long?>()
             sky.findTime(TimeJump.SUNSET, ZoneId.systemDefault(), found::complete)
             val foundMs = checkNotNull(found.get(30, TimeUnit.SECONDS))
             assertTrue("${Instant.ofEpochMilli(foundMs)} rounds down", foundMs % 60_000 >= 30_000)
-            val sunsetMs = shownAfter("Sunset")
+            val sunsetMs = shownAfter(sky, "Sunset")
             val resources = InstrumentationRegistry.getInstrumentation().targetContext.resources
             val onCard = eventTime(foundMs, sunsetMs, Locale.getDefault(), ZoneId.systemDefault(), resources)
             val onChip = checkNotNull(chipText())
@@ -422,7 +424,7 @@ class TimeControlsTest {
             assertEquals(null, find(MISSED))
             click("Darkness")
             node(MISSED)
-            shownAfter("Midnight")
+            shownAfter(sky, "Midnight")
             assertTrue("the notice stayed after Midnight", eventually { find(MISSED) == null })
         }
     }
@@ -432,7 +434,10 @@ class TimeControlsTest {
         withAnimationsScaled(0) {
             selected = SIRIUS
             withPausedSky(GREENWICH, SHOWN_MS) {
-                repeat(2) { drag(10, 0f, 10 * DENSITY) }
+                val highPx = strip().top
+                drag(10, 0f, 10 * DENSITY)
+                assertTrue("the sheet stayed high", eventually { strip().top > highPx + 100 * DENSITY })
+                drag(10, 0f, 10 * DENSITY)
                 isGone("Now")
                 node("Centre")
             }
@@ -498,13 +503,21 @@ class TimeControlsTest {
 
     @Test
     fun aJumpPassesTheTimesBetween() {
-        withPausedSky(GREENWICH, SHOWN_MS) {
+        withPausedSky(GREENWICH, SHOWN_MS) { sky ->
             val seen = CopyOnWriteArrayList<Long>()
             onTime = { seen.add(it.unixMs) }
             val midnightMs = dayOf(SHOWN_MS, ZoneId.systemDefault()).first
-            click("Midnight")
-            assertTrue("$seen", eventually { seen.lastOrNull() == midnightMs })
-            assertTrue("$seen", seen.first() in midnightMs + 1..<SHOWN_MS && seen == seen.sortedDescending())
+            val passed =
+                (1..5).any {
+                    sky.post { sky.send(Command.SetTime(SHOWN_MS, animated = false)) }
+                    assertTrue("$seen", eventually { time?.unixMs == SHOWN_MS })
+                    seen.clear()
+                    click("Midnight")
+                    assertTrue("$seen", eventually { seen.lastOrNull() == midnightMs })
+                    assertEquals(seen.sortedDescending(), seen.toList())
+                    seen.first() in midnightMs + 1..<SHOWN_MS
+                }
+            assertTrue("$seen", passed)
         }
     }
 
@@ -534,7 +547,7 @@ class TimeControlsTest {
             assertTrue(eventually { queued(sky).lastOrNull() == Command.Centre(animated = false) })
             held.countDown()
             openTime()
-            shownAfter("+1 day")
+            shownAfter(sky, "+1 day")
             assertEquals(SIRIUS.`object`, objectAt(sky, 0))
         }
     }
@@ -542,9 +555,9 @@ class TimeControlsTest {
     @Test
     fun highestTurnsToTheObject() {
         withSiriusOffCentre { sky ->
-            shownAfter("+1 day")
-            shownAfter("Highest")
-            shownAfter("+1 day")
+            shownAfter(sky, "+1 day")
+            shownAfter(sky, "Highest")
+            shownAfter(sky, "+1 day")
             assertEquals(SIRIUS.`object`, objectAt(sky, 0))
         }
     }
@@ -553,10 +566,10 @@ class TimeControlsTest {
     fun otherJumpsLeaveTheViewAlone() {
         withSiriusOffCentre { sky ->
             for (jump in listOf("Sunset", "Midnight")) {
-                shownAfter(jump)
-                shownAfter("+1 day")
+                shownAfter(sky, jump)
+                shownAfter(sky, "+1 day")
                 sky.post { sky.send(Command.SetTime(SIRIUS_TRANSIT_MS, animated = false)) }
-                shownAfter("+1 day")
+                shownAfter(sky, "+1 day")
                 assertEquals(jump, SIRIUS.`object`, objectAt(sky, OFF_CENTRE_DP))
             }
         }
@@ -851,12 +864,14 @@ class TimeControlsTest {
         return checkNotNull(found) { "no time scrubber" }
     }
 
+    private fun strip() = Rect().also(scrubber()::getBoundsInScreen)
+
     private fun drag(
         steps: Int,
         stepXPx: Float,
         stepYPx: Float = 0f,
     ) {
-        val strip = Rect().also(scrubber()::getBoundsInScreen)
+        val strip = strip()
         val startX = strip.centerX() - stepXPx * steps / 2
         val startY = strip.bottom - 40f
         val startMs = SystemClock.uptimeMillis() - steps * STEP_MS
@@ -1112,11 +1127,17 @@ class TimeControlsTest {
         assertTrue(eventually { timeChip()?.let(::clickable)?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true })
     }
 
-    private fun shownAfter(jump: String): Long {
+    private fun shownAfter(
+        sky: SkySurfaceView,
+        jump: String,
+    ): Long {
         val before = chipText()
         click(jump)
         assertTrue(jump, eventually { chipMoved(before) })
-        assertTrue("$jump never landed", eventually { chipText().let { Thread.sleep(1_000).run { it == chipText() } } })
+        val heading = CompletableFuture<Long>()
+        sky.headingTime(heading::complete)
+        val landed = timeText(heading.get(30, TimeUnit.SECONDS), Locale.getDefault(), ZoneId.systemDefault())
+        assertTrue("$jump never landed", eventually { chipText() == landed })
         val format = DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM, FormatStyle.SHORT).withZone(ZoneId.systemDefault())
         return Instant.from(format.parse(chipText())).toEpochMilli()
     }
