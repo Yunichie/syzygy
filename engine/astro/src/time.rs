@@ -1,4 +1,6 @@
 const MS_PER_DAY: i64 = 86_400_000;
+const US_PER_DAY: i64 = 1_000 * MS_PER_DAY;
+pub(crate) const MINUTES_PER_DAY: f64 = 1_440.0;
 const UNIX_EPOCH_JD: f64 = 2_440_587.5;
 const TT_MINUS_TAI_S: f64 = 32.184;
 const LEAP_SECOND_UNIX_DAYS: [f64; 28] = [
@@ -28,6 +30,12 @@ impl Utc {
             jd_whole: UNIX_EPOCH_JD + unix_ms.div_euclid(MS_PER_DAY) as f64,
             jd_fraction: unix_ms.rem_euclid(MS_PER_DAY) as f64 / MS_PER_DAY as f64,
         }
+    }
+
+    pub(crate) fn minutes_since(self, unix_us: i64) -> f64 {
+        let days = self.jd_whole - UNIX_EPOCH_JD - unix_us.div_euclid(US_PER_DAY) as f64;
+        let part = self.jd_fraction - unix_us.rem_euclid(US_PER_DAY) as f64 / US_PER_DAY as f64;
+        (days + part) * MINUTES_PER_DAY
     }
 }
 

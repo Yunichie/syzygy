@@ -19,6 +19,7 @@ uniffi = { version = "0.33.0", default-features = false, features = ["macro-scaf
 wgpu = { version = "31.0.1", default-features = false, features = ["std", "vulkan", "gles", "wgsl", "naga-ir"] }
 naga = { version = "31.0.1", default-features = false, features = ["wgsl-in", "spv-out"] }
 pollster = { version = "1.0.3", default-features = false }
+sgp4 = { version = "2.4.0", default-features = false, features = ["std"] }
 thiserror = { version = "2.0.21", default-features = false }
 memmap2 = "0.9.12"
 libc = { version = "0.2.192", default-features = false }

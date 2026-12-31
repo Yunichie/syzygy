@@ -8,6 +8,7 @@ mod nutation;
 mod orbit;
 mod orientation;
 mod perturbation;
+mod satellite;
 mod time;
 
 pub use atmosphere::{
@@ -25,6 +26,7 @@ pub use magnitude::{asteroid_magnitude, magnitude};
 pub use orbit::Orbit;
 pub use orientation::{body_from_icrs, radii_km, radius_rad};
 pub use perturbation::{ORBIT_YEAR_DAYS, OrbitWalk, PlanetPull};
+pub use satellite::{SatelliteElements, SatelliteOrbit, SatellitePlace, SatelliteView};
 pub use time::{Utc, tdb_jd};
 
 #[cfg(test)]

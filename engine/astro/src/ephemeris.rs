@@ -232,7 +232,7 @@ pub struct Vantage {
     pub utc: Utc,
     pub equator_from_icrs: [[f64; 3]; 3],
     pub horizontal_from_icrs: [[f64; 3]; 3],
-    observer_icrs_km: [f64; 3],
+    pub(crate) observer_icrs_km: [f64; 3],
     earth: Result<Earth, EphemerisError>,
 }
 
@@ -466,7 +466,7 @@ fn add(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
     combine(a, b, 1.0)
 }
 
-fn subtract(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+pub(crate) fn subtract(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
     combine(a, b, -1.0)
 }
 
@@ -486,6 +486,6 @@ pub fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
     ]
 }
 
-fn length(a: [f64; 3]) -> f64 {
+pub(crate) fn length(a: [f64; 3]) -> f64 {
     dot(a, a).sqrt()
 }

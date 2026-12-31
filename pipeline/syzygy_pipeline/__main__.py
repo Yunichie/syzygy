@@ -582,9 +582,9 @@ def build_asteroids(cache: Path, out: Path) -> None:
     print(f"{len(known)} asteroids, {out.stat().st_size} bytes, {out}")
 
 
-def golden_satellites(out: Path) -> None:
+def golden_orbits() -> list[satellites.Satellite]:
     station, rocket, other = satellites.Kind
-    known = [
+    return [
         satellites.Satellite(
             number,
             name,
@@ -614,13 +614,16 @@ def golden_satellites(out: Path) -> None:
             (100003, "TEST FAR", 2026, other, False, 9, "2.006 .7 63.4 150 270 180", "0"),
         )
     ]
+
+
+def golden_satellites(out: Path) -> None:
     manifest = [
         ("pack", "golden-satellites"),
         ("licence", "CC0-1.0"),
         ("source", "Test satellites, CC0 1.0"),
         ("credit", "Syzygy"),
     ]
-    _write_satellites(out, manifest, known)
+    _write_satellites(out, manifest, golden_orbits())
 
 
 def build_satellites(cache: Path, out: Path, now: datetime) -> None:

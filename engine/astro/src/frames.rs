@@ -7,8 +7,8 @@ const J2000_JD: f64 = 2_451_545.0;
 const J2000_OBLIQUITY_ARCSEC: f64 = 84_381.406;
 pub(crate) const DAYS_PER_JULIAN_CENTURY: f64 = 36_525.0;
 pub(crate) const ARCSEC_RAD: f64 = PI / 648_000.0;
-const WGS84_EQUATORIAL_RADIUS_KM: f64 = 6_378.137;
-const WGS84_INVERSE_FLATTENING: f64 = 298.257_223_563;
+pub(crate) const WGS84_EQUATORIAL_RADIUS_KM: f64 = 6_378.137;
+pub(crate) const WGS84_INVERSE_FLATTENING: f64 = 298.257_223_563;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Observer {
@@ -100,8 +100,18 @@ fn nutated_from_icrs(tt: Tt, (dpsi_rad, deps_rad): (f64, f64)) -> [[f64; 3]; 3] 
     )
 }
 
-fn apparent_sidereal_rad(ut1: Ut1, tt: Tt, (dpsi_rad, _): (f64, f64)) -> f64 {
-    (gmst_rad(ut1, tt) + dpsi_rad * mean_obliquity_rad(tt).cos()).rem_euclid(TAU)
+fn apparent_sidereal_rad(ut1: Ut1, tt: Tt, nutation: (f64, f64)) -> f64 {
+    (gmst_rad(ut1, tt) + equation_of_equinoxes_rad(tt, nutation)).rem_euclid(TAU)
+}
+
+fn equation_of_equinoxes_rad(tt: Tt, (dpsi_rad, _): (f64, f64)) -> f64 {
+    dpsi_rad * mean_obliquity_rad(tt).cos()
+}
+
+pub(crate) fn mean_equinox_from_icrs(utc: Utc, equator_from_icrs: [[f64; 3]; 3]) -> [[f64; 3]; 3] {
+    let tt = tt_from_utc(utc);
+    let turn_rad = equation_of_equinoxes_rad(tt, nutation_rad(tt));
+    multiply(rotation_z(turn_rad), equator_from_icrs)
 }
 
 #[cfg(test)]
