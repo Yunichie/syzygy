@@ -23,19 +23,12 @@ class SourcesTest {
     private val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
     private val context = InstrumentationRegistry.getInstrumentation().targetContext
     private val options = context.getSharedPreferences("options", MODE_PRIVATE)
-    private val golden = {
-        InstrumentationRegistry
-            .getInstrumentation()
-            .context.assets
-            .open("golden-satellites.syzp")
-    }
 
     @Before
     @After
     fun clear() {
-        openSatellites = offline
+        forgetSatellites()
         options.edit(commit = true) { clear() }
-        context.filesDir.listFiles { file -> file.name.startsWith("satellites") }?.forEach { it.delete() }
     }
 
     @Test
@@ -75,7 +68,7 @@ class SourcesTest {
 
     @Test
     fun sourcesSayWhereOrbitsComeFrom() {
-        openSatellites = golden
+        openSatellites = goldenSatellites
         assertListed(
             "Test satellites",
             "Satellite orbits come from GitHub, once a day while Satellites is on. Your place is never sent.",
@@ -87,11 +80,11 @@ class SourcesTest {
         val downloads = AtomicInteger()
         openSatellites = {
             downloads.incrementAndGet()
-            golden()
+            goldenSatellites()
         }
         options.save(SkyOptions(satellites = false))
         val old = File(context.filesDir, "satellites-1.syzp")
-        golden().use { input -> old.outputStream().use(input::copyTo) }
+        goldenSatellites().use { input -> old.outputStream().use(input::copyTo) }
         assertTrue(old.setLastModified(0))
         assertListed("Test satellites")
         assertEquals(0, downloads.get())

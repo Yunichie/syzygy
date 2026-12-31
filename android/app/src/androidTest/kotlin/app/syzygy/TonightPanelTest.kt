@@ -30,12 +30,17 @@ import androidx.test.platform.app.InstrumentationRegistry
 import app.syzygy.engine.BodyKind
 import app.syzygy.engine.Command
 import app.syzygy.engine.DeepSkyKind
+import app.syzygy.engine.Details
 import app.syzygy.engine.GraphicsBackend
 import app.syzygy.engine.Highlight
 import app.syzygy.engine.MoonNight
 import app.syzygy.engine.MoonPhase
+import app.syzygy.engine.PassNews
 import app.syzygy.engine.Place
 import app.syzygy.engine.PlanetNight
+import app.syzygy.engine.SatelliteKind
+import app.syzygy.engine.SatellitePass
+import app.syzygy.engine.Selected
 import app.syzygy.engine.SkyEvent
 import app.syzygy.engine.SkyObject
 import app.syzygy.engine.TimeSpan
@@ -50,7 +55,10 @@ import java.time.Instant
 import java.time.ZoneId
 import java.util.Locale
 import java.util.TimeZone
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.TimeUnit
+import kotlin.math.abs
 
 @RunWith(AndroidJUnit4::class)
 class TonightPanelTest {
@@ -105,6 +113,190 @@ class TonightPanelTest {
         withPanel(REPORT.copy(highlights = suggestions)) {
             row("Hercules Globular Cluster", joined("Globular cluster", "Best at 22:40", "needs binoculars"))
             row("Pleiades", joined("Open cluster", "Best at 22:50"))
+        }
+    }
+
+    @Test
+    fun passesFillInAfterTheRest() {
+        val picked = CopyOnWriteArrayList<SatellitePass>()
+        var passes by mutableStateOf<PassNews?>(null)
+        withPanel(REPORT.copy(highlights = HIGHLIGHTS), passes = { passes }, onPickPass = picked::add) {
+            row("Moon", joined("Waxing gibbous", "93% lit", "Sets 05:21", "Rises 11:58"))
+            assertEquals(null, node("Satellites"))
+            passes = PassNews.Passes(listOf(STATION_PASS, ROCKET_PASS))
+            row("Space Station", joined("23:12", "about magnitude −3", "5 min", "from the west, highest 48° in the south"))
+            row("Rocket body SL-16", joined("23:41", "about magnitude 2", "1 min", "from the north, highest 71° in the east"))
+            assertTrue(checkNotNull(node("Satellites")).isHeading)
+            val inOrder = listOf("Moon", "Highlights", "Ursids", "Satellites", "Space Station", "Rocket body SL-16", "Planets")
+            assertEquals(inOrder, nodes().mapNotNull { it.text?.toString() }.filter { it in inOrder })
+            assertTrue(eventually { press("Rocket body SL-16") })
+            assertTrue(eventually { picked.size == 1 })
+            assertEquals(listOf(ROCKET_PASS), picked)
+        }
+    }
+
+    @Test
+    fun aRunningPassIsShownNow() {
+        val started = STATION_PASS.copy(fromUnixMs = SHOWN_MS - 60_000)
+        val startsThisMinute = STATION_PASS.copy(fromUnixMs = SHOWN_MS + 59_000)
+        val startsNext = STATION_PASS.copy(fromUnixMs = SHOWN_MS + 60_000)
+        for ((pass, time, minutes) in listOf(
+            Triple(started, "Now", "78 min"),
+            Triple(startsThisMinute, "Now", "76 min"),
+            Triple(startsNext, "22:01", "76 min"),
+        )) {
+            withPanel(REPORT, passes = { PassNews.Passes(listOf(pass)) }) {
+                row("Space Station", joined(time, "about magnitude −3", minutes, "from the west, highest 48° in the south"))
+            }
+        }
+    }
+
+    @Test
+    fun eachStateHasItsLine() {
+        for ((news, line) in listOf(
+            PassNews.Passes(emptyList()) to "No bright satellite passes tonight",
+            PassNews.NoData to "Connect to the internet once to see satellite passes",
+            PassNews.Old(12u) to "Satellite data is 12 days old. Connect to update it.",
+            PassNews.TooFar to "Satellite passes are known up to 9 days from today",
+        )) {
+            withPanel(REPORT, passes = { news }) {
+                row(line)
+                assertTrue(checkNotNull(node("Satellites")).isHeading)
+            }
+        }
+    }
+
+    @Test
+    fun aPassRowGoesToItsStart() {
+        withSatellites { screen ->
+            screen.send(Command.SetRate(0.0))
+            openTonight()
+            assertTrue("no pass", eventually { passRow()?.startsWith("\u206817:12\u2069") == true })
+            assertTrue(press("Space Station"))
+            assertTrue("nothing selected", eventually { (screen.selected?.`object` as? SkyObject.Satellite)?.number == 25_544u })
+            val startMs = 1_796_749_892_000
+            assertTrue("${screen.headingMs()}", eventually { abs(screen.headingMs() - startMs) < 1_500 })
+            assertTrue("the sheet stays", eventually { node("Moon") == null })
+        }
+    }
+
+    @Test
+    fun anotherPlaceHasOtherPasses() {
+        withSatellites { screen ->
+            openTonight()
+            assertTrue("no pass", eventually { passRow()?.startsWith("\u206817:12\u2069") == true })
+            screen.place = Place(-33.8568, 151.2153)
+            assertTrue("${passRow()}", eventually { passRow()?.startsWith("\u206816:20\u2069") == true })
+        }
+    }
+
+    @Test
+    fun theSectionLeavesWithTheSwitch() {
+        withSatellites { screen ->
+            openTonight()
+            assertTrue("no pass", eventually { passRow() != null })
+            screen.options = SkyOptions(satellites = false)
+            assertTrue("still there", eventually { node("Satellites") == null && node("Moon") != null })
+        }
+    }
+
+    @Test
+    fun theNextPassLeavesWithItsSatellite() {
+        withSatellites { screen ->
+            openTonight()
+            assertTrue(eventually { press("Space Station") })
+            assertTrue("${passRow()}", eventually { nodes().any { it.text?.contains("fades into shadow 17:17") == true } })
+            screen.send(Command.SetTime(1_796_760_000_000, animated = false))
+            val expand = AccessibilityNodeInfo.AccessibilityAction.ACTION_EXPAND.id
+            assertTrue(eventually { node("Drag handle")?.performAction(expand) == true })
+            assertTrue("no next pass", eventually { node("18:00, highest 85°") != null })
+            screen.send(Command.SelectObject(JUPITER))
+            assertTrue("no other card", eventually { node("Jupiter") != null })
+            assertEquals(null, node("Next pass"))
+        }
+    }
+
+    @Test
+    fun aCardOpenedAgainShowsTheNextPass() {
+        withSatellites { screen ->
+            openTonight()
+            assertTrue(eventually { press("Space Station") })
+            assertTrue("no pass", eventually { nodes().any { it.text?.contains("fades into shadow 17:17") == true } })
+            screen.send(Command.Deselect)
+            assertTrue("still selected", eventually { screen.selected == null && node("Drag handle") == null })
+            screen.send(Command.SetTime(1_796_760_000_000, animated = false))
+            assertTrue("no jump", eventually { (screen.time?.unixMs ?: 0) >= 1_796_760_000_000 })
+            screen.send(Command.SelectObject((1u shl 27) + 25_544u))
+            val expand = AccessibilityNodeInfo.AccessibilityAction.ACTION_EXPAND.id
+            assertTrue(eventually { node("Drag handle")?.performAction(expand) == true })
+            assertTrue("no next pass", eventually { node("18:00, highest 85°") != null })
+        }
+    }
+
+    private class Screen(
+        val onSky: ((SkySurfaceView) -> Unit) -> Unit,
+    ) {
+        var time by mutableStateOf<TimeState?>(null)
+        var place by mutableStateOf(GREENWICH)
+        var options by mutableStateOf(SkyOptions())
+        var selected by mutableStateOf<Selected?>(null)
+        var details by mutableStateOf<Details?>(null)
+
+        fun send(command: Command) = onSky { it.send(command) }
+
+        fun headingMs(): Long {
+            val heading = CompletableFuture<Long>()
+            onSky { it.headingTime(heading::complete) }
+            return heading.get(30, TimeUnit.SECONDS)
+        }
+    }
+
+    private fun passRow(): String? =
+        nodes()
+            .firstOrNull { row -> row.isScreenReaderFocusable && withDescendants(row).any { it.text?.toString() == "Space Station" } }
+            ?.let { row -> withDescendants(row).mapNotNull { it.text?.toString() }.last() }
+
+    private fun withSatellites(test: (Screen) -> Unit) {
+        val before = TimeZone.getDefault()
+        TimeZone.setDefault(TimeZone.getTimeZone("UTC"))
+        forgetSatellites()
+        openSatellites = goldenSatellites
+        try {
+            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                val screen = Screen { use -> scenario.onActivity { use(checkNotNull(it.window.decorView.sky())) } }
+                scenario.onActivity {
+                    it.setContent {
+                        val british = Configuration(LocalConfiguration.current).apply { setLocale(Locale.UK) }
+                        CompositionLocalProvider(LocalConfiguration provides british) {
+                            SkyScreen(
+                                false,
+                                GraphicsBackend.AUTO,
+                                screen.place.here(),
+                                false,
+                                screen.selected,
+                                screen.details,
+                                screen.time,
+                                {},
+                                {},
+                                {},
+                                { selected, details ->
+                                    screen.selected = selected
+                                    screen.details = details
+                                },
+                                { time -> screen.time = time },
+                                options = screen.options,
+                            )
+                        }
+                    }
+                }
+                assertTrue(eventually { screen.time != null })
+                screen.send(Command.SetTime(1_796_731_200_000, animated = false))
+                assertTrue(eventually { screen.time?.unixMs == 1_796_731_200_000 })
+                test(screen)
+            }
+        } finally {
+            forgetSatellites()
+            TimeZone.setDefault(before)
         }
     }
 
@@ -405,6 +597,8 @@ class TonightPanelTest {
     private fun withPanel(
         report: TonightReport?,
         onPick: (UInt, Long) -> Unit = { _, _ -> },
+        passes: () -> PassNews? = { null },
+        onPickPass: (SatellitePass) -> Unit = {},
         zone: String = "UTC",
         locale: Locale = Locale.UK,
         test: () -> Unit,
@@ -420,8 +614,10 @@ class TonightPanelTest {
                             MaterialTheme {
                                 TonightPanel(
                                     report,
-                                    ms("2026-12-21T22:00:00Z"),
+                                    passes(),
+                                    SHOWN_MS,
                                     onPick,
+                                    onPickPass,
                                     {},
                                     {},
                                     Modifier.verticalScroll(rememberScrollState()),
@@ -469,6 +665,7 @@ class TonightPanelTest {
 
     private companion object {
         const val SEARCH = "Search the sky"
+        const val JUPITER = 4u
         const val DARK_TEXT = "Fully dark \u206817:57 – 06:00\u2069 (\u206812 h 3 min\u2069)"
 
         const val MEETING_TITLE = "\u2068\u2068Moon\u2069 \u20682.1°\u2069 from \u2068Jupiter\u2069\u2069"
@@ -476,6 +673,33 @@ class TonightPanelTest {
         val GREENWICH = Place(51.4779, 0.0)
 
         fun ms(time: String): Long = Instant.parse(time).toEpochMilli()
+
+        val SHOWN_MS = ms("2026-12-21T22:00:00Z")
+
+        val STATION_PASS =
+            SatellitePass(
+                (1u shl 27) + 25_544u,
+                SkyObject.Satellite(25_544u, "ISS (ZARYA)", SatelliteKind.STATION),
+                ms("2026-12-21T23:12:10Z"),
+                ms("2026-12-21T23:17:00Z"),
+                ms("2026-12-21T23:15:00Z"),
+                48.2,
+                272.0,
+                170.0,
+                -3.2,
+                true,
+            )
+        val ROCKET_PASS =
+            STATION_PASS.copy(
+                id = (1u shl 27) + 22_220u,
+                `object` = SkyObject.Satellite(22_220u, "SL-16", SatelliteKind.ROCKET_BODY),
+                fromUnixMs = ms("2026-12-21T23:40:40Z"),
+                untilUnixMs = ms("2026-12-21T23:41:05Z"),
+                highestDeg = 71.4,
+                fromAzimuthDeg = 350.0,
+                highestAzimuthDeg = 91.0,
+                vMag = 1.8,
+            )
 
         fun span(
             from: String,

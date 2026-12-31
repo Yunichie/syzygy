@@ -25,7 +25,10 @@ import app.syzygy.engine.GridMark
 import app.syzygy.engine.Hit
 import app.syzygy.engine.LabelText
 import app.syzygy.engine.PackFile
+import app.syzygy.engine.PassFinder
+import app.syzygy.engine.PassNews
 import app.syzygy.engine.Place
+import app.syzygy.engine.SatellitePass
 import app.syzygy.engine.Selected
 import app.syzygy.engine.SkyEngine
 import app.syzygy.engine.SkyLayer
@@ -36,6 +39,9 @@ import app.syzygy.engine.TonightReport
 import app.syzygy.engine.VisibleObject
 import app.syzygy.engine.engineVersion
 import app.syzygy.engine.giveBackMemory
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
 import java.text.NumberFormat
 import java.time.ZoneId
 import java.util.TimeZone
@@ -45,6 +51,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.FutureTask
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
+import kotlin.coroutines.resume
 import kotlin.math.abs
 
 object NativeWindows {
@@ -121,7 +128,7 @@ private fun gridString(
 
 private const val EIGHTH_TURN_ARCMIN = 2_700
 private const val ARCMIN_PER_MINUTE = 15
-private const val MINUTE_MS = 60_000L
+internal const val MINUTE_MS = 60_000L
 
 fun TimeState.toMinute(): TimeState = copy(unixMs = unixMs - Math.floorMod(unixMs, MINUTE_MS))
 
@@ -187,6 +194,7 @@ class SkySurfaceView(
 
     var onTouched: () -> Unit = {}
     var onObjectTapped: () -> Unit = {}
+    var onPackAdded: () -> Unit = {}
 
     private val gestures =
         ViewConfiguration.get(context).let { config ->
@@ -336,6 +344,24 @@ class SkySurfaceView(
             val report = engine.tonight()
             post { onResult(report) }
         }
+    }
+
+    private val passSearches = Dispatchers.Default.limitedParallelism(1)
+
+    suspend fun passes(): PassNews = withPassFinder { tonight() }
+
+    suspend fun nextPass(number: UInt): SatellitePass? = withPassFinder { next(number) }
+
+    private suspend fun <T> withPassFinder(search: PassFinder.() -> T): T {
+        val finder =
+            suspendCancellableCoroutine { waiting ->
+                onEngine {
+                    val engine = engine ?: return@onEngine
+                    sendQueued(engine)
+                    waiting.resume(engine.passFinder(System.currentTimeMillis()))
+                }
+            }
+        return finder.use { withContext(passSearches) { it.search() } }
     }
 
     fun search(
@@ -498,6 +524,7 @@ class SkySurfaceView(
                     onSources(sources)
                     requestFrame()
                     searchAgain?.invoke()
+                    onPackAdded()
                 }
             }
         }

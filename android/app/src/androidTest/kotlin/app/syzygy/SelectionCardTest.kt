@@ -32,6 +32,7 @@ import app.syzygy.engine.LabelText
 import app.syzygy.engine.MoonPhase
 import app.syzygy.engine.SatelliteFacts
 import app.syzygy.engine.SatelliteKind
+import app.syzygy.engine.SatellitePass
 import app.syzygy.engine.Selected
 import app.syzygy.engine.SkyObject
 import org.junit.Assert.assertEquals
@@ -41,6 +42,7 @@ import org.junit.runner.RunWith
 import java.time.Instant
 import java.time.ZoneId
 import java.util.Locale
+import java.util.Optional
 import java.util.TimeZone
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
@@ -313,6 +315,28 @@ class SelectionCardTest {
     }
 
     @Test
+    fun theCardShowsTheNextPass() {
+        val station = satellite(STATION, -3.2)
+        val status = "62° up in the south-west, about magnitude −3"
+        val hourMs = 3_600_000
+        for ((next, state, fact) in listOf(
+            Triple(null, status, null),
+            Triple(Optional.empty<SatellitePass>(), status, "none known in the next 5 days"),
+            Triple(Optional.of(pass(SHOWN_MS + 2 * hourMs)), status, "14:00, highest 48°"),
+            Triple(Optional.of(pass(SHOWN_MS + 26 * hourMs)), status, "Tue 14:00, highest 48°"),
+            Triple(Optional.of(pass(SHOWN_MS)), "$status · fades into shadow 12:05", null),
+            Triple(Optional.of(pass(SHOWN_MS).copy(endsInShadow = false)), "$status · visible until 12:05", null),
+        )) {
+            val texts = textsOf(station, orbiting(14), next)
+            assertEquals(state, texts[2])
+            assertEquals(fact, texts.indexOf("Next pass").takeIf { it >= 0 }?.let { texts[it + 1] })
+        }
+    }
+
+    private fun pass(fromUnixMs: Long) =
+        SatellitePass(0u, STATION, fromUnixMs, fromUnixMs + 300_000, fromUnixMs + 150_000, 48.2, 272.0, 170.0, -3.2, true)
+
+    @Test
     fun oldOrbitDataCountsInDays() {
         for ((hours, text) in listOf(-3L to "0 hours old", 47L to "47 hours old", 49L to "2 days old", 240L to "10 days old")) {
             assertEquals(text, ageText(resources, hours * 3_600_000))
@@ -361,7 +385,7 @@ class SelectionCardTest {
                         LocalResources provides context.resources,
                         LocalLayoutDirection provides LayoutDirection.Rtl,
                     ) {
-                        SyzygyTheme { SelectionDetails(star(20.0, null, null), details.copy(curve = curve), SHOWN_MS, {}) }
+                        SyzygyTheme { SelectionDetails(star(20.0, null, null), details.copy(curve = curve), null, SHOWN_MS, {}) }
                     }
                 }
             }
@@ -546,10 +570,11 @@ class SelectionCardTest {
     private fun textsOf(
         selected: Selected,
         details: Details,
+        nextPass: Optional<SatellitePass>? = null,
     ): List<String> {
         var texts = emptyList<String>()
         inUtc { scenario ->
-            scenario.onActivity { it.setContent { BritishCard(selected, details) } }
+            scenario.onActivity { it.setContent { BritishCard(selected, details, nextPass) } }
             assertTrue("${shownTexts()}", appears("Azimuth"))
             texts = shownTexts()
         }
@@ -580,6 +605,7 @@ class SelectionCardTest {
     private fun BritishCard(
         selected: Selected,
         details: Details = NOTHING,
+        nextPass: Optional<SatellitePass>? = null,
         onCentre: () -> Unit = {},
         onLook: (Boolean) -> Unit = {},
     ) {
@@ -587,8 +613,8 @@ class SelectionCardTest {
         CompositionLocalProvider(LocalConfiguration provides british) {
             SyzygyTheme {
                 Column {
-                    SelectionCard(selected, details, SHOWN_MS, {}, onCentre = onCentre, onLook = onLook)
-                    SelectionDetails(selected, details, SHOWN_MS, {})
+                    SelectionCard(selected, details, nextPass, SHOWN_MS, {}, onCentre = onCentre, onLook = onLook)
+                    SelectionDetails(selected, details, nextPass, SHOWN_MS, {})
                 }
             }
         }

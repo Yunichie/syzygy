@@ -38,6 +38,7 @@ import app.syzygy.engine.Curve
 import app.syzygy.engine.Designation
 import app.syzygy.engine.Details
 import app.syzygy.engine.Distance
+import app.syzygy.engine.SatellitePass
 import app.syzygy.engine.Selected
 import app.syzygy.engine.SkyObject
 import java.math.BigDecimal
@@ -45,6 +46,7 @@ import java.math.MathContext
 import java.math.RoundingMode
 import java.text.NumberFormat
 import java.util.Locale
+import java.util.Optional
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -124,6 +126,7 @@ fun ageText(
 fun SelectionDetails(
     selected: Selected,
     details: Details?,
+    nextPass: Optional<SatellitePass>?,
     shownUnixMs: Long,
     onSources: () -> Unit,
     modifier: Modifier = Modifier,
@@ -142,10 +145,25 @@ fun SelectionDetails(
                 }
             }
             HorizontalDivider(Modifier.padding(bottom = 8.dp))
+            val next = nextPass?.orElse(null)
+            if (nextPass != null && next?.isRunning(shownUnixMs) != true) {
+                Fact(stringResource(R.string.fact_next_pass), listOf(nextPassText(next, shownUnixMs, locale)))
+            }
             for ((name, values) in facts(selected, details, shownUnixMs, locale)) Fact(stringResource(name), values)
         }
         TextButton(onSources) { Text(stringResource(R.string.sources)) }
     }
+}
+
+@Composable
+private fun nextPassText(
+    next: SatellitePass?,
+    shownUnixMs: Long,
+    locale: Locale,
+): String {
+    if (next == null) return stringResource(R.string.next_pass_none)
+    val time = eventTime(next.fromUnixMs, shownUnixMs, locale, LocalPlaceZone.current, LocalResources.current)
+    return stringResource(R.string.next_pass, time, NumberFormat.getIntegerInstance(locale).format(next.highestDeg))
 }
 
 @Composable

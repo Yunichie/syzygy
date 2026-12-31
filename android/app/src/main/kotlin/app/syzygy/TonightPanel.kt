@@ -22,6 +22,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringArrayResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.Dp
@@ -32,19 +34,25 @@ import app.syzygy.engine.DeepSkyKind
 import app.syzygy.engine.Highlight
 import app.syzygy.engine.MoonNight
 import app.syzygy.engine.MoonPhase
+import app.syzygy.engine.PassNews
 import app.syzygy.engine.PlanetNight
+import app.syzygy.engine.SatelliteKind
+import app.syzygy.engine.SatellitePass
 import app.syzygy.engine.SkyEvent
 import app.syzygy.engine.SkyObject
 import app.syzygy.engine.TimeSpan
 import app.syzygy.engine.TonightReport
 import java.text.NumberFormat
 import java.time.Duration
+import kotlin.math.roundToInt
 
 @Composable
 fun TonightPanel(
     report: TonightReport?,
+    passes: PassNews?,
     shownUnixMs: Long,
     onPick: (id: UInt, unixMs: Long) -> Unit,
+    onPickPass: (SatellitePass) -> Unit,
     onClose: () -> Unit,
     onSources: () -> Unit,
     modifier: Modifier = Modifier,
@@ -76,6 +84,7 @@ fun TonightPanel(
                 SectionTitle(R.string.highlights)
                 for (highlight in report.highlights) HighlightRow(highlight, onPick)
             }
+            if (passes != null) Passes(passes, shownUnixMs, onPickPass)
             if (report.planets.isEmpty()) {
                 Fact(stringResource(R.string.tonight_no_planets))
             } else {
@@ -95,6 +104,51 @@ fun TonightPanel(
         }
         TextButton(onSources) { Text(stringResource(R.string.sources)) }
     }
+}
+
+@Composable
+private fun Passes(
+    news: PassNews,
+    shownUnixMs: Long,
+    onPick: (SatellitePass) -> Unit,
+) {
+    SectionTitle(R.string.option_satellites)
+    when (news) {
+        is PassNews.Passes -> {
+            if (news.passes.isEmpty()) Fact(stringResource(R.string.passes_none))
+            for (pass in news.passes) PassRow(pass, shownUnixMs, onPick)
+        }
+        PassNews.NoData -> Fact(stringResource(R.string.passes_no_data))
+        is PassNews.Old -> {
+            val days = news.days.toInt()
+            Fact(pluralStringResource(R.plurals.passes_old, days, days))
+        }
+        PassNews.TooFar -> Fact(stringResource(R.string.passes_too_far))
+    }
+}
+
+@Composable
+private fun PassRow(
+    pass: SatellitePass,
+    shownUnixMs: Long,
+    onPick: (SatellitePass) -> Unit,
+) {
+    val whole = NumberFormat.getIntegerInstance(LocalConfiguration.current.locales[0])
+    val directions = stringArrayResource(R.array.compass_points)
+    val minutes = ((pass.untilUnixMs - pass.fromUnixMs).toDouble() / MINUTE_MS).roundToInt().coerceAtLeast(1)
+    val details =
+        listOf(
+            if (pass.isRunning(shownUnixMs)) stringResource(R.string.pass_now) else clockTime(pass.fromUnixMs),
+            aboutMagnitude(pass.vMag),
+            stringResource(R.string.pass_minutes, whole.format(minutes)),
+            stringResource(
+                R.string.pass_path,
+                directions[compassPoint(pass.fromAzimuthDeg)],
+                whole.format(pass.highestDeg),
+                directions[compassPoint(pass.highestAzimuthDeg)],
+            ),
+        )
+    PanelRow(objectTitle(LocalResources.current, pass.`object`), joined(details), onClick = { onPick(pass) })
 }
 
 @Composable
@@ -256,6 +310,24 @@ fun phaseName(phase: MoonPhase): Int =
         MoonPhase.WANING_CRESCENT -> R.string.moon_waning_crescent
     }
 
+private val previewPasses =
+    PassNews.Passes(
+        listOf(
+            SatellitePass(
+                0u,
+                SkyObject.Satellite(25_544u, "ISS (ZARYA)", SatelliteKind.STATION),
+                hour(6),
+                hour(6) + 290_000,
+                hour(6) + 150_000,
+                48.0,
+                270.0,
+                180.0,
+                -3.2,
+                true,
+            ),
+        ),
+    )
+
 private const val HOUR_MS = 3_600_000L
 private const val PREVIEW_NOON_MS = 1_797_854_400_000L
 
@@ -293,8 +365,11 @@ private val midnightSun =
     TonightReport(hours(0, 24), null, null, MoonNight(2u, MoonPhase.NEW, 0.01, null, null, null), emptyList(), emptyList())
 
 @Composable
-private fun PanelPreview(report: TonightReport?) {
-    SyzygyTheme { Surface { TonightPanel(report, hour(9), { _, _ -> }, {}, {}) } }
+private fun PanelPreview(
+    report: TonightReport?,
+    passes: PassNews = PassNews.NoData,
+) {
+    SyzygyTheme { Surface { TonightPanel(report, passes, hour(5), { _, _ -> }, {}, {}, {}) } }
 }
 
 @Preview
@@ -302,7 +377,7 @@ private fun PanelPreview(report: TonightReport?) {
 @Preview(locale = "ar")
 @Composable
 private fun WinterNightPreview() {
-    PanelPreview(winterNight)
+    PanelPreview(winterNight, previewPasses)
 }
 
 @Preview

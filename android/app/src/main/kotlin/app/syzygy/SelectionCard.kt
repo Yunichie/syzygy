@@ -28,6 +28,7 @@ import app.syzygy.engine.Details
 import app.syzygy.engine.Distance
 import app.syzygy.engine.SatelliteFacts
 import app.syzygy.engine.SatelliteKind
+import app.syzygy.engine.SatellitePass
 import app.syzygy.engine.Selected
 import app.syzygy.engine.SkyObject
 import java.text.NumberFormat
@@ -36,6 +37,7 @@ import java.time.format.DateTimeFormatter
 import java.time.format.DecimalStyle
 import java.time.format.FormatStyle
 import java.util.Locale
+import java.util.Optional
 import kotlin.math.roundToInt
 
 private const val DAY_MS = 86_400_000L
@@ -225,6 +227,26 @@ private fun nextEventText(
     }
 }
 
+fun SatellitePass.isRunning(shownUnixMs: Long): Boolean = fromUnixMs < shownUnixMs + MINUTE_MS && shownUnixMs < untilUnixMs
+
+@Composable
+fun aboutMagnitude(vMag: Double): String {
+    val whole = NumberFormat.getIntegerInstance(LocalConfiguration.current.locales[0])
+    return stringResource(R.string.card_about_magnitude, whole.format(vMag.roundToInt()).replace('-', '−'))
+}
+
+@Composable
+private fun satelliteState(
+    vMag: Double?,
+    running: SatellitePass?,
+): String {
+    if (vMag == null) return stringResource(R.string.card_in_shadow)
+    if (running == null) return aboutMagnitude(vMag)
+    val end = clockTime(running.untilUnixMs, LocalConfiguration.current.locales[0], LocalPlaceZone.current)
+    val ending = stringResource(if (running.endsInShadow) R.string.card_fades else R.string.card_visible_until, end)
+    return stringResource(R.string.joined_texts, aboutMagnitude(vMag), ending)
+}
+
 fun looksTheSame(
     shown: Pair<Selected?, Details?>,
     next: Pair<Selected?, Details?>,
@@ -253,6 +275,7 @@ fun Selected.onCard(): Selected =
 fun SelectionCard(
     selected: Selected,
     details: Details?,
+    nextPass: Optional<SatellitePass>?,
     shownUnixMs: Long,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
@@ -264,12 +287,11 @@ fun SelectionCard(
     val degrees = remember(locale) { NumberFormat.getIntegerInstance(locale) }
     val sky = selected.`object`
     val isSatellite = sky is SkyObject.Satellite
-    val magnitude = selected.vMag?.let { degrees.format(it.roundToInt()).replace('-', '−') }
     val state =
-        when {
-            !isSatellite -> nextEventText(selected, shownUnixMs, locale)
-            magnitude != null -> stringResource(R.string.card_about_magnitude, magnitude)
-            else -> stringResource(R.string.card_in_shadow)
+        if (isSatellite) {
+            satelliteState(selected.vMag, nextPass?.orElse(null)?.takeIf { it.isRunning(shownUnixMs) })
+        } else {
+            nextEventText(selected, shownUnixMs, locale)
         }
     val direction = stringArrayResource(R.array.compass_points)[compassPoint(selected.azimuthDeg)]
     Column(modifier, verticalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -311,8 +333,8 @@ private fun CardPreview(
     SyzygyTheme(night) {
         Surface {
             Column {
-                SelectionCard(selected, details, PREVIEW_MS, {})
-                SelectionDetails(selected, details, PREVIEW_MS, {})
+                SelectionCard(selected, details, PREVIEW_PASS, PREVIEW_MS, {})
+                SelectionDetails(selected, details, PREVIEW_PASS, PREVIEW_MS, {})
             }
         }
     }
@@ -321,6 +343,21 @@ private fun CardPreview(
 private const val PREVIEW_MS = 1_797_832_800_000L
 private const val PREVIEW_SET_MS = 1_797_847_200_000L
 private const val PREVIEW_RISE_MS = 1_797_926_760_000L
+private val PREVIEW_PASS =
+    Optional.of(
+        SatellitePass(
+            0u,
+            SkyObject.Satellite(22_220u, "SL-16", SatelliteKind.ROCKET_BODY),
+            PREVIEW_MS + 97_200_000,
+            PREVIEW_MS + 97_500_000,
+            PREVIEW_MS + 97_350_000,
+            62.0,
+            270.0,
+            180.0,
+            3.2,
+            true,
+        ),
+    )
 private val PREVIEW_DETAILS =
     Details(
         252.17,

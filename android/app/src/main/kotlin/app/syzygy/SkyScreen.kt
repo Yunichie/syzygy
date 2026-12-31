@@ -52,6 +52,8 @@ import app.syzygy.engine.Command
 import app.syzygy.engine.Details
 import app.syzygy.engine.GraphicsBackend
 import app.syzygy.engine.Hit
+import app.syzygy.engine.PassNews
+import app.syzygy.engine.SatellitePass
 import app.syzygy.engine.Selected
 import app.syzygy.engine.SkyObject
 import app.syzygy.engine.Source
@@ -128,6 +130,7 @@ fun SkyScreen(
     val tonight = remember(place?.place, needsTonight, shownTime == null) { mutableStateOf<Optional<TonightReport>?>(null) }
     var missedJump by remember(place?.place, selected?.`object`) { mutableStateOf(false) }
     val sky = remember { AtomicReference<SkySurfaceView>() }
+    var packsAdded by remember { mutableIntStateOf(0) }
     val glass = remember { GlassState { sky.get()?.setGlass(it) } }
     val solidGlass = wantsHighContrast()
 
@@ -188,13 +191,24 @@ fun SkyScreen(
         centre()
     }
 
-    fun pickTonight(
+    fun pickAt(
         id: UInt,
         unixMs: Long,
     ) {
         if (shownTime != null && abs(shownTime.rate) > 1) send(Command.SetRate(1.0))
-        moveTo(landingTime(unixMs, zone))
+        moveTo(unixMs)
         pick(id)
+    }
+
+    fun pickTonight(
+        id: UInt,
+        unixMs: Long,
+    ) = pickAt(id, landingTime(unixMs, zone))
+
+    fun pickPass(pass: SatellitePass) {
+        sky.get()?.headingTime {
+            if (it in pass.fromUnixMs..<pass.untilUnixMs) pick(pass.id) else pickAt(pass.id, pass.fromUnixMs)
+        }
     }
 
     fun jump(jump: Jump) {
@@ -209,6 +223,19 @@ fun SkyScreen(
 
     LaunchedEffect(tonight) {
         if (needsTonight && shownTime != null) sky.get()?.tonight { tonight.value = Optional.ofNullable(it) }
+    }
+
+    val listsPasses = panel == SkyPanel.TONIGHT && shownTime != null && options.satellites
+    val passes = remember(place?.place, listsPasses, packsAdded) { mutableStateOf<PassNews?>(null) }
+    LaunchedEffect(passes) {
+        if (listsPasses) passes.value = sky.get()?.passes()
+    }
+
+    val followed = (lastOf(selected)?.`object` as? SkyObject.Satellite)?.number
+    val nextPass = remember(followed) { mutableStateOf<Optional<SatellitePass>?>(null) }
+    val passOver = nextPass.value?.orElse(null)?.let { shownTime != null && it.untilUnixMs <= shownTime.unixMs }
+    LaunchedEffect(nextPass, selected == null, place?.place, packsAdded, passOver, shownTime?.unixMs?.div(WHATS_UP_MAX_AGE_MS)) {
+        if (followed != null && selected != null && shownTime != null) nextPass.value = Optional.ofNullable(sky.get()?.nextPass(followed))
     }
 
     LaunchedEffect(searchText, shownTime == null) {
@@ -257,6 +284,7 @@ fun SkyScreen(
                             .also(sky::set)
                             .apply {
                                 onObjectTapped = { panel = null }
+                                onPackAdded = { packsAdded++ }
                                 onTouched = {
                                     touches++
                                     if (panel == SkyPanel.LAYERS) panel = null
@@ -374,7 +402,7 @@ fun SkyScreen(
                         SheetKind.CARD ->
                             shownCard?.let {
                                 LaunchedEffect(isShown) { onDetailsShown(isShown) }
-                                SelectionDetails(it, shownDetails, shownUnixMs, onSources = { showSources = true })
+                                SelectionDetails(it, shownDetails, nextPass.value, shownUnixMs, onSources = { showSources = true })
                             }
                         else -> Unit
                     }
@@ -387,6 +415,7 @@ fun SkyScreen(
                             SelectionCard(
                                 it,
                                 shownDetails,
+                                nextPass.value,
                                 shownUnixMs,
                                 close,
                                 onCentre = ::centre,
@@ -422,8 +451,10 @@ fun SkyScreen(
                     SheetKind.TONIGHT ->
                         TonightPanel(
                             lastOf(tonight.value)?.orElse(null),
+                            lastOf(passes.value).takeIf { options.satellites },
                             shownUnixMs,
                             ::pickTonight,
+                            ::pickPass,
                             close,
                             onSources = { showSources = true },
                         )
