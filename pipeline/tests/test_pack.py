@@ -36,14 +36,14 @@ def split_table(data: bytes) -> tuple[list[tuple[int, ...]], bytes]:
     row_count, rows_per_block, columns, data_len = struct.unpack_from("<IIII", data)
     block = struct.Struct(f"<I{columns}i{columns}B")
     end = 16 + math.ceil(row_count / rows_per_block) * block.size
-    bits = int.from_bytes(data[end : end + data_len], "little")
     rows = []
     for row in range(row_count):
         start, *rest = block.unpack_from(data, 16 + row // rows_per_block * block.size)
         lows, widths = rest[:columns], rest[columns:]
         at, values = start + row % rows_per_block * sum(widths), []
         for low, width in zip(lows, widths, strict=True):
-            values.append(low + (bits >> at) % 2**width)
+            packed = data[end + at // 8 : end + (at + width) // 8 + 1]
+            values.append(low + (int.from_bytes(packed, "little") >> at % 8) % 2**width)
             at += width
         rows.append(tuple(values))
     return rows, data[end + data_len :]
