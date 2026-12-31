@@ -16,7 +16,7 @@ ELEMENTS = (
 STATIONS = (25544, 48274)
 MIN_COUNT, MIN_BRIGHT_COUNT = 10_000, 100
 MAX_AGE = timedelta(days=3)
-SAME_INCLINATION_DEG, SAME_TURNS_PER_DAY, SAME_PLACE_DEG = 0.01, 0.001, 2
+SAME_INCLINATION_DEG, SAME_TURNS_PER_DAY, SAME_PLACE_DEG = 0.01, 0.01, 10
 SUN_MAG = -26.74
 STANDARD_DISTANCE_M = 1e6
 HALF_LIT_SPHERE = 2 / (3 * math.pi**2)
@@ -147,7 +147,7 @@ def choose(active: bytes, visual: bytes, satcat: bytes, magnitudes: Path) -> lis
     return [
         Satellite(
             number=number,
-            name=row["OBJECT_NAME"].removesuffix(" R/B"),
+            name=row["OBJECT_NAME"].split(" R/B")[0],
             launch_year=int(row["OBJECT_ID"][:4]),
             launch_number=int(row["OBJECT_ID"][5:8]),
             kind=kinds[number],
@@ -168,6 +168,8 @@ def _is_possible(satellite: Satellite, now: datetime) -> bool:
         and 0 <= eccentricity < 1
         and 0 <= inclination_deg <= 180
         and all(0 <= angle_deg <= 360 for angle_deg in angles_deg)
+        and abs(satellite.drag) < 10
+        and satellite.epoch <= now + timedelta(days=1)
         and -5 <= satellite.standard_mag <= 15
         and 1957 <= satellite.launch_year <= now.year
     )

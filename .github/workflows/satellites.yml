@@ -34,15 +34,16 @@ jobs:
           key: gcat-${{ steps.week.outputs.name }}
       - run: uv sync --locked
       - run: uv run python -m syzygy_pipeline build-satellites --cache build/cache --out build/satellites/satellites-1.syzp
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: satellites
+          path: pipeline/build/satellites/satellites-1.syzp
+          retention-days: 30
       - name: Replace the published file
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
           gh release view satellites > /dev/null || gh release create satellites --prerelease --latest=false --title "Satellites" --notes "Satellite orbits, sizes and brightness for the app, replaced every day."
-          gh release upload satellites build/satellites/satellites-1.syzp --clobber
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: satellites
-          path: pipeline/build/satellites/satellites-1.syzp
-          retention-days: 30
+          upload() { gh release upload satellites build/satellites/satellites-1.syzp --clobber; }
+          upload || { sleep 30; upload; }

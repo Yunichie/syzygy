@@ -90,7 +90,7 @@ The Rust library is rebuilt on every Gradle build (cargo skips the work when not
 
 ## Satellites
 
-The `satellites` workflow builds the satellite pack once a day and replaces the file in the release named `satellites`, from where the app downloads it. If a list is missing, short, old or damaged, the job fails and yesterday's file stays. Start it by hand with *Run workflow* on the Actions page. GitHub stops scheduled jobs after 60 days without a commit; the same page turns them on again. CelesTrak allows one download of each list every two hours, so the build keeps them that long.
+The `satellites` workflow builds the satellite pack once a day and replaces the file in the release named `satellites`, from where the app downloads it. If an orbit list is missing, short, old or damaged, the job fails and yesterday's file stays. Start it by hand with *Run workflow* on the Actions page. GitHub stops scheduled jobs after 60 days without a commit; the same page turns them on again. CelesTrak allows one download of each list every two hours, so the build keeps them that long.
 
 ## License
 

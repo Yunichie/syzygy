@@ -54,20 +54,21 @@ def chosen(active: bytes, visual: bytes = b"", satcat: bytes = b"") -> list[Sate
 class ChooseTest(unittest.TestCase):
     def test_both_lists_become_one(self) -> None:
         later = "2026-12-08T13:00:00.000000"
-        active = orbits(orbit(2), orbit(1))
-        visual = orbits(orbit(3), orbit(2, EPOCH=later))
+        active = orbits(orbit(2), orbit(1), orbit(4, EPOCH=later))
+        visual = orbits(orbit(3), orbit(2, EPOCH=later), orbit(4))
         known = chosen(active, visual, objects((1, "P", "-", "3.0", "2.0")))
-        self.assertEqual([each.number for each in known], [1, 2, 3])
-        self.assertEqual([each.is_bright for each in known], [False, True, True])
-        self.assertEqual(known[1].epoch, datetime.fromisoformat(later))
+        self.assertEqual([each.number for each in known], [1, 2, 3, 4])
+        self.assertEqual([each.is_bright for each in known], [False, True, True, True])
+        self.assertEqual({known[1].epoch, known[3].epoch}, {datetime.fromisoformat(later)})
         self.assertEqual((known[0].launch_year, known[0].launch_number), (2020, 1))
         self.assertEqual(known[0].elements[0], Decimal("15.06"))
         self.assertEqual(known[0].drag, Decimal("0.0001"))
 
     def test_rocket_bodies_are_named_without_their_suffix(self) -> None:
         sizes = objects((1, "R2", "-", "10.4", "3.9"), (2, "R", "-", "9.0", "3.0"))
-        known = chosen(orbits(orbit(1, "SL-16 R/B"), orbit(2, "BREEZE-M")), satcat=sizes)
-        self.assertEqual([each.name for each in known], ["SL-16", "BREEZE-M"])
+        rows = orbits(orbit(1, "SL-16 R/B"), orbit(2, "BREEZE-M"), orbit(3, "SL-12 R/B(2)"))
+        known = chosen(rows, satcat=sizes)
+        self.assertEqual([each.name for each in known], ["SL-16", "BREEZE-M", "SL-12"])
         self.assertEqual({each.kind for each in known}, {Kind.ROCKET})
 
     def test_parts_and_visitors_of_a_station_are_left_out(self) -> None:
@@ -79,10 +80,18 @@ class ChooseTest(unittest.TestCase):
             "EPOCH": "2026-12-08T06:00:00.000000",
             "MEAN_ANOMALY": "75",
         }
+        older = module | {
+            "NORAD_CAT_ID": "49045",
+            "EPOCH": "2026-12-06T12:00:00.000000",
+            "RA_OF_ASC_NODE": "109.9",
+            "ARG_OF_PERICENTER": "12.6",
+            "MEAN_ANOMALY": "30",
+        }
+        boosted = station | {"NORAD_CAT_ID": "49046", "MEAN_MOTION": "15.5034"}
         other = module | {"OBJECT_NAME": "PROVES", "NORAD_CAT_ID": "3", "MEAN_MOTION": "15.5148"}
         behind = module | {"OBJECT_NAME": "BEHIND", "NORAD_CAT_ID": "4", "MEAN_ANOMALY": "95"}
         sizes = objects((3, "P", "-", "3.0", "2.0"))
-        known = chosen(orbits(station, module, other, behind), satcat=sizes)
+        known = chosen(orbits(station, module, older, boosted, other, behind), satcat=sizes)
         self.assertEqual([each.name for each in known], ["PROVES", "BEHIND", "ISS (ZARYA)"])
         self.assertEqual(known[-1].kind, Kind.STATION)
 
@@ -103,9 +112,10 @@ class ChooseTest(unittest.TestCase):
         sizes = objects(
             (1, "P", "-", "1", "1"), (2, "P", "-", "5", "1"), (3, "P", "-", "50", "2"),
             (4, "P", "-", "-", "?"), ("NNA", "P", "-", "90", "9"),
+            (6, "R1", "-", "50", "5"), (7, "R1", "-", "60", "5"),
         )  # fmt: skip
-        known = chosen(orbits(*(orbit(number) for number in (1, 2, 3, 4, 5))), satcat=sizes)
-        self.assertEqual([each.standard_mag for each in known[3:]], [known[1].standard_mag] * 2)
+        known = chosen(orbits(*(orbit(number) for number in range(1, 8))), satcat=sizes)
+        self.assertEqual([each.standard_mag for each in known[3:5]], [known[1].standard_mag] * 2)
 
     def test_an_answer_without_orbits_is_refused(self) -> None:
         with self.assertRaises(SystemExit):
@@ -136,12 +146,19 @@ class CheckTest(unittest.TestCase):
 
     def test_impossible_values_are_not_published(self) -> None:
         usual = self.known[0]
-        for place, value in ((0, "0"), (0, "17.1"), (1, "1"), (2, "180.1"), (3, "360.1")):
+        for place, value in (
+            *((0, "0"), (0, "17.1"), (1, "1"), (2, "180.1"), (2, "-0.1")),
+            *((3, "360.1"), (3, "-0.1"), (5, "360.1")),
+        ):
             elements = list(usual.elements)
             elements[place] = Decimal(value)
             with self.subTest(place=place, value=value):
                 self.refuses([replace(usual, elements=tuple(elements)), *self.known[1:]])
-        for change in ({"standard_mag": 15.1}, {"standard_mag": -5.1}, {"launch_year": 1956}):
+        for change in (
+            *({"standard_mag": 15.1}, {"standard_mag": -5.1}),
+            *({"launch_year": 1956}, {"launch_year": 2027}),
+            *({"drag": Decimal("10")}, {"epoch": NOW + timedelta(days=2)}),
+        ):
             with self.subTest(change):
                 self.refuses([replace(usual, **change), *self.known[1:]])
 
