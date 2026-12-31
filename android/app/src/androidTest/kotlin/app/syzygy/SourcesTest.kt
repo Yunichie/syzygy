@@ -1,20 +1,42 @@
 package app.syzygy
 
 import android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK
+import android.content.Context.MODE_PRIVATE
 import android.os.Build
 import android.view.accessibility.AccessibilityNodeInfo
+import androidx.core.content.edit
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import app.syzygy.engine.Command
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.io.File
+import java.util.concurrent.atomic.AtomicInteger
 
 @RunWith(AndroidJUnit4::class)
 class SourcesTest {
     private val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
+    private val context = InstrumentationRegistry.getInstrumentation().targetContext
+    private val options = context.getSharedPreferences("options", MODE_PRIVATE)
+    private val golden = {
+        InstrumentationRegistry
+            .getInstrumentation()
+            .context.assets
+            .open("golden-satellites.syzp")
+    }
+
+    @Before
+    @After
+    fun clear() {
+        openSatellites = offline
+        options.edit(commit = true) { clear() }
+        context.filesDir.listFiles { file -> file.name.startsWith("satellites") }?.forEach { it.delete() }
+    }
 
     @Test
     fun sourcesListEverythingShipped() {
@@ -53,39 +75,43 @@ class SourcesTest {
 
     @Test
     fun sourcesSayWhereOrbitsComeFrom() {
-        val instrumentation = InstrumentationRegistry.getInstrumentation()
-        val clear = {
-            instrumentation.targetContext.filesDir
-                .listFiles { file ->
-                    file.name.startsWith("satellites")
-                }?.forEach { it.delete() }
-        }
-        clear()
-        openSatellites = { instrumentation.context.assets.open("golden-satellites.syzp") }
-        try {
-            ActivityScenario.launch(MainActivity::class.java).use {
-                press("Tonight")
-                openSources()
-                val missing =
-                    mutableListOf(
-                        "Test satellites",
-                        "Satellite orbits come from GitHub, once a day while Satellites is on. Your place is never sent.",
-                    )
-                assertTrue(
-                    "not shown: $missing",
-                    eventually {
-                        val nodes = nodes()
-                        missing.removeAll { wanted -> nodes.any { it.text?.contains(wanted) == true } }
-                        nodes.lastOrNull { it.isScrollable }?.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)
-                        missing.isEmpty()
-                    },
-                )
-            }
-        } finally {
-            openSatellites = offline
-            clear()
-        }
+        openSatellites = golden
+        assertListed(
+            "Test satellites",
+            "Satellite orbits come from GitHub, once a day while Satellites is on. Your place is never sent.",
+        )
     }
+
+    @Test
+    fun switchedOffSatellitesAreNotDownloaded() {
+        val downloads = AtomicInteger()
+        openSatellites = {
+            downloads.incrementAndGet()
+            golden()
+        }
+        options.save(SkyOptions(satellites = false))
+        val old = File(context.filesDir, "satellites-1.syzp")
+        golden().use { input -> old.outputStream().use(input::copyTo) }
+        assertTrue(old.setLastModified(0))
+        assertListed("Test satellites")
+        assertEquals(0, downloads.get())
+    }
+
+    private fun assertListed(vararg wanted: String) =
+        ActivityScenario.launch(MainActivity::class.java).use {
+            press("Tonight")
+            openSources()
+            val missing = wanted.toMutableList()
+            assertTrue(
+                "not shown: $missing",
+                eventually {
+                    val nodes = nodes()
+                    missing.removeAll { text -> nodes.any { it.text?.contains(text) == true } }
+                    nodes.lastOrNull { it.isScrollable }?.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)
+                    missing.isEmpty()
+                },
+            )
+        }
 
     @Test
     fun sourcesOpenFromTheCardAndTonight() {

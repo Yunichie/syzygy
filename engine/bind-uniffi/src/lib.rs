@@ -1046,8 +1046,9 @@ fn unusable(error: &impl ToString) -> SkyError {
 
 fn map_pack(fd: RawFd, offset: u64, length: u64) -> Result<Mmap, SkyError> {
     let length = usize::try_from(length).map_err(|error| unusable(&error))?;
-    // SAFETY: `fd` is a pack inside the installed app, which Android never changes in place,
-    // and `offset` and `length` are the ones Android gives for that pack.
+    // SAFETY: `fd` is a pack inside the installed app, which Android never changes in place, or
+    // the satellite file, which the app only replaces by renaming a new file over it. `offset`
+    // and `length` are the ones of that pack.
     unsafe { MmapOptions::new().offset(offset).len(length).map(fd) }
         .map_err(|error| unusable(&error))
 }

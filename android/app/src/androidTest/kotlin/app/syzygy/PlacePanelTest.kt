@@ -232,12 +232,6 @@ class PlacePanelTest {
     }
 
     @Test
-    fun worksInAirplaneMode() {
-        val asked = context.packageManager.getPackageInfo(context.packageName, PackageManager.GET_PERMISSIONS).requestedPermissions
-        assertFalse(asked.orEmpty().contains(Manifest.permission.INTERNET))
-    }
-
-    @Test
     fun citiesFitLargeTextAndArabic() {
         withScreen(Locale.forLanguageTag("ar"), fontScale = 2f) { screen ->
             openPlaces()
