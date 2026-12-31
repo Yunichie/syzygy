@@ -53,6 +53,7 @@ import app.syzygy.engine.Details
 import app.syzygy.engine.GraphicsBackend
 import app.syzygy.engine.Hit
 import app.syzygy.engine.Selected
+import app.syzygy.engine.SkyObject
 import app.syzygy.engine.Source
 import app.syzygy.engine.TimeJump
 import app.syzygy.engine.TimeState
@@ -365,7 +366,7 @@ fun SkyScreen(
                             shownTime?.let {
                                 MoreTimeControls(
                                     it,
-                                    canJumpToHighest = selected != null,
+                                    canJumpToHighest = selected != null && selected.`object` !is SkyObject.Satellite,
                                     { command -> send(command) },
                                     { wanted -> jump(wanted) },
                                 )

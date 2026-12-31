@@ -7,6 +7,7 @@ use render::{DrawList, PointInstance};
 use crate::camera::Camera;
 use crate::fades::Layer;
 use crate::scene::Scene;
+use crate::select::Target;
 use crate::{Core, labels, to_f32};
 
 pub type SatellitePack = skydata::Satellites<Mmap>;
@@ -22,14 +23,16 @@ pub(crate) struct Satellites {
 
 #[derive(Clone, Debug)]
 struct Followed {
+    index: usize,
     orbit: SatelliteOrbit,
     standard_mag: f64,
 }
 
 #[derive(Clone, Copy, Debug)]
-struct SatelliteSpot {
-    place: SatellitePlace,
-    v_mag: f64,
+pub(crate) struct SatelliteSpot {
+    pub(crate) index: usize,
+    pub(crate) place: SatellitePlace,
+    pub(crate) v_mag: Option<f64>,
 }
 
 #[derive(Debug, Default)]
@@ -42,11 +45,9 @@ impl Satellites {
         let bright = (0..pack.satellite_count())
             .filter_map(|index| {
                 let satellite = pack.satellite(index)?;
-                let elements = satellite.is_bright.then_some(satellite.elements)?;
-                Some(Followed {
-                    orbit: orbit(&elements)?,
-                    standard_mag: satellite.standard_mag,
-                })
+                satellite
+                    .is_bright
+                    .then(|| Followed::new(index, &satellite))?
             })
             .collect();
         Self { pack, bright }
@@ -57,7 +58,36 @@ impl Satellites {
     }
 }
 
+impl Followed {
+    fn new(index: usize, satellite: &skydata::Satellite) -> Option<Self> {
+        Some(Self {
+            index,
+            orbit: orbit(&satellite.elements)?,
+            standard_mag: satellite.standard_mag,
+        })
+    }
+
+    fn spot(&self, view: &SatelliteView) -> Option<SatelliteSpot> {
+        let place = view.place(&self.orbit)?;
+        Some(SatelliteSpot {
+            index: self.index,
+            place,
+            v_mag: place.magnitude(self.standard_mag),
+        })
+    }
+}
+
+pub(crate) fn place(core: &Core, scene: &Scene, index: usize) -> Option<SatelliteSpot> {
+    let (satellite, _) = core.satellite(index)?;
+    let view = SatelliteView::new(core.bodies.ephemeris(), &scene.vantage).ok()?;
+    Followed::new(index, &satellite)?.spot(&view)
+}
+
 impl SatelliteDots {
+    pub(crate) fn shown(&self) -> &[SatelliteSpot] {
+        &self.spots
+    }
+
     pub(crate) fn fastest_px_per_s(&self, scene: &Scene, camera: &Camera) -> f64 {
         let speeds = self.spots.iter().filter_map(|spot| {
             let horizontal = scene.drawn_horizontal(spot.place.direction);
@@ -72,38 +102,51 @@ impl SatelliteDots {
         core: &Core,
         scene: &Scene,
         camera: &Camera,
+        selection: Option<Target>,
         draw: &mut DrawList,
     ) {
         self.spots.clear();
-        let layers = &scene.layers;
-        let light = layers.amount(Layer::Satellites) * layers.amount(Layer::SatelliteTime);
-        let Some(satellites) = core.satellites.as_ref().filter(|_| light > 0.0) else {
-            return;
-        };
-        let Ok(view) = SatelliteView::new(core.bodies.ephemeris(), &scene.vantage) else {
-            return;
-        };
-        let fade_mag = -2.5 * light.log10();
-        let limit_mag = scene.star_limit_mag(camera.fov_rad) - fade_mag;
-        self.spots
-            .extend(satellites.bright.iter().filter_map(|satellite| {
-                let place = view.place(&satellite.orbit)?;
-                let v_mag = place.magnitude(satellite.standard_mag)?;
-                let is_shown = scene.drawn_horizontal(place.direction)[2] > 0.0
-                    && scene.dimmed_mag(place.direction, v_mag) < limit_mag;
-                is_shown.then_some(SatelliteSpot { place, v_mag })
-            }));
-        self.spots
-            .sort_unstable_by(|a, b| a.v_mag.total_cmp(&b.v_mag));
-        self.spots.truncate(MAX_SHOWN);
-        draw.bodies
-            .extend(self.spots.iter().map(|spot| PointInstance {
-                direction: spot.place.direction.map(to_f32),
+        let limit_mag = scene.star_limit_mag(camera.fov_rad);
+        let dot = |spot: &SatelliteSpot, light: f64| {
+            let direction = spot.place.direction;
+            let v_mag = spot.v_mag? - 2.5 * light.log10();
+            let is_shown = scene.drawn_horizontal(direction)[2] > 0.0
+                && scene.dimmed_mag(direction, v_mag) < limit_mag;
+            is_shown.then(|| PointInstance {
+                direction: direction.map(to_f32),
                 color_linear: WHITE_LINEAR,
                 motion_rad_per_year: [0.0; 3],
                 moves: false,
-                v_mag: to_f32(spot.v_mag + fade_mag),
-            }));
+                v_mag: to_f32(v_mag),
+            })
+        };
+        let layers = &scene.layers;
+        let chosen_light = layers.amount(Layer::Satellites);
+        let light = chosen_light * layers.amount(Layer::SatelliteTime);
+        let chosen = match selection {
+            Some(Target::Satellite(index)) => place(core, scene, index),
+            _ => None,
+        };
+        if let Some(satellites) = core.satellites.as_ref().filter(|_| light > 0.0)
+            && let Ok(view) = SatelliteView::new(core.bodies.ephemeris(), &scene.vantage)
+        {
+            let others = satellites.bright.iter();
+            let others = others
+                .filter(|satellite| chosen.is_none_or(|chosen| chosen.index != satellite.index))
+                .filter_map(|satellite| satellite.spot(&view))
+                .filter(|spot| dot(spot, light).is_some());
+            self.spots.extend(others);
+        }
+        let mag = |spot: &SatelliteSpot| spot.v_mag.unwrap_or(f64::INFINITY);
+        self.spots
+            .sort_unstable_by(|a, b| mag(a).total_cmp(&mag(b)));
+        self.spots
+            .truncate(MAX_SHOWN - usize::from(chosen.is_some()));
+        let dots = self.spots.iter().filter_map(|spot| dot(spot, light));
+        draw.bodies.extend(dots);
+        draw.bodies
+            .extend(chosen.and_then(|spot| dot(&spot, chosen_light)));
+        self.spots.extend(chosen);
     }
 }
 
@@ -125,17 +168,24 @@ pub(crate) mod tests {
     use super::*;
     use crate::faint::tests::look_at;
     use crate::sky::tests::golden_core;
-    use crate::{Command, Layer, Sky};
+    use crate::{Command, LabelStyle, LabelText, Layer, SatelliteKind, Sky, Target};
 
     const GOLDEN: &[u8] = include_bytes!("../../skydata/tests/data/golden-satellites.syzp");
+    const NEXT: &[u8] = include_bytes!("../../skydata/tests/data/golden-satellites-next.syzp");
+    const FRAME_NS: u64 = 16_700_000;
+    const STATION: Target = Target::Satellite(0);
     pub(crate) const EPOCH_MS: i64 = 1_796_731_200_000;
     pub(crate) const TOP_MS: i64 = EPOCH_MS + 1_464_000;
 
-    pub(crate) fn golden() -> Arc<SatellitePack> {
-        let Ok(pack) = SatellitePack::open(crate::tests::mapped(GOLDEN)) else {
+    fn pack(bytes: &[u8]) -> Arc<SatellitePack> {
+        let Ok(pack) = SatellitePack::open(crate::tests::mapped(bytes)) else {
             panic!("the golden satellite pack did not read");
         };
         Arc::new(pack)
+    }
+
+    pub(crate) fn golden() -> Arc<SatellitePack> {
+        pack(GOLDEN)
     }
 
     pub(crate) fn sky_at(unix_ms: i64) -> Sky {
@@ -216,8 +266,9 @@ pub(crate) mod tests {
         let station = satellites.bright[0].clone();
         satellites.bright = (0..70_u16)
             .map(|index| Followed {
+                index: usize::from(index),
                 standard_mag: f64::from(index * 37 % 70) / 100.0,
-                ..station.clone()
+                orbit: station.orbit.clone(),
             })
             .collect();
         let bodies = draw(&mut sky, TOP_MS).bodies.len();
@@ -225,7 +276,8 @@ pub(crate) mod tests {
         let spots = &sky.satellites.spots;
         assert_eq!(spots.len(), MAX_SHOWN);
         assert!(spots.windows(2).all(|pair| pair[0].v_mag < pair[1].v_mag));
-        assert!((spots[63].v_mag - spots[0].v_mag - 0.63).abs() < 1e-9);
+        let [first, last] = [&spots[0], &spots[63]].map(|spot| spot.v_mag.unwrap());
+        assert!((last - first - 0.63).abs() < 1e-9);
     }
 
     #[test]
@@ -290,14 +342,14 @@ pub(crate) mod tests {
         from_ms + i64::try_from(now_ns / 1_000_000).unwrap()
     }
 
-    fn run(sky: &mut Sky, from_ms: i64, until_ns: u64, mut each: impl FnMut(&Sky)) {
-        let mut now_ns = 0;
-        while now_ns <= until_ns {
-            if sky.frame(now_ns, wall_ms(from_ms, now_ns)).is_some() {
+    fn run_on(sky: &mut Sky, now_ns: &mut u64, seconds: u64, mut each: impl FnMut(&Sky)) {
+        let until_ns = *now_ns + seconds * 1_000_000_000;
+        while *now_ns <= until_ns {
+            if sky.frame(*now_ns, wall_ms(TOP_MS, *now_ns)).is_some() {
                 each(sky);
             }
-            now_ns = if sky.is_animating() {
-                now_ns + 16_700_000
+            *now_ns = if sky.is_animating() {
+                *now_ns + FRAME_NS
             } else {
                 sky.next_frame_ns().unwrap()
             };
@@ -311,12 +363,11 @@ pub(crate) mod tests {
 
     #[test]
     fn a_visible_station_moves_half_a_pixel_per_frame() {
-        let from_ms = TOP_MS - 10_000;
-        let mut sky = with_satellites(from_ms);
-        look_at_station(&mut sky, from_ms);
+        let mut sky = with_satellites(TOP_MS);
+        look_at_station(&mut sky, TOP_MS);
         let mut last_px: Option<[f64; 2]> = None;
         let mut largest_px = 0.0_f64;
-        run(&mut sky, from_ms, 20_000_000_000, |sky| {
+        run_on(&mut sky, &mut 0, 20, |sky| {
             let direction = sky.satellites.spots[0].place.direction;
             let px = sky.scene.screen_px(&sky.camera, direction).unwrap();
             if let Some([x, y]) = last_px.replace(px) {
@@ -417,5 +468,405 @@ pub(crate) mod tests {
             sky.frame(now_ns, wall_ms(TOP_MS, now_ns));
         }
         assert_eq!(shown(&sky), 1);
+    }
+
+    fn select(sky: &mut Sky, target: Target) {
+        let id = sky.object_id(target).unwrap();
+        sky.handle(Command::SelectObject { id });
+    }
+
+    fn selected_number(sky: &Sky) -> Option<u32> {
+        let Target::Satellite(index) = sky.selection()? else {
+            return None;
+        };
+        Some(sky.core().satellite(index)?.0.number)
+    }
+
+    #[test]
+    fn a_tap_finds_a_moving_satellite() {
+        let mut sky = with_satellites(TOP_MS);
+        look_at_station(&mut sky, TOP_MS);
+        draw(&mut sky, TOP_MS);
+        let direction = sky.satellites.spots[0].place.direction;
+        let px = sky.scene.screen_px(&sky.camera, direction).unwrap();
+        sky.handle(Command::Select {
+            x_px: px[0] + 5.0,
+            y_px: px[1],
+        });
+        assert_eq!(selected_number(&sky), Some(25_544));
+        let selected = sky.selected().unwrap();
+        assert!((selected.altitude_rad.to_degrees() - 60.24).abs() < 0.05);
+        assert!(selected.up && selected.v_mag.unwrap() < -2.0);
+        assert_eq!(selected.constellation, None);
+        assert_eq!(selected.events, crate::Events::default());
+    }
+
+    #[test]
+    fn a_satellite_has_facts_instead_of_a_curve() {
+        let mut sky = with_satellites(TOP_MS);
+        select(&mut sky, STATION);
+        draw(&mut sky, TOP_MS);
+        let details = sky.details().unwrap();
+        assert!(details.curve.is_none() && details.pass == crate::Events::default());
+        let facts = details.satellite.unwrap();
+        assert!((400.0..430.0).contains(&facts.height_km), "{facts:?}");
+        assert_eq!(facts.launch_year, 1998);
+        assert_eq!(facts.orbit_unix_ms, EPOCH_MS);
+        let Some(crate::Distance::Kilometres(distance_km)) = details.distance else {
+            panic!("a satellite has a distance");
+        };
+        assert!((460.0..500.0).contains(&distance_km), "{distance_km}");
+        let shadow_ms = EPOCH_MS + 31_020_000;
+        let mut sky = with_satellites(shadow_ms);
+        select(&mut sky, STATION);
+        draw(&mut sky, shadow_ms);
+        assert_eq!(sky.selected().unwrap().v_mag, None);
+        assert!(sky.details().unwrap().satellite.is_some());
+    }
+
+    #[test]
+    fn the_selection_survives_a_new_file() {
+        let mut sky = with_satellites(TOP_MS);
+        select(&mut sky, Target::Satellite(1));
+        assert_eq!(selected_number(&sky), Some(48_274));
+        sky.add_satellites(pack(NEXT));
+        assert_eq!(sky.selection(), Some(Target::Satellite(2)));
+        assert_eq!(selected_number(&sky), Some(48_274));
+        sky.add_satellites(golden());
+        select(&mut sky, STATION);
+        sky.add_satellites(pack(NEXT));
+        assert_eq!(sky.selection(), None);
+    }
+
+    #[test]
+    fn an_old_id_never_means_another_satellite() {
+        let mut sky = with_satellites(TOP_MS);
+        look_at_station(&mut sky, TOP_MS);
+        draw(&mut sky, TOP_MS);
+        let direction = sky.satellites.spots[0].place.direction;
+        let [x_px, y_px] = sky.scene.screen_px(&sky.camera, direction).unwrap();
+        let [station, tiangong] =
+            [STATION, Target::Satellite(1)].map(|target| sky.object_id(target).unwrap());
+        sky.add_satellites(pack(NEXT));
+        assert_eq!(sky.core().target(station), None);
+        assert_eq!(sky.core().target(tiangong), Some(Target::Satellite(2)));
+        sky.handle(Command::Select { x_px, y_px });
+        assert!(!matches!(sky.selection(), Some(Target::Satellite(_))));
+    }
+
+    #[test]
+    fn a_faint_satellite_can_be_selected() {
+        let mut sky = with_satellites(TOP_MS);
+        select(&mut sky, Target::Satellite(3));
+        draw(&mut sky, TOP_MS);
+        assert_eq!(selected_number(&sky), Some(90_002));
+        let selected = sky.selected().unwrap();
+        let place = place(&sky.core, &sky.scene, 3).unwrap().place;
+        assert!((selected.altitude_rad - place.altitude_rad).abs() < 0.02);
+        assert_eq!(sky.satellites.spots.len(), 2);
+    }
+
+    #[test]
+    fn ids_do_not_overlap() {
+        let mut sky = with_satellites(TOP_MS);
+        sky.add_galaxies(crate::galaxies::tests::golden());
+        let count = golden().satellite_count();
+        for index in 0..count {
+            let id = sky.object_id(Target::Satellite(index)).unwrap();
+            assert_eq!(sky.core().target(id), Some(Target::Satellite(index)));
+        }
+        let station = sky.object_id(STATION).unwrap();
+        assert_eq!(station, (1 << 27) + 25_544);
+        for unknown in [1 << 27, station - 1, station + 1, u32::MAX] {
+            assert_eq!(sky.core().target(unknown), None);
+        }
+    }
+
+    #[test]
+    fn a_selected_satellite_stays_in_fast_time() {
+        let mut sky = with_satellites(TOP_MS);
+        look_at_station(&mut sky, TOP_MS);
+        let others = draw(&mut sky, TOP_MS).bodies.len() - 1;
+        select(&mut sky, STATION);
+        sky.handle(Command::SetRate { rate: 60.0 });
+        let mut now_ns = 0;
+        for _ in 0..30 {
+            now_ns += FRAME_NS;
+            sky.frame(now_ns, wall_ms(TOP_MS, now_ns));
+        }
+        sky.redraw_at(0);
+        let dots = sky.frame(now_ns + 1, wall_ms(TOP_MS, now_ns));
+        assert_eq!(dots.unwrap().bodies.len(), others + 1);
+    }
+
+    fn centre_on(sky: &mut Sky, target: Target) {
+        select(sky, target);
+        sky.handle(Command::Centre { animated: true });
+    }
+
+    fn from_centre_px(sky: &Sky) -> f64 {
+        let (icrs, _) = sky.place(sky.selection().unwrap()).unwrap();
+        let px = sky.camera.project(sky.scene.drawn_horizontal(icrs));
+        let centre_px = [sky.camera.width_px, sky.camera.height_px].map(|px| f64::from(px) / 2.0);
+        px.map_or(f64::INFINITY, |px| {
+            (px[0] - centre_px[0]).hypot(px[1] - centre_px[1])
+        })
+    }
+
+    #[test]
+    fn centre_follows_a_satellite() {
+        let mut sky = with_satellites(TOP_MS);
+        centre_on(&mut sky, STATION);
+        let mut now_ns = 0;
+        run_on(&mut sky, &mut now_ns, 2, |_| {});
+        let mut frames = 0;
+        run_on(&mut sky, &mut now_ns, 60, |sky| {
+            frames += 1;
+            assert!(from_centre_px(sky) < 1.0);
+        });
+        assert!((600..3_700).contains(&frames), "{frames}");
+        assert!(!sky.is_animating());
+    }
+
+    #[test]
+    fn centre_zooms_only_where_it_helps() {
+        let twilight_ms = EPOCH_MS - 25 * 60_000;
+        let day_ms = EPOCH_MS - 185 * 60_000;
+        for (index, unix_ms, latitude_deg, zooms) in [
+            (0, TOP_MS, 23.0_f64, false),
+            (3, twilight_ms, 10.0, true),
+            (2, day_ms, 23.0, false),
+        ] {
+            let mut sky = with_satellites(unix_ms);
+            let observer = astro::Observer {
+                latitude_rad: latitude_deg.to_radians(),
+                ..sky.observer()
+            };
+            sky.handle(Command::SetObserver { observer });
+            sky.add_faint_stars(crate::faint::tests::golden_faint());
+            let mut now_ns = 0;
+            let mut run = |sky: &mut Sky| {
+                for _ in 0..120 {
+                    now_ns += FRAME_NS;
+                    sky.frame(now_ns, wall_ms(unix_ms, now_ns));
+                }
+            };
+            run(&mut sky);
+            let wide_rad = sky.camera.fov_rad;
+            centre_on(&mut sky, Target::Satellite(index));
+            run(&mut sky);
+            assert_eq!(sky.camera.fov_rad < wide_rad, zooms, "{index} {unix_ms}");
+        }
+    }
+
+    #[test]
+    fn other_objects_still_drift() {
+        let mut sky = with_satellites(TOP_MS);
+        centre_on(&mut sky, Target::Body(astro::Body::Jupiter));
+        let mut now_ns = 0;
+        run_on(&mut sky, &mut now_ns, 120, |_| {});
+        assert!(from_centre_px(&sky) > 4.0);
+    }
+
+    #[test]
+    fn a_drag_ends_following() {
+        let mut sky = with_satellites(TOP_MS);
+        centre_on(&mut sky, STATION);
+        let mut now_ns = 0;
+        run_on(&mut sky, &mut now_ns, 2, |_| {});
+        let [x_px, y_px] = [540.0, 1_200.0];
+        sky.handle(Command::DragStart { x_px, y_px });
+        sky.handle(Command::DragTo {
+            x_px: x_px + 30.0,
+            y_px,
+        });
+        sky.handle(Command::DragEnd {
+            velocity_x_px_per_s: 0.0,
+            velocity_y_px_per_s: 0.0,
+        });
+        run_on(&mut sky, &mut now_ns, 10, |_| {});
+        assert!(from_centre_px(&sky) > 50.0);
+    }
+
+    #[test]
+    fn a_pinch_keeps_following() {
+        let mut sky = with_satellites(TOP_MS);
+        centre_on(&mut sky, STATION);
+        let mut now_ns = 0;
+        run_on(&mut sky, &mut now_ns, 2, |_| {});
+        let fov_rad = sky.camera.fov_rad;
+        let touch = |x_px| Command::DragStart {
+            x_px,
+            y_px: 1_200.0,
+        };
+        sky.handle(touch(400.0));
+        sky.handle(touch(500.0));
+        for step in 0..10 {
+            sky.handle(Command::Zoom { scale: 1.05 });
+            sky.handle(Command::DragTo {
+                x_px: 500.0 + f64::from(step),
+                y_px: 1_200.0,
+            });
+            now_ns += FRAME_NS;
+            sky.frame(now_ns, wall_ms(TOP_MS, now_ns));
+        }
+        sky.handle(touch(400.0));
+        sky.handle(Command::DragEnd {
+            velocity_x_px_per_s: 300.0,
+            velocity_y_px_per_s: 0.0,
+        });
+        run_on(&mut sky, &mut now_ns, 2, |_| {});
+        run_on(&mut sky, &mut now_ns, 10, |sky| {
+            assert!(from_centre_px(sky) < 1.0);
+        });
+        assert!(sky.camera.fov_rad < 0.7 * fov_rad);
+    }
+
+    #[test]
+    fn other_choices_end_following() {
+        let id = |target| with_satellites(TOP_MS).object_id(target).unwrap();
+        let observer = sky_at(TOP_MS).observer();
+        for command in [
+            Command::Deselect,
+            Command::SelectObject {
+                id: id(Target::Body(astro::Body::Jupiter)),
+            },
+            Command::SetObserver { observer },
+            Command::Point {
+                quaternion: [0.0, 0.0, 0.0, 1.0],
+                quarter_turns: 0,
+                declination_rad: 0.0,
+            },
+        ] {
+            let mut sky = with_satellites(TOP_MS);
+            centre_on(&mut sky, STATION);
+            let mut now_ns = 0;
+            run_on(&mut sky, &mut now_ns, 2, |_| {});
+            sky.handle(command);
+            sky.handle(Command::StopPointing { animated: false });
+            select(&mut sky, STATION);
+            run_on(&mut sky, &mut now_ns, 10, |_| {});
+            assert!(from_centre_px(&sky) > 50.0, "{command:?}");
+        }
+    }
+
+    #[test]
+    fn following_ends_at_the_horizon() {
+        let mut sky = with_satellites(TOP_MS);
+        centre_on(&mut sky, STATION);
+        let mut now_ns = 0;
+        let mut lowest_rad = f64::INFINITY;
+        run_on(&mut sky, &mut now_ns, 420, |sky| {
+            lowest_rad = lowest_rad.min(sky.camera.altitude_rad);
+        });
+        assert!((0.0..0.01).contains(&lowest_rad), "{lowest_rad}");
+        let azimuth_rad = sky.camera.azimuth_rad;
+        run_on(&mut sky, &mut now_ns, 60, |_| {});
+        assert!((sky.camera.azimuth_rad - azimuth_rad).abs() < 1e-12);
+    }
+
+    #[test]
+    fn the_station_keeps_its_name() {
+        let mut sky = with_satellites(TOP_MS);
+        look_at_station(&mut sky, TOP_MS);
+        let [station, rocket] =
+            [STATION, Target::Satellite(2)].map(|target| sky.object_id(target).unwrap());
+        let is_asked = |sky: &mut Sky, id| {
+            draw(sky, TOP_MS);
+            sky.label_requests().contains(&id)
+        };
+        assert!(is_asked(&mut sky, station));
+        assert!(!is_asked(&mut sky, rocket));
+        assert_eq!(
+            sky.label_text(station),
+            Some(LabelText::Satellite {
+                number: 25_544,
+                kind: SatelliteKind::Station,
+                name: "ISS (ZARYA)",
+            })
+        );
+        assert_eq!(sky.label_style(station), Some(LabelStyle::Planet));
+        assert_eq!(sky.label_style(rocket), Some(LabelStyle::FaintStar));
+        sky.handle(Command::SetLayer {
+            layer: Layer::Names,
+            on: false,
+            animated: false,
+        });
+        assert!(!is_asked(&mut sky, station));
+        select(&mut sky, Target::Satellite(2));
+        let direction = place(&sky.core, &sky.scene, 2).unwrap().place.direction;
+        sky.handle(Command::SetLayer {
+            layer: Layer::Ground,
+            on: false,
+            animated: false,
+        });
+        look_at(&mut sky, direction, 90.0);
+        assert!(is_asked(&mut sky, rocket));
+    }
+
+    fn found(sky: &mut Sky, text: &str) -> Vec<Target> {
+        let hits = sky.search(text, &["Sun".to_owned()]);
+        hits.iter().map(|hit| hit.target).collect()
+    }
+
+    #[test]
+    fn stations_are_found_by_their_names() {
+        let mut sky = with_satellites(TOP_MS);
+        for (index, texts) in [
+            &["iss", "space station", "International", "25544"][..],
+            &["tiangong", "Chinese Space Station", "css", "48274"],
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            for text in texts {
+                let hits = found(&mut sky, text);
+                let wanted = Target::Satellite(index);
+                assert_eq!(hits.first(), Some(&wanted), "{text}");
+                let is_wanted = |&&hit: &&Target| hit == wanted;
+                assert_eq!(hits.iter().filter(is_wanted).count(), 1, "{text}");
+            }
+        }
+    }
+
+    #[test]
+    fn satellites_rank_last() {
+        let mut sky = sky_at(TOP_MS);
+        sky.add_asteroids(crate::asteroids::tests::golden());
+        let texts = ["star", "433"];
+        let without = texts.map(|text| found(&mut sky, text));
+        assert_eq!(without[1], [Target::Asteroid(1)]);
+        sky.add_satellites(pack(NEXT));
+        for (text, mut expected) in texts.into_iter().zip(without) {
+            assert!(!expected.is_empty());
+            expected.push(Target::Satellite(1));
+            assert_eq!(found(&mut sky, text), expected, "{text}");
+        }
+    }
+
+    #[test]
+    fn any_satellite_can_be_found() {
+        let mut sky = with_satellites(TOP_MS);
+        for text in ["test far", "far", "100003"] {
+            assert_eq!(found(&mut sky, text), [Target::Satellite(4)], "{text}");
+        }
+        assert_eq!(found(&mut sky, "100004"), []);
+        let crowd: Vec<String> = (0..25).map(|at| format!("100003 {at}")).collect();
+        let last = sky.search("100003", &crowd).pop().unwrap();
+        assert_eq!(last.target, Target::Satellite(4));
+        assert_eq!(found(&mut sky, "  "), [Target::Body(astro::Body::ALL[0])]);
+        let later_ms = TOP_MS + 11 * 86_400_000;
+        let mut sky = with_satellites(later_ms);
+        assert_eq!(sky.search("test far", &[])[0].up, None);
+    }
+
+    #[test]
+    fn whats_up_lists_a_bright_station() {
+        for (unix_ms, expected) in [(TOP_MS, true), (EPOCH_MS + 39_600_000, false)] {
+            let mut sky = with_satellites(unix_ms);
+            draw(&mut sky, unix_ms);
+            let is_listed = sky.whats_up().iter().any(|seen| seen.target == STATION);
+            assert_eq!(is_listed, expected, "{unix_ms}");
+        }
     }
 }

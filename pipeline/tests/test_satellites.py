@@ -12,7 +12,7 @@ from syzygy_pipeline.__main__ import SATELLITE_MAGNITUDES, build_satellites, mai
 from syzygy_pipeline.pack import encode_satellites
 from syzygy_pipeline.satellites import Kind, Satellite, check, choose
 
-CHECKED_IN = Path(__file__).parents[2] / "engine/skydata/tests/data/golden-satellites.syzp"
+CHECKED_IN = Path(__file__).parents[2] / "engine/skydata/tests/data"
 NOW = datetime(2026, 12, 8, 18)
 ORBIT = {
     "OBJECT_NAME": "TEST",
@@ -164,11 +164,12 @@ class CheckTest(unittest.TestCase):
 
 
 class PackTest(unittest.TestCase):
-    def test_golden_pack_is_reproducible(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            out = Path(directory, "golden.syzp")
-            main(["golden-satellites", "--out", str(out)])
-            self.assertEqual(out.read_bytes(), CHECKED_IN.read_bytes())
+    def test_golden_packs_are_reproducible(self) -> None:
+        for name, flags in (("golden-satellites", []), ("golden-satellites-next", ["--next"])):
+            with self.subTest(name), tempfile.TemporaryDirectory() as directory:
+                out = Path(directory, "golden.syzp")
+                main(["golden-satellites", *flags, "--out", str(out)])
+                self.assertEqual(out.read_bytes(), (CHECKED_IN / f"{name}.syzp").read_bytes())
 
     def test_values_that_would_be_rounded_are_refused(self) -> None:
         for changes in ({"INCLINATION": "53.05001"}, {"MEAN_MOTION": "15.060000001"}):

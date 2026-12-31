@@ -26,7 +26,7 @@ use crate::scene::{Scene, apparent_horizontal};
 use crate::search;
 use crate::select::{Hit, Selected, Tap, Target, Visible};
 use crate::tiles::TileView;
-use crate::{BODY_COUNT, Core, STAR_EPOCH_JD, deep_sky, to_f32};
+use crate::{BODY_COUNT, Core, STAR_EPOCH_JD, deep_sky, satellites, to_f32};
 
 const EARTH_ROTATION_RAD_PER_S: f64 = 7.292_115_146_706_979e-5;
 const CARD_REFRESH_S: f64 = 1.0;
@@ -128,6 +128,8 @@ pub struct Sky {
     observer: astro::Observer,
     pub(crate) scene: Scene,
     selection: Option<Target>,
+    follows: bool,
+    is_pinched: bool,
     events: Option<(Target, i64, Events)>,
     pub(crate) outlook: Option<Outlook>,
     pub(crate) index: Option<search::Index>,
@@ -168,6 +170,8 @@ impl Sky {
             observer,
             scene,
             selection: None,
+            follows: false,
+            is_pinched: false,
             events: None,
             outlook: None,
             index: None,
@@ -244,7 +248,14 @@ impl Sky {
     }
 
     pub fn add_satellites(&mut self, pack: Arc<SatellitePack>) {
+        if let Some(Target::Satellite(index)) = self.selection {
+            let known = self.core.satellite(index);
+            let index = known.and_then(|(satellite, _)| pack.find(satellite.number));
+            self.selection = index.map(Target::Satellite);
+        }
         self.core.satellites = Some(Satellites::new(pack));
+        self.satellites = SatelliteDots::default();
+        self.index = None;
         self.dirty = true;
     }
 
@@ -269,12 +280,21 @@ impl Sky {
             Command::DragEnd {
                 velocity_x_px_per_s,
                 velocity_y_px_per_s,
-            } => self
-                .camera
-                .drag_end([velocity_x_px_per_s, velocity_y_px_per_s]),
-            Command::Zoom { scale } => self.dirty |= self.camera.zoom(scale),
+            } => {
+                self.camera
+                    .drag_end([velocity_x_px_per_s, velocity_y_px_per_s]);
+                self.follows &= std::mem::take(&mut self.is_pinched);
+                if self.follows {
+                    self.camera.start_turn(true, None);
+                }
+            }
+            Command::Zoom { scale } => {
+                self.is_pinched |= self.camera.is_dragged();
+                self.dirty |= self.camera.zoom(scale);
+            }
             Command::SetObserver { observer } => {
                 self.observer = observer;
+                self.follows = false;
                 self.events = None;
                 self.dirty = true;
             }
@@ -283,6 +303,7 @@ impl Sky {
                     self.refresh_scene();
                 }
                 self.selection = self.object_at([x_px, y_px]);
+                self.follows = false;
                 self.camera.hold(None);
                 self.events = None;
                 self.dirty = true;
@@ -316,6 +337,7 @@ impl Sky {
             Command::SelectObject { id } => {
                 if let Some(target) = self.core.target(id) {
                     self.selection = Some(target);
+                    self.follows = false;
                     self.camera.hold(None);
                     self.events = None;
                     self.dirty = true;
@@ -323,6 +345,7 @@ impl Sky {
             }
             Command::Deselect => {
                 self.selection = None;
+                self.follows = false;
                 self.camera.hold(None);
                 self.events = None;
                 self.dirty = true;
@@ -334,6 +357,7 @@ impl Sky {
                 if let Some(target) = self.selection {
                     self.camera
                         .start_turn(animated, self.showing_fov_rad(target));
+                    self.follows = matches!(target, Target::Satellite(_));
                     self.dirty = true;
                 }
             }
@@ -354,9 +378,11 @@ impl Sky {
                 quaternion,
                 quarter_turns,
                 declination_rad,
-            } => self
-                .camera
-                .point(view_from_phone(quaternion, quarter_turns, declination_rad)),
+            } => {
+                self.follows = false;
+                self.camera
+                    .point(view_from_phone(quaternion, quarter_turns, declination_rad));
+            }
             Command::StopPointing { animated } => self.camera.stop_pointing(animated),
         }
     }
@@ -383,6 +409,12 @@ impl Sky {
             if let Some(place) = place {
                 let body = (Target::Body(body), place.direction, place.v_mag, reach_px);
                 offer_star(&mut tap, body);
+            }
+        }
+        for spot in self.satellites.shown() {
+            if let Some(v_mag) = spot.v_mag {
+                let target = Target::Satellite(spot.index);
+                offer_star(&mut tap, (target, spot.place.direction, v_mag, 0.0));
             }
         }
         let (centre, reach_rad) = scene.catalogue_cone(camera, at_px, radius_px)?;
@@ -462,13 +494,15 @@ impl Sky {
             .and_then(|target| self.place(target))
             .map(|(icrs, _)| icrs);
         let selected_horizontal = selected.map(|icrs| self.scene.drawn_horizontal(icrs));
-        self.camera.step_turn(
-            now_ns,
-            selected_horizontal.map(azimuth_altitude_rad),
-            self.clock.is_gliding(),
-        );
+        let towards_rad = selected_horizontal.map(azimuth_altitude_rad);
+        self.camera
+            .step_turn(now_ns, towards_rad, self.clock.is_gliding());
         self.camera.step_zoom(now_ns);
         self.camera.step_point(now_ns);
+        self.follows &= towards_rad.is_some_and(|[_, altitude_rad]| altitude_rad >= 0.0);
+        if let Some(towards_rad) = towards_rad.filter(|_| self.follows) {
+            self.camera.keep_on(towards_rad);
+        }
         let object = selected_horizontal.zip(self.selection);
         self.camera.hold(selected_horizontal);
         let scene = &self.scene;
@@ -493,8 +527,13 @@ impl Sky {
             self.selection,
             &mut self.draw,
         );
-        self.satellites
-            .refresh(&self.core, scene, &self.camera, &mut self.draw);
+        self.satellites.refresh(
+            &self.core,
+            scene,
+            &self.camera,
+            self.selection,
+            &mut self.draw,
+        );
         let tick_ns = self
             .tick_interval_ns()
             .and_then(|interval_ns| now_ns.checked_add(interval_ns));
@@ -560,6 +599,7 @@ impl Sky {
             .zip(selected)
             .and_then(|(target, icrs)| match target {
                 Target::Constellation(index) => Some(index),
+                Target::Satellite(_) => None,
                 _ => self.core.constellations.at(icrs),
             });
         self.draw.figure = figure.and_then(|index| u32::try_from(index).ok());
@@ -600,6 +640,7 @@ impl Sky {
                 figure,
                 lenses: &self.glass,
                 asteroids: self.asteroids.shown(),
+                satellites: self.satellites.shown(),
             },
             &mut self.draw.labels,
         );
@@ -623,7 +664,7 @@ impl Sky {
                 .map_or_else(Events::default, |(.., events)| events),
             up: self.is_up(target, icrs),
             constellation: match target {
-                Target::Constellation(_) => None,
+                Target::Constellation(_) | Target::Satellite(_) => None,
                 _ => self.core.constellations.at(icrs),
             },
             close: self.camera.is_close()
@@ -672,8 +713,12 @@ impl Sky {
             .iter()
             .filter(|star| f64::from(star.v_mag) <= FAINTEST_LISTED_STAR_MAG)
             .map(|star| (Target::Star(star.index), FAINTEST_LISTED_STAR_MAG));
+        let satellites = self.satellites.shown().iter();
+        let satellites =
+            satellites.map(|spot| (Target::Satellite(spot.index), FAINTEST_LISTED_STAR_MAG));
         let mut seen: Vec<(f64, Visible)> = bodies
             .chain(stars)
+            .chain(satellites)
             .filter_map(|(target, faintest_mag)| {
                 let (icrs, v_mag) = self.place(target)?;
                 let v_mag = v_mag.filter(|&v_mag| v_mag <= faintest_mag)?;
@@ -886,6 +931,8 @@ impl Sky {
             }
             Target::Galaxy(index) => galaxies::place(&self.core, &self.scene, index)
                 .map(|(icrs, v_mag)| (icrs, Some(v_mag))),
+            Target::Satellite(index) => satellites::place(&self.core, &self.scene, index)
+                .map(|spot| (spot.place.direction, spot.v_mag)),
         }
     }
 
@@ -899,6 +946,15 @@ impl Sky {
         };
         let fov_rad = match target {
             Target::FaintStar(_) => self.scene.fov_showing_rad(icrs, v_mag),
+            Target::Satellite(_) => {
+                let fov_rad = self.scene.fov_showing_rad(icrs, v_mag);
+                let dimmed_mag = self.scene.dimmed_mag(icrs, v_mag);
+                let is_shown_at = |fov_rad| dimmed_mag < self.scene.star_limit_mag(fov_rad);
+                if is_shown_at(self.camera.fov_rad) || !is_shown_at(fov_rad) {
+                    return None;
+                }
+                fov_rad
+            }
             Target::Asteroid(_) => self.scene.fov_showing_asteroid_rad(icrs, v_mag),
             Target::Galaxy(_) => deep_sky::fov_showing_rad(v_mag),
             _ => return None,
@@ -927,7 +983,8 @@ impl Sky {
             Target::Star(_)
             | Target::Constellation(_)
             | Target::FaintStar(_)
-            | Target::Asteroid(_) => None,
+            | Target::Asteroid(_)
+            | Target::Satellite(_) => None,
         }
     }
 
@@ -1027,6 +1084,7 @@ impl Sky {
             Target::DeepSky(index) => self.core.deep_sky.vectors(index)?,
             Target::FaintStar(index) => faint::vectors(&self.core.faint_star(index)?),
             Target::Galaxy(index) => deep_sky::vectors(&self.core.galaxy(index)?),
+            Target::Satellite(_) => return None,
         };
         Some(Sight::Star {
             star,

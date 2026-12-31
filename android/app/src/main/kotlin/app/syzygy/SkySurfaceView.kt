@@ -83,6 +83,7 @@ fun labelString(
         is LabelText.Body -> resources.getString(bodyName(text.body))
         is LabelText.Name -> text.text
         is LabelText.Constellation -> text.name
+        is LabelText.Satellite -> satelliteTitle(resources, text.number, text.name, text.kind)
         is LabelText.Grid -> gridString(resources, text.mark, text.arcmin)
     }
 

@@ -1,8 +1,17 @@
 use skydata::{Designation, StarCatalogue};
 
+use crate::satellites::Satellites;
 use crate::{BODY_COUNT, Core, Target};
 
 const MAX_HITS: usize = 20;
+const STATION_NAMES: [(u32, &str); 6] = [
+    (25_544, "ISS"),
+    (25_544, "Space Station"),
+    (25_544, "International Space Station"),
+    (48_274, "Tiangong"),
+    (48_274, "Chinese Space Station"),
+    (48_274, "CSS"),
+];
 const MAX_CHARS: usize = 64;
 const INSIDE_RANK: usize = 3;
 const LAST_ORDER: usize = 4;
@@ -257,6 +266,7 @@ fn places(letters: &[u8; BLOCK_LEN], wanted: u8) -> u64 {
 #[derive(Debug)]
 pub(crate) struct Index {
     names: Names,
+    satellites: Names,
 }
 
 impl Index {
@@ -274,7 +284,15 @@ impl Index {
         let deep_sky = core.deep_sky.names();
         let deep_sky = deep_sky.filter_map(|(index, name)| Some((id(first + index)?, name)));
         let mut names = Names::default();
-        names.extend(constellations.chain(others).chain(deep_sky), false);
+        let known = core.satellites.iter().map(Satellites::pack);
+        let stations = known.clone().flat_map(|pack| {
+            let known = STATION_NAMES.into_iter();
+            known.filter_map(|(number, name)| Some((pack.find(number)?, name)))
+        });
+        let satellite_id =
+            |(at, name)| -> Option<(u32, &str)> { Some((core.id(Target::Satellite(at))?, name)) };
+        let first_names = constellations.chain(others).chain(deep_sky);
+        names.extend(first_names.chain(stations.filter_map(satellite_id)), false);
         let stars = core.pack.star_designations().iter();
         let stars = stars.filter_map(|(at, name)| Some((id(at)?, name)));
         let asteroids = core.asteroids.iter();
@@ -283,13 +301,18 @@ impl Index {
             .filter_map(|(at, name)| Some((core.id(Target::Asteroid(at))?, name)));
         names.extend(stars.chain(asteroids), true);
         names.shrink();
-        Self { names }
+        let mut satellites = Names::default();
+        let listed = known.flat_map(|pack| pack.names().iter());
+        satellites.extend(listed.filter_map(satellite_id), false);
+        satellites.shrink();
+        Self { names, satellites }
     }
 
     #[cfg(test)]
     fn of<'a>(names: impl Iterator<Item = (u32, &'a str)>) -> Self {
         Self {
             names: Names::of(names),
+            satellites: Names::default(),
         }
     }
 
@@ -306,6 +329,35 @@ impl Index {
         let cut: String = text.chars().take(MAX_CHARS).collect();
         let folded = fold(&cut);
         let folded = folded.strip_prefix("the ").unwrap_or(&folded);
+        let mut hits = self.find_fixed(core, &cut, folded, bodies);
+        let mut best = Best::default();
+        let query: String = folded.split(' ').collect();
+        if !query.is_empty() {
+            self.satellites
+                .find(&query, &mut best, true, |_, rank| Some(rank));
+        }
+        let satellites = core.satellites.as_ref();
+        let numbered = satellites.and_then(|known| known.pack().find(folded.parse().ok()?));
+        let numbered = numbered.and_then(|index| core.id(Target::Satellite(index)));
+        for id in best.into_ids() {
+            if hits.len() < MAX_HITS && !hits.contains(&id) {
+                hits.push(id);
+            }
+        }
+        if let Some(id) = numbered.filter(|id| !hits.contains(id)) {
+            hits.truncate(MAX_HITS - 1);
+            hits.push(id);
+        }
+        hits
+    }
+
+    fn find_fixed<'a>(
+        &self,
+        core: &Core,
+        cut: &str,
+        folded: &str,
+        bodies: impl Iterator<Item = (u32, &'a str)>,
+    ) -> Vec<u32> {
         if let Some(star) = designation(folded).and_then(|wanted| core.find_star(wanted)) {
             return core.id(star).into_iter().collect();
         }
@@ -334,7 +386,7 @@ impl Index {
         let is_exact = !best.ids[0].is_empty();
         let mut hits = best.into_ids();
         let galaxies = core.galaxies.as_ref().filter(|_| !is_exact);
-        let galaxy = galaxies.and_then(|pack| pack.find(&cut));
+        let galaxy = galaxies.and_then(|pack| pack.find(cut));
         if let Some(id) = galaxy.and_then(|index| core.id(Target::Galaxy(index))) {
             hits.insert(0, id);
             hits.truncate(MAX_HITS);
@@ -726,7 +778,10 @@ mod tests {
         names.extend(stars, true);
         let clusters = [(30, "M 42"), (40, "NGC 42"), (50, "Chi Persei Cluster")];
         names.extend(clusters, false);
-        let index = Index { names };
+        let index = Index {
+            names,
+            satellites: Names::default(),
+        };
         let core = golden();
         assert_eq!(index.find(&core, "42", &[]), [30, 40, 10]);
         assert_eq!(index.find(&core, "42 ori", &[]), [10]);

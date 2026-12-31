@@ -34,7 +34,7 @@ pub use clock::TimeState;
 use constellations::Constellations;
 use deep_sky::DeepSky;
 pub use deep_sky::DeepSkyIdentity;
-pub use details::{Details, Distance};
+pub use details::{Details, Distance, SatelliteFacts};
 pub use fades::Layer;
 pub use faint::FaintPack;
 pub use galaxies::GalaxyPack;
@@ -45,7 +45,9 @@ use satellites::Satellites;
 use scene::Scene;
 pub use select::{Hit, Selected, Target, Visible};
 pub use sky::{Command, Sky, TimeJump};
-pub use skydata::{DeepSkyKind, DeepSkyObject, Designation, Magnitude, PackError};
+pub use skydata::{
+    DeepSkyKind, DeepSkyObject, Designation, Magnitude, PackError, Satellite, SatelliteKind,
+};
 
 use std::sync::Arc;
 
@@ -61,6 +63,7 @@ pub const DEFAULT_OBSERVER: astro::Observer = astro::Observer {
 const FIRST_FAINT_STAR: usize = 1 << 24;
 const FIRST_ASTEROID: usize = 1 << 25;
 const FIRST_GALAXY: usize = 1 << 26;
+const FIRST_SATELLITE: usize = 1 << 27;
 const STAR_EPOCH_JD: f64 = 2_457_389.0;
 const RAD_PER_MAS: f64 = std::f64::consts::PI / 648_000_000.0;
 
@@ -150,6 +153,11 @@ impl Core {
         self.galaxies.as_ref()?.name(index)
     }
 
+    pub fn satellite(&self, index: usize) -> Option<(Satellite, &str)> {
+        let pack = self.satellites.as_ref()?.pack();
+        Some((pack.satellite(index)?, pack.name(index)?))
+    }
+
     pub(crate) fn faint_star(&self, index: usize) -> Option<FaintStar> {
         self.faint.as_ref()?.star(index)
     }
@@ -163,6 +171,10 @@ impl Core {
 
     pub(crate) fn target(&self, id: u32) -> Option<Target> {
         let index = usize::try_from(id).ok()?;
+        if let Some(number) = index.checked_sub(FIRST_SATELLITE) {
+            let pack = self.satellites.as_ref()?.pack();
+            return pack.find(number.try_into().ok()?).map(Target::Satellite);
+        }
         if let Some(galaxy) = index.checked_sub(FIRST_GALAXY) {
             let count = self.galaxies.as_ref()?.galaxy_count();
             return (galaxy < count).then_some(Target::Galaxy(galaxy));
@@ -198,6 +210,10 @@ impl Core {
             Target::FaintStar(index) => FIRST_FAINT_STAR + index,
             Target::Asteroid(index) => FIRST_ASTEROID + index,
             Target::Galaxy(index) => FIRST_GALAXY + index,
+            Target::Satellite(index) => {
+                let (satellite, _) = self.satellite(index)?;
+                FIRST_SATELLITE + usize::try_from(satellite.number).ok()?
+            }
         };
         u32::try_from(index).ok()
     }

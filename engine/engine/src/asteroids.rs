@@ -428,7 +428,7 @@ pub(crate) mod tests {
     const YEAR_2000_MS: i64 = 946_684_735_816;
     const YEAR_MS: i64 = 31_557_600_000;
 
-    fn golden() -> Arc<AsteroidPack> {
+    pub(crate) fn golden() -> Arc<AsteroidPack> {
         let Ok(pack) = AsteroidPack::open(crate::tests::mapped(GOLDEN)) else {
             panic!("the golden asteroid pack did not read");
         };
@@ -626,6 +626,18 @@ pub(crate) mod tests {
             }
         }
         assert!(most_waiting > 0);
+    }
+
+    #[test]
+    fn events_come_back_when_the_years_begin() {
+        let mut sky = with_asteroids();
+        set_time(&mut sky, YEAR_2000_MS + DAY_MS);
+        let id = sky.search("ceres", &[])[0].id;
+        set_time(&mut sky, YEAR_2000_MS - 1_800_000);
+        sky.handle(Command::SelectObject { id });
+        draw(&mut sky);
+        set_time(&mut sky, YEAR_2000_MS + 1_800_000);
+        assert_ne!(sky.selected().unwrap().events, crate::Events::default());
     }
 
     #[test]

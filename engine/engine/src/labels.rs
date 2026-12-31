@@ -2,12 +2,14 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::f64::consts::{FRAC_PI_2, PI};
 
 use render::{AtlasRect, LabelInstance, LensInstance, LineInstance, MAX_LABELS};
+use skydata::SatelliteKind;
 
 use crate::bodies::BodyPlace;
 use crate::camera::{Camera, rotate_back};
 use crate::discs::{self, Drawn};
 use crate::fades::Layer;
 use crate::grids::{self, GridMark, PlacedMark};
+use crate::satellites::SatelliteSpot;
 use crate::scene::{Scene, true_horizontal};
 use crate::select::Target;
 use crate::tiles::TileView;
@@ -61,7 +63,15 @@ pub enum LabelText<'a> {
     Body(astro::Body),
     Name(&'a str),
     Constellation(&'a str),
-    Grid { mark: GridMark, arcmin: i32 },
+    Satellite {
+        number: u32,
+        kind: SatelliteKind,
+        name: &'a str,
+    },
+    Grid {
+        mark: GridMark,
+        arcmin: i32,
+    },
 }
 
 pub(crate) fn label_limit_mag(fov_rad: f64) -> f64 {
@@ -84,6 +94,14 @@ pub(crate) fn text(core: &Core, id: u32) -> Option<LabelText<'_>> {
             let title = core.asteroids.as_ref()?.title(index)?;
             Some(LabelText::Name(title))
         }
+        Target::Satellite(index) => {
+            let (satellite, name) = core.satellite(index)?;
+            Some(LabelText::Satellite {
+                number: satellite.number,
+                kind: satellite.kind,
+                name,
+            })
+        }
     }
 }
 
@@ -97,14 +115,21 @@ pub(crate) fn style(core: &Core, id: u32) -> Option<LabelStyle> {
     }
     Some(match core.target(id)? {
         Target::Body(_) => LabelStyle::Planet,
+        Target::Satellite(index) if is_station(core, index) => LabelStyle::Planet,
         Target::Star(index) if core.star_v_mag(index)? < BRIGHT_STAR_MAG => LabelStyle::BrightStar,
         Target::Star(_)
         | Target::DeepSky(_)
         | Target::FaintStar(_)
         | Target::Asteroid(_)
-        | Target::Galaxy(_) => LabelStyle::FaintStar,
+        | Target::Galaxy(_)
+        | Target::Satellite(_) => LabelStyle::FaintStar,
         Target::Constellation(_) => LabelStyle::Constellation,
     })
+}
+
+fn is_station(core: &Core, index: usize) -> bool {
+    let known = core.satellite(index);
+    known.is_some_and(|(satellite, _)| satellite.kind == SatelliteKind::Station)
 }
 
 fn is_direction(id: u32) -> bool {
@@ -123,6 +148,7 @@ pub(crate) struct Surroundings<'a> {
     pub(crate) figure: Option<usize>,
     pub(crate) lenses: &'a [LensInstance],
     pub(crate) asteroids: &'a [(usize, BodyPlace)],
+    pub(crate) satellites: &'a [SatelliteSpot],
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -312,6 +338,20 @@ impl Labels {
                 })
             })
             .peekable();
+        let selection = around.selection;
+        let satellites = around.satellites.iter().filter(|spot| {
+            selection == Some(Target::Satellite(spot.index)) || is_station(core, spot.index)
+        });
+        let satellites = satellites.filter_map(|spot| {
+            let icrs = spot.place.direction;
+            Some(Named {
+                id: core.id(Target::Satellite(spot.index))?,
+                icrs,
+                anchor_px: on_screen(scene, camera, scene.drawn_horizontal(icrs))?,
+                mag: spot.v_mag.unwrap_or(f64::INFINITY),
+                strength: BODY_NAME,
+            })
+        });
         let candidates = std::iter::from_fn(move || {
             let mag = |next: Option<&Named>| next.map_or(f64::INFINITY, |named| named.mag);
             let [body, star, object] = [mag(bodies.peek()), mag(stars.peek()), mag(objects.peek())];
@@ -326,7 +366,6 @@ impl Labels {
                 bodies.next()
             }
         });
-        let selection = around.selection;
         let ringed = selection.and_then(|target| core.id(target));
         let ring_clear_px = selection.map_or(0.0, |target| {
             discs::ring_radius_px(core, scene, camera, target)
@@ -336,7 +375,9 @@ impl Labels {
             if ringed == Some(id) { 1.0 } else { names_shown }
         };
         let is_named = |id: u32| name_shown(id) > 0.0;
-        let shown = candidates.filter(|candidate| is_named(candidate.id));
+        let shown = satellites
+            .chain(candidates)
+            .filter(|candidate| is_named(candidate.id));
         let context = Context {
             camera,
             lenses: around.lenses,

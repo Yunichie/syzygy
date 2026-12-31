@@ -69,6 +69,13 @@
     <string name="asteroid_named" translatable="false">%1$s %2$s</string>
     <string name="asteroid_unnamed" translatable="false">(%1$s)</string>
     <string name="asteroid_years">Asteroid positions are available from 2000 to 2050.</string>
+    <string name="kind_space_station">Space station</string>
+    <string name="kind_rocket_body">Rocket body</string>
+    <string name="kind_satellite">Satellite</string>
+    <string name="space_station">Space Station</string>
+    <string name="tiangong">Tiangong</string>
+    <string name="rocket_body_named">Rocket body %1$s</string>
+    <string name="satellite_days">No position: its orbit data is over 10 days from the time shown.</string>
     <string name="kind_constellation">Constellation</string>
     <string name="kind_galaxy">Galaxy</string>
     <string name="kind_galaxy_group">Galaxy group</string>
@@ -91,6 +98,8 @@
     <string name="card_rises">rises %1$s</string>
     <string name="card_no_set">doesn\'t set in the next day</string>
     <string name="card_no_rise">doesn\'t rise in the next day</string>
+    <string name="card_about_magnitude">about magnitude %1$s</string>
+    <string name="card_in_shadow">in Earth\'s shadow</string>
     <string name="card_rise">Rises</string>
     <string name="card_highest">Highest</string>
     <string name="card_set">Sets</string>
@@ -99,6 +108,18 @@
     <string name="fact_magnitude">Magnitude</string>
     <string name="fact_blue_magnitude">Blue magnitude</string>
     <string name="fact_distance">Distance</string>
+    <string name="fact_height">Height</string>
+    <string name="fact_launched">Launched</string>
+    <string name="fact_number">Number</string>
+    <string name="fact_orbit_data">Orbit data</string>
+    <plurals name="hours_old">
+        <item quantity="one">%1$d hour old</item>
+        <item quantity="other">%1$d hours old</item>
+    </plurals>
+    <plurals name="days_old">
+        <item quantity="one">%1$d day old</item>
+        <item quantity="other">%1$d days old</item>
+    </plurals>
     <string name="fact_spectral_type">Spectral type</string>
     <string name="fact_size">Size in the sky</string>
     <string name="fact_lit">Lit</string>

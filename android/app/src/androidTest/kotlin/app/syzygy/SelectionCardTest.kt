@@ -28,7 +28,10 @@ import app.syzygy.engine.DeepSkyKind
 import app.syzygy.engine.Designation
 import app.syzygy.engine.Details
 import app.syzygy.engine.Distance
+import app.syzygy.engine.LabelText
 import app.syzygy.engine.MoonPhase
+import app.syzygy.engine.SatelliteFacts
+import app.syzygy.engine.SatelliteKind
 import app.syzygy.engine.Selected
 import app.syzygy.engine.SkyObject
 import org.junit.Assert.assertEquals
@@ -289,6 +292,47 @@ class SelectionCardTest {
     }
 
     @Test
+    fun aStationShowsItsFacts() {
+        assertEquals(
+            listOf(
+                *arrayOf("Space Station", "Space station", "62° up in the south-west, about magnitude −3", "Centre"),
+                *arrayOf("Height", "421 km", "Distance", "480 km", "Launched", "1998", "Number", "25544"),
+                *arrayOf("Orbit data", "14 hours old", "Azimuth", "225° 00′ 00″", "Altitude", "+62° 00′ 00″", "Sources"),
+            ),
+            textsOf(satellite(STATION, -3.2), orbiting(14)),
+        )
+    }
+
+    @Test
+    fun aSatelliteInShadowSaysSo() {
+        val texts = textsOf(satellite(STATION, null), orbiting(1))
+        assertEquals("62° up in the south-west, in Earth's shadow", texts[2])
+        assertTrue("$texts", texts.none { "magnitude" in it.lowercase() } && "1 hour old" in texts)
+        val below = satellite(STATION, 1.0).copy(altitudeDeg = -20.0, up = false)
+        assertEquals("Below the horizon", textsOf(below, orbiting(1))[2])
+    }
+
+    @Test
+    fun oldOrbitDataCountsInDays() {
+        for ((hours, text) in listOf(-3L to "0 hours old", 47L to "47 hours old", 49L to "2 days old", 240L to "10 days old")) {
+            assertEquals(text, ageText(resources, hours * 3_600_000))
+        }
+    }
+
+    @Test
+    fun satelliteTitlesAreReadable() {
+        for ((title, sky) in listOf(
+            "Space Station" to STATION,
+            "Tiangong" to SkyObject.Satellite(48_274u, "CSS (TIANHE)", SatelliteKind.STATION),
+            "Rocket body SL-16" to SkyObject.Satellite(22_220u, "SL-16", SatelliteKind.ROCKET_BODY),
+            "HST" to SkyObject.Satellite(20_580u, "HST", SatelliteKind.OTHER),
+        )) {
+            assertEquals(title, objectTitle(resources, sky))
+            assertEquals(title, labelString(resources, LabelText.Satellite(sky.number, sky.name, sky.kind)))
+        }
+    }
+
+    @Test
     fun theCurveIsDescribedAloud() {
         val curve = Curve(ms("2026-12-21T16:00:00Z"), ms("2026-12-22T08:00:00Z"), List(61) { it - 10.0 })
         inUtc { scenario ->
@@ -486,6 +530,17 @@ class SelectionCardTest {
         false,
     )
 
+    private fun satellite(
+        sky: SkyObject.Satellite,
+        vMag: Double?,
+    ) = star(62.0, null, null).copy(`object` = sky, vMag = vMag)
+
+    private fun orbiting(ageHours: Long) =
+        NOTHING.copy(
+            distance = Distance.Kilometres(480.4),
+            satellite = SatelliteFacts(420.6, 1998u, SHOWN_MS - ageHours * 3_600_000),
+        )
+
     private fun deepSky(sky: SkyObject.DeepSky) = star(20.0, null, null).copy(`object` = sky, vMag = null)
 
     private fun textsOf(
@@ -561,9 +616,10 @@ class SelectionCardTest {
 
     private companion object {
         const val JUPITER_ID = 4u
+        val STATION = SkyObject.Satellite(25_544u, "ISS (ZARYA)", SatelliteKind.STATION)
         val GALAXY =
             SkyObject.DeepSky(DeepSkyKind.GALAXY, "Andromeda Galaxy", listOf("M 31", "NGC 224"), 177.83, 69.66, null)
-        val NOTHING = Details(0.0, 0.0, null, null, null, null, null, emptyList(), null, null, null, null)
+        val NOTHING = Details(0.0, 0.0, null, null, null, null, null, emptyList(), null, null, null, null, null)
         const val SHOWN_MS = 1_797_854_400_000L
         val UTC: ZoneId = ZoneId.of("UTC")
     }

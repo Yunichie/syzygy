@@ -280,6 +280,10 @@ impl Camera {
         )
     }
 
+    pub(crate) fn is_dragged(&self) -> bool {
+        matches!(self.motion, Motion::Drag { .. })
+    }
+
     pub(crate) fn is_close(&self) -> bool {
         self.fov_rad < CLOSE_FOV_RAD
     }
@@ -298,6 +302,13 @@ impl Camera {
             self.solve(object, held_px);
         } else {
             self.held_px = self.project(object);
+        }
+    }
+
+    pub(crate) fn keep_on(&mut self, [azimuth_rad, altitude_rad]: [f64; 2]) {
+        if let Motion::Still | Motion::Zoom { .. } = self.motion {
+            self.azimuth_rad = azimuth_rad;
+            self.altitude_rad = altitude_rad;
         }
     }
 

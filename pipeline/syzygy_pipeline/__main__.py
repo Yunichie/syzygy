@@ -3,6 +3,7 @@ import csv
 import math
 import tomllib
 from collections.abc import Sequence
+from dataclasses import replace
 from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
@@ -616,14 +617,20 @@ def golden_orbits() -> list[satellites.Satellite]:
     ]
 
 
-def golden_satellites(out: Path) -> None:
+def next_golden_orbits() -> list[satellites.Satellite]:
+    _, station, rocket, other, far = golden_orbits()
+    renumbered = [replace(rocket, number=90), replace(other, number=433, name="STAR SAT 1")]
+    return [*renumbered, station, far]
+
+
+def golden_satellites(out: Path, is_next: bool) -> None:
     manifest = [
         ("pack", "golden-satellites"),
         ("licence", "CC0-1.0"),
         ("source", "Test satellites, CC0 1.0"),
         ("credit", "Syzygy"),
     ]
-    _write_satellites(out, manifest, golden_orbits())
+    _write_satellites(out, manifest, next_golden_orbits() if is_next else golden_orbits())
 
 
 def build_satellites(cache: Path, out: Path, now: datetime) -> None:
@@ -893,9 +900,13 @@ def main(argv: Sequence[str] | None = None) -> None:
     )
     satellites_parser.add_argument("--cache", type=Path, required=True)
     satellites_parser.add_argument("--out", type=Path, required=True)
-    commands.add_parser(
+    golden_satellites_parser = commands.add_parser(
         "golden-satellites", help="write the tiny golden satellite pack"
-    ).add_argument("--out", type=Path, required=True)
+    )
+    golden_satellites_parser.add_argument("--out", type=Path, required=True)
+    golden_satellites_parser.add_argument(
+        "--next", action="store_true", help="write the pack of the next day"
+    )
     deep_sky_parser = commands.add_parser(
         "build-deep-sky", help="build the deep-sky pack from OpenNGC"
     )
@@ -940,7 +951,7 @@ def main(argv: Sequence[str] | None = None) -> None:
         now = datetime.now(UTC).replace(tzinfo=None)
         build_satellites(arguments.cache, arguments.out, now)
     elif arguments.command == "golden-satellites":
-        golden_satellites(arguments.out)
+        golden_satellites(arguments.out, arguments.next)
     elif arguments.command == "build-deep-sky":
         build_deep_sky(arguments.cache, arguments.out)
     elif arguments.command == "golden-deep-sky":

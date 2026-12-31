@@ -111,6 +111,15 @@ fun hoursText(
     return resources.getString(R.string.angle_hours, seconds / 3_600 % 24, seconds / 60 % 60, seconds % 60)
 }
 
+fun ageText(
+    resources: Resources,
+    ageMs: Long,
+): String {
+    val hours = (ageMs.coerceAtLeast(0) / 3_600_000).toInt()
+    val (text, count) = if (hours < 48) R.plurals.hours_old to hours else R.plurals.days_old to hours / 24
+    return resources.getQuantityString(text, count, count)
+}
+
 @Composable
 fun SelectionDetails(
     selected: Selected,
@@ -125,13 +134,15 @@ fun SelectionDetails(
             val zone = LocalPlaceZone.current
             val time = { unixMs: Long? -> unixMs?.let { clockTime(it, locale, zone) } }
             details.curve?.let { HeightCurve(it, selected.altitudeDeg, shownUnixMs, { unixMs -> time(unixMs).orEmpty() }) }
-            FlowRow(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 14.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                time(details.riseUnixMs)?.let { PassTime(R.string.card_rise, it, Alignment.Start) }
-                time(details.transitUnixMs)?.let { PassTime(R.string.card_highest, it, Alignment.CenterHorizontally) }
-                time(details.setUnixMs)?.let { PassTime(R.string.card_set, it, Alignment.End) }
+            if (selected.`object` !is SkyObject.Satellite) {
+                FlowRow(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 14.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                    time(details.riseUnixMs)?.let { PassTime(R.string.card_rise, it, Alignment.Start) }
+                    time(details.transitUnixMs)?.let { PassTime(R.string.card_highest, it, Alignment.CenterHorizontally) }
+                    time(details.setUnixMs)?.let { PassTime(R.string.card_set, it, Alignment.End) }
+                }
             }
             HorizontalDivider(Modifier.padding(bottom = 8.dp))
-            for ((name, values) in facts(selected, details, locale)) Fact(stringResource(name), values)
+            for ((name, values) in facts(selected, details, shownUnixMs, locale)) Fact(stringResource(name), values)
         }
         TextButton(onSources) { Text(stringResource(R.string.sources)) }
     }
@@ -141,22 +152,29 @@ fun SelectionDetails(
 private fun facts(
     selected: Selected,
     details: Details,
+    shownUnixMs: Long,
     locale: Locale,
 ): List<Pair<Int, List<String>>> {
     val resources = LocalResources.current
     val sky = selected.`object`
     val deepSky = sky as? SkyObject.DeepSky
+    val satellite = sky as? SkyObject.Satellite
     val magnitude = remember(locale) { decimals(locale, 2) }
     val percent = remember(locale) { NumberFormat.getPercentInstance(locale) }
     val otherNames =
         details.otherNames +
             listOfNotNull((sky as? SkyObject.Star)?.takeIf { it.name != null && it.designation !is Designation.Hipparcos })
                 .map { designationText(resources, it.designation) }
-    val hasOnePlace = sky !is SkyObject.Constellation
+    val hasOnePlace = sky !is SkyObject.Constellation && satellite == null
+    val height = details.satellite?.let { Distance.Kilometres(it.heightKm) }
     return listOfNotNull(
-        selected.vMag?.let { R.string.fact_magnitude to listOf(magnitude.format(it).replace('-', '−')) },
+        selected.vMag?.takeIf { satellite == null }?.let { R.string.fact_magnitude to listOf(magnitude.format(it).replace('-', '−')) },
         deepSky?.blueMag?.let { R.string.fact_blue_magnitude to listOf(magnitude.format(it)) },
+        height?.let { R.string.fact_height to listOf(distanceText(resources, it, locale)) },
         details.distance?.let { R.string.fact_distance to listOf(distanceText(resources, it, locale)) },
+        details.satellite?.let { R.string.fact_launched to listOf(it.launchYear.toString()) },
+        satellite?.let { R.string.fact_number to listOf(it.number.toString()) },
+        details.satellite?.let { R.string.fact_orbit_data to listOf(ageText(resources, shownUnixMs - it.orbitUnixMs)) },
         details.spectralType?.let { R.string.fact_spectral_type to listOf(it) },
         details.sizeArcsec?.let { R.string.fact_size to listOf(sizeText(resources, it / 60, deepSky?.minorArcmin, locale)) },
         details.lit?.let { R.string.fact_lit to listOf(percent.format(it)) },

@@ -90,7 +90,7 @@ fn limit_mag(scene: &Scene, camera: &Camera) -> f64 {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::sync::Arc;
 
     use super::*;
@@ -103,7 +103,7 @@ mod tests {
     const PGC_101: usize = 2;
     const WISEA: usize = 3;
 
-    fn golden() -> Arc<GalaxyPack> {
+    pub(crate) fn golden() -> Arc<GalaxyPack> {
         let Ok(pack) = GalaxyPack::open(crate::tests::mapped(GOLDEN)) else {
             panic!("the golden galaxy pack did not read");
         };

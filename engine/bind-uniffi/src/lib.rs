@@ -468,10 +468,24 @@ impl From<astro::Body> for BodyKind {
 
 #[derive(Clone, Debug, PartialEq, uniffi::Enum)]
 pub enum LabelText {
-    Body { body: BodyKind },
-    Name { text: String },
-    Constellation { name: String },
-    Grid { mark: GridMark, arcmin: i32 },
+    Body {
+        body: BodyKind,
+    },
+    Name {
+        text: String,
+    },
+    Constellation {
+        name: String,
+    },
+    Satellite {
+        number: u32,
+        name: String,
+        kind: SatelliteKind,
+    },
+    Grid {
+        mark: GridMark,
+        arcmin: i32,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
@@ -502,6 +516,11 @@ impl From<engine::LabelText<'_>> for LabelText {
             },
             engine::LabelText::Constellation(name) => Self::Constellation {
                 name: name.to_owned(),
+            },
+            engine::LabelText::Satellite { number, kind, name } => Self::Satellite {
+                number,
+                name: name.to_owned(),
+                kind: kind.into(),
             },
             engine::LabelText::Grid { mark, arcmin } => Self::Grid {
                 mark: mark.into(),
@@ -605,6 +624,23 @@ impl From<engine::DeepSkyKind> for DeepSkyKind {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum SatelliteKind {
+    Station,
+    RocketBody,
+    Other,
+}
+
+impl From<engine::SatelliteKind> for SatelliteKind {
+    fn from(kind: engine::SatelliteKind) -> Self {
+        match kind {
+            engine::SatelliteKind::Station => Self::Station,
+            engine::SatelliteKind::RocketBody => Self::RocketBody,
+            engine::SatelliteKind::Other => Self::Other,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, uniffi::Enum)]
 pub enum SkyObject {
     Body {
@@ -628,6 +664,11 @@ pub enum SkyObject {
     Asteroid {
         number: u32,
         name: Option<String>,
+    },
+    Satellite {
+        number: u32,
+        name: String,
+        kind: SatelliteKind,
     },
 }
 
@@ -679,6 +720,14 @@ fn to_object(core: &engine::Core, target: engine::Target) -> Option<SkyObject> {
             SkyObject::Asteroid {
                 number,
                 name: name.map(str::to_owned),
+            }
+        }
+        engine::Target::Satellite(index) => {
+            let (satellite, name) = core.satellite(index)?;
+            SkyObject::Satellite {
+                number: satellite.number,
+                name: name.to_owned(),
+                kind: satellite.kind.into(),
             }
         }
         engine::Target::Constellation(index) => SkyObject::Constellation {
@@ -752,6 +801,13 @@ pub struct Curve {
     pub altitudes_deg: Vec<f64>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, uniffi::Record)]
+pub struct SatelliteFacts {
+    pub height_km: f64,
+    pub launch_year: u16,
+    pub orbit_unix_ms: i64,
+}
+
 #[derive(Clone, Debug, PartialEq, uniffi::Record)]
 pub struct Details {
     pub ra_deg: f64,
@@ -766,6 +822,7 @@ pub struct Details {
     pub transit_unix_ms: Option<i64>,
     pub set_unix_ms: Option<i64>,
     pub curve: Option<Curve>,
+    pub satellite: Option<SatelliteFacts>,
 }
 
 impl From<engine::Details<'_>> for Details {
@@ -791,6 +848,11 @@ impl From<engine::Details<'_>> for Details {
                 from_unix_ms: curve.span.from_ms,
                 until_unix_ms: curve.span.until_ms,
                 altitudes_deg: curve.altitudes_rad.map(f64::to_degrees).to_vec(),
+            }),
+            satellite: details.satellite.map(|facts| SatelliteFacts {
+                height_km: facts.height_km,
+                launch_year: facts.launch_year,
+                orbit_unix_ms: facts.orbit_unix_ms,
             }),
         }
     }
@@ -1843,6 +1905,11 @@ mod tests {
                 set_ms: None,
             },
             curve: None,
+            satellite: Some(engine::SatelliteFacts {
+                height_km: 421.0,
+                launch_year: 1998,
+                orbit_unix_ms: 3,
+            }),
         };
         let light = engine::Distance::LightYears {
             value: 498.0,
@@ -1868,6 +1935,12 @@ mod tests {
             (found.rise_unix_ms, found.transit_unix_ms, found.set_unix_ms),
             (Some(1), Some(2), None)
         );
+        let satellite = SatelliteFacts {
+            height_km: 421.0,
+            launch_year: 1998,
+            orbit_unix_ms: 3,
+        };
+        assert_eq!(found.satellite, Some(satellite));
         assert_eq!(
             Details::from(details(engine::Distance::Kilometres(5.0))).distance,
             Some(Distance::Kilometres { value: 5.0 })
@@ -2556,6 +2629,18 @@ mod tests {
         assert!(with_satellites > sources);
         engine.add_satellites(&pack)?;
         assert_eq!(engine.sources()?.len(), with_satellites);
+        engine.send(Command::SetTime {
+            unix_ms: 1_796_731_200_000,
+            animated: false,
+        })?;
+        let hits = engine.search("space station".to_owned(), vec![String::new(); 9])?;
+        let station = SkyObject::Satellite {
+            number: 25_544,
+            name: "ISS (ZARYA)".to_owned(),
+            kind: SatelliteKind::Station,
+        };
+        assert_eq!(hits[0].object, station);
+        assert!(hits[0].up.is_some());
         Ok(())
     }
 

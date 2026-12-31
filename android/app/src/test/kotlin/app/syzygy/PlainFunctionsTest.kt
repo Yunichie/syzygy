@@ -6,6 +6,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import app.syzygy.engine.Command
 import app.syzygy.engine.Place
+import app.syzygy.engine.SatelliteKind
 import app.syzygy.engine.Selected
 import app.syzygy.engine.SkyObject
 import org.junit.Assert.assertEquals
@@ -47,6 +48,24 @@ class PlainFunctionsTest {
             for (error in listOf(null, -1f, 0.3f)) assertFalse(isCompassPoor(status, error, false))
             assertTrue(isCompassPoor(status, 0.3f, true))
             assertFalse(isCompassPoor(status, 0.25f, true))
+        }
+    }
+
+    @Test
+    fun aSatelliteChangesItsCardOnceASecond() {
+        val star = Selected(SkyObject.Constellation("Lyra"), null, 40.1, 337.4, null, null, null, true, null, false)
+        val station = star.copy(`object` = SkyObject.Satellite(25_544u, "ISS (ZARYA)", SatelliteKind.STATION))
+        for ((shown, altitudeDeg, detailsShown, ageMs, isDue) in listOf(
+            listOf(star, 40.2, true, 16L, true),
+            listOf(star, 40.2, false, 5_000L, false),
+            listOf(station, 40.2, true, 999L, false),
+            listOf(station, 40.2, true, 1_000L, true),
+            listOf(station, 41.2, true, 16L, true),
+            listOf(station, 41.2, false, 16L, true),
+        )) {
+            shown as Selected
+            val next = shown.copy(altitudeDeg = altitudeDeg as Double)
+            assertEquals(isDue, isRefreshDue(shown to null, next to null, detailsShown as Boolean, ageMs as Long))
         }
     }
 

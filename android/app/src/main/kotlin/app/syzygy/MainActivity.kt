@@ -3,6 +3,7 @@ package app.syzygy
 import android.Manifest
 import android.graphics.Color
 import android.os.Bundle
+import android.os.SystemClock
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
@@ -35,6 +36,7 @@ class MainActivity : ComponentActivity() {
     private var selected by mutableStateOf<Selected?>(null)
     private var details by mutableStateOf<Details?>(null)
     private var latest: Pair<Selected?, Details?> = null to null
+    private var refreshedAtMs = 0L
     private var detailsShown = true
     private var time by mutableStateOf<TimeState?>(TimeState(System.currentTimeMillis(), 1.0, live = true, atLimit = false).toMinute())
     private var options by mutableStateOf(SkyOptions())
@@ -104,7 +106,8 @@ class MainActivity : ComponentActivity() {
                 },
                 onSelected = { shown, itsDetails ->
                     latest = shown to itsDetails
-                    if (detailsShown || !looksTheSame(selected to details, latest)) showLatest()
+                    val ageMs = SystemClock.uptimeMillis() - refreshedAtMs
+                    if (isRefreshDue(selected to details, latest, detailsShown, ageMs)) showLatest()
                 },
                 onTime = { time = it },
                 options = options,
@@ -123,6 +126,7 @@ class MainActivity : ComponentActivity() {
     private fun showLatest() {
         selected = latest.first
         details = latest.second
+        refreshedAtMs = SystemClock.uptimeMillis()
     }
 
     override fun onStart() {

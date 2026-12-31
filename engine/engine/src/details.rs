@@ -6,12 +6,19 @@ use skydata::Designation;
 
 use crate::select::Target;
 use crate::sky::Sky;
-use crate::{Core, StarIdentity};
+use crate::{Core, StarIdentity, satellites};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Distance {
     LightYears { value: f64, exact: bool },
     Kilometres(f64),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SatelliteFacts {
+    pub height_km: f64,
+    pub launch_year: u16,
+    pub orbit_unix_ms: i64,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -26,6 +33,7 @@ pub struct Details<'a> {
     pub other_names: Vec<String>,
     pub pass: Events,
     pub curve: Option<Curve>,
+    pub satellite: Option<SatelliteFacts>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -37,33 +45,36 @@ pub(crate) struct Outlook {
 }
 
 impl Sky {
-    fn refresh_outlook(&mut self, target: Target, shown_ms: i64) -> Option<()> {
-        let of = (target, self.events_from_ms()?, self.observer());
+    fn refresh_outlook(&mut self, target: Target, shown_ms: i64) {
+        let from_ms = self.events_from_ms().unwrap_or(shown_ms);
+        let of = (target, from_ms, self.observer());
         let is_fresh = |outlook: &Outlook| {
             let fits = |curve: Curve| (curve.fits.from_ms..curve.fits.until_ms).contains(&shown_ms);
             outlook.of == of && (self.is_time_gliding() || outlook.curve.is_none_or(fits))
         };
         if self.outlook.as_ref().is_some_and(is_fresh) {
-            return Some(());
+            return;
         }
-        let sight = self.sight(target)?;
+        let sight = self.sight(target);
         let ephemeris = self.core().bodies.ephemeris();
         self.outlook = Some(Outlook {
             of,
-            pass: almanac::pass(ephemeris, sight, self.observer(), shown_ms),
-            curve: almanac::curve(ephemeris, sight, self.observer(), shown_ms),
+            pass: sight.map_or_else(Events::default, |sight| {
+                almanac::pass(ephemeris, sight, self.observer(), shown_ms)
+            }),
+            curve: sight
+                .and_then(|sight| almanac::curve(ephemeris, sight, self.observer(), shown_ms)),
             phase: (target == Target::Body(Body::Moon))
                 .then(|| almanac::tonights_moon_phase(ephemeris, self.observer(), shown_ms))
                 .flatten(),
         });
-        Some(())
     }
 
     pub fn details(&mut self) -> Option<Details<'_>> {
         let target = self.selection()?;
         let (icrs, _) = self.place(target)?;
         let shown_ms = self.time().unix_ms;
-        self.refresh_outlook(target, shown_ms)?;
+        self.refresh_outlook(target, shown_ms);
         let Outlook {
             pass, curve, phase, ..
         } = self.outlook?;
@@ -80,6 +91,7 @@ impl Sky {
             other_names: Vec::new(),
             pass,
             curve,
+            satellite: None,
         };
         match target {
             Target::Body(body) => {
@@ -115,6 +127,16 @@ impl Sky {
                 details.other_names = others.map(|&name| name.to_owned()).collect();
             }
             Target::Galaxy(index) => details.size_rad = self.core().galaxy(index)?.major_rad,
+            Target::Satellite(index) => {
+                let place = satellites::place(self.core(), &self.scene, index)?.place;
+                let (satellite, _) = self.core().satellite(index)?;
+                details.distance = Some(Distance::Kilometres(place.distance_km));
+                details.satellite = Some(SatelliteFacts {
+                    height_km: place.height_km,
+                    launch_year: satellite.launch_year,
+                    orbit_unix_ms: satellite.elements.epoch_unix_us.div_euclid(1_000),
+                });
+            }
             Target::Constellation(_) | Target::FaintStar(_) => {}
         }
         Some(details)

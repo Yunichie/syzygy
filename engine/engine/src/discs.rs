@@ -83,7 +83,11 @@ pub(crate) fn radius_px(core: &Core, scene: &Scene, camera: &Camera, target: Tar
             let galaxy = core.galaxy(index);
             return galaxy.map_or(0.0, |galaxy| deep_sky::radius_px(scene, camera, &galaxy));
         }
-        Target::Star(_) | Target::Constellation(_) | Target::FaintStar(_) | Target::Asteroid(_) => {
+        Target::Star(_)
+        | Target::Constellation(_)
+        | Target::FaintStar(_)
+        | Target::Asteroid(_)
+        | Target::Satellite(_) => {
             return 0.0;
         }
     };

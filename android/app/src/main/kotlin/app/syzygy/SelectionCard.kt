@@ -26,6 +26,8 @@ import app.syzygy.engine.DeepSkyKind
 import app.syzygy.engine.Designation
 import app.syzygy.engine.Details
 import app.syzygy.engine.Distance
+import app.syzygy.engine.SatelliteFacts
+import app.syzygy.engine.SatelliteKind
 import app.syzygy.engine.Selected
 import app.syzygy.engine.SkyObject
 import java.text.NumberFormat
@@ -34,8 +36,12 @@ import java.time.format.DateTimeFormatter
 import java.time.format.DecimalStyle
 import java.time.format.FormatStyle
 import java.util.Locale
+import kotlin.math.roundToInt
 
 private const val DAY_MS = 86_400_000L
+private const val CARD_REFRESH_MS = 1_000L
+private const val SPACE_STATION = 25_544u
+private const val TIANGONG = 48_274u
 
 fun compassPoint(azimuthDeg: Double): Int = ((azimuthDeg + 22.5) / 45).toInt() % 8
 
@@ -94,6 +100,12 @@ fun kindName(sky: SkyObject): Int =
                 else -> R.string.kind_planet
             }
         is SkyObject.Asteroid -> if (sky.number in DWARF_PLANETS) R.string.kind_dwarf_planet else R.string.kind_asteroid
+        is SkyObject.Satellite ->
+            when (sky.kind) {
+                SatelliteKind.STATION -> R.string.kind_space_station
+                SatelliteKind.ROCKET_BODY -> R.string.kind_rocket_body
+                SatelliteKind.OTHER -> R.string.kind_satellite
+            }
     }
 
 fun objectTitle(
@@ -108,6 +120,20 @@ fun objectTitle(
         is SkyObject.Asteroid ->
             sky.name?.let { resources.getString(R.string.asteroid_named, sky.number.toString(), it) }
                 ?: resources.getString(R.string.asteroid_unnamed, sky.number.toString())
+        is SkyObject.Satellite -> satelliteTitle(resources, sky.number, sky.name, sky.kind)
+    }
+
+fun satelliteTitle(
+    resources: Resources,
+    number: UInt,
+    name: String,
+    kind: SatelliteKind,
+): String =
+    when {
+        number == SPACE_STATION -> resources.getString(R.string.space_station)
+        number == TIANGONG -> resources.getString(R.string.tiangong)
+        kind == SatelliteKind.ROCKET_BODY -> resources.getString(R.string.rocket_body_named, name)
+        else -> name
     }
 
 private val DWARF_PLANETS = setOf(1u, 134_340u, 136_108u, 136_199u, 136_472u)
@@ -206,8 +232,22 @@ fun looksTheSame(
     shown.first?.onCard() == next.first?.onCard() &&
         shown.second?.run { phase to spectralType } == next.second?.run { phase to spectralType }
 
+fun isRefreshDue(
+    shown: Pair<Selected?, Details?>,
+    next: Pair<Selected?, Details?>,
+    detailsShown: Boolean,
+    ageMs: Long,
+): Boolean {
+    val isCalm = next.first?.`object` !is SkyObject.Satellite || ageMs >= CARD_REFRESH_MS
+    return detailsShown && isCalm || !looksTheSame(shown, next)
+}
+
 fun Selected.onCard(): Selected =
-    copy(vMag = null, altitudeDeg = Math.rint(altitudeDeg.coerceAtLeast(0.0)), azimuthDeg = compassPoint(azimuthDeg).toDouble())
+    copy(
+        vMag = vMag?.takeIf { `object` is SkyObject.Satellite }?.let(Math::rint),
+        altitudeDeg = Math.rint(altitudeDeg.coerceAtLeast(0.0)),
+        azimuthDeg = compassPoint(azimuthDeg).toDouble(),
+    )
 
 @Composable
 fun SelectionCard(
@@ -223,7 +263,14 @@ fun SelectionCard(
     val locale = LocalConfiguration.current.locales[0]
     val degrees = remember(locale) { NumberFormat.getIntegerInstance(locale) }
     val sky = selected.`object`
-    val event = nextEventText(selected, shownUnixMs, locale)
+    val isSatellite = sky is SkyObject.Satellite
+    val magnitude = selected.vMag?.let { degrees.format(it.roundToInt()).replace('-', '−') }
+    val state =
+        when {
+            !isSatellite -> nextEventText(selected, shownUnixMs, locale)
+            magnitude != null -> stringResource(R.string.card_about_magnitude, magnitude)
+            else -> stringResource(R.string.card_in_shadow)
+        }
     val direction = stringArrayResource(R.array.compass_points)[compassPoint(selected.azimuthDeg)]
     Column(modifier, verticalArrangement = Arrangement.spacedBy(14.dp)) {
         SheetHead(
@@ -234,10 +281,11 @@ fun SelectionCard(
         )
         Text(
             text =
-                if (selected.up) {
-                    stringResource(R.string.card_up, degrees.format(selected.altitudeDeg.coerceAtLeast(0.0)), direction, event)
-                } else {
-                    stringResource(R.string.card_down, event)
+                when {
+                    selected.up ->
+                        stringResource(R.string.card_up, degrees.format(selected.altitudeDeg.coerceAtLeast(0.0)), direction, state)
+                    isSatellite -> stringResource(R.string.search_down)
+                    else -> stringResource(R.string.card_down, state)
                 },
             style = MaterialTheme.typography.titleMedium,
         )
@@ -287,6 +335,7 @@ private val PREVIEW_DETAILS =
         PREVIEW_MS - 3_600_000,
         PREVIEW_SET_MS,
         Curve(PREVIEW_MS - 14_400_000, PREVIEW_SET_MS, List(61) { 60.0 - (it - 24) * (it - 24) / 12.0 }),
+        null,
     )
 private val namedStar =
     Selected(
@@ -322,6 +371,25 @@ private val galaxy =
         `object` = SkyObject.DeepSky(DeepSkyKind.GALAXY, "Andromeda Galaxy", listOf("M 31", "NGC 224"), 177.8, 69.7, null),
         vMag = 3.4,
         constellation = "Andromeda",
+    )
+private val rocketBody =
+    namedStar.copy(
+        `object` = SkyObject.Satellite(22_220u, "SL-16", SatelliteKind.ROCKET_BODY),
+        vMag = 3.2,
+        constellation = null,
+        riseUnixMs = null,
+        setUnixMs = null,
+    )
+private val rocketBodyDetails =
+    PREVIEW_DETAILS.copy(
+        distance = Distance.Kilometres(1_204.0),
+        spectralType = null,
+        otherNames = emptyList(),
+        riseUnixMs = null,
+        transitUnixMs = null,
+        setUnixMs = null,
+        curve = null,
+        satellite = SatelliteFacts(845.0, 1992u, PREVIEW_MS - 50_400_000),
     )
 private val starGroup =
     namedStar.copy(
@@ -411,4 +479,18 @@ private fun UnnamedStarBelowLargeFontPreview() {
 @Composable
 private fun UnnamedStarBelowRightToLeftPreview() {
     CardPreview(unnamedStarBelow)
+}
+
+@Preview
+@Preview(fontScale = 2f)
+@Preview(locale = "ar")
+@Composable
+private fun RocketBodyPreview() {
+    CardPreview(rocketBody, details = rocketBodyDetails)
+}
+
+@Preview
+@Composable
+private fun RocketBodyNightPreview() {
+    CardPreview(rocketBody, night = true, details = rocketBodyDetails)
 }

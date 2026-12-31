@@ -26,6 +26,7 @@ import app.syzygy.engine.GraphicsBackend
 import app.syzygy.engine.Highlight
 import app.syzygy.engine.Hit
 import app.syzygy.engine.Place
+import app.syzygy.engine.SatelliteKind
 import app.syzygy.engine.SkyEvent
 import app.syzygy.engine.SkyObject
 import app.syzygy.engine.TimeState
@@ -56,6 +57,16 @@ class SearchPanelTest {
     @Test
     fun aGalaxyRow() {
         withPanel("m", listOf(ANDROMEDA)) { row("Andromeda Galaxy", "Galaxy · Up now") }
+    }
+
+    @Test
+    fun equalNamesShowTheirNumbers() {
+        val rockets = listOf(22_220u, 23_405u).map { SkyObject.Satellite(it, "SL-16", SatelliteKind.ROCKET_BODY) }
+        withPanel("sl-16", listOf(Hit(1u, rockets[0], true), Hit(2u, rockets[1], false), Hit(3u, rockets[1], null))) {
+            assertTrue(eventually { "Rocket body · 22220 · Up now" in texts() })
+            assertTrue("Rocket body · 23405 · Below the horizon" in texts())
+            assertTrue("No position: its orbit data is over 10 days from the time shown." in texts())
+        }
     }
 
     @Test

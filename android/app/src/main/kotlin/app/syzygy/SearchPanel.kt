@@ -95,16 +95,19 @@ fun SearchPanel(
             }
         }
         for (hit in if (text.isEmpty()) emptyList() else hits.orEmpty()) {
+            val sky = hit.`object`
+            val satellite = sky as? SkyObject.Satellite
+            val kind = stringResource(kindName(sky))
             PanelRow(
-                title = objectTitle(LocalResources.current, hit.`object`),
+                title = objectTitle(LocalResources.current, sky),
                 details =
                     hit.up?.let { up ->
                         stringResource(
                             R.string.joined_texts,
-                            stringResource(kindName(hit.`object`)),
+                            satellite?.let { stringResource(R.string.joined_texts, kind, it.number.toString()) } ?: kind,
                             stringResource(if (up) R.string.search_up else R.string.search_down),
                         )
-                    } ?: stringResource(R.string.asteroid_years),
+                    } ?: stringResource(if (satellite != null) R.string.satellite_days else R.string.asteroid_years),
                 onClick = if (hit.up == null) null else ({ onPick(hit.id) }),
             )
         }
