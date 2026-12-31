@@ -3,6 +3,8 @@ import csv
 import math
 import tomllib
 from collections.abc import Sequence
+from datetime import UTC, datetime
+from decimal import Decimal
 from pathlib import Path
 
 import numpy as np
@@ -20,11 +22,12 @@ from syzygy_pipeline import (
     names,
     pack,
     regalade,
+    satellites,
     star_facts,
     stars,
     zones,
 )
-from syzygy_pipeline.fetch import fetch
+from syzygy_pipeline.fetch import download, fetch
 from syzygy_pipeline.maps import MAPS, RING, prepare, prepare_ring
 from syzygy_pipeline.milky_way import (
     MILKY_WAY,
@@ -55,6 +58,9 @@ SOURCES = {
     "hipparcos": "Hipparcos (ESA)",
     "tycho2": "Tycho-2 (ESA)",
 }
+CELESTRAK = "https://celestrak.org/NORAD/elements/gp.php?FORMAT=csv&GROUP="
+GCAT = "https://planet4589.org/space/gcat/tsv/cat/satcat.tsv"
+CELESTRAK_MAX_AGE_S, GCAT_MAX_AGE_S = 2 * 3600, 7 * 86_400
 SHOWER_SOURCES = {
     "jenniskens_1994": "Meteor shower peaks and hourly rates",
     "jenniskens_2016": "Meteor shower radiants and one peak",
@@ -576,6 +582,87 @@ def build_asteroids(cache: Path, out: Path) -> None:
     print(f"{len(known)} asteroids, {out.stat().st_size} bytes, {out}")
 
 
+def golden_satellites(out: Path) -> None:
+    station, rocket, other = satellites.Kind
+    known = [
+        satellites.Satellite(
+            number,
+            name,
+            launch_year,
+            1,
+            kind,
+            is_bright,
+            standard_mag,
+            datetime(2026, 12, 8, 12),
+            tuple(map(Decimal, elements.split())),
+            Decimal(drag),
+        )
+        for number, name, launch_year, kind, is_bright, standard_mag, elements, drag in (
+            (
+                25544,
+                "ISS (ZARYA)",
+                1998,
+                station,
+                True,
+                -1.8,
+                "15.5 .0005 51.64 267 90 207",
+                "1E-4",
+            ),
+            (48274, "CSS (TIANHE)", 2021, station, True, 0, "15.61 .0008 41.47 80 30 10", "1E-4"),
+            (90001, "TEST-1", 1990, rocket, True, 3.7, "14.2 .001 98.6 250 120 200", "1E-4"),
+            (90002, "TEST SAT", 2020, other, False, 5.5, "15.06 .0002 53.05 280 0 100", "1E-4"),
+            (100003, "TEST FAR", 2026, other, False, 9, "2.006 .7 63.4 150 270 180", "0"),
+        )
+    ]
+    manifest = [
+        ("pack", "golden-satellites"),
+        ("licence", "CC0-1.0"),
+        ("source", "Test satellites, CC0 1.0"),
+        ("credit", "Syzygy"),
+    ]
+    _write_satellites(out, manifest, known)
+
+
+def build_satellites(cache: Path, out: Path, now: datetime) -> None:
+    active, visual, satcat = (
+        download(url, cache / name, max_age_s).read_bytes()
+        for url, name, max_age_s in (
+            (CELESTRAK + "active", "celestrak-active.csv", CELESTRAK_MAX_AGE_S),
+            (CELESTRAK + "visual", "celestrak-visual.csv", CELESTRAK_MAX_AGE_S),
+            (GCAT, "satcat.tsv", GCAT_MAX_AGE_S),
+        )
+    )
+    known = satellites.choose(active, visual, satcat, SATELLITE_MAGNITUDES)
+    satellites.check(known, now)
+    manifest = [
+        ("pack", "satellites"),
+        ("licence", "see the credits"),
+        ("source", "Satellite orbits"),
+        ("credit", "US Space Command through Space-Track.org and CelesTrak"),
+        ("source", "Satellite sizes, adapted"),
+        ("credit", "J. McDowell, GCAT, planet4589.org/space/gcat, CC BY 4.0"),
+        ("source", "Satellite brightness"),
+        (
+            "credit",
+            "Heavens-Above; Mallama, Cole and others;"
+            " RoBo6 (Kyselica and others) from Mini-MegaTORTORA data",
+        ),
+    ]
+    out.parent.mkdir(parents=True, exist_ok=True)
+    _write_satellites(out, manifest, known)
+    print(
+        f"{len(known)} satellites, {sum(each.is_bright for each in known)} bright,"
+        f" newest orbit {max(each.epoch for each in known)}, {out.stat().st_size} bytes, {out}"
+    )
+
+
+def _write_satellites(
+    out: Path, manifest: Sequence[tuple[str, str]], known: Sequence[satellites.Satellite]
+) -> None:
+    sections = [(pack.MANIFEST, pack.encode_manifest(manifest)), *pack.encode_satellites(known)]
+    pack.write_pack(out, "satellites", 1, sections)
+
+
 def _write_galaxies(
     out: Path,
     pack_id: str,
@@ -798,6 +885,14 @@ def main(argv: Sequence[str] | None = None) -> None:
     commands.add_parser("golden-galaxies", help="write the tiny golden galaxy pack").add_argument(
         "--out", type=Path, required=True
     )
+    satellites_parser = commands.add_parser(
+        "build-satellites", help="build the satellite pack from today's orbits"
+    )
+    satellites_parser.add_argument("--cache", type=Path, required=True)
+    satellites_parser.add_argument("--out", type=Path, required=True)
+    commands.add_parser(
+        "golden-satellites", help="write the tiny golden satellite pack"
+    ).add_argument("--out", type=Path, required=True)
     deep_sky_parser = commands.add_parser(
         "build-deep-sky", help="build the deep-sky pack from OpenNGC"
     )
@@ -838,6 +933,11 @@ def main(argv: Sequence[str] | None = None) -> None:
         build_galaxies(arguments.cache, arguments.out)
     elif arguments.command == "golden-galaxies":
         golden_galaxies(arguments.out)
+    elif arguments.command == "build-satellites":
+        now = datetime.now(UTC).replace(tzinfo=None)
+        build_satellites(arguments.cache, arguments.out, now)
+    elif arguments.command == "golden-satellites":
+        golden_satellites(arguments.out)
     elif arguments.command == "build-deep-sky":
         build_deep_sky(arguments.cache, arguments.out)
     elif arguments.command == "golden-deep-sky":

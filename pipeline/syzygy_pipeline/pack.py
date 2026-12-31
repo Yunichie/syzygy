@@ -1,9 +1,12 @@
 import math
+import operator
 import struct
 import unicodedata
 import zlib
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
+from datetime import datetime, timedelta
+from decimal import Decimal
 from pathlib import Path
 
 import numpy as np
@@ -12,6 +15,7 @@ from syzygy_pipeline.asteroids import BASE_YEAR, YEARS, Asteroid, StoredOrbits
 from syzygy_pipeline.cities import City
 from syzygy_pipeline.constellations import BoundaryRow
 from syzygy_pipeline.deep_sky import B_BAND, GALAXY, GALAXY_B_V, NO_BAND, DeepSkyObject
+from syzygy_pipeline.satellites import Satellite
 from syzygy_pipeline.showers import MeteorShower
 
 MANIFEST, STARS, STAR_COLOURS, EPHEMERIS, TIME_ZONES = 1, 2, 3, 4, 5
@@ -26,6 +30,7 @@ ASTEROIDS, ASTEROID_ORBITS, ASTEROID_NAMES = 26, 27, 28
 GALAXY_TILES, GALAXIES, GALAXY_NUMBERS = 29, 30, 31
 GALAXY_NAME_STYLES, STAR_NUMBER_EXCEPTIONS, GALAXY_CODES = 32, 33, 34
 ASTEROID_CORRECTIONS, ASTEROID_GAPS = 35, 36
+SATELLITES, SATELLITE_NAMES = 37, 38
 HIPPARCOS, TYCHO2, GAIA_DR3 = 1, 2, 3
 UNKNOWN_B_V = UNKNOWN_MAG = -32768
 UNKNOWN_ANGLE = 255
@@ -51,6 +56,8 @@ ASTEROID_ORBIT = struct.Struct("<6f2h2HI")
 ASTEROID_GAP = struct.Struct("<HH")
 LOW_BITS_WIDTH = 4
 CITY_UNITS_PER_DEGREE = 100_000
+SATELLITE_EPOCH = datetime(2000, 1, 1)
+ELEMENT_UNITS = (10**8, 10**8, 10**4, 10**4, 10**4, 10**4)
 MAX_MAPS, MAX_MAP_BYTES = 16, 2**20
 MAX_NAME_BYTES = 64
 FULL_TURN = 2**32
@@ -202,6 +209,35 @@ def encode_asteroids(
         (ASTEROID_CORRECTIONS, corrections),
         (ASTEROID_GAPS, gaps),
         (ASTEROID_NAMES, encode_labels((each.name,) if each.name else () for each in asteroids)),
+    ]
+
+
+def _whole(value: Decimal) -> int:
+    if value != value.to_integral_value():
+        raise ValueError(f"{value} would be rounded")
+    return int(value)
+
+
+def _satellite_row(satellite: Satellite) -> tuple[int, ...]:
+    minute, rest = divmod(satellite.epoch - SATELLITE_EPOCH, timedelta(minutes=1))
+    drag_scale = -int(satellite.drag.as_tuple().exponent)
+    return (
+        satellite.number,
+        minute,
+        rest // timedelta(microseconds=1),
+        *map(_whole, map(operator.mul, satellite.elements, ELEMENT_UNITS)),
+        _whole(satellite.drag.scaleb(drag_scale)),
+        drag_scale,
+        satellite.launch_year * 1000 + satellite.launch_number,
+        _integer(satellite.standard_mag * 100, I16),
+        satellite.kind * 2 + satellite.is_bright,
+    )
+
+
+def encode_satellites(satellites: Sequence[Satellite]) -> list[tuple[int, bytes]]:
+    return [
+        (SATELLITES, encode_table([_satellite_row(each) for each in satellites])),
+        (SATELLITE_NAMES, encode_labels([each.name] for each in satellites)),
     ]
 
 

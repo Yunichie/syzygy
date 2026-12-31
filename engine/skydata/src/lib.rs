@@ -8,6 +8,7 @@ mod deep_sky;
 mod faint;
 mod galaxies;
 mod prefix_codes;
+mod satellites;
 mod table;
 mod tiles;
 
@@ -20,6 +21,7 @@ pub use crc32::crc32;
 pub use deep_sky::{DeepSkyKind, DeepSkyObject, DeepSkyPack, Magnitude};
 pub use faint::{FaintStar, FaintStars};
 pub use galaxies::{Galaxies, GalaxyPlace};
+pub use satellites::{Satellite, SatelliteElements, SatelliteKind, Satellites};
 use std::collections::BTreeMap;
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 use std::ops::Range;

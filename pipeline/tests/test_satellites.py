@@ -1,13 +1,18 @@
 import csv
 import io
+import tempfile
 import unittest
 from dataclasses import replace
 from datetime import datetime, timedelta
 from decimal import Decimal
+from pathlib import Path
+from unittest import mock
 
-from syzygy_pipeline.__main__ import SATELLITE_MAGNITUDES
+from syzygy_pipeline.__main__ import SATELLITE_MAGNITUDES, build_satellites, main
+from syzygy_pipeline.pack import encode_satellites
 from syzygy_pipeline.satellites import Kind, Satellite, check, choose
 
+CHECKED_IN = Path(__file__).parents[2] / "engine/skydata/tests/data/golden-satellites.syzp"
 NOW = datetime(2026, 12, 8, 18)
 ORBIT = {
     "OBJECT_NAME": "TEST",
@@ -139,3 +144,45 @@ class CheckTest(unittest.TestCase):
         for change in ({"standard_mag": 15.1}, {"standard_mag": -5.1}, {"launch_year": 1956}):
             with self.subTest(change):
                 self.refuses([replace(usual, **change), *self.known[1:]])
+
+
+class PackTest(unittest.TestCase):
+    def test_golden_pack_is_reproducible(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            out = Path(directory, "golden.syzp")
+            main(["golden-satellites", "--out", str(out)])
+            self.assertEqual(out.read_bytes(), CHECKED_IN.read_bytes())
+
+    def test_values_that_would_be_rounded_are_refused(self) -> None:
+        for changes in ({"INCLINATION": "53.05001"}, {"MEAN_MOTION": "15.060000001"}):
+            known = chosen(orbits(orbit(1, **changes)), satcat=objects((1, "P", "-", "3", "2")))
+            with self.subTest(changes), self.assertRaises(ValueError):
+                encode_satellites(known)
+
+    def test_satellites_are_built_from_downloaded_lists(self) -> None:
+        stations = [
+            orbit(25544, INCLINATION="51.64", OBJECT_ID="1998-067A"),
+            orbit(48274, INCLINATION="41.47", OBJECT_ID="2021-035A"),
+        ]
+        usual = [orbit(number) for number in range(1, 10_001)]
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            lists = [root / name for name in ("active", "visual", "satcat")]
+            lists[1].write_bytes(orbits(*usual[:100]))
+            lists[2].write_bytes(objects((1, "P", "-", "3", "2")))
+            built = []
+            for name in ("first", "second"):
+                lists[0].write_bytes(orbits(*usual, *stations))
+                out = root / name / "satellites.syzp"
+                with mock.patch("syzygy_pipeline.__main__.download", side_effect=lists):
+                    build_satellites(root, out, NOW)
+                built.append(out.read_bytes())
+            self.assertEqual(*built)
+            lists[0].write_bytes(orbits(*usual[:100], *usual[103:], *stations))
+            out = root / "short.syzp"
+            with (
+                mock.patch("syzygy_pipeline.__main__.download", side_effect=lists),
+                self.assertRaises(SystemExit),
+            ):
+                build_satellites(root, out, NOW)
+            self.assertFalse(out.exists())
