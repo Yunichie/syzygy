@@ -21,6 +21,7 @@ use crate::grids;
 use crate::labels::{self, LabelStyle, LabelText, Labels, Surroundings};
 use crate::maps::Maps;
 use crate::pointing::view_from_phone;
+use crate::satellites::{SatelliteDots, SatellitePack, Satellites};
 use crate::scene::{Scene, apparent_horizontal};
 use crate::search;
 use crate::select::{Hit, Selected, Tap, Target, Visible};
@@ -31,6 +32,7 @@ const EARTH_ROTATION_RAD_PER_S: f64 = 7.292_115_146_706_979e-5;
 const CARD_REFRESH_S: f64 = 1.0;
 const TICK_PX: f64 = 0.5;
 const CLOSE_TICK_PX: f64 = 0.1;
+const TIME_REST_NS: u64 = 400_000_000;
 const SELECT_RADIUS_DP: f64 = 24.0;
 const MAX_LISTED: usize = 20;
 const FAINTEST_LISTED_BODY_MAG: f64 = 5.0;
@@ -137,8 +139,11 @@ pub struct Sky {
     faint: TileView,
     galaxies: TileView,
     pub(crate) asteroids: AsteroidView,
+    pub(crate) satellites: SatelliteDots,
     dirty: bool,
     deadline_ns: Option<u64>,
+    is_time_moved: bool,
+    time_rests_ns: Option<u64>,
 }
 
 impl Sky {
@@ -211,8 +216,11 @@ impl Sky {
             faint: TileView::default(),
             galaxies: TileView::default(),
             asteroids: AsteroidView::default(),
+            satellites: SatelliteDots::default(),
             dirty: true,
             deadline_ns: None,
+            is_time_moved: false,
+            time_rests_ns: None,
         }
     }
 
@@ -232,6 +240,11 @@ impl Sky {
     pub fn add_galaxies(&mut self, pack: Arc<GalaxyPack>) {
         self.core.sources.extend(pack.credits().iter().cloned());
         self.core.galaxies = Some(pack);
+        self.dirty = true;
+    }
+
+    pub fn add_satellites(&mut self, pack: Arc<SatellitePack>) {
+        self.core.satellites = Some(Satellites::new(pack));
         self.dirty = true;
     }
 
@@ -276,10 +289,12 @@ impl Sky {
             }
             Command::SetTime { unix_ms, animated } => {
                 self.clock.set_time(unix_ms, animated);
+                self.is_time_moved = true;
                 self.dirty = true;
             }
             Command::ShiftTime { by_ms } => {
                 self.clock.shift(by_ms);
+                self.is_time_moved = true;
                 self.dirty = true;
             }
             Command::SetRate { rate } => {
@@ -428,7 +443,18 @@ impl Sky {
             return None;
         }
         self.dirty = false;
-        self.scene.layers.step(now_ns);
+        if std::mem::take(&mut self.is_time_moved) {
+            self.time_rests_ns = now_ns.checked_add(TIME_REST_NS);
+        }
+        self.time_rests_ns = self.time_rests_ns.filter(|&rests_ns| rests_ns > now_ns);
+        let is_steady = self.time_rests_ns.is_none()
+            && !self.clock.is_gliding()
+            && self.clock.state().rate.abs() <= 1.0;
+        let layers = &mut self.scene.layers;
+        let is_shown =
+            is_steady || !layers.shows(Layer::Satellites) || self.core.satellites.is_none();
+        layers.set(Layer::SatelliteTime, is_shown, is_shown);
+        layers.step(now_ns);
         self.refresh_scene();
         self.refresh_events(shown_ms);
         let selected = self
@@ -445,9 +471,6 @@ impl Sky {
         self.camera.step_point(now_ns);
         let object = selected_horizontal.zip(self.selection);
         self.camera.hold(selected_horizontal);
-        self.deadline_ns = self
-            .tick_interval_ns()
-            .and_then(|interval_ns| now_ns.checked_add(interval_ns));
         let scene = &self.scene;
         let layers = &scene.layers;
         self.draw.camera = self.camera.to_render(scene.horizontal_from_icrs);
@@ -470,6 +493,15 @@ impl Sky {
             self.selection,
             &mut self.draw,
         );
+        self.satellites
+            .refresh(&self.core, scene, &self.camera, &mut self.draw);
+        let tick_ns = self
+            .tick_interval_ns()
+            .and_then(|interval_ns| now_ns.checked_add(interval_ns));
+        let rests_ns = self
+            .time_rests_ns
+            .filter(|_| self.core.satellites.is_some());
+        self.deadline_ns = tick_ns.into_iter().chain(rests_ns).min();
         self.draw.milky_way_alpha = to_f32(
             layers.amount(Layer::MilkyWay)
                 * atmosphere::milky_way_alpha(scene.limit_mag, self.camera.fov_rad),
@@ -784,10 +816,10 @@ impl Sky {
     }
 
     pub fn sources(&self) -> impl Iterator<Item = (&str, &str)> {
-        self.core
-            .sources
-            .iter()
-            .map(|(title, credit)| (&**title, &**credit))
+        let satellites = self.core.satellites.iter();
+        let satellites = satellites.flat_map(|satellites| satellites.pack().credits());
+        let sources = self.core.sources.iter().chain(satellites);
+        sources.map(|(title, credit)| (&**title, &**credit))
     }
 
     pub fn with_geometry<T>(&self, work: impl FnOnce(render::Geometry<'_>) -> T) -> T {
@@ -1014,6 +1046,8 @@ impl Sky {
         if self.selection.is_some() && rate > 0.0 {
             interval_s = interval_s.min(CARD_REFRESH_S);
         }
+        let satellite_px_per_s = self.satellites.fastest_px_per_s(&self.scene, &self.camera);
+        interval_s = interval_s.min(TICK_PX / (satellite_px_per_s * rate));
         let interval = std::time::Duration::try_from_secs_f64(interval_s).ok()?;
         u64::try_from(interval.as_nanos()).ok()
     }

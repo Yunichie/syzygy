@@ -188,6 +188,7 @@
         <item>NW</item>
     </string-array>
     <string name="option_clusters">Clusters</string>
+    <string name="option_satellites">Satellites</string>
     <string name="option_milky_way">Milky Way</string>
     <string name="joined_texts">%1$s · %2$s</string>
     <string name="search">Search</string>
@@ -237,6 +238,7 @@
     <string name="licence_data">Sky data, except galaxies, nebulae and clusters: CC BY-NC 4.0, creativecommons.org/licenses/by-nc/4.0</string>
     <string name="licence_deep_sky">Galaxies, nebulae and clusters: CC BY-SA 4.0, creativecommons.org/licenses/by-sa/4.0</string>
     <string name="licence_cities">Cities and their time zones: GeoNames, geonames.org, adapted, CC BY 4.0, creativecommons.org/licenses/by/4.0</string>
+    <string name="licence_satellites">Satellite orbits come from GitHub, once a day while Satellites is on. Your place is never sent.</string>
     <string name="licence_code">App code: MPL-2.0, mozilla.org/MPL/2.0</string>
     <string name="designation_hip" translatable="false">HIP %1$s</string>
     <string name="designation_tyc" translatable="false">TYC %1$s-%2$s-%3$s</string>

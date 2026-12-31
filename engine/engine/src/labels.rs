@@ -626,7 +626,7 @@ fn seen_px(scene: &Scene, camera: &Camera, icrs: [f64; 3], v_mag: f64) -> Option
         .then_some(px)
 }
 
-fn on_screen(scene: &Scene, camera: &Camera, horizontal: [f64; 3]) -> Option<[f64; 2]> {
+pub(crate) fn on_screen(scene: &Scene, camera: &Camera, horizontal: [f64; 3]) -> Option<[f64; 2]> {
     let screen = [f64::from(camera.width_px), f64::from(camera.height_px)];
     scene
         .screen_px_at(camera, horizontal)

@@ -6,7 +6,7 @@ part=${1:-1}
 parts=${2:-1}
 apks=app/build/outputs/apk
 results=app/build/outputs/device-tests.txt
-runner=app.syzygy.test/androidx.test.runner.AndroidJUnitRunner
+runner=app.syzygy.test/app.syzygy.OfflineRunner
 
 [ "$parts" -gt 1 ] || ./gradlew assembleDebug assembleDebugAndroidTest
 

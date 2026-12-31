@@ -52,6 +52,42 @@ class SourcesTest {
     }
 
     @Test
+    fun sourcesSayWhereOrbitsComeFrom() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val clear = {
+            instrumentation.targetContext.filesDir
+                .listFiles { file ->
+                    file.name.startsWith("satellites")
+                }?.forEach { it.delete() }
+        }
+        clear()
+        openSatellites = { instrumentation.context.assets.open("golden-satellites.syzp") }
+        try {
+            ActivityScenario.launch(MainActivity::class.java).use {
+                press("Tonight")
+                openSources()
+                val missing =
+                    mutableListOf(
+                        "Test satellites",
+                        "Satellite orbits come from GitHub, once a day while Satellites is on. Your place is never sent.",
+                    )
+                assertTrue(
+                    "not shown: $missing",
+                    eventually {
+                        val nodes = nodes()
+                        missing.removeAll { wanted -> nodes.any { it.text?.contains(wanted) == true } }
+                        nodes.lastOrNull { it.isScrollable }?.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)
+                        missing.isEmpty()
+                    },
+                )
+            }
+        } finally {
+            openSatellites = offline
+            clear()
+        }
+    }
+
+    @Test
     fun sourcesOpenFromTheCardAndTonight() {
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             press("Tonight")

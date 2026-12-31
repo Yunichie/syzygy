@@ -47,7 +47,7 @@ import androidx.compose.ui.unit.dp
 import app.syzygy.engine.TimeState
 
 private const val DIM = 0.4f
-private const val LAYERS_PER_ROW = 4
+private const val LAYERS_PER_ROW = 3
 private const val LARGE_TEXT = 1.15f
 
 @Composable
@@ -250,6 +250,7 @@ private val LAYERS =
         Layer(R.drawable.ic_azimuthal, R.string.option_azimuthal, { it.azimuthalGrid }) { it.copy(azimuthalGrid = !it.azimuthalGrid) },
         Layer(R.drawable.ic_equatorial, R.string.option_equatorial, { it.equatorialGrid }) { it.copy(equatorialGrid = !it.equatorialGrid) },
         Layer(R.drawable.ic_clusters, R.string.option_clusters, { it.deepSky }) { it.copy(deepSky = !it.deepSky) },
+        Layer(R.drawable.ic_satellites, R.string.option_satellites, { it.satellites }) { it.copy(satellites = !it.satellites) },
         Layer(R.drawable.ic_milky_way, R.string.option_milky_way, { it.milkyWay }) { it.copy(milkyWay = !it.milkyWay) },
         Layer(R.drawable.ic_atmosphere, R.string.option_atmosphere, { it.atmosphere }) { it.copy(atmosphere = !it.atmosphere) },
         Layer(R.drawable.ic_ground, R.string.option_ground, { it.ground }) { it.copy(ground = !it.ground) },

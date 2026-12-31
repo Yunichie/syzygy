@@ -295,6 +295,7 @@ pub enum SkyLayer {
     AzimuthalGrid,
     EquatorialGrid,
     Night,
+    Satellites,
 }
 
 impl From<SkyLayer> for engine::Layer {
@@ -309,6 +310,7 @@ impl From<SkyLayer> for engine::Layer {
             SkyLayer::AzimuthalGrid => Self::AzimuthalGrid,
             SkyLayer::EquatorialGrid => Self::EquatorialGrid,
             SkyLayer::Night => Self::Night,
+            SkyLayer::Satellites => Self::Satellites,
         }
     }
 }
@@ -1114,6 +1116,19 @@ impl GalaxyPack {
 }
 
 #[derive(uniffi::Object)]
+pub struct SatellitePack(Arc<engine::SatellitePack>);
+
+#[uniffi::export]
+impl SatellitePack {
+    #[uniffi::constructor]
+    pub fn open(fd: RawFd, offset: u64, length: u64) -> Result<Arc<Self>, SkyError> {
+        let pack = engine::SatellitePack::open(map_pack(fd, offset, length)?)?;
+        give_back(pack.bytes())?;
+        Ok(Arc::new(Self(Arc::new(pack))))
+    }
+}
+
+#[derive(uniffi::Object)]
 pub struct SkyEngine {
     sky: Mutex<Sky>,
     pixels_per_dp: f32,
@@ -1194,6 +1209,11 @@ impl SkyEngine {
 
     pub fn add_galaxies(&self, pack: &GalaxyPack) -> Result<(), SkyError> {
         self.sky()?.add_galaxies(Arc::clone(&pack.0));
+        Ok(())
+    }
+
+    pub fn add_satellites(&self, pack: &SatellitePack) -> Result<(), SkyError> {
+        self.sky()?.add_satellites(Arc::clone(&pack.0));
         Ok(())
     }
 
@@ -1654,6 +1674,7 @@ mod tests {
                 (SkyLayer::AzimuthalGrid, engine::Layer::AzimuthalGrid),
                 (SkyLayer::EquatorialGrid, engine::Layer::EquatorialGrid),
                 (SkyLayer::Night, engine::Layer::Night),
+                (SkyLayer::Satellites, engine::Layer::Satellites),
             ] {
                 assert_eq!(
                     to_engine(Command::SetLayer {
@@ -2514,6 +2535,26 @@ mod tests {
             assert_eq!(hits[0].object, expected);
             assert!(hits[0].up.is_some());
         }
+        Ok(())
+    }
+
+    #[test]
+    fn satellites_cross_the_binding() -> Result<(), SkyError> {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../skydata/tests/data/golden-satellites.syzp"
+        );
+        let file = std::fs::File::open(path).expect("the golden satellite pack is there");
+        let length = file.metadata().expect("the file has a length").len();
+        assert!(SatellitePack::open(file.as_raw_fd(), 0, length / 2).is_err());
+        let pack = SatellitePack::open(file.as_raw_fd(), 0, length)?;
+        let engine = golden_engine();
+        let sources = engine.sources()?.len();
+        engine.add_satellites(&pack)?;
+        let with_satellites = engine.sources()?.len();
+        assert!(with_satellites > sources);
+        engine.add_satellites(&pack)?;
+        assert_eq!(engine.sources()?.len(), with_satellites);
         Ok(())
     }
 

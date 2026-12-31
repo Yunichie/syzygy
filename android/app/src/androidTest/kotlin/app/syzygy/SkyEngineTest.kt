@@ -24,6 +24,7 @@ import app.syzygy.engine.LabelText
 import app.syzygy.engine.MoonPhase
 import app.syzygy.engine.PackFile
 import app.syzygy.engine.Place
+import app.syzygy.engine.SatellitePack
 import app.syzygy.engine.SkyEngine
 import app.syzygy.engine.SkyEvent
 import app.syzygy.engine.SkyException
@@ -117,6 +118,23 @@ class SkyEngineTest {
                 }
             assertTrue("$timesMs ms", timesMs.sorted()[timesMs.size / 2] < 20)
         }
+    }
+
+    @Test
+    fun satellitesJoinTheSky() {
+        val golden =
+            InstrumentationRegistry
+                .getInstrumentation()
+                .context.assets
+                .open("golden-satellites.syzp")
+                .use { it.readBytes() }
+        val open = { bytes: ByteArray -> packFile(bytes).let { SatellitePack.open(it.fd, it.offset, it.length) } }
+        SkyEngine(corePack(), deepSkyPack(), OPEN_MS, null, "Etc/UTC", 1f).use { engine ->
+            assertTrue(engine.sources().none { "Test satellites" in it.title })
+            open(golden).use(engine::addSatellites)
+            assertTrue("${engine.sources()}", engine.sources().any { "Test satellites" in it.title })
+        }
+        assertThrows(SkyException::class.java) { open(golden.copyOf(golden.size / 2)) }
     }
 
     @Test

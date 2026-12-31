@@ -17,6 +17,7 @@ mod grids;
 mod labels;
 mod maps;
 mod pointing;
+mod satellites;
 mod scene;
 mod search;
 mod select;
@@ -39,6 +40,8 @@ pub use faint::FaintPack;
 pub use galaxies::GalaxyPack;
 pub use grids::GridMark;
 pub use labels::{LabelStyle, LabelText};
+pub use satellites::SatellitePack;
+use satellites::Satellites;
 use scene::Scene;
 pub use select::{Hit, Selected, Target, Visible};
 pub use sky::{Command, Sky, TimeJump};
@@ -75,6 +78,7 @@ pub struct Core {
     faint: Option<Arc<FaintPack>>,
     asteroids: Option<Asteroids>,
     galaxies: Option<Arc<GalaxyPack>>,
+    satellites: Option<Satellites>,
     #[cfg(test)]
     edited_stars: std::collections::BTreeMap<usize, Star>,
 }
@@ -111,12 +115,15 @@ impl Core {
             .asteroids
             .iter()
             .map(|asteroids| asteroids.pack().bytes());
+        let satellites = self.satellites.iter();
+        let satellites = satellites.map(|satellites| satellites.pack().bytes());
         [self.pack.bytes()]
             .into_iter()
             .chain(self.deep_sky.bytes())
             .chain(asteroids)
             .chain(self.faint.iter().map(|pack| pack.bytes()))
             .chain(self.galaxies.iter().map(|pack| pack.bytes()))
+            .chain(satellites)
     }
 
     pub fn star(&self, index: usize) -> Option<StarIdentity<'_>> {
@@ -343,6 +350,7 @@ pub fn open_core(
             faint: None,
             asteroids: None,
             galaxies: None,
+            satellites: None,
             #[cfg(test)]
             edited_stars: std::collections::BTreeMap::new(),
             pack,

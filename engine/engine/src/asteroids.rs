@@ -13,7 +13,7 @@ use crate::bodies::{BODY_COUNT, BodyPlace};
 use crate::camera::Camera;
 use crate::scene::Scene;
 use crate::tiles::TileView;
-use crate::{Core, Target, discs, to_f32};
+use crate::{Core, Target, discs, satellites, to_f32};
 
 pub type AsteroidPack = skydata::Asteroids<Mmap>;
 
@@ -23,7 +23,7 @@ const ROUGH_RAD: f64 = 1.0_f64.to_radians();
 const DRIFT_YEARS: f64 = 25.0;
 const B_V_MAG: f64 = 0.72;
 const VISIBLE_MARGIN_MAG: f64 = 0.5;
-const MAX_SHOWN: usize = render::MAX_BODIES - BODY_COUNT;
+const MAX_SHOWN: usize = render::MAX_BODIES - BODY_COUNT - satellites::MAX_SHOWN;
 
 #[derive(Debug)]
 pub(crate) struct Asteroids {

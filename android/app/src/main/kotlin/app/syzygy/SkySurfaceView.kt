@@ -142,9 +142,12 @@ class SkySurfaceView(
     private var shownMinute: TimeState? = null
     private var prepared = false
     private var searchAgain: (() -> Unit)? = null
-    private var options: SkyOptions? = null
+
+    @Volatile private var options: SkyOptions? = null
     private var tapped = false
     private var bigPacksAsked = false
+    private val satellites = SatelliteFile(context.filesDir)
+    private var satellitesLoaded = false
 
     @Volatile private var glass = emptyList<GlassLens>()
 
@@ -269,6 +272,7 @@ class SkySurfaceView(
             if (on != before.shows(layer)) send(Command.SetLayer(layer, on, animated))
         }
         this.options = options
+        if (options.satellites && !before.satellites) updateSatellites()
     }
 
     fun setGlass(lenses: List<GlassLens>) {
@@ -443,6 +447,23 @@ class SkySurfaceView(
             loadBigPack(ASTEROID_PACK, AsteroidPack::open, SkyEngine::addAsteroids)
             loadBigPack(FAINT_PACK, FaintPack::open, SkyEngine::addFaintStars)
             loadBigPack(GALAXY_PACK, GalaxyPack::open, SkyEngine::addGalaxies)
+            updateSatellites()
+        }
+    }
+
+    private fun updateSatellites() {
+        thread {
+            synchronized(satellites) {
+                if (!satellitesLoaded) loadSatellites()
+                if (options?.satellites == true && satellites.isDue() && satellites.download()) loadSatellites()
+            }
+        }
+    }
+
+    private fun loadSatellites() {
+        satellites.open()?.let {
+            satellitesLoaded = true
+            addPack(it, SkyEngine::addSatellites)
         }
     }
 
@@ -460,6 +481,13 @@ class SkySurfaceView(
                 Log.e(TAG, "Couldn't read $name", error)
                 return
             }
+        addPack(pack, add)
+    }
+
+    private fun <P : AutoCloseable> addPack(
+        pack: P,
+        add: (SkyEngine, P) -> Unit,
+    ) {
         post {
             onEngine {
                 val engine = engine ?: return@onEngine pack.close()
@@ -548,6 +576,7 @@ class SkySurfaceView(
         Log.i(TAG, "Engine ${engineVersion()} on $gpu")
         stage = Stage.ATTACHED
         prepared = false
+        if (bigPacksAsked) updateSatellites()
         publish(engine, engine.selected())
     }
 

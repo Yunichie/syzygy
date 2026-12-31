@@ -18,7 +18,10 @@ import android.view.accessibility.AccessibilityNodeInfo
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.core.content.edit
 import androidx.core.view.WindowCompat
@@ -56,7 +59,7 @@ class SkyOptionsTest {
 
     @Test
     fun savedOptionsRoundTrip() {
-        for (bits in 0 until 512) {
+        for (bits in 0 until 1024) {
             val (names, atmosphere, ground, lines, milkyWay) = (0..4).map { bits and (1 shl it) != 0 }
             val options =
                 SkyOptions(
@@ -69,6 +72,7 @@ class SkyOptionsTest {
                     bits and 64 != 0,
                     bits and 128 != 0,
                     bits and 256 != 0,
+                    bits and 512 != 0,
                 )
             preferences.save(options)
             assertEquals(options, preferences.skyOptions())
@@ -79,6 +83,17 @@ class SkyOptionsTest {
     fun olderSavedOptionsKeepTheDefaults() {
         preferences.edit(commit = true) { putBoolean("ground", false) }
         assertEquals(SkyOptions(ground = false), preferences.skyOptions())
+    }
+
+    @Test
+    fun satellitesAreOnUnlessSwitchedOff() {
+        assertTrue(preferences.skyOptions().satellites)
+        ActivityScenario.launch(MainActivity::class.java).use {
+            click("Layers")
+            assertTrue(eventually { isOn("Satellites") })
+            click("Satellites")
+            assertTrue(eventually { preferences.skyOptions() == SkyOptions(satellites = false) })
+        }
     }
 
     @Test
@@ -117,19 +132,23 @@ class SkyOptionsTest {
     }
 
     @Test
-    fun eightIconsFitASmallPhone() {
+    fun theSwitchesFormThreeRows() {
+        val names =
+            listOf("Names", "Lines", "Azimuthal", "Equatorial", "Clusters", "Satellites", "Milky Way", "Atmosphere", "Ground")
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
-            scenario.onActivity {
-                it.setContent {
-                    SyzygyTheme(false) { Box(Modifier.width(320.dp)) { LayersPopover(SkyOptions(), {}) } }
+            for ((fontScale, rows) in listOf(1f to listOf(3, 3, 3), 2f to listOf(2, 2, 2, 2, 1))) {
+                scenario.onActivity {
+                    it.setContent {
+                        CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale)) {
+                            SyzygyTheme(false) { Box(Modifier.width(320.dp)) { LayersPopover(SkyOptions(), {}) } }
+                        }
+                    }
                 }
+                val density = instrumentation.targetContext.resources.displayMetrics.density
+                val places = { names.mapNotNull { name -> button(name)?.let { Rect().apply(it::getBoundsInScreen) } } }
+                assertTrue("$fontScale: ${places()}", eventually { places().groupBy { it.top }.values.map { it.size } == rows })
+                assertTrue("${places()}", places().all { it.width() >= 48 * density && it.height() >= 48 * density })
             }
-            val names = listOf("Names", "Lines", "Azimuthal", "Equatorial", "Clusters", "Milky Way", "Atmosphere", "Ground")
-            assertTrue(eventually { names.all { chip(it) != null } })
-            val density = instrumentation.targetContext.resources.displayMetrics.density
-            val places = names.map { name -> Rect().also { checkNotNull(button(name)).getBoundsInScreen(it) } }
-            assertTrue("$places", places.all { it.width() >= 48 * density && it.height() >= 48 * density })
-            assertEquals(listOf(4, 4), places.groupBy { it.top }.values.map { it.size })
         }
     }
 

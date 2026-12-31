@@ -19,7 +19,7 @@ android {
         targetSdk = 37
         versionCode = 1
         versionName = "0.1.0"
-        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        testInstrumentationRunner = "app.syzygy.OfflineRunner"
         ndk { abiFilters += providers.gradleProperty("abi").orNull?.let(::listOf) ?: listOf("arm64-v8a", "x86_64") }
     }
 
@@ -33,6 +33,8 @@ android {
     }
 
     androidResources { noCompress += listOf("core.syzp", "deep-sky.syzp", "faint-stars.syzp", "asteroids.syzp", "galaxies.syzp") }
+
+    sourceSets.named("androidTest") { assets.directories += "../../engine/skydata/tests/data" }
 
     packaging {
         jniLibs.useLegacyPackaging = true

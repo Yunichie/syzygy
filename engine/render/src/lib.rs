@@ -39,7 +39,7 @@ use sky::SkyPipeline;
 pub use sky::{SkySun, sky_at};
 use view::VIEWS;
 
-pub const MAX_BODIES: usize = 265;
+pub const MAX_BODIES: usize = 329;
 pub const MAX_DISCS: usize = 9;
 pub const MAX_MAPS: usize = 16;
 pub const MILKY_WAY_MAP: usize = 10;
