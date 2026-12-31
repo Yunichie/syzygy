@@ -82,6 +82,10 @@ pub fn night(ephemeris: &Ephemeris, observer: Observer, shown_ms: i64) -> Option
     })
 }
 
+pub fn night_window(ephemeris: &Ephemeris, observer: Observer, shown_ms: i64) -> Option<Span> {
+    Some(window(ephemeris, observer, shown_ms)?.0)
+}
+
 pub(crate) fn window(
     ephemeris: &Ephemeris,
     observer: Observer,

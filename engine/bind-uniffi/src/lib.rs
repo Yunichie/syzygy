@@ -701,6 +701,14 @@ pub struct Selected {
     pub close: bool,
 }
 
+fn to_satellite(satellite: &engine::Satellite, name: &str) -> SkyObject {
+    SkyObject::Satellite {
+        number: satellite.number,
+        name: name.to_owned(),
+        kind: satellite.kind.into(),
+    }
+}
+
 fn to_object(core: &engine::Core, target: engine::Target) -> Option<SkyObject> {
     Some(match target {
         engine::Target::Body(body) => SkyObject::Body { body: body.into() },
@@ -724,11 +732,7 @@ fn to_object(core: &engine::Core, target: engine::Target) -> Option<SkyObject> {
         }
         engine::Target::Satellite(index) => {
             let (satellite, name) = core.satellite(index)?;
-            SkyObject::Satellite {
-                number: satellite.number,
-                name: name.to_owned(),
-                kind: satellite.kind.into(),
-            }
+            to_satellite(&satellite, name)
         }
         engine::Target::Constellation(index) => SkyObject::Constellation {
             name: core.constellation_name(index)?.to_owned(),
@@ -1191,6 +1195,71 @@ impl SatellitePack {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, uniffi::Record)]
+pub struct SatellitePass {
+    pub id: u32,
+    pub object: SkyObject,
+    pub from_unix_ms: i64,
+    pub until_unix_ms: i64,
+    pub highest_unix_ms: i64,
+    pub highest_deg: f64,
+    pub from_azimuth_deg: f64,
+    pub highest_azimuth_deg: f64,
+    pub v_mag: f64,
+    pub ends_in_shadow: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, uniffi::Enum)]
+pub enum PassNews {
+    Passes { passes: Vec<SatellitePass> },
+    NoData,
+    Old { days: u32 },
+    TooFar,
+}
+
+#[derive(uniffi::Object)]
+pub struct PassFinder(engine::PassFinder);
+
+#[uniffi::export]
+impl PassFinder {
+    pub fn tonight(&self) -> PassNews {
+        match self.0.tonight() {
+            engine::PassNews::Passes(passes) => PassNews::Passes {
+                passes: passes
+                    .into_iter()
+                    .filter_map(|(index, pass)| self.to_pass(index, pass))
+                    .collect(),
+            },
+            engine::PassNews::NoData => PassNews::NoData,
+            engine::PassNews::Old { days } => PassNews::Old { days },
+            engine::PassNews::TooFar => PassNews::TooFar,
+        }
+    }
+
+    pub fn next(&self, number: u32) -> Option<SatellitePass> {
+        let (index, pass) = self.0.next(number)?;
+        self.to_pass(index, pass)
+    }
+}
+
+impl PassFinder {
+    fn to_pass(&self, index: usize, pass: engine::Pass) -> Option<SatellitePass> {
+        let (satellite, name) = self.0.satellite(index)?;
+        Some(SatellitePass {
+            id: engine::satellite_id(satellite.number)?,
+            object: to_satellite(&satellite, name),
+            from_unix_ms: pass.from_ms,
+            until_unix_ms: pass.until_ms,
+            highest_unix_ms: pass.highest_ms,
+            highest_deg: pass.highest_rad.to_degrees(),
+            from_azimuth_deg: pass.from_azimuth_rad.to_degrees(),
+            highest_azimuth_deg: pass.highest_azimuth_rad.to_degrees(),
+            v_mag: pass.brightest_mag,
+            ends_in_shadow: pass.ends_in_shadow,
+        })
+    }
+}
+
 #[derive(uniffi::Object)]
 pub struct SkyEngine {
     sky: Mutex<Sky>,
@@ -1278,6 +1347,10 @@ impl SkyEngine {
     pub fn add_satellites(&self, pack: &SatellitePack) -> Result<(), SkyError> {
         self.sky()?.add_satellites(Arc::clone(&pack.0));
         Ok(())
+    }
+
+    pub fn pass_finder(&self, now_unix_ms: i64) -> Result<Arc<PassFinder>, SkyError> {
+        Ok(Arc::new(PassFinder(self.sky()?.pass_finder(now_unix_ms))))
     }
 
     pub fn sources(&self) -> Result<Vec<Source>, SkyError> {
@@ -2641,6 +2714,64 @@ mod tests {
         };
         assert_eq!(hits[0].object, station);
         assert!(hits[0].up.is_some());
+        Ok(())
+    }
+
+    #[test]
+    fn passes_cross_the_binding() -> Result<(), SkyError> {
+        const DAY_MS: i64 = 86_400_000;
+        const NOON_MS: i64 = 1_796_731_200_000;
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../skydata/tests/data/golden-satellites.syzp"
+        );
+        let file = std::fs::File::open(path).expect("the golden satellite pack is there");
+        let length = file.metadata().expect("the file has a length").len();
+        let pack = SatellitePack::open(file.as_raw_fd(), 0, length)?;
+        let engine = golden_engine();
+        engine.send(Command::SetPlace {
+            place: Place {
+                latitude_deg: 23.0,
+                longitude_east_deg: 26.0,
+            },
+        })?;
+        engine.send(Command::SetTime {
+            unix_ms: NOON_MS,
+            animated: false,
+        })?;
+        assert_eq!(engine.pass_finder(NOON_MS)?.tonight(), PassNews::NoData);
+        engine.add_satellites(&pack)?;
+        let finder = engine.pass_finder(NOON_MS)?;
+        let PassNews::Passes { passes } = finder.tonight() else {
+            panic!("no passes");
+        };
+        let station = SkyObject::Satellite {
+            number: 25_544,
+            name: "ISS (ZARYA)".to_owned(),
+            kind: SatelliteKind::Station,
+        };
+        let pass = passes
+            .iter()
+            .find(|pass| pass.object == station)
+            .expect("the station passes");
+        assert_eq!(finder.next(25_544).as_ref(), Some(pass));
+        assert_eq!(finder.next(1), None);
+        assert!((pass.from_unix_ms..pass.until_unix_ms).contains(&pass.highest_unix_ms));
+        assert!((10.0..=90.0).contains(&pass.highest_deg));
+        for azimuth_deg in [pass.from_azimuth_deg, pass.highest_azimuth_deg] {
+            assert!((0.0..360.0).contains(&azimuth_deg));
+        }
+        engine.send(Command::SelectObject { id: pass.id })?;
+        let selected = engine.selected()?.map(|selected| selected.object);
+        assert_eq!(selected, Some(station));
+        engine.send(Command::SetTime {
+            unix_ms: NOON_MS + 30 * DAY_MS,
+            animated: false,
+        })?;
+        for (days, news) in [(0, PassNews::TooFar), (12, PassNews::Old { days: 12 })] {
+            let finder = engine.pass_finder(NOON_MS + days * DAY_MS)?;
+            assert_eq!(finder.tonight(), news);
+        }
         Ok(())
     }
 

@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 mod highlights;
+mod passes;
 mod tonight;
 
 use astro::{
@@ -9,7 +10,10 @@ use astro::{
 };
 
 pub use highlights::{Candidate, Highlight, Shower, highlights};
-pub use tonight::{MoonNight, MoonPhase, Night, PlanetNight, Span, night, tonights_moon_phase};
+pub use passes::{Pass, PassSearch};
+pub use tonight::{
+    MoonNight, MoonPhase, Night, PlanetNight, Span, night, night_window, tonights_moon_phase,
+};
 
 pub const WINDOW_MS: i64 = 95_040_000;
 const STEP_MS: i64 = 600_000;
@@ -427,6 +431,7 @@ mod tests {
         for line in [
             include_str!("../tests/data/events-series.csv"),
             include_str!("../tests/data/tonight-series.csv"),
+            include_str!("../tests/data/satellite-passes-series.csv"),
         ]
         .into_iter()
         .flat_map(|file| file.lines().skip(1))

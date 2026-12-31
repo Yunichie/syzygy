@@ -16,6 +16,7 @@ mod galaxies;
 mod grids;
 mod labels;
 mod maps;
+mod passes;
 mod pointing;
 mod satellites;
 mod scene;
@@ -24,7 +25,7 @@ mod select;
 mod sky;
 mod tiles;
 
-pub use almanac::{Curve, Events, Highlight, MoonNight, MoonPhase, Night, PlanetNight, Span};
+pub use almanac::{Curve, Events, Highlight, MoonNight, MoonPhase, Night, Pass, PlanetNight, Span};
 pub use asteroids::AsteroidPack;
 use asteroids::Asteroids;
 use bodies::{BODY_COUNT, Bodies};
@@ -40,6 +41,7 @@ pub use faint::FaintPack;
 pub use galaxies::GalaxyPack;
 pub use grids::GridMark;
 pub use labels::{LabelStyle, LabelText};
+pub use passes::{PassFinder, PassNews};
 pub use satellites::SatellitePack;
 use satellites::Satellites;
 use scene::Scene;
@@ -210,10 +212,7 @@ impl Core {
             Target::FaintStar(index) => FIRST_FAINT_STAR + index,
             Target::Asteroid(index) => FIRST_ASTEROID + index,
             Target::Galaxy(index) => FIRST_GALAXY + index,
-            Target::Satellite(index) => {
-                let (satellite, _) = self.satellite(index)?;
-                FIRST_SATELLITE + usize::try_from(satellite.number).ok()?
-            }
+            Target::Satellite(index) => return satellite_id(self.satellite(index)?.0.number),
         };
         u32::try_from(index).ok()
     }
@@ -305,6 +304,10 @@ fn star_points(pack: &Pack<Mmap>) -> Vec<PointInstance> {
         .filter_map(|index| pack.star(index))
         .map(|star| star_point(&star, &vectors(&star), colours))
         .collect()
+}
+
+pub fn satellite_id(number: u32) -> Option<u32> {
+    u32::try_from(FIRST_SATELLITE + usize::try_from(number).ok()?).ok()
 }
 
 pub fn open_core(

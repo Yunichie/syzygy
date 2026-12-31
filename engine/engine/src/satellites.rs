@@ -53,7 +53,7 @@ impl Satellites {
         Self { pack, bright }
     }
 
-    pub(crate) fn pack(&self) -> &SatellitePack {
+    pub(crate) fn pack(&self) -> &Arc<SatellitePack> {
         &self.pack
     }
 }
@@ -150,7 +150,7 @@ impl SatelliteDots {
     }
 }
 
-fn orbit(elements: &skydata::SatelliteElements) -> Option<SatelliteOrbit> {
+pub(crate) fn orbit(elements: &skydata::SatelliteElements) -> Option<SatelliteOrbit> {
     SatelliteOrbit::new(&SatelliteElements {
         epoch_unix_us: elements.epoch_unix_us,
         mean_motion_turns_per_day: elements.mean_motion_turns_per_day,
