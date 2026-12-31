@@ -32,6 +32,7 @@ jobs:
         with:
           path: pipeline/build/cache/satcat.tsv
           key: gcat-${{ steps.week.outputs.name }}
+          restore-keys: gcat-
       - run: uv sync --locked
       - run: uv run python -m syzygy_pipeline build-satellites --cache build/cache --out build/satellites/satellites-1.syzp
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

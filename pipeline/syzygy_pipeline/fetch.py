@@ -74,9 +74,15 @@ def download(url: str, path: Path, max_age_s: float) -> Path:
         return path
     headers = {"User-Agent": USER_AGENT, "Accept-Encoding": "gzip"}
     request = urllib.request.Request(url, headers=headers)  # noqa: S310
-    with urllib.request.urlopen(request, timeout=TIMEOUT_S) as response:  # noqa: S310
-        data = response.read()
-        is_packed = response.headers.get("Content-Encoding") == "gzip"
+    try:
+        with urllib.request.urlopen(request, timeout=TIMEOUT_S) as response:  # noqa: S310
+            data = response.read()
+            is_packed = response.headers.get("Content-Encoding") == "gzip"
+    except OSError as error:
+        if not path.exists():
+            raise
+        print(f"{url}: {error}, so the older copy is used")
+        return path
     save(path, gzip.decompress(data) if is_packed else data)
     return path
 

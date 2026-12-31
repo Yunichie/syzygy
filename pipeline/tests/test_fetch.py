@@ -65,9 +65,9 @@ class DownloadTest(unittest.TestCase):
                 self.assertEqual(urlopen.call_count, requests)
             os.utime(path, (0, 0))
             urlopen.side_effect = OSError("503")
+            self.assertEqual(download("https://list", path, 3_600).read_bytes(), DATA)
             with self.assertRaises(OSError):
-                download("https://list", path, 3_600)
-            self.assertEqual(path.read_bytes(), DATA)
+                download("https://list", Path(directory) / "new.csv", 3_600)
 
 
 class FetchSparqlTest(unittest.TestCase):
