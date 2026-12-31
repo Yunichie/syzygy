@@ -1,0 +1,48 @@
+name: satellites
+
+on:
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency: satellites
+
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    defaults:
+      run:
+        working-directory: pipeline
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: 0.13.6
+      - id: week
+        run: echo "name=$(date -u +%G-%V)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: pipeline/build/cache/satcat.tsv
+          key: gcat-${{ steps.week.outputs.name }}
+      - run: uv sync --locked
+      - run: uv run python -m syzygy_pipeline build-satellites --cache build/cache --out build/satellites/satellites-1.syzp
+      - name: Replace the published file
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release view satellites > /dev/null || gh release create satellites --prerelease --latest=false --title "Satellites" --notes "Satellite orbits, sizes and brightness for the app, replaced every day."
+          gh release upload satellites build/satellites/satellites-1.syzp --clobber
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: satellites
+          path: pipeline/build/satellites/satellites-1.syzp
+          retention-days: 30

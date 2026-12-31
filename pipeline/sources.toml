@@ -297,6 +297,8 @@ terms = "https://doi.org/10.1051/0004-6361/202556896"
 credit = "Tranin et al. 2026, A catalog to unite them all: REGALADE, a revised galaxy compilation for the advanced detector era, A&A"
 
 [references]
+satellite_magnitudes = "reference/satellite-magnitudes.csv: brightness at 1000 km, half lit, each with its source"
+satellite_sizes = "a half-lit matt sphere of the area length x diameter at 1000 km; it reflects 0.27 for rocket bodies, the median of 120 tracks of six types in RoBo6 (MIT, https://huggingface.co/datasets/kyselica/RoBo6, arXiv:2412.00544), and 0.20 for the rest, the usual assumption (Hejduk 2011)"
 galaxy_v = "Jester et al. 2005, AJ 130, 873, stars with Rc - Ic < 1.15: V = g - 0.59 (g - r) - 0.01, which https://classic.sdss.org/dr7/algorithms/sdssUBVRITransform.php expects to give reasonable results for normal galaxies too"
 galaxy_size = "R1 and R2 of REGALADE are half lengths, stretched: its script save_input.py multiplies the D25 sizes of GLADE and HECATE by 1.3; the build divides every size by 1.3, which gives 1.0 (GLADE), 1.07 (DELVE) and 1.28 (SGA) times the OpenNGC sizes at the median"
 g_to_v = "Riello et al. 2021, A&A 649, A3, Table C.2 (G - V as a cubic in BP - RP)"
