@@ -102,6 +102,11 @@ class ChooseTest(unittest.TestCase):
         magnitudes = [each.standard_mag for each in chosen(rows, satcat=sizes)]
         self.assertEqual(magnitudes, [6.47, 7.15, -1.8])
 
+    def test_a_misleading_size_gives_way_to_the_table(self) -> None:
+        sizes = objects((694, "P A", "AC R&D", "0.6", "1.5"), (59588, "P", "Cubesat", "0.3", "0.2"))
+        known = chosen(orbits(orbit(694, "ATLAS CENTAUR 2"), orbit(59588, "ACS3")), satcat=sizes)
+        self.assertEqual([each.standard_mag for each in known], [2.7, 2.0])
+
     def test_brightness_follows_from_size(self) -> None:
         sizes = objects((1, "R3", "-", "12.4", "3.0"), (2, "P", "-", "12.4", "3.0"))
         rocket, other = chosen(orbits(orbit(1, "CZ-3B R/B"), orbit(2)), satcat=sizes)

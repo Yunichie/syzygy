@@ -1,6 +1,10 @@
 field,match,magnitude,source
 number,25544,-1.80,"heavens-above.com, satellite 25544, read 2026-12-31"
 number,48274,0.00,"heavens-above.com, satellite 48274, read 2026-12-31"
+number,694,2.70,"heavens-above.com, satellite 694, read 2026-12-31"
+number,21949,4.70,"heavens-above.com, satellite 21949, read 2026-12-31"
+number,31598,3.70,"heavens-above.com, satellite 31598, read 2026-12-31"
+number,59588,2.00,"heavens-above.com, satellite 59588, read 2026-12-31"
 bus,Starlink V2MD,6.47,arXiv:2502.03651
 bus,BB Block-2,4.32,arXiv:2608.23668
 bus,Starlink,6.34,"arXiv:2507.00107, Starlink V1.5"
