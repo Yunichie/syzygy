@@ -403,7 +403,6 @@ class SkySurfaceView(
     private fun drawFrame(frameTimeNanos: Long) {
         framePending.set(false)
         val engine = engine?.takeIf { stage != Stage.DETACHED } ?: return
-        removeCallbacks(prepareUnseen)
         if (!prepared && glass.any { it.alpha < 1f }) engine.finishLastFrame()
         sendQueued(engine)
         engine.setGlass(glass, glassSolid)
@@ -437,7 +436,8 @@ class SkySurfaceView(
         for (id in outcome.mapRequests) {
             engine.mapImage(id)?.let { loadMap(id, it) }
         }
-        if (!prepared) postDelayed(prepareUnseen, SETTLE_MS)
+        if (outcome.animating || glass.any { it.alpha < 1f }) removeCallbacks(prepareUnseen)
+        if (!prepared && handler?.hasCallbacks(prepareUnseen) == false) postDelayed(prepareUnseen, SETTLE_MS)
         val nextFrameNs = outcome.nextFrameNs
         if (outcome.animating || outcome.labelRequests.isNotEmpty()) {
             post(::requestFrame)

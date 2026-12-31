@@ -165,11 +165,13 @@ class CheckTest(unittest.TestCase):
 
 class PackTest(unittest.TestCase):
     def test_golden_packs_are_reproducible(self) -> None:
-        for name, flags in (("golden-satellites", []), ("golden-satellites-next", ["--next"])):
-            with self.subTest(name), tempfile.TemporaryDirectory() as directory:
+        for name, which in (("", "first"), ("-next", "next"), ("-many", "many")):
+            with self.subTest(which), tempfile.TemporaryDirectory() as directory:
                 out = Path(directory, "golden.syzp")
-                main(["golden-satellites", *flags, "--out", str(out)])
-                self.assertEqual(out.read_bytes(), (CHECKED_IN / f"{name}.syzp").read_bytes())
+                main(["golden-satellites", "--which", which, "--out", str(out)])
+                self.assertEqual(
+                    out.read_bytes(), (CHECKED_IN / f"golden-satellites{name}.syzp").read_bytes()
+                )
 
     def test_values_that_would_be_rounded_are_refused(self) -> None:
         for changes in ({"INCLINATION": "53.05001"}, {"MEAN_MOTION": "15.060000001"}):

@@ -12,7 +12,13 @@ use crate::{Core, labels, to_f32};
 
 pub type SatellitePack = skydata::Satellites<Mmap>;
 
-pub(crate) const MAX_SHOWN: usize = 64;
+pub(crate) const MAX_SHOWN: usize = 128;
+pub(crate) const CHECK_NS: u64 = 250_000_000;
+const CHECKED_AT_ONCE: usize = 500;
+const LOWEST_CANDIDATE_RAD: f64 = -0.05;
+const MARGIN_MAG: f64 = 0.5;
+const BRIGHTEST_MAG: f64 = -4.0;
+const MAX_AGE_MS: i64 = 10 * 86_400_000;
 const WHITE_LINEAR: [f32; 3] = [1.0; 3];
 
 #[derive(Debug)]
@@ -33,11 +39,15 @@ pub(crate) struct SatelliteSpot {
     pub(crate) index: usize,
     pub(crate) place: SatellitePlace,
     pub(crate) v_mag: Option<f64>,
+    is_on_screen: bool,
 }
 
 #[derive(Debug, Default)]
 pub(crate) struct SatelliteDots {
     spots: Vec<SatelliteSpot>,
+    found: Vec<SatelliteSpot>,
+    candidates: Vec<Followed>,
+    next: usize,
 }
 
 impl Satellites {
@@ -56,6 +66,12 @@ impl Satellites {
     pub(crate) fn pack(&self) -> &Arc<SatellitePack> {
         &self.pack
     }
+
+    pub(crate) fn may_be_seen(&self, scene: &Scene, camera: &Camera, unix_ms: i64) -> bool {
+        scene.layers.shows(Layer::Satellites)
+            && scene.star_limit_mag(camera.fov_rad) > BRIGHTEST_MAG
+            && (unix_ms - self.pack.newest_epoch_unix_ms()).abs() <= MAX_AGE_MS
+    }
 }
 
 impl Followed {
@@ -73,6 +89,7 @@ impl Followed {
             index: self.index,
             place,
             v_mag: place.magnitude(self.standard_mag),
+            is_on_screen: false,
         })
     }
 }
@@ -105,49 +122,133 @@ impl SatelliteDots {
         selection: Option<Target>,
         draw: &mut DrawList,
     ) {
-        self.spots.clear();
-        let limit_mag = scene.star_limit_mag(camera.fov_rad);
-        let dot = |spot: &SatelliteSpot, light: f64| {
-            let direction = spot.place.direction;
-            let v_mag = spot.v_mag? - 2.5 * light.log10();
-            let is_shown = scene.drawn_horizontal(direction)[2] > 0.0
-                && scene.dimmed_mag(direction, v_mag) < limit_mag;
-            is_shown.then(|| PointInstance {
-                direction: direction.map(to_f32),
-                color_linear: WHITE_LINEAR,
-                motion_rad_per_year: [0.0; 3],
-                moves: false,
-                v_mag: to_f32(v_mag),
-            })
-        };
-        let layers = &scene.layers;
-        let chosen_light = layers.amount(Layer::Satellites);
-        let light = chosen_light * layers.amount(Layer::SatelliteTime);
+        find_visible(
+            (core, scene, camera),
+            &self.candidates,
+            selection,
+            &mut self.spots,
+        );
         let chosen = match selection {
             Some(Target::Satellite(index)) => place(core, scene, index),
             _ => None,
         };
-        if let Some(satellites) = core.satellites.as_ref().filter(|_| light > 0.0)
-            && let Ok(view) = SatelliteView::new(core.bodies.ephemeris(), &scene.vantage)
-        {
-            let others = satellites.bright.iter();
-            let others = others
-                .filter(|satellite| chosen.is_none_or(|chosen| chosen.index != satellite.index))
-                .filter_map(|satellite| satellite.spot(&view))
-                .filter(|spot| dot(spot, light).is_some());
-            self.spots.extend(others);
-        }
-        let mag = |spot: &SatelliteSpot| spot.v_mag.unwrap_or(f64::INFINITY);
-        self.spots
-            .sort_unstable_by(|a, b| mag(a).total_cmp(&mag(b)));
-        self.spots
-            .truncate(MAX_SHOWN - usize::from(chosen.is_some()));
-        let dots = self.spots.iter().filter_map(|spot| dot(spot, light));
+        let limit_mag = scene.star_limit_mag(camera.fov_rad);
+        let dots = self.spots.iter().filter_map(|spot| {
+            let v_mag = visible_mag(scene, limit_mag, light(scene), spot)?;
+            Some(dot(spot, v_mag))
+        });
         draw.bodies.extend(dots);
-        draw.bodies
-            .extend(chosen.and_then(|spot| dot(&spot, chosen_light)));
+        draw.bodies.extend(chosen.and_then(|spot| {
+            let light = scene.layers.amount(Layer::Satellites);
+            Some(dot(&spot, visible_mag(scene, limit_mag, light, &spot)?))
+        }));
         self.spots.extend(chosen);
     }
+
+    pub(crate) fn check_next(
+        &mut self,
+        core: &Core,
+        scene: &Scene,
+        camera: &Camera,
+        selection: Option<Target>,
+    ) -> bool {
+        let Some(satellites) = &core.satellites else {
+            return false;
+        };
+        let Ok(view) = SatelliteView::new(core.bodies.ephemeris(), &scene.vantage) else {
+            return false;
+        };
+        let count = satellites.pack.satellite_count();
+        let checked = self.next..count.min(self.next + CHECKED_AT_ONCE);
+        self.next = if checked.end < count { checked.end } else { 0 };
+        self.candidates
+            .retain(|known| !checked.contains(&known.index));
+        let limit_mag = scene.star_limit_mag(camera.fov_rad) + MARGIN_MAG;
+        let may_appear = |spot: SatelliteSpot| {
+            let direction = spot.place.direction;
+            spot.place.altitude_rad > LOWEST_CANDIDATE_RAD
+                && spot
+                    .v_mag
+                    .is_some_and(|v_mag| scene.dimmed_mag(direction, v_mag) < limit_mag)
+        };
+        let faint = checked
+            .filter_map(|index| Some((index, satellites.pack.satellite(index)?)))
+            .filter(|(_, satellite)| !satellite.is_bright)
+            .filter_map(|(index, satellite)| Followed::new(index, &satellite))
+            .filter(|known| known.spot(&view).is_some_and(may_appear));
+        self.candidates.extend(faint);
+        find_visible(
+            (core, scene, camera),
+            &self.candidates,
+            selection,
+            &mut self.found,
+        );
+        let is_known = |new: &SatelliteSpot| {
+            !new.is_on_screen
+                || self
+                    .spots
+                    .iter()
+                    .any(|old| old.is_on_screen && old.index == new.index)
+        };
+        !self.found.iter().all(is_known)
+    }
+}
+
+fn light(scene: &Scene) -> f64 {
+    scene.layers.amount(Layer::Satellites) * scene.layers.amount(Layer::SatelliteTime)
+}
+
+fn visible_mag(scene: &Scene, limit_mag: f64, light: f64, spot: &SatelliteSpot) -> Option<f64> {
+    let direction = spot.place.direction;
+    let v_mag = spot.v_mag? - 2.5 * light.log10();
+    let is_visible = scene.drawn_horizontal(direction)[2] > 0.0
+        && scene.dimmed_mag(direction, v_mag) < limit_mag;
+    is_visible.then_some(v_mag)
+}
+
+fn dot(spot: &SatelliteSpot, v_mag: f64) -> PointInstance {
+    PointInstance {
+        direction: spot.place.direction.map(to_f32),
+        color_linear: WHITE_LINEAR,
+        motion_rad_per_year: [0.0; 3],
+        moves: false,
+        v_mag: to_f32(v_mag),
+    }
+}
+
+fn find_visible(
+    (core, scene, camera): (&Core, &Scene, &Camera),
+    candidates: &[Followed],
+    selection: Option<Target>,
+    spots: &mut Vec<SatelliteSpot>,
+) {
+    spots.clear();
+    let light = light(scene);
+    let Some(satellites) = core.satellites.as_ref().filter(|_| light > 0.0) else {
+        return;
+    };
+    let Ok(view) = SatelliteView::new(core.bodies.ephemeris(), &scene.vantage) else {
+        return;
+    };
+    let limit_mag = scene.star_limit_mag(camera.fov_rad);
+    let known = satellites.bright.iter().chain(candidates);
+    let others = known.filter(|known| selection != Some(Target::Satellite(known.index)));
+    spots.extend(others.filter_map(|known| {
+        let spot = known.spot(&view)?;
+        visible_mag(scene, limit_mag, light, &spot)?;
+        let horizontal = scene.drawn_horizontal(spot.place.direction);
+        Some(SatelliteSpot {
+            is_on_screen: labels::on_screen(scene, camera, horizontal).is_some(),
+            ..spot
+        })
+    }));
+    let mag = |spot: &SatelliteSpot| spot.v_mag.unwrap_or(f64::INFINITY);
+    spots.sort_unstable_by(|a, b| {
+        let by_place = b.is_on_screen.cmp(&a.is_on_screen);
+        by_place.then(mag(a).total_cmp(&mag(b)))
+    });
+    let is_chosen = matches!(selection, Some(Target::Satellite(_)));
+    spots.truncate(MAX_SHOWN - usize::from(is_chosen));
 }
 
 pub(crate) fn orbit(elements: &skydata::SatelliteElements) -> Option<SatelliteOrbit> {
@@ -172,7 +273,9 @@ pub(crate) mod tests {
 
     const GOLDEN: &[u8] = include_bytes!("../../skydata/tests/data/golden-satellites.syzp");
     const NEXT: &[u8] = include_bytes!("../../skydata/tests/data/golden-satellites-next.syzp");
+    const MANY: &[u8] = include_bytes!("../../skydata/tests/data/golden-satellites-many.syzp");
     const FRAME_NS: u64 = 16_700_000;
+    const SHADOW_MS: i64 = EPOCH_MS + 31_020_000;
     const STATION: Target = Target::Satellite(0);
     pub(crate) const EPOCH_MS: i64 = 1_796_731_200_000;
     pub(crate) const TOP_MS: i64 = EPOCH_MS + 1_464_000;
@@ -264,10 +367,10 @@ pub(crate) mod tests {
         let mut sky = with_satellites(TOP_MS);
         let satellites = sky.core.satellites.as_mut().unwrap();
         let station = satellites.bright[0].clone();
-        satellites.bright = (0..70_u16)
+        satellites.bright = (0..140_u16)
             .map(|index| Followed {
                 index: usize::from(index),
-                standard_mag: f64::from(index * 37 % 70) / 100.0,
+                standard_mag: f64::from(index * 37 % 140) / 100.0,
                 orbit: station.orbit.clone(),
             })
             .collect();
@@ -276,8 +379,8 @@ pub(crate) mod tests {
         let spots = &sky.satellites.spots;
         assert_eq!(spots.len(), MAX_SHOWN);
         assert!(spots.windows(2).all(|pair| pair[0].v_mag < pair[1].v_mag));
-        let [first, last] = [&spots[0], &spots[63]].map(|spot| spot.v_mag.unwrap());
-        assert!((last - first - 0.63).abs() < 1e-9);
+        let [first, last] = [&spots[0], &spots[MAX_SHOWN - 1]].map(|spot| spot.v_mag.unwrap());
+        assert!((last - first - 1.27).abs() < 1e-9);
     }
 
     #[test]
@@ -361,6 +464,243 @@ pub(crate) mod tests {
         look_at(sky, sky.satellites.spots[0].place.direction, 90.0);
     }
 
+    fn with_many(unix_ms: i64) -> Sky {
+        let mut sky = sky_at(unix_ms);
+        sky.add_faint_stars(crate::faint::tests::golden_faint());
+        sky.add_satellites(pack(MANY));
+        sky
+    }
+
+    fn all_visible(sky: &Sky) -> Vec<usize> {
+        let limit_mag = sky.scene.star_limit_mag(sky.camera.fov_rad);
+        let count = sky.core.satellites.as_ref().unwrap().pack.satellite_count();
+        let is_visible = |index: &usize| {
+            let spot = place(&sky.core, &sky.scene, *index).unwrap();
+            let direction = spot.place.direction;
+            sky.scene.drawn_horizontal(direction)[2] > 0.0
+                && spot
+                    .v_mag
+                    .is_some_and(|v_mag| sky.scene.dimmed_mag(direction, v_mag) < limit_mag)
+        };
+        (0..count).filter(is_visible).collect()
+    }
+
+    fn on_screen(sky: &Sky, indices: impl IntoIterator<Item = usize>) -> Vec<usize> {
+        let mut seen: Vec<usize> = indices
+            .into_iter()
+            .filter(|&index| {
+                let spot = place(&sky.core, &sky.scene, index).unwrap();
+                let horizontal = sky.scene.drawn_horizontal(spot.place.direction);
+                labels::on_screen(&sky.scene, &sky.camera, horizontal).is_some()
+            })
+            .collect();
+        seen.sort_unstable();
+        seen
+    }
+
+    fn drawn(sky: &Sky) -> Vec<usize> {
+        let mut drawn: Vec<usize> = sky.satellites.spots.iter().map(|spot| spot.index).collect();
+        drawn.sort_unstable();
+        drawn
+    }
+
+    fn check_for(sky: &mut Sky, now_ns: &mut u64, checks: u64) {
+        for _ in 0..checks {
+            *now_ns += CHECK_NS;
+            sky.frame(*now_ns, TOP_MS);
+        }
+    }
+
+    #[test]
+    fn a_round_finds_what_checking_all_finds() {
+        let mut sky = with_many(TOP_MS);
+        sky.handle(Command::SetRate { rate: 0.0 });
+        let mut now_ns = 0;
+        let mut found = 0;
+        for unix_ms in [TOP_MS, TOP_MS + 3_600_000, SHADOW_MS, TOP_MS + 120_000] {
+            let animated = false;
+            sky.handle(Command::SetTime { unix_ms, animated });
+            check_for(&mut sky, &mut now_ns, 8);
+            let expected = all_visible(&sky);
+            assert_eq!(drawn(&sky), expected, "{unix_ms}");
+            found = found.max(expected.len());
+        }
+        assert!((10..MAX_SHOWN).contains(&found), "{found}");
+    }
+
+    #[test]
+    fn zooming_in_finds_fainter_satellites() {
+        let mut sky = with_many(TOP_MS);
+        sky.handle(Command::SetRate { rate: 0.0 });
+        let mut now_ns = 0;
+        check_for(&mut sky, &mut now_ns, 5);
+        let wide = all_visible(&sky);
+        sky.camera.fov_rad = 1.0_f64.to_radians();
+        sky.redraw_at(0);
+        check_for(&mut sky, &mut now_ns, 4);
+        sky.redraw_at(0);
+        check_for(&mut sky, &mut now_ns, 1);
+        let faint = all_visible(&sky);
+        assert!(faint.len() > 70.max(wide.len()), "{}", faint.len());
+        assert_eq!(drawn(&sky), faint);
+    }
+
+    #[test]
+    fn dots_on_the_screen_come_first() {
+        let mut sky = with_many(TOP_MS);
+        sky.handle(Command::SetRate { rate: 0.0 });
+        let mut now_ns = 0;
+        check_for(&mut sky, &mut now_ns, 5);
+        let mut spots = sky.satellites.spots.clone();
+        spots.sort_by(|a, b| a.v_mag.unwrap().total_cmp(&b.v_mag.unwrap()));
+        let [brightest, .., faintest] = &spots[..] else {
+            panic!("{spots:?}");
+        };
+        let satellites = sky.core.satellites.as_mut().unwrap();
+        let elsewhere = satellites.pack.satellite(brightest.index).unwrap();
+        let elsewhere = Followed::new(brightest.index, &elsewhere).unwrap();
+        satellites.bright = vec![elsewhere; MAX_SHOWN];
+        look_at(&mut sky, faintest.place.direction, 5.0);
+        sky.redraw_at(0);
+        check_for(&mut sky, &mut now_ns, 4);
+        assert_eq!(on_screen(&sky, [brightest.index]), []);
+        assert_eq!(sky.satellites.spots.len(), MAX_SHOWN);
+        assert!(drawn(&sky).contains(&faintest.index));
+    }
+
+    #[test]
+    fn no_satellite_is_late_by_more_than_a_round() {
+        let mut sky = with_many(TOP_MS);
+        let mut now_ns = 0;
+        check_for(&mut sky, &mut now_ns, 5);
+        let start_ns = now_ns;
+        let mut missing: Vec<usize> = Vec::new();
+        while now_ns < start_ns + 60_000_000_000 {
+            for _ in 0..4 {
+                now_ns += CHECK_NS;
+                sky.redraw_at(0);
+                sky.frame(now_ns, wall_ms(TOP_MS, now_ns));
+            }
+            let drawn = drawn(&sky);
+            let late = all_visible(&sky);
+            let late: Vec<usize> = late
+                .into_iter()
+                .filter(|index| !drawn.contains(index))
+                .collect();
+            assert!(late.iter().all(|index| !missing.contains(index)));
+            missing = late;
+        }
+    }
+
+    #[test]
+    fn a_new_file_starts_a_new_round() {
+        let mut sky = with_many(TOP_MS);
+        let mut now_ns = 0;
+        check_for(&mut sky, &mut now_ns, 3);
+        assert!(!sky.satellites.candidates.is_empty());
+        sky.add_satellites(golden());
+        check_for(&mut sky, &mut now_ns, 2);
+        assert_eq!(drawn(&sky), all_visible(&sky));
+        assert!(
+            sky.satellites
+                .candidates
+                .iter()
+                .all(|known| known.index < 5)
+        );
+    }
+
+    #[test]
+    fn an_empty_night_draws_nothing_new() {
+        let empty_ms = SHADOW_MS + 300_000;
+        let night = |mut sky: Sky| {
+            let (mut now_ns, mut frames, mut checks) = (1, 0, 0);
+            while now_ns < 1_800_000_000_000 {
+                match sky.frame(now_ns, wall_ms(empty_ms, now_ns)) {
+                    Some(_) => frames += 1,
+                    None => checks += 1,
+                }
+                now_ns = sky.next_frame_ns().unwrap();
+            }
+            (frames, checks)
+        };
+        let (frames, checks) = night(with_satellites(empty_ms));
+        assert_eq!((frames, 0), night(sky_at(empty_ms)));
+        assert!((6_500..7_250).contains(&checks), "{checks}");
+    }
+
+    #[test]
+    fn a_check_needs_darkness_a_fresh_file_and_the_switch() {
+        let next_ns = |mut sky: Sky, unix_ms, on| {
+            sky.handle(Command::SetLayer {
+                layer: Layer::Satellites,
+                on,
+                animated: false,
+            });
+            sky.frame(1, unix_ms);
+            sky.next_frame_ns()
+        };
+        let noon_ms = EPOCH_MS - 14_400_000;
+        let late_ms = SHADOW_MS + 11 * 86_400_000;
+        for (unix_ms, on, is_checked) in [
+            (SHADOW_MS, true, true),
+            (SHADOW_MS, false, false),
+            (noon_ms, true, false),
+            (late_ms, true, false),
+        ] {
+            let slow_ns = next_ns(sky_at(unix_ms), unix_ms, on);
+            let expected_ns = if is_checked {
+                Some(1 + CHECK_NS)
+            } else {
+                slow_ns
+            };
+            let checked_ns = next_ns(with_satellites(unix_ms), unix_ms, on);
+            assert_eq!(checked_ns, expected_ns, "{unix_ms} {on}");
+            assert!(slow_ns > Some(1 + CHECK_NS));
+        }
+    }
+
+    #[test]
+    fn a_new_dot_is_drawn_at_once() {
+        for start_ms in (0..5).map(|second| TOP_MS - 180_000 + second * 1_000) {
+            let mut sky = with_satellites(start_ms);
+            let mut later = with_satellites(TOP_MS);
+            look_at_station(&mut later, TOP_MS);
+            std::mem::swap(&mut sky.camera, &mut later.camera);
+            let mut now_ns = 1;
+            while !sky.satellites.spots.iter().any(|spot| spot.is_on_screen) {
+                sky.frame(now_ns, wall_ms(start_ms, now_ns));
+                now_ns = sky.next_frame_ns().unwrap();
+            }
+            let direction = sky.satellites.spots[0].place.direction;
+            let [x, y] = sky.scene.screen_px(&sky.camera, direction).unwrap();
+            let from_edge_px = x.min(1080.0 - x).min(y).min(2400.0 - y);
+            let px_per_s = sky.satellites.fastest_px_per_s(&sky.scene, &sky.camera);
+            assert!(from_edge_px <= 0.3 * px_per_s, "{from_edge_px} {px_per_s}");
+        }
+    }
+
+    #[test]
+    fn a_check_allocates_nothing() {
+        let mut sky = with_many(TOP_MS);
+        sky.handle(Command::SetRate { rate: 0.0 });
+        let mut now_ns = 0;
+        check_for(&mut sky, &mut now_ns, 8);
+        let buffers = |sky: &Sky| {
+            let dots = &sky.satellites;
+            [
+                (
+                    dots.candidates.as_ptr() as usize,
+                    dots.candidates.capacity(),
+                ),
+                (dots.found.as_ptr() as usize, dots.found.capacity()),
+                (dots.spots.as_ptr() as usize, dots.spots.capacity()),
+            ]
+        };
+        let before = buffers(&sky);
+        check_for(&mut sky, &mut now_ns, 8);
+        assert_eq!(buffers(&sky), before);
+    }
+
     #[test]
     fn a_visible_station_moves_half_a_pixel_per_frame() {
         let mut sky = with_satellites(TOP_MS);
@@ -384,17 +724,19 @@ pub(crate) mod tests {
             sky.frame(1, unix_ms);
             sky.next_frame_ns()
         };
-        let shadow_ms = EPOCH_MS + 31_020_000;
-        let slow_ns = next_ns(&mut sky_at(shadow_ms), shadow_ms);
-        assert_eq!(next_ns(&mut with_satellites(shadow_ms), shadow_ms), slow_ns);
+        let check_ns = Some(1 + CHECK_NS);
+        assert_eq!(
+            next_ns(&mut with_satellites(SHADOW_MS), SHADOW_MS),
+            check_ns
+        );
         let mut sky = with_satellites(TOP_MS);
         look_at_station(&mut sky, TOP_MS);
         let altitude_rad = std::mem::replace(&mut sky.camera.altitude_rad, -1.0);
-        assert_eq!(next_ns(&mut sky, TOP_MS), slow_ns);
+        assert_eq!(next_ns(&mut sky, TOP_MS), check_ns);
         sky.camera.altitude_rad = altitude_rad;
-        assert!(next_ns(&mut sky, TOP_MS) < slow_ns);
+        assert!(next_ns(&mut sky, TOP_MS) < check_ns);
         sky.handle(Command::SetRate { rate: 0.0 });
-        assert_eq!(next_ns(&mut sky, TOP_MS), None);
+        assert_eq!(next_ns(&mut sky, TOP_MS), check_ns);
     }
 
     #[test]

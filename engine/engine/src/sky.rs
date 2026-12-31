@@ -142,6 +142,7 @@ pub struct Sky {
     galaxies: TileView,
     pub(crate) asteroids: AsteroidView,
     pub(crate) satellites: SatelliteDots,
+    check_at_ns: Option<u64>,
     dirty: bool,
     deadline_ns: Option<u64>,
     is_time_moved: bool,
@@ -221,6 +222,7 @@ impl Sky {
             galaxies: TileView::default(),
             asteroids: AsteroidView::default(),
             satellites: SatelliteDots::default(),
+            check_at_ns: None,
             dirty: true,
             deadline_ns: None,
             is_time_moved: false,
@@ -471,7 +473,8 @@ impl Sky {
         let due = self
             .deadline_ns
             .is_some_and(|deadline_ns| now_ns >= deadline_ns);
-        if !self.dirty && !due {
+        let is_changed = self.check_satellites(now_ns);
+        if !self.dirty && !due && !is_changed {
             return None;
         }
         self.dirty = false;
@@ -541,6 +544,14 @@ impl Sky {
             .time_rests_ns
             .filter(|_| self.core.satellites.is_some());
         self.deadline_ns = tick_ns.into_iter().chain(rests_ns).min();
+        let is_checked = self.core.satellites.as_ref().is_some_and(|satellites| {
+            is_steady && satellites.may_be_seen(scene, &self.camera, shown_ms)
+        });
+        let next_check_ns = || now_ns.checked_add(satellites::CHECK_NS);
+        self.check_at_ns = self
+            .check_at_ns
+            .or_else(next_check_ns)
+            .filter(|_| is_checked);
         self.draw.milky_way_alpha = to_f32(
             layers.amount(Layer::MilkyWay)
                 * atmosphere::milky_way_alpha(scene.limit_mag, self.camera.fov_rad),
@@ -881,7 +892,7 @@ impl Sky {
     }
 
     pub fn next_frame_ns(&self) -> Option<u64> {
-        self.deadline_ns
+        self.deadline_ns.into_iter().chain(self.check_at_ns).min()
     }
 
     pub fn redraw_at(&mut self, now_ns: u64) {
@@ -1021,6 +1032,16 @@ impl Sky {
             _ => almanac::RISE_RAD,
         };
         self.true_altitude_rad(icrs) >= rise_level_rad
+    }
+
+    fn check_satellites(&mut self, now_ns: u64) -> bool {
+        if self.check_at_ns.is_none_or(|at_ns| now_ns < at_ns) {
+            return false;
+        }
+        self.check_at_ns = now_ns.checked_add(satellites::CHECK_NS);
+        self.refresh_scene();
+        self.satellites
+            .check_next(&self.core, &self.scene, &self.camera, self.selection)
     }
 
     fn refresh_scene(&mut self) {
