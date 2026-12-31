@@ -1,4 +1,6 @@
+import gzip
 import hashlib
+import os
 import tempfile
 import threading
 import unittest
@@ -6,7 +8,7 @@ from collections.abc import Callable
 from pathlib import Path
 from unittest import mock
 
-from syzygy_pipeline.fetch import fetch
+from syzygy_pipeline.fetch import download, fetch
 
 DATA = b"ephemeris bytes"
 DIGEST = hashlib.sha256(DATA).hexdigest()
@@ -43,6 +45,29 @@ class FetchUrlTest(unittest.TestCase):
         with self.assertRaises(SystemExit) as raised:
             fetch(self.source(""), self.cache)
         self.assertIn(DIGEST, str(raised.exception))
+
+
+class DownloadTest(unittest.TestCase):
+    def test_a_fresh_download_is_not_repeated(self) -> None:
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            mock.patch("urllib.request.urlopen") as urlopen,
+        ):
+            response = urlopen.return_value.__enter__.return_value
+            response.headers = {"Content-Encoding": "gzip"}
+            response.read.return_value = gzip.compress(DATA)
+            path = Path(directory) / "list.csv"
+            for age_s, requests in ((0, 1), (0, 1), (3_700, 2)):
+                if path.exists():
+                    changed_s = path.stat().st_mtime - age_s
+                    os.utime(path, (changed_s, changed_s))
+                self.assertEqual(download("https://list", path, 3_600).read_bytes(), DATA)
+                self.assertEqual(urlopen.call_count, requests)
+            os.utime(path, (0, 0))
+            urlopen.side_effect = OSError("503")
+            with self.assertRaises(OSError):
+                download("https://list", path, 3_600)
+            self.assertEqual(path.read_bytes(), DATA)
 
 
 class FetchSparqlTest(unittest.TestCase):

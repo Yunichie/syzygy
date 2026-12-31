@@ -41,6 +41,7 @@ STAR_NAMES = PIPELINE / "reference" / "star-names.csv"
 STAR_NUMBERS = PIPELINE / "reference" / "star-numbers.csv"
 CITIES = PIPELINE / "reference" / "cities.csv"
 ASTEROIDS = PIPELINE / "reference" / "asteroids.csv"
+SATELLITE_MAGNITUDES = PIPELINE / "reference" / "satellite-magnitudes.csv"
 NICKNAMES = PIPELINE / "reference" / "nicknames.csv"
 CONSTELLATION_LINES = PIPELINE / "reference" / "constellation-lines.csv"
 V_LIMIT_MAG = 8.0

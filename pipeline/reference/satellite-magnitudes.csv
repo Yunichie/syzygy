@@ -1,0 +1,13 @@
+field,match,magnitude,source
+number,25544,-1.80,"heavens-above.com, satellite 25544, read 2026-12-31"
+number,48274,0.00,"heavens-above.com, satellite 48274, read 2026-12-31"
+bus,Starlink V2MD,6.47,arXiv:2502.03651
+bus,BB Block-2,4.32,arXiv:2608.23668
+bus,Starlink,6.34,"arXiv:2507.00107, Starlink V1.5"
+name,STARLINK,7.15,"arXiv:2507.00107, Starlink Mini"
+name,ONEWEB,7.05,arXiv:2203.05513
+name,KUIPER,6.83,arXiv:2601.07708
+name,QIANFAN,5.24,arXiv:2505.07194
+name,HULIANWANG,4.21,"arXiv:2507.00107, Guowang"
+name,SPACEMOBILE,3.77,"arXiv:2507.00107, BlueBird"
+name,BLUEWALKER,3.77,"arXiv:2507.00107, BlueBird"

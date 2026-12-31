@@ -1,3 +1,4 @@
+import gzip
 import hashlib
 import tempfile
 import time
@@ -66,6 +67,18 @@ def save(path: Path, data: bytes) -> None:
     with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as file:
         file.write(data)
     Path(file.name).replace(path)
+
+
+def download(url: str, path: Path, max_age_s: float) -> Path:
+    if path.exists() and time.time() - path.stat().st_mtime < max_age_s:
+        return path
+    headers = {"User-Agent": USER_AGENT, "Accept-Encoding": "gzip"}
+    request = urllib.request.Request(url, headers=headers)  # noqa: S310
+    with urllib.request.urlopen(request, timeout=TIMEOUT_S) as response:  # noqa: S310
+        data = response.read()
+        is_packed = response.headers.get("Content-Encoding") == "gzip"
+    save(path, gzip.decompress(data) if is_packed else data)
+    return path
 
 
 def _query_parts(source: Mapping[str, str], cache_dir: Path) -> bytes:
