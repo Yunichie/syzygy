@@ -8,6 +8,7 @@ import java.io.IOException
 import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URL
+import java.net.UnknownHostException
 
 private const val TAG = "Syzygy"
 private const val ADDRESS = "https://github.com/Yunichie/syzygy/releases/download/satellites/satellites-1.syzp"
@@ -56,6 +57,7 @@ internal class SatelliteFile(
             new.renameTo(file)
         } catch (error: Exception) {
             Log.w(TAG, "Couldn't fetch satellites", error)
+            if (error is UnknownHostException) tried.delete()
             false
         } finally {
             new.delete()

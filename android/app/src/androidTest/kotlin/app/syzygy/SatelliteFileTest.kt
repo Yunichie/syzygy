@@ -13,6 +13,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
 import java.io.InputStream
+import java.net.UnknownHostException
 
 @RunWith(AndroidJUnit4::class)
 class SatelliteFileTest {
@@ -73,6 +74,13 @@ class SatelliteFileTest {
         nowMs += HOUR_MS - MINUTE_MS
         assertFalse(satellites.isDue())
         nowMs += 2 * MINUTE_MS
+        assertTrue(satellites.isDue())
+    }
+
+    @Test
+    fun aPhoneWithoutInternetNeedNotWait() {
+        openSatellites = { throw UnknownHostException("github.com") }
+        assertFalse(satellites.download())
         assertTrue(satellites.isDue())
     }
 
