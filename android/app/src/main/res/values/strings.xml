@@ -94,7 +94,7 @@
     <string name="card_kind_in">%1$s in %2$s</string>
     <string name="card_up">%1$s° up in the %2$s, %3$s</string>
     <string name="card_down">Below the horizon, %1$s</string>
-    <string name="card_visible_until">visible until %1$s</string>
+    <string name="card_pass_ends">pass ends %1$s</string>
     <string name="card_sets">sets %1$s</string>
     <string name="card_rises">rises %1$s</string>
     <string name="card_no_set">doesn\'t set in the next day</string>
@@ -113,7 +113,7 @@
     <string name="fact_height">Height</string>
     <string name="fact_launched">Launched</string>
     <string name="fact_next_pass">Next pass</string>
-    <string name="next_pass">%1$s, highest %2$s°</string>
+    <string name="next_pass">%1$s, highest %2$s°, %3$s</string>
     <string name="next_pass_none">none known in the next 5 days</string>
     <string name="fact_number">Number</string>
     <string name="fact_orbit_data">Orbit data</string>
@@ -249,7 +249,7 @@
         <item quantity="one">Satellite data is %1$d day old. Connect to update it.</item>
         <item quantity="other">Satellite data is %1$d days old. Connect to update it.</item>
     </plurals>
-    <string name="passes_too_far">Satellite passes are known up to 9 days from today</string>
+    <string name="passes_too_far">Satellite passes are only known within 9 days of the latest orbit data</string>
     <string name="pass_now">Now</string>
     <string name="pass_minutes">%1$s min</string>
     <string name="pass_path">from the %1$s, highest %2$s° in the %3$s</string>

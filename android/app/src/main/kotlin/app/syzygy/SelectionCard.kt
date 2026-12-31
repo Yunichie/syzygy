@@ -243,7 +243,7 @@ private fun satelliteState(
     if (vMag == null) return stringResource(R.string.card_in_shadow)
     if (running == null) return aboutMagnitude(vMag)
     val end = clockTime(running.untilUnixMs, LocalConfiguration.current.locales[0], LocalPlaceZone.current)
-    val ending = stringResource(if (running.endsInShadow) R.string.card_fades else R.string.card_visible_until, end)
+    val ending = stringResource(if (running.endsInShadow) R.string.card_fades else R.string.card_pass_ends, end)
     return stringResource(R.string.joined_texts, aboutMagnitude(vMag), ending)
 }
 

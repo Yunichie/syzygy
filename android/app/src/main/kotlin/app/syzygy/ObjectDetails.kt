@@ -163,7 +163,8 @@ private fun nextPassText(
 ): String {
     if (next == null) return stringResource(R.string.next_pass_none)
     val time = eventTime(next.fromUnixMs, shownUnixMs, locale, LocalPlaceZone.current, LocalResources.current)
-    return stringResource(R.string.next_pass, time, NumberFormat.getIntegerInstance(locale).format(next.highestDeg))
+    val highest = NumberFormat.getIntegerInstance(locale).format(next.highestDeg)
+    return stringResource(R.string.next_pass, time, highest, aboutMagnitude(next.vMag))
 }
 
 @Composable

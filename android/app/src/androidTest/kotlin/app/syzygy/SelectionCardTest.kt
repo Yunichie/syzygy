@@ -322,10 +322,10 @@ class SelectionCardTest {
         for ((next, state, fact) in listOf(
             Triple(null, status, null),
             Triple(Optional.empty<SatellitePass>(), status, "none known in the next 5 days"),
-            Triple(Optional.of(pass(SHOWN_MS + 2 * hourMs)), status, "14:00, highest 48°"),
-            Triple(Optional.of(pass(SHOWN_MS + 26 * hourMs)), status, "Tue 14:00, highest 48°"),
+            Triple(Optional.of(pass(SHOWN_MS + 2 * hourMs)), status, "14:00, highest 48°, about magnitude −3"),
+            Triple(Optional.of(pass(SHOWN_MS + 26 * hourMs)), status, "Tue 14:00, highest 48°, about magnitude −3"),
             Triple(Optional.of(pass(SHOWN_MS)), "$status · fades into shadow 12:05", null),
-            Triple(Optional.of(pass(SHOWN_MS).copy(endsInShadow = false)), "$status · visible until 12:05", null),
+            Triple(Optional.of(pass(SHOWN_MS).copy(endsInShadow = false)), "$status · pass ends 12:05", null),
         )) {
             val texts = textsOf(station, orbiting(14), next)
             assertEquals(state, texts[2])

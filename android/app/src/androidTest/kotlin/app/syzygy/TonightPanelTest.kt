@@ -157,7 +157,7 @@ class TonightPanelTest {
             PassNews.Passes(emptyList()) to "No bright satellite passes tonight",
             PassNews.NoData to "Connect to the internet once to see satellite passes",
             PassNews.Old(12u) to "Satellite data is 12 days old. Connect to update it.",
-            PassNews.TooFar to "Satellite passes are known up to 9 days from today",
+            PassNews.TooFar to "Satellite passes are only known within 9 days of the latest orbit data",
         )) {
             withPanel(REPORT, passes = { news }) {
                 row(line)
@@ -209,7 +209,7 @@ class TonightPanelTest {
             screen.send(Command.SetTime(1_796_760_000_000, animated = false))
             val expand = AccessibilityNodeInfo.AccessibilityAction.ACTION_EXPAND.id
             assertTrue(eventually { node("Drag handle")?.performAction(expand) == true })
-            assertTrue("no next pass", eventually { node("18:00, highest 85°") != null })
+            assertTrue("no next pass", eventually { nodes().any { it.text?.startsWith("18:00, highest 85°, about magnitude ") == true } })
             screen.send(Command.SelectObject(JUPITER))
             assertTrue("no other card", eventually { node("Jupiter") != null })
             assertEquals(null, node("Next pass"))
@@ -229,7 +229,7 @@ class TonightPanelTest {
             screen.send(Command.SelectObject((1u shl 27) + 25_544u))
             val expand = AccessibilityNodeInfo.AccessibilityAction.ACTION_EXPAND.id
             assertTrue(eventually { node("Drag handle")?.performAction(expand) == true })
-            assertTrue("no next pass", eventually { node("18:00, highest 85°") != null })
+            assertTrue("no next pass", eventually { nodes().any { it.text?.startsWith("18:00, highest 85°, about magnitude ") == true } })
         }
     }
 
