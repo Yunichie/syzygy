@@ -1,8 +1,8 @@
 package app.syzygy
 
 import android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK
-import android.app.UiAutomation
 import android.content.Context.MODE_PRIVATE
+import android.content.pm.ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
 import android.graphics.Rect
 import android.os.Build
 import android.os.Bundle
@@ -356,19 +356,15 @@ class SearchPanelTest {
 
     @Test
     fun theBarsMakeWayForSearchInALowWindow() {
-        automation.setRotation(UiAutomation.ROTATION_FREEZE_90)
-        try {
-            withKeyboard {
-                ActivityScenario.launch(MainActivity::class.java).use { scenario ->
-                    openSearch()
-                    assertTrue("the keyboard never opened", eventually { keyboardTop(scenario) != null })
-                    assertTrue("the bars stayed under the search", eventually { field() != null && described("Layers") == null })
-                    automation.performGlobalAction(GLOBAL_ACTION_BACK)
-                    assertTrue("the bars never came back", eventually { field() != null && described("Layers") != null })
-                }
+        withKeyboard {
+            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                scenario.onActivity { it.requestedOrientation = SCREEN_ORIENTATION_LANDSCAPE }
+                openSearch()
+                assertTrue("the keyboard never opened", eventually { keyboardTop(scenario) != null })
+                assertTrue("the bars stayed under the search", eventually { field() != null && described("Layers") == null })
+                automation.performGlobalAction(GLOBAL_ACTION_BACK)
+                assertTrue("the bars never came back", eventually { field() != null && described("Layers") != null })
             }
-        } finally {
-            automation.setRotation(UiAutomation.ROTATION_UNFREEZE)
         }
     }
 
